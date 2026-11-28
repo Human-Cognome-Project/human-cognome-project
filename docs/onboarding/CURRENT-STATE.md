@@ -6,7 +6,7 @@ The executable baseline through #422 includes standalone logical assembly, nativ
 
 ## Active and deferred work
 
-The current #476 assignment is to trace how the ordinary retained path discovers all fields of a mixed population at the exposed LoD, and revise the change plan from that evidence. Start with the existing assembly grouping, membership traversal and native centroid reduction. The cross-language setup currently requires a common byte supplied by the operator. The small studies verify particular arithmetic. The end-to-end PoC must derive common and unshared fields from the objects loaded together. [Maintainer review](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7245082186) · [Current handoff](../core-local-study-continuation-plan.md#prepare-the-change-plan-using-the-retained-poc-data)
+The revised #476 plan is accepted for implementation. Start with the normal retained operator loading a mixed population and deriving its fields at the exposed LoD. The end-to-end workload is the full retained multilingual letter population. The review covers persisted focus requirements, capacity for real participation and verification against the field inputs actually acquired. Implementation and workload measurements are pending. [Maintainer review](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7245416847) · [Active assignment](../core-local-study-continuation-plan.md#implement-field-discovery-for-the-retained-poc)
 
 #465 merged into main at `7697f4d6`. Nine retained A roots ran through 768 aggregate ticks with removal and restoration. The expanded study showed a worker-count difference. Patrick closed that investigation for current PoC work. The intended workload brings the existing catalogue’s letters across languages into one running study. [Measurements and disposition](https://github.com/Human-Cognome-Project/human-cognome-project/pull/465#issuecomment-7225958274) · [Catalogue assignment](../core-local-study-continuation-plan.md#catalogue-expansion-after-465)
 
@@ -14,7 +14,7 @@ The current #476 assignment is to trace how the ordinary retained path discovers
 
 Patrick plans a sustained live stress test with larger populations, live
 edits, viewport observation and CPU/GPU timing. Small CPU studies can continue
-while the coding agent works through the target policy on #476.
+while the coding agent implements retained field discovery on #476.
 [Scope, preflight and contact scaling findings](../core-local-study-continuation-plan.md#live-stress-test-review--november-28-2026)
 
 ## Earlier fixed-study handoffs

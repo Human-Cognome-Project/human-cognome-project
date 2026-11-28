@@ -1,5 +1,7 @@
 # Complete the core operation path before full GPU qualification
 
+The retained PoC’s approved field-discovery and point-placement changes are tracked in the [current implementation assignment](core-local-study-continuation-plan.md#implement-field-discovery-for-the-retained-poc). The D1–D7 record below describes the existing prepared path.
+
 **Current sequencing, 2026-11-01:** see the [core/local-study continuation](core-local-study-continuation-plan.md).
 C3-1 is accepted in #195; #196's bounded GTX 1070/backend/motion corrections and
 #198's CPU C3-2 refresh are accepted and merged. CPU B1 contact-safe ticks
