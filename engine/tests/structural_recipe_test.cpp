@@ -648,10 +648,16 @@ int main() {
     malformed.structural_occurrences.pop_back();
     rejects([&] { warm::validate(malformed); },
             "missing inactive alternative must reject");
-    malformed = b;
-    malformed.focal_fields.clear();
-    rejects([&] { warm::validate(malformed); },
-            "missing explicit focus must reject");
+    auto no_focus = b;
+    no_focus.focal_fields.clear();
+    auto no_focus_projection = project_letters(no_focus);
+    const auto no_focus_input =
+        membership_fields(no_focus_projection).bind_structure(no_focus_projection, nodes);
+    check(no_focus_input.focal_fields.empty() &&
+              no_focus_input.occurrences.size() == input.occurrences.size() &&
+              no_focus_input.selections.size() == input.selections.size() &&
+              no_focus_projection.parent_count() == p.parent_count(),
+          "structural handoff without focus preserves the complete occurrence and parent inventory");
     malformed = b;
     malformed.focal_fields.push_back(malformed.focal_fields[0]);
     rejects([&] { warm::validate(malformed); }, "duplicate focus must reject");

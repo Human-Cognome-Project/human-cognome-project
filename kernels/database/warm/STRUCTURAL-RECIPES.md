@@ -13,7 +13,7 @@ The existing numerical engine and its v1 fixtures retain their behavior.
 |---|---|---|
 | Occurrences | `Bundle::occurrences`, with original position/velocity | `Bundle::structural_occurrences`, with identity, definition and conceptual node only |
 | Alternatives | Aggregate and every declared byte alternative | Same complete exact construction; inactive alternatives also have no starts |
-| Focus | Supplied by legacy active input | Ordered `Bundle::focal_fields`, explicitly naming positive participating fields |
+| Focus | Supplied by legacy active input | Optional ordered `Bundle::focal_fields` naming positive participating fields |
 | Projection | `normalize_letters`, supplied `LetterRequest`/byte starts, `bind` → `StudyInput` | `normalize_structural_letters`, structural requests, `bind_structure` → `StructuralStudyInput` |
 | Numerical slots | Legacy fixture slots | No slot assignments; projected legacy slot metadata is `-1` |
 | Persistence | Original occurrence/selection/part/contact tables | Separate `_v2` tables and `bundle_focus_v2`; common immutable definitions, geometry, nodes and reciprocals |
@@ -31,12 +31,14 @@ V2 permits explicit secondary-compression/naming attachments at 1:1 without
 changing that conceptual depth; deeper primary arrangements are rejected.
 Native verification of actual SNodes and unit conversion retains its own boundary.
 
-Focus must name available sibling-definition, parent-value or inherited membership
-fields with active positive contributors. Reject missing, duplicate, inactive or
-unknown selections. Ordered focal selection is persisted exactly. Membership
-targets still deduplicate per occurrence; exposed bytes inherit their own letter's
-groups. Shared-manager gating covers structural occurrences and focal objects
-before preparation/lookup, as well as the existing definition/geometry surfaces.
+A structural recipe can leave focus empty. Persist and acquire that recipe
+with an empty focal selection. A supplied focus must name distinct, available
+sibling-definition, parent-value or inherited membership fields with active
+positive contributors. Recipe validation is separate from execution profiles
+that require a placement focus. Membership targets still deduplicate per
+occurrence, and exposed bytes inherit their own letter's groups. Shared-manager
+gating covers structural occurrences and focal objects before preparation/lookup,
+as well as the existing definition/geometry surfaces.
 
 `project_letters` supports both versions, preserving their separation:
 

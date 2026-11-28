@@ -178,6 +178,7 @@ void select_from_catalogue(const std::string &conn, detail::Pg &sql, Toolbox &st
   auto selected = retained;
   selected.ref = {new_uuid(),new_uuid()};
   selected.tools.clear();
+  selected.focal_fields.clear();
   selected.nodes.push_back({0,ScaleRole::PrimaryStep});
   selected.selections.at(1).exposure = Exposure::Parts;
   for (auto &occurrence : selected.structural_occurrences)
@@ -213,6 +214,8 @@ void select_from_catalogue(const std::string &conn, detail::Pg &sql, Toolbox &st
     exact &= old != retained.tools.end() && old->author == tool.author && tool_body(*old) == tool_body(tool);
   }
   check(exact, "mixed selection reused exact retained definitions and their authors");
+  check(opened.focal_fields.empty() && retained.focal_fields.size() == 1,
+        "retained mixed selection round-trips without a focus while the catalogue keeps its focus");
   check(opened.selections.at(0).exposure == Exposure::Aggregate &&
         opened.selections.at(1).exposure == Exposure::Parts &&
         opened.selections.at(0).parts == RecipeTable<OccurrenceId>{{2,{0,0}}} &&
