@@ -8,7 +8,9 @@ Read before changing admission, placement, capacity, exchange or preservation of
 
 ## Required placement and allocation behavior
 
-These requirements supersede caller-placement and fixed/equal-count assumptions
+**Retained PoC placement approved on #476.** The Analyst supplies the insertion point. In the whole-model PoC its default is `(0, 0, 0)` in the model’s centre-of-mass frame. Only a fresh population gets a spread of ±0.5 active-LoD position units per axis around that point. Later intermittent inputs enter at the point itself. Distinct occurrences may coincide. LoD replacement uses the outgoing mass-weighted centre and restart uses the saved point in its validated frame. Implementation is pending. [Placement decision](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7245309605) · [Implementation handoff](../core-local-study-continuation-plan.md#implement-field-discovery-for-the-retained-poc)
+
+The following placement and contact requirements describe the existing prepared path. They supersede caller-placement and fixed/equal-count assumptions
 in accepted A–D work as well as proposals. Private CPU primitives implement the
 bounded placement/publication path; enduring owner integration, full resource
 accounting and integrated hardware qualification remain outstanding.
