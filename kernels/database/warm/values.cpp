@@ -367,7 +367,7 @@ void validate(const Bundle &b) {
     need(contacts.emplace(std::min(c.a, c.b), std::max(c.a, c.b)).second,
          "duplicate contact");
   }
-  if (b.recipe_version == 2) {
+  if (b.recipe_version == 2 && !b.focal_fields.empty()) {
     using Field = std::pair<int, ObjectKey>;
     std::set<Field> available, selected_fields;
     for (const auto &id : active) {
@@ -387,7 +387,6 @@ void validate(const Bundle &b) {
       };
       follow(owner);
     }
-    need(!b.focal_fields.empty(), "structural recipe requires explicit focus");
     for (const auto &f : b.focal_fields) {
       const Field field{int(f.kind), f.object};
       need(available.count(field) && selected_fields.insert(field).second,
