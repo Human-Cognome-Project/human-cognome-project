@@ -25,5 +25,6 @@ int run_live_study(const LiveStudyInput &, assembly::PreparedStudySubmission,
                    std::optional<std::uint64_t> saved_tick = {});
 int run_retained_live_study(const LiveStudyInput &,const std::vector<std::string> &letters,
                            const std::optional<std::string> &focus_byte,
-                           const std::optional<std::string> &load_file);
+                           const std::optional<std::string> &load_file,
+                           std::optional<warm::Exposure> exposure);
 }  // namespace viewport

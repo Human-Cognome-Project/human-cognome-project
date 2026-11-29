@@ -8,6 +8,9 @@ exit_mode=${HCP_RETAINED_LIVE_EXIT:-quit}
 root_prefixes=()
 case "$exit_mode" in
   quit|idle-stop|output-disconnect|batch-stop|offer-stop) ;;
+  population-aggregate|population-parts)
+    set -- "$@" --paused --dt 0.000001 --exposure "${exit_mode#population-}" \
+      --letter 02.00.00.00.03 --letter 02.01.00.00.1Y --letter 02.01.00.00.03 ;;
   catalogue) set -- "$@" --letter 02.00.00.00.03 --letter 02.00.00.00.1W ;;
   catalogue-single) set -- "$@" --letter 02.00.00.00.03 ;;
   catalogue-shared|catalogue-shared-direct)
@@ -121,6 +124,64 @@ claim() {
   printf '%s\n' "$event" | sed -nE \
     's|.*(\{"address":[0-9]+,"context":[0-9]+,"id":"'"$study/$1"'","incarnation":[0-9]+,"record":[0-9]+),.*|\1|p'
 }
+release_catalogue() {
+  step=catalogue-release
+  send quit
+  receive '"command":"recipe_release"' 30
+  [[ "$event" == *'"acquisitions":2'* && "$event" == *'"releases":2'* ]]
+  wait_for_exit "${1:-1}"
+  test "$(state)" = '2|2|0'
+  exec {writer}>&- {reader}<&-
+  step=complete
+}
+if [[ $exit_mode == population-* ]]; then
+  step=population-offer
+  receive '"command":"catalogue_available"'
+  [[ "$event" == *'/02.01.00.00.1Y","entry":2,'* ]]
+  test "$(state)" = '2|1|1'
+  send open
+  receive '"command":"open"'
+  [[ "$event" == *'"status":"ok"'* ]]
+
+  step=population-bootstrap
+  receive '"command":"create"'
+  exposure=${exit_mode#population-}
+  [[ "$event" == *'"status":"ok"'* && "$event" == *'"actual_backend":"native_cpu"'* &&
+     "$event" == *'"completed_tick":0,'* && "$event" == *'"focal_fields":[]'* &&
+     "$event" == *'"contacts":0,'* && "$event" == *'"exposure":"'"$exposure"'"'* ]]
+  test "$(state)" = '2|2|1'
+  particles=$(printf '%s\n' "$event" | tr '{' '\n' | sed -n '/^"aggregate":"/p')
+  roots=$(printf '%s\n' "$particles" | sed -nE 's/^"aggregate":"([^"]+)".*/\1/p' | sort -u | wc -l)
+  mass=$(printf '%s\n' "$particles" | sed -nE 's/.*"exact_mass":"([0-9]+)".*/\1/p' |
+    awk '{total+=$1} END {print total+0}')
+  test "$(json_number requested_roots)" -eq 3
+  test "$(json_number admitted_roots)" -eq "$roots"
+  test "$roots" -eq 3
+  test "$mass" -eq 8
+  test "$(json_number native_inventory_bytes)" -lt "$(json_number scratch_allowance_bytes)"
+  if [[ $exposure == aggregate ]]; then
+    [[ "$particles" == *'/02.01.00.00.1Y","exact_mass":"4"'* ]]
+    test "$(json_number admitted_bodies)" -eq 3
+    test "$(json_number fields)" -eq 11
+    test "$(json_number participation)" -eq 14
+  else
+    [[ "$particles" == *'/00.00.00.00.49","exact_mass":"2"'* &&
+       "$particles" == *'/00.00.00.00.3n","exact_mass":"2"'* ]]
+    test "$(json_number admitted_bodies)" -eq 4
+    test "$(json_number fields)" -eq 17
+    test "$(json_number participation)" -eq 30
+  fi
+
+  step=population-tick
+  send tick 1
+  receive '"command":"tick"'
+  [[ "$event" == *'"status":"ok"'* && "$event" == *'"completed_tick":1,'* &&
+     "$event" == *'"contacts":0,'* && "$event" == *'"geometry_work":0,'* &&
+     "$event" == *'"contact_evaluations":0,'* ]]
+  release_catalogue 0
+  printf 'PASS: retained population at %s exposure opened, ticked and released\n' "$exposure"
+  exit 0
+fi
 if [[ $exit_mode == catalogue* ]]; then
   step=catalogue-offer
   receive '"command":"catalogue_available"'
@@ -155,16 +216,6 @@ if [[ $exit_mode == catalogue* ]]; then
   responses() {
     printf '%s\n' "$event" |
       sed -nE 's/.*"response_trace":\{"capacity":"[^"]+","count":"([0-9]+)".*/\1/p'
-  }
-  release_catalogue() {
-    step=catalogue-release
-    send quit
-    receive '"command":"recipe_release"' 30
-    [[ "$event" == *'"acquisitions":2'* && "$event" == *'"releases":2'* ]]
-    wait_for_exit "${1:-1}"
-    test "$(state)" = '2|2|0'
-    exec {writer}>&- {reader}<&-
-    step=complete
   }
   observe_state() {
     test "$(json_text study)" = "$study"

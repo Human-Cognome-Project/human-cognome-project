@@ -46,12 +46,14 @@ const warm::ObjectKey &Origin::definition() const {
 }
 
 ActiveAssembly::ActiveAssembly(LetterProjection p, warm::Uuid owner,
-                               bool required, std::optional<LocalInput> local)
+                               bool required, std::optional<LocalInput> local,
+                               MembershipBasis basis)
     : projection_(std::move(p)),
-      memberships_(membership_fields(projection_)),
+      memberships_(membership_fields(projection_,basis)),
       owner_(std::move(owner)),
       generation_(warm::new_uuid()),
       requires_local_(required),
+      membership_basis_(basis),
       local_(std::move(local)) {
   require(!owner_.nil());
   for (const auto &t : projection_.recipe().tools)
@@ -82,12 +84,13 @@ ActiveAssembly::ActiveAssembly(LetterProjection p, warm::Uuid owner,
 }
 ActiveAssembly ActiveAssembly::assemble(warm::Bundle shared, warm::Uuid owner,
                                         bool required,
-                                        std::optional<LocalInput> local, const warm::Uuid &study) {
+                                        std::optional<LocalInput> local, const warm::Uuid &study,
+                                        MembershipBasis basis) {
   return ActiveAssembly(project_letters(shared,study), std::move(owner), required,
-                        std::move(local));
+                        std::move(local),basis);
 }
 ActiveAssembly ActiveAssembly::revise(std::optional<LocalInput> local) const {
-  auto revised = ActiveAssembly(projection_, owner_, requires_local_, std::move(local));
+  auto revised = ActiveAssembly(projection_,owner_,requires_local_,std::move(local),membership_basis_);
   revised.focal_fields_ = focal_fields_;
   revised.focus_override_ = focus_override_;
   return revised;
@@ -104,12 +107,12 @@ ActiveAssembly ActiveAssembly::expose_all(warm::Exposure target) const {
     current.prepare_exposure(next,{study(),{selection.entry,{}}},target,work);
     std::swap(current,next);
   }
-  auto out=ActiveAssembly(std::move(current),owner_,requires_local_,{});
+  auto out=ActiveAssembly(std::move(current),owner_,requires_local_,{},membership_basis_);
   out.focal_fields_=focal_fields_;out.focus_override_=focus_override_;
   return out;
 }
 ActiveAssembly ActiveAssembly::restart() const {
-  auto rebuilt = assemble(projection_.recipe(), owner_, requires_local_, local_);
+  auto rebuilt = assemble(projection_.recipe(),owner_,requires_local_,local_,{},membership_basis_);
   rebuilt.focal_fields_ = focal_fields_;
   rebuilt.focus_override_ = focus_override_;
   return rebuilt;

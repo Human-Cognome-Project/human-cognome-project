@@ -537,4 +537,71 @@ assembly::PreparedStudySubmission editable_retained_catalogue_submission(
   request.lod_alternative = PreparedLodAlternative{std::move(parts),std::move(fine),{initial_entry}};
   return request;
 }
+
+assembly::PreparedStudySubmission retained_population_submission(
+    std::shared_ptr<const assembly::ActiveAssembly> source, field::HostPath path) {
+  using namespace assembly;
+  using field::Budget;
+  const auto &recipe = source->shared_recipe();
+  detail::AdmissionBindings binding;
+  binding.source = {source->owner(),source->study(),source->generation(),recipe.ref};
+  for (const auto &node : recipe.nodes)
+    binding.layout.push_back({{nullptr,node.parent,static_cast<ScaleRole>(node.role)},
+        node.parent < 0 ? 1. : 64.});
+
+  std::map<warm::ObjectKey,std::size_t> definitions;
+  for (std::size_t i=0; i<recipe.tools.size(); ++i)
+    definitions.emplace(recipe.tools[i].ref.object,i);
+  std::set<std::pair<GroupKind,warm::ObjectKey>> fields;
+  const auto &memberships = source->memberships();
+  std::uint64_t edges = memberships.contribution_count();
+  for (std::size_t i=0; i<memberships.contribution_count(); ++i) {
+    const auto member = memberships.contribution(i);
+    fields.emplace(member.kind,member.target.object);
+  }
+  for (const auto &row : recipe.structural_occurrences) {
+    const bool aggregate = source->exposure(row.id.entry)==warm::Exposure::Aggregate;
+    if (row.id.path.empty()!=aggregate) continue;
+    const auto i = definitions.at(row.definition);
+    const auto &definition = recipe.tools[i];
+    if (binding.bodies.size()>=INT_MAX)
+      throw field::CapacityError({Budget::Particles,binding.bodies.size()+1,INT_MAX});
+    binding.bodies.push_back({{source->study(),row.id},definition.ref,row.node,3,
+        int(binding.bodies.size()),double(definition.mass.value()),{i+1,1,true}});
+    fields.emplace(GroupKind::SiblingDefinition,row.definition);
+    for (const auto &parent : definition.parents)
+      fields.emplace(GroupKind::ParentValue,parent.target.object);
+    edges += 1+definition.parents.size();
+  }
+
+  const std::uint64_t particles = binding.bodies.size(), groups = fields.size();
+  const auto commands = particles+groups+edges;
+  constexpr std::uint64_t max_commands = 1<<20;
+  if (commands>max_commands)
+    throw field::CapacityError({Budget::BootstrapCommands,commands,max_commands});
+  field::BudgetDemand limits;
+  limits[Budget::Potential] = limits[Budget::Particles] = particles;
+  limits[Budget::Fields] = limits[Budget::CascadeNodes] = groups;
+  limits[Budget::Participation] = limits[Budget::CascadeCoverage] =
+      limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = edges;
+  limits[Budget::References] = 2*(particles+groups)+8*edges;
+  limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
+  limits[Budget::BootstrapCommands] = commands;
+  limits[Budget::PlacementWork] = 64*(commands+particles);
+  // Native staging visits, coverage/response checks, and scalar copies are
+  // work limits only. The backing reservations above are linear in source rows.
+  limits[Budget::CascadeWork] = 64*(commands+1)*(commands+1);
+  limits[Budget::TickWork] = 64*edges*(edges+1) + 512*(commands+1);
+  const auto profile = field::NumericalProfile::trial();
+  constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
+  limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
+      limits,false,profile,mode) + 256*1024*1024;
+  const auto metadata_bytes = 2*1024*1024 + 2048*(commands+recipe.tools.size());
+  PreparedStudySubmission request{std::move(source),std::move(binding),
+      field::PreparedCapacity(limits,profile,mode),
+      std::make_shared<detail::ReservationDomain>(
+          detail::ReservationBudget{metadata_bytes,metadata_bytes})};
+  request.path = path;
+  return request;
+}
 }

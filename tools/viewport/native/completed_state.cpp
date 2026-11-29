@@ -5,6 +5,7 @@
 #include <cmath>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include "field/prepared_storage.h"
@@ -112,6 +113,13 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
   out.backend = backend(h.actual_arch());
   out.prepared_generation = s.generation;
   out.tick = s.completed_ticks;
+  if (s.capacity.independent_fields()) {
+    out.reserved_native_bytes = s.capacity.numerical_bytes();
+    for (const auto &extent : s.manifest)
+      if (std::string_view(extent.name) != "unused-binding-reserve")
+        out.reserved_native_bytes += extent.bytes;
+    out.native_participation_rows = s.live.edges;
+  }
   const auto primary_before = h.timings().download_bytes;
   h.inspect_prepared();  // Synchronizes and reads this execution, including
                          // sleepers.

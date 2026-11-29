@@ -33,6 +33,9 @@ struct CompletedState {
   std::vector<field::CascadeNode> comparisons;
   double observation_ms{};
   std::size_t numeric_copy_bytes{};
+  // Native storage inventory, excluding unused binding allowance.
+  std::size_t reserved_native_bytes{};
+  std::size_t native_participation_rows{};
   // Requested readback API payloads, not measured PCIe/driver traffic.
   std::size_t requested_readback_bytes{};
   // Optional field-only diagnostic, copied at the same completed boundary.

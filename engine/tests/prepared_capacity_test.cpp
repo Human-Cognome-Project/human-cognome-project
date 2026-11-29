@@ -1,10 +1,13 @@
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include "field/prepared_capacity.h"
+#include "field/prepared_storage.h"
 
 namespace {
 void require(bool ok, const char *message) {
@@ -119,6 +122,21 @@ int main() {
     require(PreparedCapacity(large).numerical_shapes()[0].bytes ==
                 (std::uint64_t{44} << 30),
             "large byte product narrowed");
+    auto placed = limits;
+    placed[Budget::Contacts] = 0;
+    placed[Budget::CascadeNodes] = placed[Budget::CascadeCoverage] =
+        placed[Budget::LiveResponses] = 9;
+    placed[Budget::PlacementWork] = placed[Budget::PlacementCells] = 1;
+    const auto trial = NumericalProfile::trial();
+    const auto admission_contact_extent = [](const detail::StorageExtent &extent) {
+      return std::string_view(extent.name).find("admission-contact-") == 0;
+    };
+    const auto standard_layout = detail::PreparedStorage::workspace_layout(placed,trial);
+    const auto independent_layout = detail::PreparedStorage::workspace_layout(
+        placed,trial,PreparedHierarchyMode::IndependentFields);
+    require(std::any_of(standard_layout.begin(),standard_layout.end(),admission_contact_extent) &&
+                std::none_of(independent_layout.begin(),independent_layout.end(),admission_contact_extent),
+            "placement manifest must follow the admission contact owner");
     std::cout << "prepared_capacity: independent limits, fixed strides, zero "
                  "limits and overflow PASS\n";
   } catch (const std::exception &e) {
