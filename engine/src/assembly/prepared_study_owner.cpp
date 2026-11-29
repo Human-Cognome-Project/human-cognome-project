@@ -3,6 +3,7 @@
 #include "assembly/prepared_lod_workspace.h"
 #include "assembly/prepared_submission.h"
 #include "field/cascade_source.h"
+#include <chrono>
 #include <new>
 #include <stdexcept>
 
@@ -110,6 +111,7 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
         ::new (static_cast<void *>(p)) PreparedOccurrenceWorkspace(*owner,work);
       });
     }
+    if (owner->edits_) out.address_selection_work=owner->edits_->address_selection_work_;
     out.owner = std::move(owner);
     out.status = AdmissionPlanStatus::Ok;
   } catch (const PreparationStop &stop) {
@@ -404,7 +406,7 @@ field::TickResult PreparedStudyOwner::tick(const warm::Uuid &owner,
   authorize(owner,handle);
   if (!ready()) { field::TickResult out; out.status = field::TickStatus::Unready; return out; }
   try {
-    const auto result = h_.tick_prepared(generation_,parameters,tick_work,geometry_work);
+    auto result = h_.tick_prepared(generation_,parameters,tick_work,geometry_work);
     if (result.status == field::TickStatus::Ok) {
       if (result.context != context_ || result.generation != h_.prepared_storage().generation)
         throw std::runtime_error("prepared owner: inconsistent completed tick identity");
@@ -412,6 +414,15 @@ field::TickResult PreparedStudyOwner::tick(const warm::Uuid &owner,
       // can advance its generation while preserving occurrence/field handles.
       generation_ = result.generation;
       if (!ready()) throw std::runtime_error("prepared owner: stale maps after completed tick");
+      // The exclusive owner still holds N's boundary. Refresh against its
+      // completed positions so the new packets are read by N+1.
+      if (pending_insertion_) {
+        const auto started=std::chrono::steady_clock::now();
+        result.insertion=complete_insertion();
+        result.insertion_publication_ms=
+            std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+        result.generation=generation_;
+      }
     }
     if (!h_.ready()) phase_ = PreparedOwnerPhase::Failed;
     return result;

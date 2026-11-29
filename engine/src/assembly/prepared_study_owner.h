@@ -119,6 +119,13 @@ class PreparedStudyOwner {
   ReservedUnique<PreparedOccurrenceWorkspace> edits_;
   ReservedUnique<PreparedLodWorkspace> lod_;
   PreparedOccurrenceEditResult edit_lod_presence(const PreparedOccurrenceEdit &);
+  struct PendingInsertion {
+    field::FrameAnchor start;
+    std::uint64_t placement_work, placement_cells, hierarchy_work;
+  };
+  field::UpdateResult stage_insertion(const PendingInsertion &, bool commit);
+  field::UpdateResult complete_insertion();
+  std::optional<PendingInsertion> pending_insertion_;
   PreparedOccurrenceEditResult commit_lod(PreparedOccurrenceEditResult, std::uint64_t,
       std::uint64_t, std::uint64_t, const field::FrameAnchor *restart = nullptr);
   std::uint64_t context_{}, generation_{}, initial_ticks_{};
@@ -129,6 +136,7 @@ struct PreparedOwnerResult {
   PreparationResult plan_work, metadata_work;
   field::BudgetFailure failure;
   ReservationResult reservation;
+  std::uint64_t address_selection_work{};
   ReservedUnique<PreparedStudyOwner> owner;
 };
 }

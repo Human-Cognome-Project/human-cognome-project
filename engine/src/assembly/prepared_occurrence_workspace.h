@@ -32,6 +32,7 @@ class PreparedOccurrenceWorkspace {
   ReservedVector<int> children_;
   ReservedVector<field::LiveRefreshContribution> contributions_;
   field::PlacementIntrinsic incoming_;
+  std::uint64_t address_selection_work_{};
   std::size_t incoming_template_{}, incoming_slot_{};
   int incoming_address_{};
   bool adding_{}, new_identity_{};

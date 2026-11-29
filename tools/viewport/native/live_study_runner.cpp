@@ -50,6 +50,12 @@ const char *status(field::TickStatus value) {
   }
   return "unknown";
 }
+Json insertion_stage(const field::UpdateResult &stage, double elapsed_ms) {
+  return {{"status",status(stage.status)},{"elapsed_ms",elapsed_ms},
+      {"structure_visits",stage.structural_visits},{"index_visits",stage.index_visits},
+      {"hierarchy_nodes",stage.hierarchy_nodes},{"responses",stage.responses},
+      {"repair_fields",stage.repair_fields},{"repair_visits",stage.repair_visits}};
+}
 }
 
 void write_live_event(const LiveStudyInput &input, const Json &event) {
@@ -213,6 +219,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         {"admitted_bodies",publication.claims.particles_after},{"fields",publication.claims.fields_after},
         {"responses",publication.responses},
         {"structure_visits",publication.structural_visits},{"index_visits",publication.index_visits}};
+    created["admission"]["address_selection_work"]=submitted.address_selection_work;
+    created["admission"]["owner_metadata_setup_work"]=submitted.metadata_work.charged;
     created["native_claims"]={{"sampled",publication.claims.sampled},
         {"particles_peak",publication.claims.particles_peak},{"fields_peak",publication.claims.fields_peak}};
     created["reservation"]={{"typed_workspace_bytes",reserved_workspace},
@@ -249,9 +257,16 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     words>>argument; words>>extra;
     try {
       if (command == "quit" && argument.empty()) break;
-      if (!extra.empty() && command != "add" && command != "tick") throw UsageError("too many command arguments");
+      if (!extra.empty() && command != "add" && command != "tick" && command != "insert")
+        throw UsageError("too many command arguments");
       std::string revision, trailing;
+      field::FrameAnchor insertion_point{};
       if (command == "add") words>>revision;
+      if (command == "insert") {
+        words>>std::ws;
+        if (!words.eof() && !(words>>insertion_point[0]>>insertion_point[1]>>insertion_point[2]))
+          throw UsageError("expected an insertion point of three coordinates");
+      }
       if (words>>trailing) throw UsageError("too many command arguments");
       if (command=="dt") {
         if (!argument.empty()) parameters.dt=parse_live_dt(argument);
@@ -315,6 +330,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         std::uint64_t completed=0;
         std::optional<field::TickResult> refusal;
         field::TickResult last{};
+        Json insertions=Json::array();
         const auto tick_start = LiveClock::now();
         double first_tick_ms = 0;
         for (; completed<ticks && !input.commands.stopped(); ++completed) {
@@ -326,12 +342,22 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             break;
           }
           last = result;
+          if (result.insertion) {
+            const auto &published=*result.insertion;
+            auto stage=insertion_stage(published,result.insertion_publication_ms);
+            stage["tick"]=result.completed_ticks;
+            stage["failure"]={{"budget",field::budget_name(published.failure.budget)},
+                {"required",published.failure.required},{"capacity",published.failure.capacity}};
+            insertions.push_back(std::move(stage));
+            if (published.status!=field::UpdateStatus::Ok) rejected=true;
+          }
           if (!completed) first_tick_ms =
               std::chrono::duration<double,std::milli>(LiveClock::now()-tick_start).count();
         }
         Json result{{"command",command},{"status",refusal ? status(refusal->status) : completed==ticks ? "ok" : "stopped"},
                     {"requested_ticks",ticks},{"ticks",completed},{"automatic",automatic}};
         if (completed) last_tick_dt=parameters.dt;
+        if (!insertions.empty()) result["insertions"]=std::move(insertions);
         if (independent && completed)
           result["last_success"]={{"required_work",last.required_work},
               {"numerical_work_bound",last.numerical_work_bound},{"copy_values",last.copy_values},
@@ -353,6 +379,24 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           }
         }
         emit(std::move(result));
+      } else if (command=="insert" && !argument.empty() && !extra.empty()) {
+        const auto entry=viewport::parse_count("entry",argument,0,UINT64_MAX);
+        const auto from=viewport::parse_count("template",extra,0,UINT64_MAX);
+        assembly::PreparedOccurrenceEdit edit{{source->study(),{entry,{}}},true};
+        edit.clone_from=assembly::OccurrenceKey{source->study(),{from,{}}};
+        edit.insertion_point=insertion_point;
+        edit.expected_generation=*observe().prepared_generation;
+        const auto result=session.edit_prepared(handle,source->owner(),edit);
+        const auto &publication=result.publication;
+        if (publication.status!=field::UpdateStatus::Ok &&
+            publication.status!=field::UpdateStatus::NoChange) rejected=true;
+        emit({{"command",command},{"entry",entry},{"status",status(publication.status)},
+            {"queued",result.queued},{"position",insertion_point},
+            {"preparation",{{"status",int(result.preparation.status)},{"work",result.preparation.charged},
+                {"next_required",result.preparation.next_required},{"elapsed_ms",result.preparation_ms}}},
+            {"preflight",insertion_stage(publication,result.preflight_ms)},
+            {"failure",{{"budget",field::budget_name(publication.failure.budget)},
+                {"required",publication.failure.required},{"capacity",publication.failure.capacity}}}});
       } else if ((command == "add" || command == "remove") && !argument.empty()) {
         const auto entry=viewport::parse_count("entry",argument,0,UINT64_MAX);
         assembly::PreparedOccurrenceEdit edit{{source->study(),{entry,{}}},command == "add"};
@@ -384,7 +428,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           {"native_claims",std::move(claims)},
           {"preparation_status",int(result.preparation.status)},
           {"preparation_work",result.preparation.charged}});
-      } else throw UsageError("expected dt [X], run [MS], pause, observe, list, add ENTRY [TEMPLATE_ENTRY], add ENTRY DEFINITION REVISION, remove ENTRY, lod aggregate|parts, tick [N [GEOMETRY_WORK]], save FILE, load FILE or quit");
+      } else throw UsageError("expected dt [X], run [MS], pause, observe, list, insert ENTRY TEMPLATE [X Y Z], add ENTRY [TEMPLATE_ENTRY], add ENTRY DEFINITION REVISION, remove ENTRY, lod aggregate|parts, tick [N [GEOMETRY_WORK]], save FILE, load FILE or quit");
     } catch (const UsageError &error) {
       rejected=true; emit({{"command",command},{"status","invalid_input"},{"message",error.what()}});
     }

@@ -931,10 +931,12 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
             s.validation[a.P + a.G + r.coverage[j]] = 1;
           }
       }
-      if (present && repair)
+      if (present && repair) {
+        ++out.repair_fields;
         out.repair_visits +=
             1 + (config(ChildCount, slot) ? config(ChildCount, slot)
                                           : config(SourceCount, slot));
+      }
     }
     // Both structural generations and both hierarchy descriptors coexist.
     std::uint64_t old_refs = a.responses + a.inspection.node_count;

@@ -470,7 +470,7 @@ class Harness {
                                         std::size_t outgoing_count = 0,
                                         const PlacementExchangeGroup *exchange_groups = nullptr,
                                         std::size_t exchange_group_count = 0,
-                                        const FrameAnchor *restart = nullptr);
+                                        const FrameAnchor *starts = nullptr);
   UpdateResult update_prepared_impl(std::uint64_t,
                                     const UpdateCommand *,
                                     std::size_t,

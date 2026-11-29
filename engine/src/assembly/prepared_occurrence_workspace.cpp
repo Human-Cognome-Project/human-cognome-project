@@ -2,6 +2,7 @@
 #include "field/prepared_storage.h"
 #include "field/cascade_source.h"
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 #include <type_traits>
 
@@ -62,19 +63,37 @@ PreparedOccurrenceWorkspace::PreparedOccurrenceWorkspace(PreparedStudyOwner &own
     work.charge(1);
     catalogue_.push_back(copy_source(plan.occurrences()[i<count ? i : 0],owner.domain_,path_capacity,work));
     templates_.push_back(i<count ? i : 0); known_.push_back(i<count);
-    int address=-1;
-    if (i<count) address=plan.commands()[plan.occurrences()[i].command].address;
-    else for (std::uint64_t candidate=0; candidate<limits[field::Budget::Potential]; ++candidate) {
-      work.charge(1); bool used=false;
-      for (int previous : addresses_) { work.charge(1); used |= previous == int(candidate); }
-      for (const auto &row : plan.occurrences()) {
-        work.charge(1); used |= plan.commands()[row.command].address == int(candidate);
-      }
-      if (!used) { address=int(candidate); break; }
-    }
-    if (address<0) throw std::runtime_error("editable owner: missing potential declaration");
-    addresses_.push_back(address);
   }
+  const auto address_start=work.result().charged;
+  for (const auto &row : plan.occurrences()) {
+    work.charge(1);
+    addresses_.push_back(plan.commands()[row.command].address);
+  }
+  if (addresses_.size()<slots) {
+    const auto less = [&](int a,int b) { work.charge(1); return a<b; };
+    ReservedVector<int> sorted{ReservationAllocator<int>(owner.domain_.get())};
+    const int *occupied=addresses_.data();
+    // Keep addresses aligned with their templates. The dense prefix is
+    // already sorted and reserve() keeps it stable during the scan.
+    if (!std::is_sorted(addresses_.begin(),addresses_.end(),less)) {
+      reserve(sorted,count,work);
+      work.charge(count);
+      sorted.assign(addresses_.begin(),addresses_.end());
+      std::sort(sorted.begin(),sorted.end(),less);
+      occupied=sorted.data();
+    }
+    std::size_t next_occupied=0;
+    for (std::uint64_t candidate=0; addresses_.size()<slots; ++candidate) {
+      work.charge(1);
+      if (candidate>=limits[field::Budget::Potential])
+        throw std::runtime_error("editable owner: missing potential declaration");
+      if (next_occupied<count && int(candidate)==occupied[next_occupied])
+        ++next_occupied;
+      else
+        addresses_.push_back(int(candidate));
+    }
+  }
+  address_selection_work_=work.result().charged-address_start;
   reserve(definitions_,count,work); reserve(intrinsics_,count,work);
   reserve(commands_,limits[field::Budget::Batch],work);
   reserve(participation_,plan.commands().size(),work);
@@ -313,15 +332,41 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
   PreparedOccurrenceEditResult out;
   out.publication.generation=h_.prepared_storage().generation;
   if (!ready()) { out.publication.status=field::UpdateStatus::Unready; return out; }
+  const bool independent = h_.prepared_storage().capacity.independent_fields();
+  if (independent != request.insertion_point.has_value() ||
+      (independent && (!request.present || pending_insertion_))) {
+    out.publication.status=field::UpdateStatus::Unsupported;
+    return out;
+  }
   if(lod_)return edit_lod_presence(request);
   if (!edits_) { out.publication.status=field::UpdateStatus::Unsupported; return out; }
+  using Clock=std::chrono::steady_clock;
+  const auto elapsed=[](Clock::time_point start) {
+    return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+  };
+  const auto preparation_started=Clock::now();
   PreparationWork work(request.preparation_work);
   try { out.publication=edits_->prepare(*this,request,work); }
-  catch (const PreparationStop &stop) { out.preparation=stop.result; return out; }
+  catch (const PreparationStop &stop) {
+    out.preparation=stop.result; out.preparation_ms=elapsed(preparation_started); return out;
+  }
   out.preparation=work.result();
+  out.preparation_ms=elapsed(preparation_started);
   if (out.publication.status != field::UpdateStatus::Ok) return out;
   const auto tick=h_.prepared_storage().completed_ticks;
   try {
+    if (independent) {
+      const PendingInsertion insertion{*request.insertion_point,request.placement_work,
+          request.placement_cells,request.hierarchy_work};
+      const auto preflight_started=Clock::now();
+      out.publication=stage_insertion(insertion,false);
+      out.preflight_ms=elapsed(preflight_started);
+      if (out.publication.status == field::UpdateStatus::Ok) {
+        pending_insertion_ = insertion;
+        out.queued=true;
+      }
+      return out;
+    }
     if (edits_->adding_)
       out.publication=h_.stage_current_admission(generation_,edits_->commands_.data(),edits_->commands_.size(),
           &edits_->incoming_,1,edits_->hierarchy(),request.placement_work,request.placement_cells,
@@ -342,5 +387,26 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
     h_.ready_=false; phase_=PreparedOwnerPhase::Failed; throw;
   }
   return out;
+}
+
+field::UpdateResult PreparedStudyOwner::stage_insertion(const PendingInsertion &pending, bool commit) {
+  return h_.stage_current_admission(generation_,edits_->commands_.data(),edits_->commands_.size(),
+      &edits_->incoming_,1,edits_->hierarchy(),pending.placement_work,pending.placement_cells,
+      pending.hierarchy_work,commit,false,nullptr,0,nullptr,0,nullptr,0,&pending.start);
+}
+
+field::UpdateResult PreparedStudyOwner::complete_insertion() {
+  const auto tick=h_.prepared_storage().completed_ticks;
+  auto result=stage_insertion(*pending_insertion_,true);
+  pending_insertion_.reset();
+  if (result.status == field::UpdateStatus::Ok) {
+    if (h_.prepared_storage().completed_ticks != tick ||
+        h_.prepared_storage().generation != result.generation)
+      throw std::runtime_error("prepared owner: inconsistent insertion publication");
+    edits_->publish(*this);
+    generation_=result.generation;
+    if (!ready()) throw std::runtime_error("prepared owner: stale inserted mapping");
+  }
+  return result;
 }
 }  // namespace assembly::detail

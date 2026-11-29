@@ -539,7 +539,8 @@ assembly::PreparedStudySubmission editable_retained_catalogue_submission(
 }
 
 assembly::PreparedStudySubmission retained_population_submission(
-    std::shared_ptr<const assembly::ActiveAssembly> source, field::HostPath path) {
+    std::shared_ptr<const assembly::ActiveAssembly> source, field::HostPath path,
+    std::uint64_t insertion_slots) {
   using namespace assembly;
   using field::Budget;
   const auto &recipe = source->shared_recipe();
@@ -555,10 +556,13 @@ assembly::PreparedStudySubmission retained_population_submission(
   std::set<std::pair<GroupKind,warm::ObjectKey>> fields;
   const auto &memberships = source->memberships();
   std::uint64_t edges = memberships.contribution_count();
+  std::map<std::uint64_t,std::uint64_t> membership_rows;
   for (std::size_t i=0; i<memberships.contribution_count(); ++i) {
     const auto member = memberships.contribution(i);
     fields.emplace(member.kind,member.target.object);
+    if (insertion_slots) ++membership_rows[member.occurrence.source.entry];
   }
+  std::uint64_t max_insert_rows=0;
   for (const auto &row : recipe.structural_occurrences) {
     const bool aggregate = source->exposure(row.id.entry)==warm::Exposure::Aggregate;
     if (row.id.path.empty()!=aggregate) continue;
@@ -572,36 +576,51 @@ assembly::PreparedStudySubmission retained_population_submission(
     for (const auto &parent : definition.parents)
       fields.emplace(GroupKind::ParentValue,parent.target.object);
     edges += 1+definition.parents.size();
+    if (insertion_slots)
+      max_insert_rows=std::max(max_insert_rows,1+definition.parents.size()+membership_rows[row.id.entry]);
   }
 
   const std::uint64_t particles = binding.bodies.size(), groups = fields.size();
   const auto commands = particles+groups+edges;
+  const auto reserved_particles=particles+insertion_slots;
+  const auto reserved_edges=edges+insertion_slots*max_insert_rows;
+  const auto reserved_rows=reserved_particles+groups+reserved_edges;
   constexpr std::uint64_t max_commands = 1<<20;
   if (commands>max_commands)
     throw field::CapacityError({Budget::BootstrapCommands,commands,max_commands});
+  // Refresh keeps both hierarchy descriptors alongside the native ledger.
+  const auto reference_headers=insertion_slots
+      ? std::max(2*(reserved_particles+groups),reserved_particles+3*groups)
+      : 2*(reserved_particles+groups);
+  const auto references=reference_headers+8*reserved_edges;
+  constexpr std::uint64_t max_references = 1<<30;
+  if (references>max_references)
+    throw field::CapacityError({Budget::References,references,max_references});
   field::BudgetDemand limits;
-  limits[Budget::Potential] = limits[Budget::Particles] = particles;
+  limits[Budget::Potential] = limits[Budget::Particles] = reserved_particles;
   limits[Budget::Fields] = limits[Budget::CascadeNodes] = groups;
   limits[Budget::Participation] = limits[Budget::CascadeCoverage] =
-      limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = edges;
-  limits[Budget::References] = 2*(particles+groups)+8*edges;
+      limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = reserved_edges;
+  limits[Budget::References] = references;
   limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
   limits[Budget::BootstrapCommands] = commands;
-  limits[Budget::PlacementWork] = 64*(commands+particles);
+  if (insertion_slots) limits[Budget::Batch] = 1+max_insert_rows;
+  limits[Budget::PlacementWork] = 64*(reserved_rows+reserved_particles);
   // Native staging visits, coverage/response checks, and scalar copies are
   // work limits only. The backing reservations above are linear in source rows.
-  limits[Budget::CascadeWork] = 64*(commands+1)*(commands+1);
-  limits[Budget::TickWork] = 64*edges*(edges+1) + 512*(commands+1);
+  limits[Budget::CascadeWork] = 64*(reserved_rows+1)*(reserved_rows+1);
+  limits[Budget::TickWork] = 64*reserved_edges*(reserved_edges+1) + 512*(reserved_rows+1);
   const auto profile = field::NumericalProfile::trial();
   constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
       limits,false,profile,mode) + 256*1024*1024;
-  const auto metadata_bytes = 2*1024*1024 + 2048*(commands+recipe.tools.size());
+  const auto metadata_bytes = 2*1024*1024 + 2048*(reserved_rows+recipe.tools.size());
   PreparedStudySubmission request{std::move(source),std::move(binding),
       field::PreparedCapacity(limits,profile,mode),
       std::make_shared<detail::ReservationDomain>(
           detail::ReservationBudget{metadata_bytes,metadata_bytes})};
   request.path = path;
+  request.editable_occurrences = insertion_slots != 0;
   return request;
 }
 }

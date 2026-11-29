@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include "field/prepared_geometry.h"
+#include "field/prepared_update.h"
 
 namespace field {
 enum class TickStatus {
@@ -28,5 +29,8 @@ struct TickResult {
   // Attempt diagnostics only: query remains zero and is not an inspection
   // token.
   GeometryResult current, candidate;
+  // An insertion publication after the completed numerical phase of this tick.
+  std::optional<UpdateResult> insertion;
+  double insertion_publication_ms{};
 };
 }  // namespace field

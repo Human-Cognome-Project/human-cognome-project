@@ -673,7 +673,7 @@ UpdateResult Harness::stage_current_admission(
     bool bootstrap, const UpdateRef *focus, std::size_t focus_count,
     const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     const PlacementExchangeGroup *exchange_groups, std::size_t exchange_group_count,
-    const FrameAnchor *restart) {
+    const FrameAnchor *starts) {
   UpdateResult out;
   if (!prepared_ || !ready_) {
     out.status = UpdateStatus::Unready;
@@ -701,9 +701,9 @@ UpdateResult Harness::stage_current_admission(
     return out;
   if ((exchange_groups || exchange_group_count) &&
       (!outgoing || !exchange_groups || !exchange_group_count)) return out;
-  if (restart && (!bootstrap || !commit)) return out;
-  const auto placed = (restart || (bootstrap && independent))
-      ? placement_->stage_starts(commands,count,intrinsics,bodies,restart,placement_work)
+  if (starts && ((bootstrap && !commit) || (!bootstrap && !independent) || outgoing)) return out;
+  const auto placed = (starts || (bootstrap && independent))
+      ? placement_->stage_starts(bootstrap,commands,count,intrinsics,bodies,starts,placement_work)
       : outgoing
       ? placement_->stage_exchange(expected, commands, count, intrinsics, bodies,
                                     outgoing, outgoing_count, placement_work, placement_cells,
