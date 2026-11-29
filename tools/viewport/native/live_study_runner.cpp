@@ -2,6 +2,7 @@
 #include "live_restart.h"
 #include "capture_options.h"
 #include "assembly/prepared_occurrence_edit.h"
+#include "field/prepared_storage.h"
 #include <iostream>
 #include <sstream>
 
@@ -62,15 +63,34 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const auto catalogue=request.bindings.bodies;
   const bool catalogue_edits=request.lod_alternative && !request.lod_alternative->initially_live.empty();
   const bool byte_focus=request.capacity.separate_membership_roots();
+  const bool independent=request.capacity.independent_fields();
   const auto limits=request.capacity.limits();
+  const auto reserved_workspace = independent ? field::detail::PreparedStorage::workspace_bytes(
+      limits,request.capacity.profile(),request.capacity.hierarchy_mode()) : 0;
+  const auto reserved_numerical = independent ? request.capacity.numerical_bytes() : 0;
   auto resources=request.resources;
   std::optional<warm::BundleRef> catalogue_ref;
   if (catalogue_edits && source_metadata.contains("catalogue_selection"))
     catalogue_ref=warm::BundleRef{warm::Uuid(source_metadata.at("catalogue_selection").get<std::string>()),
         warm::Uuid(source_metadata.at("catalogue_revision").get<std::string>())};
+  const auto startup=LiveClock::now();
   assembly::ActiveSession session(input.settings);
   const auto submitted=session.submit_prepared(std::move(request),source->owner());
+  const auto startup_ms=std::chrono::duration<double,std::milli>(LiveClock::now()-startup).count();
   if (!submitted.handle || session.on_cuda()) {
+    if (independent) {
+      const auto &failure = submitted.failure.exhausted() ? submitted.failure : submitted.publication.failure;
+      Json rejected{{"command","create"},
+          {"status",failure.exhausted() ? "capacity_exhausted" : status(submitted.publication.status)},
+          {"preparation_status",int(submitted.preparation_status)},
+          {"requested_roots",source->shared_recipe().selections.size()},
+          {"requested_bodies",limits[field::Budget::Particles]},{"native_startup_ms",startup_ms}};
+      if (failure.exhausted())
+        rejected["failure"]={{"budget",field::budget_name(failure.budget)},
+            {"required",failure.required},{"capacity",failure.capacity}};
+      write_live_event(input,rejected);
+      return 1;
+    }
     if (saved_tick) throw UsageError(std::string("native CPU restart refused ")+status(submitted.publication.status));
     throw std::runtime_error("CPU study submission failed");
   }
@@ -81,7 +101,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   auto period=input.period;
   bool running=input.running;
   const auto observe=[&] {
-    return viewport::observe(session,source->owner(),handle,viewport::IntentRequest{parameters.gravity,1000000},input.responses);
+    const auto intent = independent ? std::nullopt :
+        std::optional{viewport::IntentRequest{parameters.gravity,1000000}};
+    return viewport::observe(session,source->owner(),handle,intent,input.responses);
   };
   const auto emit=[&](Json result) {
     const auto state=observe();
@@ -120,18 +142,39 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     result["dt"]=parameters.dt;
     result["pace_ms"]=period.count();
     result["running"]=running;
-    if(state.report.prepared_exposure)result["exposure"]=*state.report.prepared_exposure==warm::Exposure::Parts?"parts":"aggregate";
+    auto exposure = state.report.prepared_exposure;
+    if (independent) exposure = source->shared_recipe().selections.front().exposure;
+    if (exposure) result["exposure"]=*exposure==warm::Exposure::Parts?"parts":"aggregate";
     result["completed_tick"]=state.tick;
     result["generation"]=*state.prepared_generation;
     result["owner_metadata_bytes"]=resources->result().live_bytes;
     result["owner_setup_peak_bytes"]=resources->result().peak_bytes;
-    if (byte_focus) {
+    if (independent && result.contains("admission")) {
+      result["admission"]["participation"] = state.native_participation_rows;
+      result["reservation"]["native_inventory_bytes"] = state.reserved_native_bytes;
+    }
+    if (byte_focus)
       result["focus"]={{"kind","parent"},{"object",warm::key(source->shared_recipe().focal_fields.front().object)}};
+    if (byte_focus || independent) {
       result["live_fields"]=Json::array();
       for (const auto &comparison : state.comparisons) {
         const auto &group=state.report.prepared.groups.at(comparison.field.record);
-        result["live_fields"].push_back({{"comparison",std::to_string(comparison.comparison)},
-          {"kind",int(group.kind)},{"object",group.value},{"record",comparison.field.record}});
+        Json item{{"comparison",std::to_string(comparison.comparison)},
+            {"kind",int(group.kind)},{"object",group.value},{"record",comparison.field.record}};
+        if (independent) {
+          const auto value = [&](int col) { return state.report.groups64.at(
+              col*state.report.prepared.groups.size()+comparison.field.record); };
+          item["mass"] = value(field::kCenM);
+          item["position"] = {value(field::kCenX),value(field::kCenY),value(field::kCenZ)};
+        }
+        result["live_fields"].push_back(std::move(item));
+      }
+      if (independent) {
+        const auto &demand = state.report.demand;
+        result["native_work"]={{"particles",demand.native_particle_entries},
+            {"centroids",demand.native_centroid_entries},{"force_requests",demand.force_requests},
+            {"force_evaluations",demand.force_evaluations},{"centroid_reduction_edges",demand.centroid_reduction_edges},
+            {"contact_evaluations",demand.contact_evaluations},{"last_tick_ms",demand.tick_ms}};
       }
     }
     result["live_occurrences"]=Json::array();
@@ -155,6 +198,19 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     {"capacities",{{"particles",limits[field::Budget::Particles]},{"fields",limits[field::Budget::Fields]},
       {"participation",limits[field::Budget::Participation]},{"contacts",limits[field::Budget::Contacts]},
       {"batch",limits[field::Budget::Batch]},{"scratch_bytes",limits[field::Budget::ScratchBytes]}}}};
+  if (independent) {
+    const auto &publication = submitted.publication;
+    created["native_startup_ms"] = startup_ms;
+    created["admission"]={{"requested_roots",source->shared_recipe().selections.size()},
+        {"admitted_roots",source->shared_recipe().selections.size()},
+        {"admitted_bodies",publication.claims.particles_after},{"fields",publication.claims.fields_after},
+        {"responses",publication.responses},
+        {"structure_visits",publication.structural_visits},{"index_visits",publication.index_visits}};
+    created["native_claims"]={{"sampled",publication.claims.sampled},
+        {"particles_peak",publication.claims.particles_peak},{"fields_peak",publication.claims.fields_peak}};
+    created["reservation"]={{"typed_workspace_bytes",reserved_workspace},
+        {"numerical_array_bytes",reserved_numerical},{"tick_work_limit",limits[field::Budget::TickWork]}};
+  }
   if (physical_mass) created["physical_mass_per_occurrence"] = *physical_mass;
   if (source_mass) created["exact_source_mass_per_occurrence"] = *source_mass;
   if (saved_tick) created["saved_tick"]=*saved_tick;
@@ -250,6 +306,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             : viewport::parse_count("geometry work",extra,0,INT64_MAX);
         std::uint64_t completed=0;
         std::optional<field::TickResult> refusal;
+        field::TickResult last{};
+        const auto tick_start = LiveClock::now();
+        double first_tick_ms = 0;
         for (; completed<ticks && !input.commands.stopped(); ++completed) {
           input.commands.check_consumer();
           const auto result=session.tick_prepared(handle,source->owner(),parameters,
@@ -258,10 +317,19 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             refusal=result;
             break;
           }
+          last = result;
+          if (!completed) first_tick_ms =
+              std::chrono::duration<double,std::milli>(LiveClock::now()-tick_start).count();
         }
         Json result{{"command",command},{"status",refusal ? status(refusal->status) : completed==ticks ? "ok" : "stopped"},
                     {"requested_ticks",ticks},{"ticks",completed},{"automatic",automatic}};
         if (completed) last_tick_dt=parameters.dt;
+        if (independent && completed)
+          result["last_success"]={{"required_work",last.required_work},
+              {"numerical_work_bound",last.numerical_work_bound},{"copy_values",last.copy_values},
+              {"geometry_work",last.geometry_work},{"contacts",last.candidate.contacts},
+              {"first_tick_ms",first_tick_ms},{"batch_ms",
+                  std::chrono::duration<double,std::milli>(LiveClock::now()-tick_start).count()}};
         if (refusal && automatic) running=false;
         if (refusal) {
           rejected=true;

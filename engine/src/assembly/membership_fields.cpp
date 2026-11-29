@@ -30,8 +30,8 @@ struct MembershipKeyLess {
 };
 }  // namespace
 
-MembershipFields membership_fields(const LetterProjection &projection) {
-  return MembershipFields::collect(projection, false);
+MembershipFields membership_fields(const LetterProjection &projection, MembershipBasis basis) {
+  return MembershipFields::collect(projection,false,{},nullptr,basis);
 }
 MembershipFields::MembershipFields(const MembershipFields &other,
     const std::shared_ptr<detail::ReservationDomain> &domain)
@@ -99,7 +99,8 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
   return collect(projection,alternatives,{});
 }
 MembershipFields MembershipFields::collect(const LetterProjection &projection, bool alternatives,
-    const std::shared_ptr<detail::ReservationDomain> &domain, detail::PreparationWork *meter) {
+    const std::shared_ptr<detail::ReservationDomain> &domain, detail::PreparationWork *meter,
+    MembershipBasis basis) {
   detail::PreparationWork standalone(UINT64_MAX);
   auto &work = meter ? *meter : standalone;
   work.charge(1);
@@ -198,7 +199,7 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
          "membership: inconsistent byte ownership");
     const auto &live = get(detail::ProjectionAccess::definition(projection,i,&work));
     need(live.mass && *live.mass > 0, "membership: unknown live mass");
-    for (const auto &group : follow(detail::ProjectionAccess::definition(projection,owner,&work))) {
+    const auto append = [&](const warm::ObjectKey &group) {
       work.charge(1);
       work.copy_key(o.source);
       need(out.contributions_.size() < std::size_t(INT32_MAX),
@@ -219,7 +220,12 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
       Row contribution{std::move(occurrence),
           GroupKind::Membership,target_index,*live.mass};
       out.contributions_.push_back(std::move(contribution));
-    }
+    };
+    const auto &inherited = follow(detail::ProjectionAccess::definition(projection,owner,&work));
+    for (const auto &group : inherited) append(group);
+    if (basis == MembershipBasis::ExposedAndOwning && o.byte)
+      for (const auto &group : follow(live.ref))
+        if (inherited.find(group) == inherited.end()) append(group);
   }
   return out;
 }

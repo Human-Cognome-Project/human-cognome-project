@@ -57,7 +57,8 @@ class ActiveAssembly {
  public:
   static ActiveAssembly assemble(warm::Bundle shared, warm::Uuid owner,
                                  bool requires_local,
-                                 std::optional<LocalInput> local = {}, const warm::Uuid &study = {});
+                                 std::optional<LocalInput> local = {}, const warm::Uuid &study = {},
+                                 MembershipBasis = MembershipBasis::OwningLetter);
   ActiveAssembly revise(std::optional<LocalInput> local) const;
   ActiveAssembly restart() const;
   ActiveAssembly focus(std::vector<FocalField> fields) const;
@@ -73,6 +74,7 @@ class ActiveAssembly {
   const warm::Uuid &owner() const { return owner_; }
   const warm::Uuid &instance() const { return projection_.recipe().owner; }
   const warm::Bundle &shared_recipe() const { return projection_.recipe(); }
+  const MembershipFields &memberships() const { return memberships_; }
   const std::optional<LocalInput> &local() const { return local_; }
   std::vector<Origin> origins() const;
   StudyInput bind(const std::vector<StudyNode> &nodes) const;
@@ -85,11 +87,12 @@ class ActiveAssembly {
   friend class detail::PreparedLodWorkspace;
   friend struct testing::ActiveAssemblyAccess;
   ActiveAssembly(LetterProjection projection, warm::Uuid owner, bool required,
-                 std::optional<LocalInput> local);
+                 std::optional<LocalInput> local, MembershipBasis);
   LetterProjection projection_;
   MembershipFields memberships_;
   warm::Uuid owner_, generation_;
   bool requires_local_;
+  MembershipBasis membership_basis_;
   std::optional<LocalInput> local_;
   std::vector<FocalField> focal_fields_;
   bool focus_override_{false};

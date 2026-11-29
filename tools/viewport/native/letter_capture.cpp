@@ -37,7 +37,8 @@ warm::ObjectKey object(const std::string &s) {
 }
 int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &manager,
                   const warm::SharedTicket &catalogue, const warm::Uuid &owner,
-                  const std::optional<viewport::RetainedRestart> &saved) {
+                  const std::optional<viewport::RetainedRestart> &saved,
+                  std::optional<warm::Exposure> exposure, Clock::time_point acquisition_started) {
   using namespace warm;
   const auto catalogue_consumer = new_uuid();
   auto [acquired,pin] = viewport::acquire_guarded(
@@ -63,14 +64,19 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
 
   std::optional<std::uint64_t> chosen;
   if (saved) chosen=saved->state.positions.front().occurrence.entry;
+  bool opened = chosen.has_value();
+  const auto waiting = Clock::now();
   std::string line;
-  while (!chosen && input.commands.read_line(line)) {
+  while (!opened && input.commands.read_line(line)) {
     std::istringstream words(line);
     std::string command, definition, revision, extra;
     if (!(words>>command) || command[0]=='#') continue;
     if (command=="quit" && !(words>>extra)) break;
     const char *status = "invalid_input";
-    if (command=="open" && (words>>definition>>revision) && !(words>>extra)) {
+    if (exposure && command=="open" && !(words>>extra)) {
+      opened = true;
+      status = "ok";
+    } else if (!exposure && command=="open" && (words>>definition>>revision) && !(words>>extra)) {
       try {
         const Uuid exact(revision);
         for (const auto &[entry,pin] : declarations)
@@ -78,13 +84,14 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
             chosen = entry;
             break;
           }
-        status = chosen ? "ok" : "unavailable";
+        opened = chosen.has_value();
+        status = opened ? "ok" : "unavailable";
       } catch (const Error &) {}
     }
     viewport::write_live_event(input,{{"command","open"},{"status",status}});
-    if (chosen) break;
   }
-  if (!chosen || input.commands.stopped()) {
+  const auto selection_wait_ms = ms(waiting);
+  if (!opened || input.commands.stopped()) {
     pin.release();
     return 0;
   }
@@ -103,17 +110,36 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
   try {
     if (!input.commands.stopped()) {
       auto logical = assembly::ActiveAssembly::assemble(std::move(selected.bundle),owner,false,{},
-          saved ? saved->study : Uuid{});
-      auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
-      auto request = saved ? viewport::retained_restart_submission(std::move(aggregate),*saved,input.path)
-                           : viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);
+          saved ? saved->study : Uuid{},
+          exposure ? assembly::MembershipBasis::ExposedAndOwning : assembly::MembershipBasis::OwningLetter);
+      auto request = [&] {
+        if (exposure)
+          return viewport::retained_population_submission(
+              std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path);
+        auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
+        if (saved) return viewport::retained_restart_submission(std::move(aggregate),*saved,input.path);
+        return viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);
+      }();
       auto live_input=input;
       if (saved && !live_input.dt) live_input.dt=saved->dt;
-      code = viewport::run_live_study(live_input,std::move(request),"Retained catalogue",
-          {{"kind","retained_cold_to_warm_to_active"},{"profile","retained-catalogue"},
+      viewport::Json metadata{{"kind","retained_cold_to_warm_to_active"},
+           {"profile",exposure ? "retained-population" : "retained-catalogue"},
            {"catalogue_selection",catalogue.ref().selection.str()},{"catalogue_revision",catalogue.ref().revision.str()},
-           {"selection",selection.ref().selection.str()},{"revision",selection.ref().revision.str()}},
+           {"selection",selection.ref().selection.str()},{"revision",selection.ref().revision.str()}};
+      if (exposure) {
+        metadata["acquisition_and_staging_ms"] = ms(acquisition_started)-selection_wait_ms;
+        metadata["requested_roots"] = roots.size();
+      }
+      code = viewport::run_live_study(live_input,std::move(request),"Retained catalogue",metadata,
           {},{},saved ? std::optional(saved->tick) : std::nullopt);
+    }
+  } catch (const field::CapacityError &e) {
+    if (!exposure) failure=std::current_exception();
+    else {
+      viewport::write_live_event(input,{{"command","create"},{"status","capacity_exhausted"},
+          {"requested_roots",roots.size()},{"failure",{{"budget",field::budget_name(e.failure.budget)},
+              {"required",e.failure.required},{"capacity",e.failure.capacity}}}});
+      code=1;
     }
   } catch (...) { failure=std::current_exception(); }
   study_pin.release();
@@ -126,7 +152,8 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
 static int run_capture(const viewport::Options &options, const viewport::LiveStudyInput *live = nullptr,
                        const std::vector<std::string> &letters = {},
                        const std::optional<std::string> &focus_byte = {},
-                       const std::optional<viewport::RetainedRestart> &saved = {}) {
+                       const std::optional<viewport::RetainedRestart> &saved = {},
+                       std::optional<warm::Exposure> exposure = {}) {
   try {
     using namespace warm;
     using namespace assembly;
@@ -167,6 +194,7 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
           return 1;
         }
       }
+    const auto started_acquisition = Clock::now();
     const auto actor = new_uuid(), owner = new_uuid(), instance = new_uuid(), epoch = new_uuid();
     const auto conn = env("HCP_WARM_TEST_CONNINFO");
     Toolbox store(conn, {actor, instance, WriterRole::Manager});
@@ -188,7 +216,11 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     std::function<ToolRef(ObjectKey)> follow = [&](ObjectKey key) -> ToolRef {
       if (tools.count(key)) return tools.at(key).ref;
       const auto record = manager.read(key);
-      if (!record) throw Error("required retained letter endpoint absent");
+      if (!record) {
+        if (exposure) throw viewport::PreparedLetterProfileError(
+            "required retained endpoint absent at "+address_text(key.address));
+        throw Error("required retained letter endpoint absent");
+      }
       Tool t{{key, new_uuid()}, epoch, options.retained_memberships ? "viewport-prepared-retained-english-pair" :
               options.prepared_english_pair ? "viewport-prepared-english-pair" : "viewport-letter-capture-v1", std::optional<RecipeText>(record->notation),
               record->mass, {}, {}, actor};
@@ -198,7 +230,7 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
         if (!tools.at(ref.object).mass) throw Error("missing parent contribution");
         t.parents.push_back({ref, p.ordinal, p.stored_mass, *tools.at(ref.object).mass});
       }
-      if (address_text(key.address).substr(0, 2) == "02")
+      if (exposure || address_text(key.address).substr(0, 2) == "02")
         for (const auto &m : record->member_of) t.member_of.push_back(follow({{}, m}));
       tools.at(key) = t;
       return t.ref;
@@ -224,6 +256,12 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
         definitions.geometry.push_back({key, {}, {{{}, !options.prepared_english_pair && key == dutch.object ? 0.25 : 0.125}}});
     }
     auto recipe = [&] {
+      if (exposure) {
+        std::vector<StructuralLetterRequest> requests;
+        for (const auto &root : catalogue)
+          requests.push_back({requests.size()+1,root,*exposure});
+        return normalize_structural_letters(std::move(definitions),requests);
+      }
       if (!catalogue.empty())
         return viewport::retained_catalogue_recipe(definitions,catalogue,
             focus_byte ? std::optional(object(*focus_byte)) : std::nullopt);
@@ -252,7 +290,8 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     }();
     if (saved) viewport::rebind_retained_revisions(*saved,recipe);
     const auto ticket = manager.publish(recipe);
-    if (live && !catalogue.empty()) return run_catalogue(*live,manager,ticket,owner,saved);
+    if (live && !catalogue.empty())
+      return run_catalogue(*live,manager,ticket,owner,saved,exposure,started_acquisition);
     if (live) {
       const auto &ref = ticket.ref();
       viewport::write_live_event(*live,{{"command","recipe_available"},
@@ -450,11 +489,12 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
 
 int viewport::run_retained_live_study(const LiveStudyInput &input,const std::vector<std::string> &letters,
                                       const std::optional<std::string> &focus_byte,
-                                      const std::optional<std::string> &load_file) {
+                                      const std::optional<std::string> &load_file,
+                                      std::optional<warm::Exposure> exposure) {
   Options options;
   options.prepared_english_pair = true;
   options.retained_memberships = true;
-  if (!load_file) return run_capture(options,&input,letters,focus_byte);
+  if (!load_file) return run_capture(options,&input,letters,focus_byte,{},exposure);
   const auto saved=read_retained_restart(*load_file);
   if ((!letters.empty() && letters!=saved.letters) || (focus_byte && focus_byte!=saved.focus_byte))
     throw UsageError("requested catalogue differs from the restart file");

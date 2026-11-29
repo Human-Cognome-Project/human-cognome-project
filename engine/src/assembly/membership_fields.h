@@ -5,6 +5,7 @@
 namespace assembly {
 namespace detail { class ExchangeOwner; class ExchangeBindings; class ExchangeCoordinator; class StructuralAdmissionPlan; }
 namespace testing { struct MembershipFieldsAccess; }
+enum class MembershipBasis { OwningLetter, ExposedAndOwning };
 struct MembershipContribution {
   OccurrenceKey occurrence;
   GroupKind kind{GroupKind::Membership};
@@ -56,7 +57,7 @@ class MembershipFields {
   MembershipFields(const MembershipFields &,const std::shared_ptr<detail::ReservationDomain> &);
   const warm::ToolRef &target(const Row &,detail::PreparationWork * = nullptr) const;
   std::uint32_t retain_target(const warm::ToolRef &,detail::PreparationWork &);
-  friend MembershipFields membership_fields(const LetterProjection &);
+  friend MembershipFields membership_fields(const LetterProjection &, MembershipBasis);
   friend class detail::ExchangeOwner;
   friend class detail::ExchangeBindings;
   friend class detail::ExchangeCoordinator;
@@ -65,7 +66,8 @@ class MembershipFields {
   friend struct testing::ExchangeOwnerAccess;
   static MembershipFields collect(const LetterProjection &, bool alternatives);
   static MembershipFields collect(const LetterProjection &, bool alternatives,
-      const std::shared_ptr<detail::ReservationDomain> &, detail::PreparationWork * = nullptr);
+      const std::shared_ptr<detail::ReservationDomain> &, detail::PreparationWork * = nullptr,
+      MembershipBasis = MembershipBasis::OwningLetter);
   warm::Uuid study_;
   warm::BundleRef recipe_;
   bool alternatives_{};
@@ -73,8 +75,8 @@ class MembershipFields {
   detail::SharedReservedVector<warm::ToolRef> targets_;
 };
 
-// Follow only actual pinned upward memberships of each owning letter. Dedup
-// targets per live occurrence; never rewrite source graphs or merge uses.
-// Exposed bytes inherit their owner's groups, not other uses of the same byte.
-MembershipFields membership_fields(const LetterProjection &projection);
+// Follow pinned upward memberships, deduped per live occurrence. A fresh
+// population can also include the exposed byte's own groups.
+MembershipFields membership_fields(const LetterProjection &projection,
+    MembershipBasis = MembershipBasis::OwningLetter);
 }  // namespace assembly

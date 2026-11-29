@@ -150,6 +150,8 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
   const auto en_alphabet = fixture.add(object("02.00.00.00.01"),"English alphabet",0);
   const auto fre = fixture.add(object("02.01.00.00.00"),"French",0);
   const auto fr_alphabet = fixture.add(object("02.01.00.00.01"),"French alphabet",0);
+  const auto bytes = fixture.add(object("00.00.01.00.01"),"Bytes",0);
+  fixture.tool(fixture.base,byte_a.object).member_of = {bytes};
   fixture.tool(fixture.base,en_alphabet.object).member_of = {eng};
   fixture.tool(fixture.base,fr_alphabet.object).member_of = {fre};
   fixture.tool(fixture.base,fixture.english).member_of = {en_alphabet};
@@ -159,7 +161,8 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
       {{1,fixture.ref(fixture.english),exposure},
        {2,fixture.ref(fixture.french),exposure},{3,b,exposure}});
   const auto owner = recipe.owner;
-  auto source = std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  auto source = std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(
+      std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
   const auto &stored = source->shared_recipe();
   AdmissionBindings binding;
   binding.source = {owner,source->study(),source->generation(),stored.ref};
@@ -172,16 +175,17 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
     binding.bodies.push_back({{source->study(),row.id},definition.ref,row.node,1,
         int(binding.bodies.size()),double(*definition.mass),{i+1,1,true}});
   }
-  const auto rows = is_parts ? 15 : 12;
+  const auto rows = is_parts ? 17 : 12;
+  const auto fields = is_parts ? 10 : 9;
   auto limits = capacity().limits();
   limits[Budget::Potential] = limits[Budget::Particles] = 3;
-  limits[Budget::Fields] = limits[Budget::CascadeNodes] = 9;
+  limits[Budget::Fields] = limits[Budget::CascadeNodes] = fields;
   limits[Budget::Participation] = limits[Budget::CascadeCoverage] =
       limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = rows;
   limits[Budget::Focus] = limits[Budget::Contacts] = limits[Budget::GeometryWork] =
       limits[Budget::CascadeLinks] = 0;
   limits[Budget::CascadeLevels] = 1;
-  limits[Budget::BootstrapCommands] = 3+9+rows;
+  limits[Budget::BootstrapCommands] = 3+fields+rows;
   limits[Budget::PlacementCells] = 1;
   const auto make_request = [&](field::BudgetDemand d) {
     PreparedStudySubmission request{source,binding,
@@ -207,7 +211,7 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
   const auto state = viewport::observe(session,owner,*result.handle,{},viewport::ResponseRequest{1000000});
   const auto &report = state.report;
   check(state.tick == 0 && report.prepared.focal_groups.empty() &&
-            state.body_records.size() == 3 && state.comparisons.size() == 9 &&
+            state.body_records.size() == 3 && state.comparisons.size() == std::size_t(fields) &&
             state.response_trace.at("status") == "ok" &&
             state.response_trace.at("rows").size() == std::size_t(rows),
         "independent admission lost fields, bodies or rows");
@@ -225,6 +229,7 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
     add(GroupKind::ParentValue,object(floor_address(4)),{{1,1},{2,1},{3,1}});
     add(GroupKind::ParentValue,object(floor_address(1)),{{1,1},{2,1}});
     add(GroupKind::ParentValue,object(floor_address(2)),{{3,1}});
+    add(GroupKind::Membership,bytes.object,{{1,2},{2,2}});
   } else {
     add(GroupKind::SiblingDefinition,fixture.english,{{1,2}});
     add(GroupKind::SiblingDefinition,fixture.french,{{2,2}});
@@ -291,7 +296,7 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
   check(tick.status == field::TickStatus::Ok && tick.completed_ticks == 1 &&
             tick.geometry_work == 0 && tick.generation == state.report.prepared_generation,
         "independent field owner must tick with zero contact work");
-  std::cout << "independent_field_admission,parts=" << is_parts << ",bodies=3,fields=9,rows="
+  std::cout << "independent_field_admission,parts=" << is_parts << ",bodies=3,fields=" << fields << ",rows="
             << rows << ",geometry_work=" << tick.geometry_work << " PASS\n";
 }
 }

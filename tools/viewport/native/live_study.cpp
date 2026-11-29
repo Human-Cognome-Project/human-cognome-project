@@ -7,7 +7,7 @@
 namespace {
 enum class Preset { EditableEnglish, WholeFieldEnglish, UnicodeI, Retained };
 void help() {
-  std::cout << "viewport_live_study [--dt X] [--pace-ms MS] [--paused] [--threads N] [--direct] [--whole-field | --unicode-i | --retained] [--letter ADDRESS] [--focus-byte ADDRESS] [--load FILE] [--response-work-limit N] [--commands FILE]\n"
+  std::cout << "viewport_live_study [--dt X] [--pace-ms MS] [--paused] [--threads N] [--direct] [--whole-field | --unicode-i | --retained] [--letter ADDRESS] [--exposure aggregate|parts] [--focus-byte ADDRESS] [--load FILE] [--response-work-limit N] [--commands FILE]\n"
       "Commands: dt [X]; run [MS]; pause; observe; list; add ENTRY [TEMPLATE_ENTRY]; add ENTRY DEFINITION REVISION; remove ENTRY; lod aggregate|parts; tick [N [GEOMETRY_WORK]]; quit\n"
       "--dt X sets simulation time per tick (fresh default 1). dt X changes subsequent ticks.\n"
       "--pace-ms MS starts a paced run (1..86400000 ms). Interactive terminals start at 250 ms by default.\n"
@@ -20,6 +20,7 @@ void help() {
       "--retained runs the shared publishing owner on a fresh dedicated warm v2 database.\n"
       "Use open SELECTION REVISION with the offered retained recipe pin.\n"
       "With --retained, repeat --letter ADDRESS to offer a catalogue and use open DEFINITION REVISION.\n"
+      "With --exposure aggregate|parts, use bare open to start all requested letters with independent fields.\n"
       "With --letter, --focus-byte ADDRESS selects a shared direct byte of the declared roots.\n"
       "In that catalogue, bare add ENTRY uses a declared or remembered template. New entries require a selector.\n";
   std::cout << "Retained catalogues accept save FILE and load FILE. Use --retained --load FILE to mount a saved study.\n";
@@ -33,6 +34,7 @@ int main(int argc, char **argv) {
     std::vector<std::string> letters;
     std::optional<std::string> focus_byte;
     std::optional<std::string> load_file;
+    std::optional<warm::Exposure> exposure;
     std::optional<double> dt;
     std::optional<std::chrono::milliseconds> period;
     bool paused=false;
@@ -50,6 +52,12 @@ int main(int argc, char **argv) {
         preset=selected;
       }
       else if (arg == "--letter" && i+1<argc) letters.emplace_back(argv[++i]);
+      else if (arg == "--exposure" && i+1<argc && !exposure) {
+        const std::string level=argv[++i];
+        if (level == "aggregate") exposure=warm::Exposure::Aggregate;
+        else if (level == "parts") exposure=warm::Exposure::Parts;
+        else throw std::invalid_argument("--exposure expects aggregate or parts");
+      }
       else if (arg == "--focus-byte" && i+1<argc && !focus_byte) focus_byte=argv[++i];
       else if (arg == "--load" && i+1<argc && !load_file) load_file=argv[++i];
       else if (arg == "--response-work-limit" && i+1<argc)
@@ -67,6 +75,8 @@ int main(int argc, char **argv) {
     if (!letters.empty() && preset!=Preset::Retained) throw std::invalid_argument("--letter requires --retained");
     if (load_file && preset!=Preset::Retained) throw std::invalid_argument("--load requires --retained");
     if (focus_byte && letters.empty() && !load_file) throw std::invalid_argument("--focus-byte requires a retained letter catalogue");
+    if (exposure && (preset!=Preset::Retained || letters.empty() || focus_byte || load_file))
+      throw std::invalid_argument("--exposure requires --retained and --letter, without --focus-byte or --load");
     viewport::ignore_live_sigpipe();
     viewport::LiveCommandInput input(command_file,preset==Preset::Retained);
     viewport::LiveStudyInput run{input,std::cout,settings,path,responses};
@@ -75,7 +85,7 @@ int main(int argc, char **argv) {
     run.running=!paused && (period || (command_file.empty() && isatty(STDIN_FILENO)));
     if (preset==Preset::Retained) {
 #ifdef HCP_HAS_RETAINED_LIVE_STUDY
-      return viewport::run_retained_live_study(run,letters,focus_byte,load_file);
+      return viewport::run_retained_live_study(run,letters,focus_byte,load_file,exposure);
 #else
       throw std::invalid_argument("retained studies require the warm integration build");
 #endif
