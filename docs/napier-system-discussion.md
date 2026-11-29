@@ -173,14 +173,13 @@ roles, not an implementation claim.
 
 ### Perspective-relative LoD in the working set
 
-The SNode tree controls the level-of-detail (LoD) rollup. As the view zooms
-out, its tree levels determine which perspectives the working structure
-exposes. The cache manager's assembly of the working set determines which
-constructs are **nested SNodes**, whose components can be broken down along
-the present line of inquiry, and which are **compressed SNodes**, treated as
-rollups along that line. This distinction depends on the inquiry and the
-working assembly; compression here does not mean that the main database has
-discarded the underlying object definition or its relationships.
+The viewport is the mathematical view of the construct available to the
+analyst. The browser can render that same view. The analyst identifies one
+or more areas of inquiry and the object level to expose. Around those areas,
+successively coarser slices of the SNode hierarchy account for the rest of
+the construct. An object's relevance follows its stored relationships to the
+inquiry. Nested SNodes expose their parts and compressed SNodes represent
+the corresponding rollups.
 
 **Planet-view analogy (Patrick, 2026-09-25):** in a game with multiple
 planets, standing on one exposes its local features in detail. Positions of
@@ -193,25 +192,33 @@ Rollup changes the resolution of an exposed relationship, not whether the
 relationship exists. Excluding an unchanged field from redundant calculation
 likewise does not erase its current contribution.
 
-Both system factors and an **analyst-defined need** guide that choice. The
-form in which the analyst expresses its need is still to be determined; this
-record does not prescribe an interface or selection algorithm. System
-parameters also restrict how many LoD levels can effectively be kept **hot**
-at once. That active residency limit affects both the granularity available
-within a construct and the overall scope of data present for an analysis. It
-does not set the depth of the durable object definitions. No numeric hot-set
-limit or policy for allocating it is specified here. Once the base engine can
-exercise this working-set behaviour, measure effective hot LoD depth alongside
-granularity, scope and total data load on the available hardware. Those
-measurements will help establish how and why Taichi suits this use case before
-choosing operating limits. The existing
-[`engine/docs/OPERATIONAL-PLAN.md`](../engine/docs/OPERATIONAL-PLAN.md) §3.3
-already describes the tree as the mechanism for exposing LoD relative to a
-moving observation root, and
-[`storage-and-working-split.md`](storage-and-working-split.md) describes the
-working tree as a per-analysis compression. This clarification connects those
-mechanisms to the warm cache manager's assembly and to whether a construct is
-expandable for the active inquiry.
+In a study across languages at the highest object level, every object at that
+level is in focus. If the inquiry narrows to English punctuation, the English
+punctuation marks are individually exposed. English letters and other
+languages' letters and punctuation can be rolled up while their contributions
+remain present through the fields they belong to. Focus determines exposure.
+Field membership still determines participation.
+
+**Future work, clarified 2026-11-29.** The CPU cache manager walks shared
+database relationships and assembles reusable alternatives ahead of demand in
+the PostgreSQL warm toolbox. It can prepare detailed French punctuation and a
+cross-language punctuation rollup while the analyst is examining English
+punctuation. The analyst chooses what to admit to the hot working set.
+Preparing an alternative incurs assembly and storage cost. Its per-tick cost
+begins when the analyst uses it in the running study. A hot assembly can serve
+many ticks as its centroids move. [Warm toolbox](warm-toolbox-implementation-plan.md)
+and [analyst workbench](pre-d-hot-workbench-design.md).
+
+Available compute and the load of the in-focus objects guide how aggressively
+the cache manager rolls up the surroundings. Finer detail can cost completed
+ticks per second in either a mathematical or a visual study. After the
+retained operator and exposure changes are working, a first trial can use two
+ordinary warm recipes, keep one active, and prepare the other. Observe the hot
+objects and field contributions before and after the analyst exchanges them.
+Record warm preparation cost, hot granularity and completed tick rate. Those
+observations can inform a later adaptive policy. [Retained operator handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476),
+[operative LoD](../engine/docs/OPERATIONAL-PLAN.md) and
+[working-tree compression](storage-and-working-split.md).
 
 ### Operative distance follows expressed LoD (Patrick, 2026-10-07)
 
