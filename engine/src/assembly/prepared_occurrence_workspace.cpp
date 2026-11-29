@@ -313,6 +313,12 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
   PreparedOccurrenceEditResult out;
   out.publication.generation=h_.prepared_storage().generation;
   if (!ready()) { out.publication.status=field::UpdateStatus::Unready; return out; }
+  const bool independent = h_.prepared_storage().capacity.independent_fields();
+  if (independent != request.insertion_point.has_value() ||
+      (independent && (!request.present || pending_insertion_))) {
+    out.publication.status=field::UpdateStatus::Unsupported;
+    return out;
+  }
   if(lod_)return edit_lod_presence(request);
   if (!edits_) { out.publication.status=field::UpdateStatus::Unsupported; return out; }
   PreparationWork work(request.preparation_work);
@@ -322,6 +328,16 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
   if (out.publication.status != field::UpdateStatus::Ok) return out;
   const auto tick=h_.prepared_storage().completed_ticks;
   try {
+    if (independent) {
+      const PendingInsertion insertion{*request.insertion_point,request.placement_work,
+          request.placement_cells,request.hierarchy_work};
+      out.publication=stage_insertion(insertion,false);
+      if (out.publication.status == field::UpdateStatus::Ok) {
+        pending_insertion_ = insertion;
+        out.queued=true;
+      }
+      return out;
+    }
     if (edits_->adding_)
       out.publication=h_.stage_current_admission(generation_,edits_->commands_.data(),edits_->commands_.size(),
           &edits_->incoming_,1,edits_->hierarchy(),request.placement_work,request.placement_cells,
@@ -342,5 +358,26 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
     h_.ready_=false; phase_=PreparedOwnerPhase::Failed; throw;
   }
   return out;
+}
+
+field::UpdateResult PreparedStudyOwner::stage_insertion(const PendingInsertion &pending, bool commit) {
+  return h_.stage_current_admission(generation_,edits_->commands_.data(),edits_->commands_.size(),
+      &edits_->incoming_,1,edits_->hierarchy(),pending.placement_work,pending.placement_cells,
+      pending.hierarchy_work,commit,false,nullptr,0,nullptr,0,nullptr,0,&pending.start);
+}
+
+field::UpdateResult PreparedStudyOwner::complete_insertion() {
+  const auto tick=h_.prepared_storage().completed_ticks;
+  auto result=stage_insertion(*pending_insertion_,true);
+  pending_insertion_.reset();
+  if (result.status == field::UpdateStatus::Ok) {
+    if (h_.prepared_storage().completed_ticks != tick ||
+        h_.prepared_storage().generation != result.generation)
+      throw std::runtime_error("prepared owner: inconsistent insertion publication");
+    edits_->publish(*this);
+    generation_=result.generation;
+    if (!ready()) throw std::runtime_error("prepared owner: stale inserted mapping");
+  }
+  return result;
 }
 }  // namespace assembly::detail

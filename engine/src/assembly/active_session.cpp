@@ -5,6 +5,7 @@
 #include "field/prepared_storage.h"
 #include "engine/snode_tree_owner.h"
 
+#include <algorithm>
 #include <chrono>
 
 namespace assembly {
@@ -27,7 +28,9 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
       (b.focus.empty() && !request.capacity.independent_fields()))
     return false;
   if (request.capacity.independent_fields() &&
-      (request.editable_occurrences || request.lod_alternative || request.restart)) {
+      (request.lod_alternative || request.restart ||
+       (request.editable_occurrences && std::any_of(recipe.selections.begin(),recipe.selections.end(),
+           [](const auto &selection) { return selection.exposure != warm::Exposure::Aggregate; })))) {
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return false;
   }

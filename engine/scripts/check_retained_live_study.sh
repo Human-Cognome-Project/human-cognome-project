@@ -11,6 +11,9 @@ case "$exit_mode" in
   population-aggregate|population-parts)
     set -- "$@" --paused --dt 0.000001 --exposure "${exit_mode#population-}" \
       --letter 02.00.00.00.03 --letter 02.01.00.00.1Y --letter 02.01.00.00.03 ;;
+  live-insertion)
+    set -- "$@" --paused --dt 0.001 --exposure aggregate --insertion-slots 2 \
+      --letter 02.00.20.00.1W ;;
   catalogue) set -- "$@" --letter 02.00.00.00.03 --letter 02.00.00.00.1W ;;
   catalogue-single) set -- "$@" --letter 02.00.00.00.03 ;;
   catalogue-shared|catalogue-shared-direct)
@@ -134,6 +137,68 @@ release_catalogue() {
   exec {writer}>&- {reader}<&-
   step=complete
 }
+if [[ $exit_mode == live-insertion ]]; then
+  step=insertion-open
+  receive '"command":"catalogue_available"'
+  send open
+  receive '"status":"ok"'
+  receive '"command":"create"'
+  test "$(state)" = '2|2|1'
+  test "$(json_number admitted_roots)" -eq 1
+  positions() {
+    printf '%s\n' "$event" | tr '{' '\n' |
+      sed -nE 's/^"aggregate":"[^"]+".*"position":\[([^]]+)\].*/\1/p'
+  }
+  fields() {
+    printf '%s\n' "$event" | tr '{' '\n' |
+      sed -nE 's/^"comparison":"[0-9]+","kind":[0-9]+,"mass":([0-9.]+),"object":"[^"]+","position":\[([^]]+)\].*/\1 \2/p'
+  }
+  step=insertion-baseline
+  send tick 1
+  receive '"completed_tick":1,'
+  origin=$(positions)
+  before=$(fields)
+  test -n "$before"
+  IFS=, read -r x y z <<< "$origin"
+
+  step=insertion-coincident
+  send insert 2 1 "$x" "$y" "$z"
+  receive '"queued":true'
+  test "$(json_number completed_tick)" -eq 1
+  test "$(positions)" = "$origin"
+  test "$(fields)" = "$before"
+  send tick 1
+  receive '"tick":2}'
+  [[ "$event" == *'"status":"ok","structure_visits":'* ]]
+  test "$(positions)" = "$(printf '%s\n%s' "$origin" "$origin")"
+  doubled=$(fields)
+  paste <(printf '%s\n' "$before") <(printf '%s\n' "$doubled") |
+    awk 'NF != 4 || $3 != 2*$1 || $4 != $2 { exit 1 }'
+  send tick 1
+  receive '"completed_tick":3,'
+  test "$(positions)" = "$(printf '%s\n%s' "$origin" "$origin")"
+  test "$(fields)" = "$doubled"
+
+  step=insertion-separated
+  send insert 3 1 0.25 "$y" "$z"
+  receive '"queued":true'
+  test "$(json_number completed_tick)" -eq 3
+  send tick 1
+  receive '"tick":4}'
+  [[ "$event" == *'"status":"ok","structure_visits":'* ]]
+  at_insertion=$(positions)
+  test "$at_insertion" = "$(printf '%s\n%s\n%s' "$origin" "$origin" "0.25,$y,$z")"
+  paste <(printf '%s\n' "$before") <(fields) |
+    awk 'NF != 4 || $3 != 3*$1 || $4 == $2 { exit 1 }'
+  send tick 1
+  receive '"completed_tick":5,'
+  [[ "$event" == *'"geometry_work":0,'* && "$event" == *'"contacts":0,'* ]]
+  paste <(printf '%s\n' "$at_insertion") <(positions) |
+    awk 'NF != 2 || $1 == $2 { exit 1 }'
+  release_catalogue 0
+  printf 'PASS: retained insertion at completed ticks 2 and 4, with motion first at tick 5\n'
+  exit 0
+fi
 if [[ $exit_mode == population-* ]]; then
   step=population-offer
   receive '"command":"catalogue_available"'

@@ -21,6 +21,7 @@ void help() {
       "Use open SELECTION REVISION with the offered retained recipe pin.\n"
       "With --retained, repeat --letter ADDRESS to offer a catalogue and use open DEFINITION REVISION.\n"
       "With --exposure aggregate|parts, use bare open to start all requested letters with independent fields.\n"
+      "With aggregate exposure, --insertion-slots N reserves space for insert ENTRY TEMPLATE [X Y Z]. The default point is the origin.\n"
       "With --letter, --focus-byte ADDRESS selects a shared direct byte of the declared roots.\n"
       "In that catalogue, bare add ENTRY uses a declared or remembered template. New entries require a selector.\n";
   std::cout << "Retained catalogues accept save FILE and load FILE. Use --retained --load FILE to mount a saved study.\n";
@@ -35,6 +36,7 @@ int main(int argc, char **argv) {
     std::optional<std::string> focus_byte;
     std::optional<std::string> load_file;
     std::optional<warm::Exposure> exposure;
+    std::uint64_t insertion_slots=0;
     std::optional<double> dt;
     std::optional<std::chrono::milliseconds> period;
     bool paused=false;
@@ -59,6 +61,8 @@ int main(int argc, char **argv) {
         else throw std::invalid_argument("--exposure expects aggregate or parts");
       }
       else if (arg == "--focus-byte" && i+1<argc && !focus_byte) focus_byte=argv[++i];
+      else if (arg == "--insertion-slots" && i+1<argc && !insertion_slots)
+        insertion_slots=viewport::parse_count("--insertion-slots",argv[++i],1,1<<20);
       else if (arg == "--load" && i+1<argc && !load_file) load_file=argv[++i];
       else if (arg == "--response-work-limit" && i+1<argc)
         responses=viewport::ResponseRequest{viewport::parse_count("--response-work-limit",argv[++i],0,UINT64_MAX)};
@@ -77,10 +81,13 @@ int main(int argc, char **argv) {
     if (focus_byte && letters.empty() && !load_file) throw std::invalid_argument("--focus-byte requires a retained letter catalogue");
     if (exposure && (preset!=Preset::Retained || letters.empty() || focus_byte || load_file))
       throw std::invalid_argument("--exposure requires --retained and --letter, without --focus-byte or --load");
+    if (insertion_slots && exposure != warm::Exposure::Aggregate)
+      throw std::invalid_argument("--insertion-slots requires aggregate exposure");
     viewport::ignore_live_sigpipe();
     viewport::LiveCommandInput input(command_file,preset==Preset::Retained);
     viewport::LiveStudyInput run{input,std::cout,settings,path,responses};
     run.dt=dt;
+    run.insertion_slots=insertion_slots;
     if (period) run.period=*period;
     run.running=!paused && (period || (command_file.empty() && isatty(STDIN_FILENO)));
     if (preset==Preset::Retained) {

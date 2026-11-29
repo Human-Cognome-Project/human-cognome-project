@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include "assembly/letter_projection.h"
 #include "assembly/preparation_work.h"
 #include "field/prepared_update.h"
@@ -19,10 +20,13 @@ struct PreparedOccurrenceEdit {
   std::uint64_t placement_work{UINT64_MAX}, placement_cells{UINT64_MAX}, hierarchy_work{UINT64_MAX};
   std::optional<OccurrenceKey> clone_from{};
   std::optional<warm::ToolRef> definition_pin{};
+  // In independent fields, stage this start for the next completed tick.
+  std::optional<std::array<double,3>> insertion_point{};
 };
 struct PreparedOccurrenceEditResult {
   field::UpdateResult publication;
   detail::PreparationResult preparation;
+  bool queued{};
 };
 struct PreparedLodEdit {
   warm::Exposure exposure{warm::Exposure::Aggregate};

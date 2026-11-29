@@ -480,16 +480,17 @@ PlacementResult Placement::stage(std::uint64_t expected,
   return attempt(expected, commands, command_count, inputs, body_count, work,
                  cells, false, bootstrap, focus, focus_count);
 }
-PlacementResult Placement::stage_starts(const UpdateCommand *commands, std::size_t count,
+PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *commands, std::size_t count,
     const PlacementIntrinsic *intrinsics, std::size_t bodies, const FrameAnchor *positions,
     std::uint64_t work) {
   auto &s=*h_.prepared_;
   const auto &limits=s.capacity.limits();
-  const bool seed = !positions && s.capacity.independent_fields();
+  const bool seed = bootstrap && !positions && s.capacity.independent_fields();
   PlacementResult out;
   out.status=PlacementStatus::InvalidInput;
   if (!commands || !intrinsics || (!positions && !seed) || !bodies || bodies>count ||
-      count>limits[Budget::BootstrapCommands] || bodies>limits[Budget::Particles]) return out;
+      count>limits[bootstrap ? Budget::BootstrapCommands : Budget::Batch] ||
+      bodies>limits[Budget::Particles]) return out;
   if ((!seed && h_.profile_.body_fraction_bits!=52) || std::fegetround()!=FE_TONEAREST) {
     out.status=PlacementStatus::Unsupported;
     return out;
