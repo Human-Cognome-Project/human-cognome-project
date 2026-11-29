@@ -13,11 +13,16 @@ template<class T> void reserve(ReservedVector<T> &v, std::size_t n, PreparationW
   v.reserve(n);
 }
 AdmissionOccurrenceCommand copy_source(const AdmissionOccurrenceCommand &source,
-    const std::shared_ptr<ReservationDomain> &domain, std::size_t path_capacity, PreparationWork &work) {
+    const std::shared_ptr<ReservationDomain> &domain, std::size_t path_capacity,
+    std::size_t address_capacity, PreparationWork &work) {
   work.copy_key(source.occurrence); work.copy_key(source.definition);
   auto scope=warm::Uuid(source.definition.object.scope,domain);
   codec::Address address(source.definition.object.address.begin(),source.definition.object.address.end(),
       SharedReservationAllocator<codec::AddressElement>(domain));
+  if (address_capacity>address.capacity()) {
+    work.elements(address_capacity,sizeof(codec::AddressElement));
+    address.reserve(address_capacity);
+  }
   auto revision=warm::Uuid(source.definition.revision,domain);
   warm::OccurrencePath path(source.occurrence.path.begin(),source.occurrence.path.end(),
       SharedReservationAllocator<std::uint32_t>(domain));
@@ -37,7 +42,10 @@ PreparedOccurrenceWorkspace::PreparedOccurrenceWorkspace(PreparedStudyOwner &own
       templates_(ReservationAllocator<std::size_t>(owner.domain_.get())),
       addresses_(ReservationAllocator<int>(owner.domain_.get())),
       known_(ReservationAllocator<unsigned char>(owner.domain_.get())),
-      incoming_source_(copy_source(owner.plan_->occurrences().front(),owner.domain_,0,work)),
+      incoming_(ReservationAllocator<IncomingBody>(owner.domain_.get())),
+      incoming_sources_(ReservationAllocator<AdmissionOccurrenceCommand>(owner.domain_.get())),
+      incoming_intrinsics_(ReservationAllocator<field::PlacementIntrinsic>(owner.domain_.get())),
+      starts_(ReservationAllocator<field::FrameAnchor>(owner.domain_.get())),
       next_bodies_(ReservationAllocator<engine::RecordHandle>(owner.domain_.get())),
       definitions_(ReservationAllocator<field::UpdateCommand>(owner.domain_.get())),
       commands_(ReservationAllocator<field::UpdateCommand>(owner.domain_.get())),
@@ -49,20 +57,36 @@ PreparedOccurrenceWorkspace::PreparedOccurrenceWorkspace(PreparedStudyOwner &own
       contributions_(ReservationAllocator<field::LiveRefreshContribution>(owner.domain_.get())) {
   const auto &plan = *owner.plan_;
   const auto count = plan.occurrences().size();
-  const auto &limits = owner.h_.prepared_storage().capacity.limits();
+  const auto &capacity = owner.h_.prepared_storage().capacity;
+  const auto &limits = capacity.limits();
   const auto slots=limits[field::Budget::Particles];
+  parts_=capacity.independent_fields() &&
+      owner.source_->shared_recipe().selections.front().exposure==warm::Exposure::Parts;
   reserve(live_,slots,work); reserve(next_,slots,work); reserve(next_bodies_,slots,work);
   reserve(owner.bodies_,slots,work);
   reserve(catalogue_,slots,work); reserve(templates_,slots,work);
   reserve(addresses_,slots,work); reserve(known_,slots,work);
-  std::size_t path_capacity=0;
+  std::size_t path_capacity=0, address_capacity=0, root_size=0, largest_root=1;
+  auto entry=plan.occurrences().front().occurrence.entry;
   for (const auto &row : plan.occurrences()) {
     work.charge(1); path_capacity=std::max(path_capacity,row.occurrence.path.size());
+    address_capacity=std::max(address_capacity,row.definition.object.address.size());
+    if (parts_) {
+      if (row.occurrence.entry!=entry) { entry=row.occurrence.entry; root_size=0; }
+      largest_root=std::max(largest_root,++root_size);
+    }
   }
-  work.elements(path_capacity,sizeof(std::uint32_t)); incoming_source_.occurrence.path.reserve(path_capacity);
+  const auto incoming_capacity=parts_ ? std::min<std::size_t>(largest_root,slots-count) : 1;
+  reserve(incoming_,incoming_capacity,work); reserve(incoming_sources_,incoming_capacity,work);
+  reserve(incoming_intrinsics_,incoming_capacity,work);
+  if (capacity.independent_fields()) reserve(starts_,incoming_capacity,work);
+  for (std::size_t i=0; i<incoming_capacity; ++i)
+    incoming_sources_.push_back(copy_source(plan.occurrences().front(),owner.domain_,
+                                            path_capacity,address_capacity,work));
   for (std::size_t i=0; i<slots; ++i) {
     work.charge(1);
-    catalogue_.push_back(copy_source(plan.occurrences()[i<count ? i : 0],owner.domain_,path_capacity,work));
+    catalogue_.push_back(copy_source(plan.occurrences()[i<count ? i : 0],owner.domain_,
+                                     path_capacity,address_capacity,work));
     templates_.push_back(i<count ? i : 0); known_.push_back(i<count);
   }
   const auto address_start=work.result().charged;
@@ -147,14 +171,25 @@ PreparedOccurrenceWorkspace::PreparedOccurrenceWorkspace(PreparedStudyOwner &own
   }
 }
 
-field::UpdateResult PreparedOccurrenceWorkspace::prepare(const PreparedStudyOwner &owner,
-    const PreparedOccurrenceEdit &request, PreparationWork &work) {
-  using field::UpdateCommand; using field::UpdateOp; using field::UpdateRef;
+void PreparedOccurrenceWorkspace::stage_source(const PreparedStudyOwner &owner,
+    std::size_t source_template, std::uint64_t entry, std::size_t staged, PreparationWork &work) {
+  const auto &original=owner.occurrences_[source_template];
+  auto &copy=incoming_sources_[staged];
+  work.copy_key(original.definition);
+  copy.definition=original.definition;
+  work.copy_key(original.occurrence);
+  copy.occurrence.entry=entry;
+  copy.occurrence.path=original.occurrence.path;
+  copy.command=original.command;
+  copy.node=original.node;
+  copy.units=original.units;
+}
+
+field::UpdateResult PreparedOccurrenceWorkspace::select_occurrence(const PreparedStudyOwner &owner,
+    const PreparedOccurrenceEdit &request, PreparationWork &work, std::size_t &outgoing_at) {
   field::UpdateResult result;
-  const auto &s = owner.h_.prepared_storage();
-  result.generation = s.generation;
-  if (request.expected_generation != s.generation) { result.status=field::UpdateStatus::Stale; return result; }
-  if (!work.equal(request.occurrence.study,owner.source_->study())) return result;
+  const auto &s=owner.h_.prepared_storage();
+  result.generation=s.generation;
   std::size_t selected = catalogue_.size();
   for (std::size_t i=0; i<catalogue_.size(); ++i) {
     work.charge(1); if (!known_[i]) continue;
@@ -205,15 +240,7 @@ field::UpdateResult PreparedOccurrenceWorkspace::prepare(const PreparedStudyOwne
       result.failure={field::Budget::Particles,live_.size()+1,s.capacity.limits()[field::Budget::Particles]};
       return result;
     }
-    // Every destination key buffer was sized at setup. This root-only clone
-    // copies the validated declared pin without allocating source metadata.
-    work.copy_key(owner.occurrences_[source_template].definition);
-    incoming_source_.definition=owner.occurrences_[source_template].definition;
-    work.copy_key(request.occurrence.source);
-    incoming_source_.occurrence=request.occurrence.source;
-    incoming_source_.command=owner.occurrences_[source_template].command;
-    incoming_source_.node=owner.occurrences_[source_template].node;
-    incoming_source_.units=owner.occurrences_[source_template].units;
+    stage_source(owner,source_template,request.occurrence.source.entry,0,work);
   } else source_template=templates_[selected];
   std::size_t at = live_.size();
   for (std::size_t i=0; i<live_.size(); ++i) {
@@ -222,8 +249,80 @@ field::UpdateResult PreparedOccurrenceWorkspace::prepare(const PreparedStudyOwne
   if (request.present == (at != live_.size())) { result.status=field::UpdateStatus::NoChange; return result; }
   // Fixed comparison/focus fields must retain a nonempty supported cohort.
   if (!request.present && live_.size() == 1) { result.status=field::UpdateStatus::Unsupported; return result; }
-  adding_ = request.present;
-  incoming_template_=source_template; incoming_slot_=selected; incoming_address_=addresses_[selected];
+  if (request.present) {
+    work.charge(1);
+    incoming_.push_back({selected,source_template});
+  } else outgoing_at=at;
+  result.status=field::UpdateStatus::Ok;
+  return result;
+}
+
+field::UpdateResult PreparedOccurrenceWorkspace::select_parts(const PreparedStudyOwner &owner,
+    const PreparedOccurrenceEdit &request, PreparationWork &work) {
+  field::UpdateResult result;
+  const auto &s=owner.h_.prepared_storage();
+  result.generation=s.generation;
+  const auto &target=request.occurrence.source;
+  if (!request.present || !target.path.empty() || request.definition_pin ||
+      !request.clone_from || !request.clone_from->source.path.empty() ||
+      !work.equal(request.clone_from->study,owner.source_->study())) return result;
+
+  // Admission keeps the pinned exposed occurrences sorted by root and path.
+  // The complete template is the contiguous span for the declared root.
+  const auto &source=owner.occurrences_;
+  const auto entry=request.clone_from->source.entry;
+  const auto first=std::lower_bound(source.begin(),source.end(),entry,[&](const auto &row, auto key) {
+    work.charge(1);
+    return row.occurrence.entry<key;
+  });
+  auto end=first;
+  for (; end!=source.end(); ++end) {
+    work.charge(1);
+    if (end->occurrence.entry!=entry) break;
+  }
+  const auto count=std::size_t(end-first);
+  if (!count) return result;
+  for (auto slot : live_) {
+    work.charge(1);
+    if (catalogue_[slot].occurrence.entry==target.entry) {
+      const auto &original=source[templates_[slot]].occurrence;
+      result.status=original.entry==entry ? field::UpdateStatus::NoChange : field::UpdateStatus::InvalidInput;
+      return result;
+    }
+  }
+  if (count>catalogue_.size()-live_.size()) {
+    result.status=field::UpdateStatus::CapacityExhausted;
+    result.failure={field::Budget::Particles,live_.size()+count,catalogue_.size()};
+    return result;
+  }
+  // Parts presence is insertion-only. Each successful batch appends its
+  // slots, leaving the remaining prepared suffix free for the next root.
+  new_identity_=true;
+  const auto first_template=std::size_t(first-source.begin());
+  for (std::size_t i=0; i<count; ++i) {
+    work.charge(1);
+    incoming_.push_back({live_.size()+i,first_template+i});
+    stage_source(owner,first_template+i,target.entry,i,work);
+  }
+  result.status=field::UpdateStatus::Ok;
+  return result;
+}
+
+field::UpdateResult PreparedOccurrenceWorkspace::prepare(const PreparedStudyOwner &owner,
+    const PreparedOccurrenceEdit &request, PreparationWork &work) {
+  using field::UpdateCommand; using field::UpdateOp; using field::UpdateRef;
+  field::UpdateResult result;
+  const auto &s=owner.h_.prepared_storage();
+  result.generation=s.generation;
+  if (request.expected_generation!=s.generation) { result.status=field::UpdateStatus::Stale; return result; }
+  if (!work.equal(request.occurrence.study,owner.source_->study())) return result;
+  adding_=request.present;
+  incoming_.clear();
+  incoming_intrinsics_.clear();
+  starts_.clear();
+  std::size_t outgoing_at=live_.size();
+  result=parts_ ? select_parts(owner,request,work) : select_occurrence(owner,request,work,outgoing_at);
+  if (result.status!=field::UpdateStatus::Ok) return result;
   commands_.clear(); contributions_.clear(); next_.clear(); next_bodies_.clear();
   const auto append = [&](const UpdateCommand &command) {
     work.charge(sizeof(command));
@@ -236,20 +335,32 @@ field::UpdateResult PreparedOccurrenceWorkspace::prepare(const PreparedStudyOwne
   };
   engine::RecordHandle outgoing;
   if (adding_) {
-    auto definition=definitions_[source_template]; definition.address=incoming_address_;
-    if (!append(definition)) return result;
-    incoming_=intrinsics_[source_template]; incoming_.command=0; incoming_.order=0;
+    for (const auto &body : incoming_) {
+      auto definition=definitions_[body.source_template]; definition.address=addresses_[body.slot];
+      if (!append(definition)) return result;
+      auto intrinsic=intrinsics_[body.source_template];
+      intrinsic.command=intrinsic.order=incoming_intrinsics_.size();
+      work.charge(sizeof(intrinsic));
+      incoming_intrinsics_.push_back(intrinsic);
+    }
+    if (request.insertion_point) {
+      work.elements(incoming_.size(),sizeof(field::FrameAnchor));
+      starts_.assign(incoming_.size(),*request.insertion_point);
+    }
+    const auto first_template=incoming_.front().source_template;
     std::uint64_t position=s.live.edges;
     for (const auto &row : participation_) {
-      work.charge(1); if (row.occurrence != source_template) continue;
+      work.charge(1);
+      if (row.occurrence<first_template || row.occurrence-first_template>=incoming_.size()) continue;
       UpdateCommand command; command.operation=UpdateOp::InsertParticipation;
-      command.first=UpdateRef::pending(0); command.second=UpdateRef::existing(owner.fields_[row.field]);
+      command.first=UpdateRef::pending(int(row.occurrence-first_template));
+      command.second=UpdateRef::existing(owner.fields_[row.field]);
       command.position=position++; command.ordinal=row.ordinal;
       command.share=row.share; command.exact_count=row.count;
       if (!append(command)) return result;
     }
   } else {
-    outgoing=owner.bodies_[at];
+    outgoing=owner.bodies_[outgoing_at];
     for (std::size_t i=0; i<s.live.edges; ++i) {
       work.charge(1); if (!field::detail::same_handle(s.edges[i].first,outgoing)) continue;
       UpdateCommand command; command.operation=UpdateOp::RemoveParticipation;
@@ -269,10 +380,13 @@ field::UpdateResult PreparedOccurrenceWorkspace::prepare(const PreparedStudyOwne
     if (!append(command)) return result;
   }
   for (std::size_t i=0; i<live_.size(); ++i) {
-    work.charge(1); if (!adding_ && i == at) continue;
+    work.charge(1); if (!adding_ && i==outgoing_at) continue;
     next_.push_back(live_[i]); next_bodies_.push_back(owner.bodies_[i]);
   }
-  if (adding_) { next_.push_back(selected); next_bodies_.push_back({}); }
+  for (const auto &body : incoming_) {
+    work.charge(1);
+    next_.push_back(body.slot); next_bodies_.push_back({});
+  }
 
   // The sealed ledger and this edit's commands name current field records.
   // Rebuild the counts on each attempt. The descriptor keeps full occurrence
@@ -285,7 +399,7 @@ field::UpdateResult PreparedOccurrenceWorkspace::prepare(const PreparedStudyOwne
       visit(edge.second.record,field::LiveRefreshContribution{
           UpdateRef::existing(edge.first),{s.generation,row,edge.ordinal},-1});
     }
-    if (adding_) for (std::size_t command=1; command<commands_.size(); ++command) {
+    if (adding_) for (std::size_t command=incoming_.size(); command<commands_.size(); ++command) {
       work.charge(1);
       const auto &pending=commands_[command];
       visit(pending.second.handle.record,field::LiveRefreshContribution{
@@ -330,21 +444,25 @@ field::LiveRefreshSpec PreparedOccurrenceWorkspace::hierarchy() const {
 }
 void PreparedOccurrenceWorkspace::publish(PreparedStudyOwner &owner) {
   const auto &s=owner.h_.prepared_storage();
-  if (adding_) {
-    const auto claim=s.resolved.at(0);
+  const auto previous_bodies=owner.bodies_.size();
+  for (std::size_t i=0; i<incoming_.size(); ++i) {
+    const auto &body=incoming_[i];
+    const auto claim=s.resolved.at(i);
     if (claim.context != s.particles.context() || !claim.incarnation || claim.record < 0 ||
         std::size_t(claim.record) >= s.particle_headers.size() ||
-        claim.address != incoming_address_ ||
+        claim.address != addresses_[body.slot] ||
         !field::detail::same_handle(claim,s.particle_headers[claim.record]) ||
-        s.source_masses[claim.record] != *definitions_[incoming_template_].exact_mass)
+        s.source_masses[claim.record] != *definitions_[body.source_template].exact_mass)
       throw std::runtime_error("editable owner: invalid committed claim");
-    next_bodies_.back()=claim;
-    if (new_identity_) {
-      static_assert(std::is_nothrow_move_constructible<AdmissionOccurrenceCommand>::value &&
-                    std::is_nothrow_move_assignable<AdmissionOccurrenceCommand>::value);
-      std::swap(catalogue_[incoming_slot_],incoming_source_);
-      templates_[incoming_slot_]=incoming_template_; known_[incoming_slot_]=1;
-    }
+    next_bodies_[previous_bodies+i]=claim;
+  }
+  static_assert(std::is_nothrow_move_constructible<AdmissionOccurrenceCommand>::value &&
+                std::is_nothrow_move_assignable<AdmissionOccurrenceCommand>::value);
+  if (new_identity_) for (std::size_t i=0; i<incoming_.size(); ++i) {
+    const auto &body=incoming_[i];
+    std::swap(catalogue_[body.slot],incoming_sources_[i]);
+    templates_[body.slot]=body.source_template;
+    known_[body.slot]=1;
   }
   owner.bodies_.swap(next_bodies_);
   live_.swap(next_);
@@ -380,8 +498,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
   const auto tick=h_.prepared_storage().completed_ticks;
   try {
     if (independent) {
-      const PendingInsertion insertion{*request.insertion_point,request.placement_work,
-          request.placement_cells,request.hierarchy_work};
+      const PendingInsertion insertion{request.placement_work,request.placement_cells,request.hierarchy_work};
       const auto preflight_started=Clock::now();
       out.publication=stage_insertion(insertion,false);
       out.preflight_ms=elapsed(preflight_started);
@@ -393,7 +510,8 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
     }
     if (edits_->adding_)
       out.publication=h_.stage_current_admission(generation_,edits_->commands_.data(),edits_->commands_.size(),
-          &edits_->incoming_,1,edits_->hierarchy(),request.placement_work,request.placement_cells,
+          edits_->incoming_intrinsics_.data(),edits_->incoming_intrinsics_.size(),edits_->hierarchy(),
+          request.placement_work,request.placement_cells,
           request.hierarchy_work,true);
     else
       out.publication=h_.refresh_live_hierarchy(generation_,edits_->commands_.data(),edits_->commands_.size(),
@@ -415,8 +533,9 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
 
 field::UpdateResult PreparedStudyOwner::stage_insertion(const PendingInsertion &pending, bool commit) {
   return h_.stage_current_admission(generation_,edits_->commands_.data(),edits_->commands_.size(),
-      &edits_->incoming_,1,edits_->hierarchy(),pending.placement_work,pending.placement_cells,
-      pending.hierarchy_work,commit,false,nullptr,0,nullptr,0,nullptr,0,&pending.start);
+      edits_->incoming_intrinsics_.data(),edits_->incoming_intrinsics_.size(),edits_->hierarchy(),
+      pending.placement_work,pending.placement_cells,pending.hierarchy_work,commit,false,nullptr,0,
+      nullptr,0,nullptr,0,edits_->starts_.data());
 }
 
 field::UpdateResult PreparedStudyOwner::complete_insertion() {

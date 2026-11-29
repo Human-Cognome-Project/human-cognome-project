@@ -120,7 +120,6 @@ class PreparedStudyOwner {
   ReservedUnique<PreparedLodWorkspace> lod_;
   PreparedOccurrenceEditResult edit_lod_presence(const PreparedOccurrenceEdit &);
   struct PendingInsertion {
-    field::FrameAnchor start;
     std::uint64_t placement_work, placement_cells, hierarchy_work;
   };
   field::UpdateResult stage_insertion(const PendingInsertion &, bool commit);

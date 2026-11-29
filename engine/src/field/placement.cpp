@@ -485,7 +485,8 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     std::uint64_t work) {
   auto &s=*h_.prepared_;
   const auto &limits=s.capacity.limits();
-  const bool seed = bootstrap && !positions && s.capacity.independent_fields();
+  const bool independent=s.capacity.independent_fields();
+  const bool seed=bootstrap && !positions && independent;
   PlacementResult out;
   out.status=PlacementStatus::InvalidInput;
   if (!commands || !intrinsics || (!positions && !seed) || !bodies || bodies>count ||
@@ -496,7 +497,7 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     return out;
   }
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
-  const auto required=s.new_row_values.size()+std::uint64_t(bodies)*(8+(seed ? 0 : 4*std::uint64_t(bodies)));
+  const auto required=s.new_row_values.size()+std::uint64_t(bodies)*(8+(independent ? 0 : 4*std::uint64_t(bodies)));
   if (work>limits[Budget::PlacementWork] || required>work) {
     out.status=PlacementStatus::CapacityExhausted;
     out.failure={Budget::PlacementWork,work>limits[Budget::PlacementWork] ? work : required,
@@ -508,13 +509,12 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     if (in.command>=count || commands[in.command].operation!=UpdateOp::DefineParticle ||
         !in.geometry.complete || !in.geometry.definition || !in.geometry.revision ||
         !NumericalProfile::supported_real(in.mass) || in.mass<=0 || !radius_supported(in.radius)) return out;
-    if (seed) {
-      // Structural admission emits body definitions first in canonical order.
-      if (in.command != i) return out;
-      continue;
-    }
+    // Independent admission emits unique body definitions first.
+    if (independent && in.command!=i) return out;
+    if (seed) continue;
     for (double value : positions[i])
       if (!coordinate(value)) { out.status=PlacementStatus::InvalidNumerics; return out; }
+    if (independent) continue;
     for (std::size_t j=0; j<i; ++j) {
       if (in.command==intrinsics[j].command) return out;
       // The ordinary native contact stage reconstructs supported restored
