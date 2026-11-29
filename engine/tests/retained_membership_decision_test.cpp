@@ -436,21 +436,45 @@ void parts_insertion(ActiveSession &session, field::HostPath path, bool short_re
   const auto before=observe();
   check(before.body_records.size()==3 && before.native_participation_rows==9 &&
         before.response_trace.at("status")=="ok","wrong initial parts cohort");
-  const auto check_unchanged=[&](const auto &after) {
-    check(after.tick==before.tick && after.prepared_generation==before.prepared_generation &&
-        after.body_records.size()==before.body_records.size() &&
-        after.native_participation_rows==before.native_participation_rows &&
-        after.response_trace==before.response_trace &&
-        after.report.particles64==before.report.particles64 && after.report.groups64==before.report.groups64,
-        "refusal changed the committed parts cohort");
+  const auto check_unchanged=[](const auto &published,const auto &observed) {
+    check(observed.tick==published.tick && observed.prepared_generation==published.prepared_generation &&
+        std::equal(published.body_records.begin(),published.body_records.end(),
+                   observed.body_records.begin(),observed.body_records.end(),field::detail::same_handle) &&
+        std::equal(published.report.origins.begin(),published.report.origins.end(),
+                   observed.report.origins.begin(),observed.report.origins.end(),
+                   [](const auto &a,const auto &b) { return a.occurrence==b.occurrence && a.shared==b.shared; }) &&
+        observed.native_participation_rows==published.native_participation_rows &&
+        observed.response_trace==published.response_trace &&
+        observed.report.particles64==published.report.particles64 &&
+        observed.report.groups64==published.report.groups64,
+        "parts request changed the committed cohort");
   };
+  const field::FrameAnchor point{0.75,0,0};
+  const auto check_repeat=[&](const auto &published,std::uint64_t entry,std::uint64_t original,
+                              std::uint64_t different) {
+    PreparedOccurrenceEdit repeat{{source->study(),{entry,{}}},true};
+    repeat.insertion_point=point;
+    repeat.expected_generation=*published.prepared_generation;
+    repeat.clone_from=OccurrenceKey{source->study(),{original,{}}};
+    const auto matching=session.edit_prepared(handle,owner,repeat);
+    check(matching.publication.status==field::UpdateStatus::NoChange && !matching.queued &&
+          matching.publication.generation==repeat.expected_generation,
+          "matching parts template did not report no change");
+    check_unchanged(published,observe());
+    repeat.clone_from=OccurrenceKey{source->study(),{different,{}}};
+    const auto mismatched=session.edit_prepared(handle,owner,repeat);
+    check(mismatched.publication.status==field::UpdateStatus::InvalidInput && !mismatched.queued &&
+          mismatched.publication.generation==repeat.expected_generation,
+          "different parts template did not report invalid input");
+    check_unchanged(published,observe());
+  };
+  check_repeat(before,1,1,2);
   PreparedOccurrenceEdit edit{{source->study(),{10,{}}},true};
   edit.clone_from=OccurrenceKey{source->study(),{2,{}}};
-  const field::FrameAnchor point{0.75,0,0};
   edit.insertion_point=point;
   edit.expected_generation=*before.prepared_generation;
   const auto queued=session.edit_prepared(handle,owner,edit);
-  check_unchanged(observe());
+  check_unchanged(before,observe());
   if (short_reserve) {
     const auto &failure=queued.publication.failure;
     check(!queued.queued && queued.publication.status==field::UpdateStatus::CapacityExhausted &&
@@ -466,7 +490,7 @@ void parts_insertion(ActiveSession &session, field::HostPath path, bool short_re
   const auto refused=session.tick_prepared(handle,owner,parameters,first.required_work-1,0);
   check(refused.status==field::TickStatus::CapacityExhausted && refused.failure.budget==Budget::TickWork &&
         !refused.insertion,"one short tick did not refuse before parts publication");
-  check_unchanged(observe());
+  check_unchanged(before,observe());
   const auto retry=session.tick_prepared(handle,owner,parameters);
   const auto at_n=observe();
   check(retry.status==field::TickStatus::Ok && retry.insertion &&
@@ -490,6 +514,7 @@ void parts_insertion(ActiveSession &session, field::HostPath path, bool short_re
           inserted->shared==pinned->shared && position(at_n,at_n.body_records[3+part].record)==point,
           "parts insertion changed a pin or missed its exact starting point");
   }
+  check_repeat(at_n,10,2,1);
   parameters.gravity=field::Parameters64{}.gravity;
   parameters.dt=1e-6;
   const auto next=session.tick_prepared(handle,owner,parameters);
@@ -499,7 +524,8 @@ void parts_insertion(ActiveSession &session, field::HostPath path, bool short_re
         after.native_participation_rows==15 && after.body_records.size()==5 &&
         position(after,after.body_records[3].record)!=point && position(after,after.body_records[4].record)!=point,
         "N+1 did not use parts mass exactly once");
-  std::cout << "retained_parts_insertion,short_tick_retry=1,paths=2,added_rows=6,admission_tick=2,next_tick=3 PASS\n";
+  std::cout << "retained_parts_insertion,template_repeats=declared_and_inserted,short_tick_retry=1,"
+            << "paths=2,added_rows=6,admission_tick=2,next_tick=3 PASS\n";
 }
 }
 int main(int argc, char **argv) {

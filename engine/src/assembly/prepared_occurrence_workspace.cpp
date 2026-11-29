@@ -285,7 +285,8 @@ field::UpdateResult PreparedOccurrenceWorkspace::select_parts(const PreparedStud
   for (auto slot : live_) {
     work.charge(1);
     if (catalogue_[slot].occurrence.entry==target.entry) {
-      result.status=field::UpdateStatus::NoChange;
+      const auto &original=source[templates_[slot]].occurrence;
+      result.status=original.entry==entry ? field::UpdateStatus::NoChange : field::UpdateStatus::InvalidInput;
       return result;
     }
   }
