@@ -426,6 +426,7 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
   const bool scoped_responses = s.capacity.scoped_responses();
   const bool editable_scopes = s.capacity.editable_scopes();
   const bool separate_memberships = s.capacity.separate_membership_roots();
+  const bool independent = s.capacity.independent_fields();
   const auto cap = limits[Budget::CascadeWork];
   const auto budget = work_limit == UINT64_MAX ? cap : work_limit;
   const auto reject = [&](UpdateStatus status) -> void {
@@ -496,6 +497,7 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
       if (!node.publish)
         reject(UpdateStatus::Unsupported);
       if (!node.comparison || node.level < 0 || !node.cohort_count ||
+          (independent && node.child_count) ||
           !within(node.cohort_begin, node.cohort_count,
                   spec.contribution_count) ||
           !within(node.child_begin, node.child_count, spec.child_count))
@@ -806,7 +808,8 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
             if (r.exact[i].count!=r.exact[i].denominator || r.offsets[r.coverage[i]]++)
               reject(UpdateStatus::InvalidInput);
           }
-      } else if ((parent<0) != (logical+1==spec.node_count || scoped_publisher))
+      } else if (!independent &&
+                 (parent<0) != (logical+1==spec.node_count || scoped_publisher))
         reject(UpdateStatus::InvalidInput);
       config(Complement, slot) = parent >= 0 && config(ChildCount, parent) > 1;
       if (r.plan[PriorSlot * a.H + slot] >= 0)

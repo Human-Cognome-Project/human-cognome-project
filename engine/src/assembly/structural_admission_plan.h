@@ -50,6 +50,7 @@ struct AdmissionBindings {
   field::FrameAnchor frame_anchor{}; // Initial supported subset: root frame zero.
   std::vector<AdmissionLayout> layout;
   std::vector<AdmissionBody> bodies;
+  // IndependentFields derives these two tables from the pinned source.
   std::vector<AdmissionField> fields;
   std::vector<AdmissionComparison> comparisons;
   std::vector<FieldKey> focus; // Must match the snapshot's requested order exactly.

@@ -65,7 +65,8 @@ struct DenseShape {
 };
 
 enum class PreparedHierarchyMode {
-  ExpressedTree, ScopedNibbleBootstrap, ScopedEndpointBootstrap, ScopedCatalogue, CrossLanguageCatalogue
+  ExpressedTree, ScopedNibbleBootstrap, ScopedEndpointBootstrap, ScopedCatalogue,
+  CrossLanguageCatalogue, IndependentFields
 };
 
 // Checked logical limits and current numerical layout arithmetic only. Does
@@ -76,7 +77,10 @@ class PreparedCapacity {
       PreparedHierarchyMode hierarchy = PreparedHierarchyMode::ExpressedTree);
   const NumericalProfile &profile() const { return profile_; }
   PreparedHierarchyMode hierarchy_mode() const { return hierarchy_; }
-  bool scoped_rows() const { return hierarchy_ != PreparedHierarchyMode::ExpressedTree; }
+  bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }
+  bool scoped_rows() const {
+    return hierarchy_ != PreparedHierarchyMode::ExpressedTree && !independent_fields();
+  }
   bool editable_scopes() const {
     return hierarchy_ == PreparedHierarchyMode::ScopedCatalogue || separate_membership_roots();
   }

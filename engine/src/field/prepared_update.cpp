@@ -690,8 +690,10 @@ UpdateResult Harness::stage_current_admission(
     out.status = UpdateStatus::Unsupported;
     return out;
   }
+  const bool independent = prepared_->capacity.independent_fields();
   if (bootstrap && (prepared_->populated || prepared_->live.references() ||
-                    live_hierarchy_installed() || !focus || !focus_count)) {
+                    live_hierarchy_installed() || (!independent && !focus_count) ||
+                    (focus_count && !focus))) {
     out.status = UpdateStatus::InvalidInput;
     return out;
   }
@@ -700,7 +702,8 @@ UpdateResult Harness::stage_current_admission(
   if ((exchange_groups || exchange_group_count) &&
       (!outgoing || !exchange_groups || !exchange_group_count)) return out;
   if (restart && (!bootstrap || !commit)) return out;
-  const auto placed = restart ? placement_->stage_restart(commands,count,intrinsics,bodies,restart,placement_work)
+  const auto placed = (restart || (bootstrap && independent))
+      ? placement_->stage_starts(commands,count,intrinsics,bodies,restart,placement_work)
       : outgoing
       ? placement_->stage_exchange(expected, commands, count, intrinsics, bodies,
                                     outgoing, outgoing_count, placement_work, placement_cells,
@@ -749,6 +752,7 @@ UpdateResult Harness::update_prepared_impl(
     return answer;
   }
   auto &s = *prepared_;
+  const bool independent = s.capacity.independent_fields();
   const bool bootstrap = mode == PreparedUpdateMode::BootstrapProjection ||
                          mode == PreparedUpdateMode::BootstrapPreflight ||
                          mode == PreparedUpdateMode::BootstrapCommit;
@@ -774,7 +778,8 @@ UpdateResult Harness::update_prepared_impl(
   if (expected != s.generation)
     return reject(UpdateStatus::Stale);
   if (bootstrap && (s.populated || s.live.references() ||
-                    live_hierarchy_installed() || !focus || !focus_count))
+                    live_hierarchy_installed() || (!independent && !focus_count) ||
+                    (focus_count && !focus)))
     return reject(UpdateStatus::InvalidInput);
   if (refresh && !live_hierarchy_installed() && !bootstrap)
     return reject(UpdateStatus::Unsupported);
@@ -1268,7 +1273,7 @@ UpdateResult Harness::update_prepared_impl(
       return reject(UpdateStatus::InvalidNumerics);
     if (s.failure_point == 1)
       return reject(UpdateStatus::InvalidInput);
-    if (mode != PreparedUpdateMode::FixtureCommit) {
+    if (mode != PreparedUpdateMode::FixtureCommit && !independent) {
       if (!placement_->contacts_)
         return reject(UpdateStatus::Unsupported);
       const auto geometry = placement_->contacts_->validate(
@@ -1283,10 +1288,10 @@ UpdateResult Harness::update_prepared_impl(
         return reject(geometry.status == GeometryStatus::CapacityExhausted
                           ? UpdateStatus::CapacityExhausted
                           : UpdateStatus::InvalidNumerics);
-      if (mode == PreparedUpdateMode::GeneratedPreflight ||
-          mode == PreparedUpdateMode::BootstrapPreflight)
-        return reject(UpdateStatus::Ok);
     }
+    if (mode == PreparedUpdateMode::GeneratedPreflight ||
+        mode == PreparedUpdateMode::BootstrapPreflight)
+      return reject(UpdateStatus::Ok);
     // Claims begin mutation, even though no numerical survivor has been
     // written.
     answer.claims.particles_before = s.particles.size();
@@ -1467,7 +1472,7 @@ UpdateResult Harness::update_prepared_impl(
       answer.upload_bytes += s.candidate_focus.size() * sizeof(int);
       ++answer.synchronizations;
     }
-    if (generated_commit) {
+    if (generated_commit && !independent) {
       placement_->contacts_->publish(answer);
       if (s.failure_point == 6)
         throw std::runtime_error("injected failure after admission contact publication");
