@@ -659,8 +659,11 @@ assembly::PreparedStudySubmission retained_population_submission(
   limits[Budget::BootstrapCommands] = commands;
   limits[Budget::Batch] = batch;
   limits[Budget::PlacementWork] = 64*(reserved_rows+reserved_particles);
-  if (alternate)
-    limits[Budget::PlacementWork]+=32*batch+64*(reserved_particles+1)*(live_roots.size()+insertion_slots+1);
+  if (alternate) {
+    std::uint64_t sort_width=0;
+    for (auto width=reserved_particles; width>1; width>>=1) ++sort_width;
+    limits[Budget::PlacementWork]+=32*batch+(192+4*sort_width)*reserved_particles+8;
+  }
   // Native staging visits, coverage/response checks, and scalar copies are
   // work limits only. The backing reservations above are linear in source rows.
   limits[Budget::CascadeWork] = 64*(reserved_rows+1)*(reserved_rows+1);

@@ -33,10 +33,15 @@ class Placement {
   engine::CompiledKernel collect_, capture_, solve_, publish_, initialize_;
   engine::CompiledKernel bootstrap_solve_;
   engine::CompiledKernel exchange_reduce_, exchange_target_, exchange_balance_kernel_;
+  engine::CompiledKernel point_exchange_;
   std::unique_ptr<taichi::lang::Ndarray> exchange_state_;
   std::unique_ptr<taichi::lang::Ndarray> exchange_balance_, exchange_masses_;
+  std::unique_ptr<taichi::lang::Ndarray> point_exchange_rows_;
+  std::vector<std::uint64_t> point_exchange_values_;
   void build_exchange();
   void build_exchange_balance();
+  void build_point_exchange();
+  void reduce_point_exchange(int groups);
   void reduce_exchange(bool reconcile = false);
   void balance_exchange(int bodies, int begin = 0);
   void target_exchange(int begin = 0, int end = 0);

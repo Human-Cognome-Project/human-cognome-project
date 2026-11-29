@@ -74,5 +74,6 @@ struct UpdateResult {
   // Completed intradevice copy requests, separate from host transfer bytes.
   std::uint64_t native_copy_bytes{};
   UpdateClaimObservation claims{};
+  std::uint64_t exchange_record_visits{}, placement_synchronizations{};
 };
 }  // namespace field

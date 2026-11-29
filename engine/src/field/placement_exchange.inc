@@ -99,6 +99,48 @@ void Placement::balance_exchange(int bodies, int begin) {
   exchange_balance_kernel_.launch(c);
 }
 
+namespace {
+using ExchangeMoments = std::array<AllocaStmt *,7>;
+
+ExchangeMoments exchange_moments(IRBuilder &b,placement::Math &math) {
+  ExchangeMoments sum;
+  for (auto &value : sum) {
+    value=b.create_local_var(PrimitiveType::f64);
+    b.create_local_store(value,math.f(0));
+  }
+  return sum;
+}
+
+void accumulate_exchange(IRBuilder &b,placement::Math &math,const ExchangeMoments &sum,
+    ArgLoadStmt *body,Stmt *row,Stmt *mass,const std::array<AllocaStmt *,3> *magnitude=nullptr) {
+  b.create_local_store(sum[6],b.create_add(b.create_local_load(sum[6]),mass));
+  for (int k=0;k<6;++k) {
+    const int column=k<3 ? kPosX+k : kVelX+k-3;
+    auto *value=math.checked(b.create_global_load(b.create_external_ptr(body,{b.get_int32(column),row})),
+                             -256,128);
+    b.create_local_store(sum[k],b.create_add(b.create_local_load(sum[k]),b.create_mul(mass,value)));
+    if (magnitude && k>=3) {
+      auto *absolute=(*magnitude)[k-3];
+      b.create_local_store(absolute,b.create_add(b.create_local_load(absolute),
+                                                b.create_mul(mass,b.create_abs(value))));
+    }
+  }
+}
+
+std::array<Stmt *,7> finish_exchange(IRBuilder &b,placement::Math &math,const ExchangeMoments &sum) {
+  std::array<Stmt *,7> state;
+  auto *mass=b.create_local_load(sum[6]);
+  math.invalid(b.create_cmp_le(mass,math.f(0)));
+  auto *denominator=b.create_select(b.create_cmp_gt(mass,math.f(0)),mass,math.f(1));
+  for (int k=0;k<7;++k) {
+    state[k]=k==6 ? static_cast<Stmt *>(mass) : b.create_div(b.create_local_load(sum[k]),denominator);
+    // Bounded operands keep the reduction out of the FTZ domain.
+    math.invalid(b.create_logical_not(math.supported(state[k],-768,288)));
+  }
+  return state;
+}
+}
+
 void Placement::build_exchange() {
   IRBuilder b;
   auto *body = b.create_ndarray_arg_load({0}, PrimitiveType::f64, 2, 0),
@@ -109,13 +151,9 @@ void Placement::build_exchange() {
   auto *status = b.create_local_var(PrimitiveType::i32);
   b.create_local_store(status, b.get_int32(0));
   placement::Math m(b, status);
-  std::array<AllocaStmt *, 7> sum;
+  const auto sum=exchange_moments(b,m);
   std::array<AllocaStmt *, 3> magnitude;
   for (auto &v : magnitude) {
-    v = b.create_local_var(PrimitiveType::f64);
-    b.create_local_store(v, m.f(0));
-  }
-  for (auto &v : sum) {
     v = b.create_local_var(PrimitiveType::f64);
     b.create_local_store(v, m.f(0));
   }
@@ -138,25 +176,11 @@ void Placement::build_exchange() {
       auto *expected = b.create_global_load(b.create_external_ptr(source, {row}));
       m.invalid(b.create_cmp_ne(mass, b.create_cast(expected, PrimitiveType::f64)));
     }
-    b.create_local_store(sum[6], b.create_add(b.create_local_load(sum[6]), mass));
-    for (int k = 0; k < 6; ++k) {
-      auto *x = m.checked(value(k < 3 ? kPosX + k : kVelX + k - 3), -256, 128);
-      b.create_local_store(sum[k], b.create_add(b.create_local_load(sum[k]), b.create_mul(mass, x)));
-      if (k >= 3)
-        b.create_local_store(magnitude[k - 3], b.create_add(b.create_local_load(magnitude[k - 3]),
-            b.create_mul(mass, b.create_abs(x))));
-    }
+    accumulate_exchange(b,m,sum,body,row,mass,&magnitude);
   }
-  auto *mass = b.create_local_load(sum[6]);
-  m.invalid(b.create_cmp_le(mass, m.f(0)));
-  auto *denominator = b.create_select(b.create_cmp_gt(mass, m.f(0)), mass, m.f(1));
-  for (int k = 0; k < 7; ++k) {
-    Stmt *v = k == 6 ? static_cast<Stmt *>(mass) : b.create_div(b.create_local_load(sum[k]), denominator);
-    // Bounded operands keep products/sums/division out of the FTZ domain.
-    // Cancellation may produce small normal results; retain all f64 bits.
-    m.invalid(b.create_logical_not(m.supported(v, -768, 288)));
-    b.create_global_store(b.create_external_ptr(output, {b.get_int32(k)}), v);
-  }
+  const auto state=finish_exchange(b,m,sum);
+  for (int k=0;k<7;++k)
+    b.create_global_store(b.create_external_ptr(output,{b.get_int32(k)}),state[k]);
   b.create_global_store(b.create_external_ptr(output, {b.get_int32(7)}),
       b.create_cast(b.create_local_load(status), PrimitiveType::f64));
   for (int k = 0; k < 3; ++k) {
@@ -170,11 +194,11 @@ void Placement::build_exchange() {
                        Param::scalar(PrimitiveType::i32)},
       engine::MathMode::Strict);
   IRBuilder target;
-  auto *state = target.create_ndarray_arg_load({0}, PrimitiveType::f64, 1, 0),
+  auto *target_state = target.create_ndarray_arg_load({0}, PrimitiveType::f64, 1, 0),
        *focal = target.create_ndarray_arg_load({1}, PrimitiveType::f64, 1, 0);
   for (int k = 0; k < 4; ++k)
     target.create_global_store(target.create_external_ptr(focal, {target.get_int32(k)}),
-        target.create_global_load(target.create_external_ptr(state,
+        target.create_global_load(target.create_external_ptr(target_state,
             {target.get_int32(k == 3 ? 6 : k)})));
   auto *requests = target.create_ndarray_arg_load({2}, PrimitiveType::f64, 2, 0);
   auto *copy_loop = target.create_range_for(target.create_arg_load({3}, PrimitiveType::i32, false, 0),
@@ -184,7 +208,7 @@ void Placement::build_exchange() {
     for (int k = 0; k < 6; ++k)
       target.create_global_store(target.create_external_ptr(requests,
           {target.get_int32(3+k),target.get_loop_index(copy_loop)}),
-          target.create_global_load(target.create_external_ptr(state,{target.get_int32(k)})));
+          target.create_global_load(target.create_external_ptr(target_state,{target.get_int32(k)})));
   }
   exchange_target_ = engine::CompiledKernel(*h_.runtime_, "placement_exchange_target",
       target.extract_ir(), {Param::array(PrimitiveType::f64), Param::array(PrimitiveType::f64),
@@ -203,6 +227,73 @@ void Placement::target_exchange(int begin, int end) {
   engine::argument_int(c, 3, begin);
   engine::argument_int(c, 4, end);
   exchange_target_.launch(c);
+}
+
+void Placement::build_point_exchange() {
+  IRBuilder b;
+  auto *bodies=b.create_ndarray_arg_load({0},PrimitiveType::f64,2,0);
+  auto *rows=b.create_ndarray_arg_load({1},PrimitiveType::u64,2,0);
+  auto *requests=b.create_ndarray_arg_load({2},PrimitiveType::f64,2,0);
+  auto *counters=b.create_ndarray_arg_load({3},PrimitiveType::u64,1,0);
+  auto *group_count=b.create_arg_load({4},PrimitiveType::i32,false,0);
+  const auto counter=[&](int i) { return b.create_external_ptr(counters,{b.get_int32(i)}); };
+  const auto input=[&](int column,Stmt *index) {
+    return b.create_global_load(b.create_external_ptr(rows,{b.get_int32(column),index}));
+  };
+  for (int i=0;i<2;++i)
+    b.create_global_store(counter(i),b.create_cast(b.get_int32(0),PrimitiveType::u64));
+  auto *groups=b.create_range_for(b.get_int32(0),group_count,false,h_.runtime_->cpu_threads());
+  {
+    auto guard=b.get_loop_guard(groups);
+    auto *group=b.get_loop_index(groups);
+    auto *next=b.create_add(group,b.get_int32(1));
+    auto *first=b.create_cast(input(2,group),PrimitiveType::i32);
+    auto *end=b.create_cast(input(2,next),PrimitiveType::i32);
+    auto *status=b.create_local_var(PrimitiveType::i32);
+    b.create_local_store(status,b.get_int32(0));
+    placement::Math math(b,status);
+    const auto sum=exchange_moments(b,math);
+    auto *outgoing=b.create_range_for(first,end,false,1,0,true);
+    {
+      auto group_guard=b.get_loop_guard(outgoing);
+      auto *i=b.get_loop_index(outgoing);
+      auto *row=b.create_cast(input(0,i),PrimitiveType::i32);
+      auto *mass=math.checked(b.create_global_load(
+          b.create_external_ptr(bodies,{b.get_int32(kMass),row})),-128,128);
+      math.invalid(b.create_cmp_le(mass,math.f(0)));
+      math.invalid(b.create_cmp_ne(mass,b.create_cast(input(1,i),PrimitiveType::f64)));
+      accumulate_exchange(b,math,sum,bodies,row,mass);
+    }
+    const auto state=finish_exchange(b,math,sum);
+    b.create_atomic_or(counter(0),b.create_cast(b.create_local_load(status),PrimitiveType::u64));
+    b.create_atomic_add(counter(1),b.create_cast(b.create_sub(end,first),PrimitiveType::u64));
+    auto *incoming=b.create_range_for(b.create_cast(input(3,group),PrimitiveType::i32),
+                                      b.create_cast(input(3,next),PrimitiveType::i32),false,1,0,true);
+    {
+      auto group_guard=b.get_loop_guard(incoming);
+      auto *rank=b.get_loop_index(incoming);
+      for (int k=0;k<6;++k)
+        b.create_global_store(b.create_external_ptr(requests,{b.get_int32(3+k),rank}),state[k]);
+    }
+  }
+  point_exchange_=engine::CompiledKernel(*h_.runtime_,"placement_point_exchange",b.extract_ir(),
+      {Param::array(PrimitiveType::f64,2),Param::array(PrimitiveType::u64,2),
+       Param::array(PrimitiveType::f64,2),Param::array(PrimitiveType::u64),Param::scalar(PrimitiveType::i32)},
+      engine::MathMode::Strict);
+}
+
+void Placement::reduce_point_exchange(int groups) {
+  auto call=point_exchange_.invocation(true);
+  auto &c=call.get();
+  if (!c.prepared) {
+    h_.bind(c,0,h_.particle_array_.get(),h_.particle_values_,
+            {kParticleFieldCount,std::max(h_.particles_,1)});
+    c.set_arg_ndarray({1},*point_exchange_rows_);
+    c.set_arg_ndarray({2},*requests_);
+    c.set_arg_ndarray({3},*counts_);
+  }
+  engine::argument_int(c,4,groups);
+  point_exchange_.launch(c);
 }
 
 PlacementResult Placement::stage_exchange(std::uint64_t expected,
@@ -232,6 +323,9 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   const auto &limits=s.capacity.limits();
   PlacementResult out;
   out.generation=s.generation;
+  if (!h_.ready_) return out;
+  if (expected!=s.generation) { out.status=PlacementStatus::Stale;return out; }
+  if (std::fegetround()!=FE_TONEAREST) { out.status=PlacementStatus::Unsupported;return out; }
   out.status=PlacementStatus::InvalidInput;
   if (!commands || !inputs || !outgoing || !groups || !group_count ||
       group_count>bodies || group_count>outgoing_count || bodies>count ||
@@ -245,10 +339,10 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   if (outgoing_count+bodies>limits[Budget::Particles])
     return exhaust(Budget::Particles,outgoing_count+bodies,limits[Budget::Particles]);
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
-  const auto fixed=s.new_row_values.size()+request_values_.size()+8*(count+outgoing_count+bodies+group_count);
-  const auto per_group=64*(limits[Budget::Particles]+1);
-  const auto required=group_count+1>(UINT64_MAX-fixed)/per_group
-      ? UINT64_MAX : fixed+per_group*(group_count+1);
+  std::uint64_t sort_width=0;
+  for (auto width=outgoing_count; width>1; width>>=1) ++sort_width;
+  const auto required=s.new_row_values.size()+request_values_.size()+point_exchange_values_.size()+
+      keep_values_.size()+8*count+(64+4*sort_width)*outgoing_count+64*(bodies+group_count);
   if (work>limits[Budget::PlacementWork] || required>work)
     return exhaust(Budget::PlacementWork,std::max(work,required),std::min(work,limits[Budget::PlacementWork]));
   out.work=required;
@@ -265,58 +359,85 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     request_values_[stride+i]=in.radius;
     request_values_[2*stride+i]=double(i);
   }
-  const auto acquire=[&](const engine::RecordHandle *rows,std::size_t width) {
-    const auto state=stage_exchange_state(expected,rows,width,work,true);
-    out.upload_bytes+=state.upload_bytes;
-    out.readback_bytes+=state.readback_bytes;
-    out.synchronizations+=state.synchronizations;
-    if (state.status==UpdateStatus::Ok) return true;
-    out.status=translate(state.status);
-    out.failure=state.failure;
-    return false;
-  };
+  std::fill(keep_values_.begin(),keep_values_.end(),0);
+  auto *records=point_exchange_values_.data();
+  const auto row_stride=std::size_t(h_.particles_)+1;
+  auto *masses=records+row_stride;
+  auto *old_offsets=masses+row_stride;
+  auto *new_offsets=old_offsets+row_stride;
+  std::uint64_t total_mass=0;
+  for (std::size_t i=0;i<outgoing_count;++i) {
+    const auto &claim=outgoing[i];
+    const auto row=claim.record;
+    if (row<0 || row>=h_.particles_ || !claim.context || !same_handle(claim,s.particle_headers[row])) {
+      out.status=PlacementStatus::Stale;
+      return out;
+    }
+    if (keep_values_[row]) return out;
+    keep_values_[row]=1;
+    records[i]=row;
+    const auto mass=s.source_masses[row];
+    if (!mass || mass>(UINT64_C(1)<<53)-total_mass) {
+      out.status=PlacementStatus::Unsupported;
+      return out;
+    }
+    total_mass+=mass;
+  }
+  std::size_t retired=0;
+  for (std::size_t i=0;i<count;++i) if (commands[i].operation==UpdateOp::RetireParticle) {
+    const auto &ref=commands[i].first;
+    const auto row=ref.handle.record;
+    if (ref.command>=0 || row<0 || row>=h_.particles_ || !keep_values_[row] ||
+        !same_handle(ref.handle,s.particle_headers[row])) return out;
+    keep_values_[row]=0;
+    ++retired;
+  }
+  if (retired!=outgoing_count) return out;
+  old_offsets[0]=new_offsets[0]=0;
+  std::size_t old_end=0,new_end=0;
+  for (std::size_t i=0;i<group_count;++i) {
+    const auto &group=groups[i];
+    if (group.outgoing_begin!=old_end || group.incoming_begin!=new_end ||
+        !group.outgoing_count || !group.incoming_count ||
+        group.outgoing_count>outgoing_count-old_end || group.incoming_count>bodies-new_end) return out;
+    old_end+=group.outgoing_count;
+    new_end+=group.incoming_count;
+    old_offsets[i+1]=old_end;
+    new_offsets[i+1]=new_end;
+    // Preserve the physical-record summation order of the former mask scan.
+    std::sort(records+group.outgoing_begin,records+old_end);
+    std::uint64_t old_mass=0,new_mass=0;
+    for (auto j=group.outgoing_begin;j<old_end;++j) {
+      masses[j]=s.source_masses[records[j]];
+      old_mass+=masses[j];
+    }
+    for (auto j=group.incoming_begin;j<new_end;++j) {
+      const auto mass=*commands[j].exact_mass;
+      if (mass>(UINT64_C(1)<<53)-new_mass) return out;
+      new_mass+=mass;
+    }
+    if (old_mass!=new_mass) return out;
+  }
+  if (old_end!=outgoing_count || new_end!=bodies) return out;
   try {
-    if (!acquire(outgoing,outgoing_count)) return out;
-    std::size_t retired=0;
-    for (std::size_t i=0;i<count;++i) if (commands[i].operation==UpdateOp::RetireParticle) {
-      const auto &ref=commands[i].first;
-      const auto row=ref.handle.record;
-      if (ref.command>=0 || row<0 || row>=h_.particles_ || !keep_values_[row]) return out;
-      keep_values_[row]=0;
-      ++retired;
-    }
-    if (retired!=outgoing_count) return out;
-    std::size_t old_end=0,new_end=0;
-    for (std::size_t i=0;i<group_count;++i) {
-      const auto &group=groups[i];
-      if (group.outgoing_begin!=old_end || group.incoming_begin!=new_end ||
-          !group.outgoing_count || !group.incoming_count ||
-          group.outgoing_count>outgoing_count-old_end || group.incoming_count>bodies-new_end) return out;
-      std::uint64_t old_mass=0,new_mass=0;
-      for (std::size_t j=0;j<group.outgoing_count;++j)
-        old_mass+=s.source_masses[outgoing[old_end+j].record];
-      for (std::size_t j=0;j<group.incoming_count;++j) {
-        const auto mass=*commands[new_end+j].exact_mass;
-        if (mass>(UINT64_C(1)<<53)-new_mass) return out;
-        new_mass+=mass;
-      }
-      if (old_mass!=new_mass) return out;
-      old_end+=group.outgoing_count;
-      new_end+=group.incoming_count;
-    }
-    if (old_end!=outgoing_count || new_end!=bodies) return out;
+    h_.validate_prepared_bindings();
+    engine::upload(*point_exchange_rows_,records,point_exchange_values_.size()*sizeof(std::uint64_t));
     engine::upload(*requests_,request_values_.data(),request_values_.size()*sizeof(double));
-    out.upload_bytes+=request_values_.size()*sizeof(double);
-    for (std::size_t i=0;i<group_count;++i) {
-      const auto &group=groups[i];
-      if (!acquire(outgoing+group.outgoing_begin,group.outgoing_count)) return out;
-      target_exchange(int(group.incoming_begin),int(group.incoming_begin+group.incoming_count));
-    }
+    out.upload_bytes=point_exchange_values_.size()*sizeof(std::uint64_t)+request_values_.size()*sizeof(double);
+    reduce_point_exchange(int(group_count));
     // The native reduction's centre and velocity become the transient
     // replacement rows directly. Coincident parts require no search.
     initialize(int(bodies),point_exchange_mode);
     h_.runtime_->synchronize();
     ++out.synchronizations;
+    std::array<std::uint64_t,2> diagnostics{};
+    engine::readback(*counts_,diagnostics.data(),sizeof(diagnostics));
+    out.readback_bytes=sizeof(diagnostics);
+    out.exchange_record_visits=diagnostics[1];
+    if (diagnostics[0] || diagnostics[1]!=outgoing_count) {
+      out.status=PlacementStatus::InvalidNumerics;
+      return out;
+    }
     out.placements=bodies;
     out.status=PlacementStatus::Ok;
     return out;

@@ -5,6 +5,7 @@
 #include "field/cascade_source.h"
 #include <chrono>
 #include <new>
+#include <set>
 #include <stdexcept>
 
 namespace assembly::detail {
@@ -262,6 +263,10 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
   report.owner = rows.source.owner();
   report.instance = rows.source.instance();
   report.origins = rows.source.origins();
+  std::set<std::string> reported_origins;
+  if (edits_ || lod_)
+    for (const auto &origin : report.origins)
+      reported_origins.insert(occurrence_text(origin.occurrence));
   auto &mapping = report.prepared;
   mapping.capacity = h_.particle_capacity();
   mapping.scales.assign(rows.scales.begin(),rows.scales.end());
@@ -273,16 +278,10 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
   for (std::size_t i=0; i<rows.occurrences.size(); ++i) {
     const auto body = rows.body(i);
     const auto &entry = body.source;
-    if (edits_ || lod_) {
-      bool origin=false;
-      for (const auto &item : report.origins)
-        if (item.occurrence.study == rows.source.study() && item.occurrence.source == entry.occurrence) {
-          origin=true; break;
-        }
-      if (!origin)
-        report.origins.push_back({{rows.source.study(),entry.occurrence},entry.definition,{}});
-    }
-    Occurrence occurrence{InputText(occurrence_text(rows.source.study(),entry.occurrence)),
+    const auto id=occurrence_text(rows.source.study(),entry.occurrence);
+    if ((edits_ || lod_) && reported_origins.insert(id).second)
+      report.origins.push_back({{rows.source.study(),entry.occurrence},entry.definition,{}});
+    Occurrence occurrence{InputText(id),
         InputText(warm::key(entry.definition.object)),body.claim.record,entry.node,{},{}};
     mapping.particles.push_back({std::move(occurrence),body.exact_mass,{},{},0,0});
   }

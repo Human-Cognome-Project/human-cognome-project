@@ -598,24 +598,35 @@ void independent_exchange(ActiveSession &session, field::HostPath path) {
     const auto previous_roots=roots(before);
     PreparedLodEdit edit{desired,*before.prepared_generation};
     edit.placement_work=0;
-    const auto refused=session.lod_prepared(handle,owner,edit).publication;
-    const auto preserved=observe();
-    check(refused.status==field::UpdateStatus::CapacityExhausted &&
-          refused.failure.budget==Budget::PlacementWork && preserved.tick==before.tick &&
-          preserved.prepared_generation==before.prepared_generation &&
-          preserved.report.prepared_exposure==before.report.prepared_exposure &&
-          std::equal(before.body_records.begin(),before.body_records.end(),
-                     preserved.body_records.begin(),preserved.body_records.end(),field::detail::same_handle) &&
-          preserved.response_trace==before.response_trace &&
-          preserved.report.particles64==before.report.particles64 &&
-          preserved.report.groups64==before.report.groups64,"refused exchange changed published state");
+    const auto check_refusal=[&](const field::UpdateResult &refused,Budget budget) {
+      const auto preserved=observe();
+      check(refused.status==field::UpdateStatus::CapacityExhausted &&
+            refused.failure.budget==budget && preserved.tick==before.tick &&
+            preserved.prepared_generation==before.prepared_generation &&
+            preserved.report.prepared_exposure==before.report.prepared_exposure &&
+            std::equal(before.body_records.begin(),before.body_records.end(),
+                       preserved.body_records.begin(),preserved.body_records.end(),field::detail::same_handle) &&
+            preserved.response_trace==before.response_trace &&
+            preserved.report.particles64==before.report.particles64 &&
+            preserved.report.groups64==before.report.groups64,"refused exchange changed published state");
+    };
+    check_refusal(session.lod_prepared(handle,owner,edit).publication,Budget::PlacementWork);
     edit.placement_work=UINT64_MAX;
+    edit.hierarchy_work=0;
+    const auto late=session.lod_prepared(handle,owner,edit).publication;
+    check_refusal(late,Budget::CascadeWork);
+    check(late.exchange_record_visits==before.body_records.size() && late.placement_synchronizations==1,
+          "late refusal did not stage the outgoing cohort in one batch");
+    edit.hierarchy_work=UINT64_MAX;
     const auto changed=session.lod_prepared(handle,owner,edit).publication;
     const auto after=observe();
     check(changed.status==field::UpdateStatus::Ok && after.tick==before.tick &&
           *after.prepared_generation==*before.prepared_generation+1 &&
           after.report.prepared_exposure==desired && after.response_trace.at("status")=="ok",
           "exposure retry did not publish once");
+    check(changed.exchange_record_visits==before.body_records.size() &&
+          changed.placement_synchronizations==1,
+          "point exchange did not reduce the outgoing cohort in one batch");
     edit.expected_generation=*after.prepared_generation;
     const auto repeated=session.lod_prepared(handle,owner,edit).publication;
     check(repeated.status==field::UpdateStatus::NoChange &&
