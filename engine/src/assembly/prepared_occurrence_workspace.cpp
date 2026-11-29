@@ -1,4 +1,5 @@
 #include "assembly/prepared_occurrence_workspace.h"
+#include "assembly/prepared_lod_workspace.h"
 #include "field/prepared_storage.h"
 #include "field/cascade_source.h"
 #include <algorithm>
@@ -480,15 +481,17 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
     out.publication.status=field::UpdateStatus::Unsupported;
     return out;
   }
-  if(lod_)return edit_lod_presence(request);
-  if (!edits_) { out.publication.status=field::UpdateStatus::Unsupported; return out; }
+  if(lod_ && !independent)return edit_lod_presence(request);
+  if (!edits_ && !lod_) { out.publication.status=field::UpdateStatus::Unsupported; return out; }
   using Clock=std::chrono::steady_clock;
   const auto elapsed=[](Clock::time_point start) {
     return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
   };
   const auto preparation_started=Clock::now();
   PreparationWork work(request.preparation_work);
-  try { out.publication=edits_->prepare(*this,request,work); }
+  try {
+    out.publication=lod_ ? lod_->presence(*this,request,work) : edits_->prepare(*this,request,work);
+  }
   catch (const PreparationStop &stop) {
     out.preparation=stop.result; out.preparation_ms=elapsed(preparation_started); return out;
   }
@@ -532,10 +535,14 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
 }
 
 field::UpdateResult PreparedStudyOwner::stage_insertion(const PendingInsertion &pending, bool commit) {
-  return h_.stage_current_admission(generation_,edits_->commands_.data(),edits_->commands_.size(),
-      edits_->incoming_intrinsics_.data(),edits_->incoming_intrinsics_.size(),edits_->hierarchy(),
+  const auto &commands=lod_ ? lod_->commands_ : edits_->commands_;
+  const auto &intrinsics=lod_ ? lod_->intrinsics_ : edits_->incoming_intrinsics_;
+  const auto &starts=lod_ ? lod_->starts_ : edits_->starts_;
+  const auto hierarchy=lod_ ? lod_->hierarchy() : edits_->hierarchy();
+  return h_.stage_current_admission(generation_,commands.data(),commands.size(),
+      intrinsics.data(),intrinsics.size(),hierarchy,
       pending.placement_work,pending.placement_cells,pending.hierarchy_work,commit,false,nullptr,0,
-      nullptr,0,nullptr,0,edits_->starts_.data());
+      nullptr,0,nullptr,0,starts.data());
 }
 
 field::UpdateResult PreparedStudyOwner::complete_insertion() {
@@ -546,7 +553,8 @@ field::UpdateResult PreparedStudyOwner::complete_insertion() {
     if (h_.prepared_storage().completed_ticks != tick ||
         h_.prepared_storage().generation != result.generation)
       throw std::runtime_error("prepared owner: inconsistent insertion publication");
-    edits_->publish(*this);
+    if (lod_) lod_->publish(*this);
+    else edits_->publish(*this);
     generation_=result.generation;
     if (!ready()) throw std::runtime_error("prepared owner: stale inserted mapping");
   }

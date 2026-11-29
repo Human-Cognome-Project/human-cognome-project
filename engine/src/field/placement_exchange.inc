@@ -211,6 +211,9 @@ PlacementResult Placement::stage_exchange(std::uint64_t expected,
     const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     std::uint64_t work, std::uint64_t cells,
     const PlacementExchangeGroup *groups, std::size_t group_count) {
+  if (h_.prepared_->capacity.independent_fields())
+    return stage_point_exchange(expected,commands,command_count,inputs,body_count,
+                                outgoing,outgoing_count,work,groups,group_count);
   if (!outgoing || !outgoing_count) {
     PlacementResult result;
     result.status = PlacementStatus::InvalidInput;
@@ -219,6 +222,108 @@ PlacementResult Placement::stage_exchange(std::uint64_t expected,
   }
   return attempt(expected, commands, command_count, inputs, body_count, work, cells,
                  false, false, nullptr, 0, outgoing, outgoing_count, groups, group_count);
+}
+
+PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
+    const UpdateCommand *commands, std::size_t count, const PlacementIntrinsic *inputs,
+    std::size_t bodies, const engine::RecordHandle *outgoing, std::size_t outgoing_count,
+    std::uint64_t work, const PlacementExchangeGroup *groups, std::size_t group_count) {
+  auto &s=*h_.prepared_;
+  const auto &limits=s.capacity.limits();
+  PlacementResult out;
+  out.generation=s.generation;
+  out.status=PlacementStatus::InvalidInput;
+  if (!commands || !inputs || !outgoing || !groups || !group_count ||
+      group_count>bodies || group_count>outgoing_count || bodies>count ||
+      outgoing_count!=s.live.particles) return out;
+  const auto exhaust=[&](Budget budget,std::uint64_t required,std::uint64_t allowed) {
+    out.status=PlacementStatus::CapacityExhausted;
+    out.failure={budget,required,allowed};
+    return out;
+  };
+  if (count>limits[Budget::Batch]) return exhaust(Budget::Batch,count,limits[Budget::Batch]);
+  if (outgoing_count+bodies>limits[Budget::Particles])
+    return exhaust(Budget::Particles,outgoing_count+bodies,limits[Budget::Particles]);
+  if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
+  const auto fixed=s.new_row_values.size()+request_values_.size()+8*(count+outgoing_count+bodies+group_count);
+  const auto per_group=64*(limits[Budget::Particles]+1);
+  const auto required=group_count+1>(UINT64_MAX-fixed)/per_group
+      ? UINT64_MAX : fixed+per_group*(group_count+1);
+  if (work>limits[Budget::PlacementWork] || required>work)
+    return exhaust(Budget::PlacementWork,std::max(work,required),std::min(work,limits[Budget::PlacementWork]));
+  out.work=required;
+  const auto stride=s.capacity.command_capacity();
+  std::fill(request_values_.begin(),request_values_.end(),0);
+  for (std::size_t i=0;i<bodies;++i) {
+    const auto &in=inputs[i];
+    if (in.command!=i || in.order!=i || commands[i].operation!=UpdateOp::DefineParticle ||
+        !in.geometry.complete || !in.geometry.definition || !in.geometry.revision ||
+        !commands[i].exact_mass || !*commands[i].exact_mass ||
+        *commands[i].exact_mass>(UINT64_C(1)<<53) || in.mass!=double(*commands[i].exact_mass) ||
+        !radius_supported(in.radius)) return out;
+    request_values_[i]=in.mass;
+    request_values_[stride+i]=in.radius;
+    request_values_[2*stride+i]=double(i);
+  }
+  const auto acquire=[&](const engine::RecordHandle *rows,std::size_t width) {
+    const auto state=stage_exchange_state(expected,rows,width,work,true);
+    out.upload_bytes+=state.upload_bytes;
+    out.readback_bytes+=state.readback_bytes;
+    out.synchronizations+=state.synchronizations;
+    if (state.status==UpdateStatus::Ok) return true;
+    out.status=translate(state.status);
+    out.failure=state.failure;
+    return false;
+  };
+  try {
+    if (!acquire(outgoing,outgoing_count)) return out;
+    std::size_t retired=0;
+    for (std::size_t i=0;i<count;++i) if (commands[i].operation==UpdateOp::RetireParticle) {
+      const auto &ref=commands[i].first;
+      const auto row=ref.handle.record;
+      if (ref.command>=0 || row<0 || row>=h_.particles_ || !keep_values_[row]) return out;
+      keep_values_[row]=0;
+      ++retired;
+    }
+    if (retired!=outgoing_count) return out;
+    std::size_t old_end=0,new_end=0;
+    for (std::size_t i=0;i<group_count;++i) {
+      const auto &group=groups[i];
+      if (group.outgoing_begin!=old_end || group.incoming_begin!=new_end ||
+          !group.outgoing_count || !group.incoming_count ||
+          group.outgoing_count>outgoing_count-old_end || group.incoming_count>bodies-new_end) return out;
+      std::uint64_t old_mass=0,new_mass=0;
+      for (std::size_t j=0;j<group.outgoing_count;++j)
+        old_mass+=s.source_masses[outgoing[old_end+j].record];
+      for (std::size_t j=0;j<group.incoming_count;++j) {
+        const auto mass=*commands[new_end+j].exact_mass;
+        if (mass>(UINT64_C(1)<<53)-new_mass) return out;
+        new_mass+=mass;
+      }
+      if (old_mass!=new_mass) return out;
+      old_end+=group.outgoing_count;
+      new_end+=group.incoming_count;
+    }
+    if (old_end!=outgoing_count || new_end!=bodies) return out;
+    engine::upload(*requests_,request_values_.data(),request_values_.size()*sizeof(double));
+    out.upload_bytes+=request_values_.size()*sizeof(double);
+    for (std::size_t i=0;i<group_count;++i) {
+      const auto &group=groups[i];
+      if (!acquire(outgoing+group.outgoing_begin,group.outgoing_count)) return out;
+      target_exchange(int(group.incoming_begin),int(group.incoming_begin+group.incoming_count));
+    }
+    // The native reduction's centre and velocity become the transient
+    // replacement rows directly. Coincident parts require no search.
+    initialize(int(bodies),point_exchange_mode);
+    h_.runtime_->synchronize();
+    ++out.synchronizations;
+    out.placements=bodies;
+    out.status=PlacementStatus::Ok;
+    return out;
+  } catch (...) {
+    h_.ready_=false;
+    throw;
+  }
 }
 
 void Placement::reduce_exchange(bool reconcile) {

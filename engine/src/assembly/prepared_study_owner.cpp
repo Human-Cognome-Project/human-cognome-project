@@ -114,6 +114,8 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
     if (owner->edits_) {
       out.address_selection_work=owner->edits_->address_selection_work_;
       out.descriptor_index_bytes=owner->edits_->field_cursors_.capacity()*sizeof(std::size_t);
+    } else if (owner->lod_ && owner->lod_->independent_) {
+      out.descriptor_index_bytes=owner->lod_->field_cursors_.capacity()*sizeof(std::size_t);
     }
     out.owner = std::move(owner);
     out.status = AdmissionPlanStatus::Ok;

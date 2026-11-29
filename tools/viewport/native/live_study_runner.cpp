@@ -69,9 +69,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
                    std::optional<std::uint64_t> saved_tick) {
   auto source=request.source;
   const auto catalogue=request.bindings.bodies;
-  const bool catalogue_edits=request.lod_alternative && !request.lod_alternative->initially_live.empty();
-  const bool byte_focus=request.capacity.separate_membership_roots();
   const bool independent=request.capacity.independent_fields();
+  const bool catalogue_edits=!independent && request.lod_alternative && !request.lod_alternative->initially_live.empty();
+  const bool byte_focus=request.capacity.separate_membership_roots();
   const auto limits=request.capacity.limits();
   const auto reserved_workspace = independent ? field::detail::PreparedStorage::workspace_bytes(
       limits,request.capacity.profile(),request.capacity.hierarchy_mode()) : 0;
@@ -150,7 +150,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     result["pace_ms"]=period.count();
     result["running"]=running;
     auto exposure = state.report.prepared_exposure;
-    if (independent) exposure = source->shared_recipe().selections.front().exposure;
+    if (independent && !exposure) exposure=source->shared_recipe().selections.front().exposure;
     if (exposure) result["exposure"]=*exposure==warm::Exposure::Parts?"parts":"aggregate";
     result["completed_tick"]=state.tick;
     result["generation"]=*state.prepared_generation;
@@ -310,7 +310,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         }
       } else if(command == "lod" && (argument=="aggregate" || argument=="parts")) {
         assembly::PreparedLodEdit edit{argument=="parts"?warm::Exposure::Parts:warm::Exposure::Aggregate,*observe().prepared_generation};
-        edit.preparation_work=10000000;edit.placement_work=100000000;edit.placement_cells=65536;edit.hierarchy_work=1000000;
+        if (!independent) {
+          edit.preparation_work=10000000;edit.placement_work=100000000;edit.placement_cells=65536;edit.hierarchy_work=1000000;
+        }
         const auto result=session.lod_prepared(handle,source->owner(),edit);
         const auto &p=result.publication;
         if(p.status!=field::UpdateStatus::Ok && p.status!=field::UpdateStatus::NoChange)rejected=true;

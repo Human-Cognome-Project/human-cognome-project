@@ -21,6 +21,7 @@ void help() {
       "Use open SELECTION REVISION with the offered retained recipe pin.\n"
       "With --retained, repeat --letter ADDRESS to offer a catalogue and use open DEFINITION REVISION.\n"
       "With --exposure aggregate|parts, use bare open to start all requested letters with independent fields.\n"
+      "Use lod aggregate or lod parts to exchange their exposure at the current completed tick.\n"
       "With --exposure, --insertion-slots N reserves space for insert ENTRY TEMPLATE [X Y Z].\n"
       "Every exposed body of the new root enters at the supplied point, which defaults to the origin.\n"
       "With --letter, --focus-byte ADDRESS selects a shared direct byte of the declared roots.\n"
