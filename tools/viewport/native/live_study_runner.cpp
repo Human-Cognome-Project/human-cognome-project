@@ -4,7 +4,9 @@
 #include "assembly/prepared_occurrence_edit.h"
 #include "field/prepared_storage.h"
 #include <iostream>
+#include <set>
 #include <sstream>
+#include <string_view>
 
 namespace viewport {
 namespace {
@@ -150,6 +152,12 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     result["owner_metadata_bytes"]=resources->result().live_bytes;
     result["owner_setup_peak_bytes"]=resources->result().peak_bytes;
     if (independent && result.contains("admission")) {
+      // This context has been filtered to the bodies in the completed report.
+      // The aggregate identity is shared by all exposed parts of a root.
+      std::set<std::string_view> roots;
+      for (const auto &item : context.occurrences)
+        roots.insert(item.second.aggregate);
+      result["admission"]["admitted_roots"] = roots.size();
       result["admission"]["participation"] = state.native_participation_rows;
       result["reservation"]["native_inventory_bytes"] = state.reserved_native_bytes;
     }
@@ -202,14 +210,14 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     const auto &publication = submitted.publication;
     created["native_startup_ms"] = startup_ms;
     created["admission"]={{"requested_roots",source->shared_recipe().selections.size()},
-        {"admitted_roots",source->shared_recipe().selections.size()},
         {"admitted_bodies",publication.claims.particles_after},{"fields",publication.claims.fields_after},
         {"responses",publication.responses},
         {"structure_visits",publication.structural_visits},{"index_visits",publication.index_visits}};
     created["native_claims"]={{"sampled",publication.claims.sampled},
         {"particles_peak",publication.claims.particles_peak},{"fields_peak",publication.claims.fields_peak}};
     created["reservation"]={{"typed_workspace_bytes",reserved_workspace},
-        {"numerical_array_bytes",reserved_numerical},{"tick_work_limit",limits[field::Budget::TickWork]}};
+        {"numerical_array_bytes",reserved_numerical},{"scratch_allowance_bytes",limits[field::Budget::ScratchBytes]},
+        {"tick_work_limit",limits[field::Budget::TickWork]}};
   }
   if (physical_mass) created["physical_mass_per_occurrence"] = *physical_mass;
   if (source_mass) created["exact_source_mass_per_occurrence"] = *source_mass;

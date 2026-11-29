@@ -121,7 +121,7 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   CentroidCascade::append_layout(l, result);
   LiveHierarchy::append_layout(l, result);
   TickExecution::append_layout(l, result);
-  Placement::append_layout(l, result);
+  Placement::append_layout(validate, result);
   return result;
 }
 std::size_t PreparedStorage::workspace_bytes(const BudgetDemand &l,

@@ -62,8 +62,9 @@ bool radius_supported(double x) {
 }
 }  // namespace
 
-void Placement::append_layout(const BudgetDemand &l,
+void Placement::append_layout(const PreparedCapacity &capacity,
                               std::vector<StorageExtent> &out) {
+  const auto &l = capacity.limits();
   if (!l[Budget::PlacementWork])
     return;
   const auto p = std::max<std::uint64_t>(l[Budget::Particles], 1),
@@ -104,7 +105,8 @@ void Placement::append_layout(const BudgetDemand &l,
         l[Budget::Participation], 1), sizeof(std::uint64_t));
     add("bootstrap-focal-control", 1, sizeof(Ndarray) + 4 * sizeof(int));
   }
-  AdmissionContacts::append_layout(l, out);
+  if (!capacity.independent_fields())
+    AdmissionContacts::append_layout(l, out);
 }
 Placement::Placement(Harness &h) : h_(h) {
   if (!h.prepared_ || !h.activity_ || !h.profile_.wide() ||

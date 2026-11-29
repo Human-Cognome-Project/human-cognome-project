@@ -6,7 +6,7 @@ namespace field::detail {
 class AdmissionContacts;
 class Placement {
  public:
-  static void append_layout(const BudgetDemand &, std::vector<StorageExtent> &);
+  static void append_layout(const PreparedCapacity &, std::vector<StorageExtent> &);
   ~Placement();
   PlacementResult query(std::uint64_t,
                         const UpdateCommand *,
