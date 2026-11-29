@@ -136,6 +136,7 @@ struct PreparedOwnerResult {
   PreparationResult plan_work, metadata_work;
   field::BudgetFailure failure;
   ReservationResult reservation;
+  std::uint64_t address_selection_work{};
   ReservedUnique<PreparedStudyOwner> owner;
 };
 }

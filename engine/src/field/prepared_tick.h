@@ -31,5 +31,6 @@ struct TickResult {
   GeometryResult current, candidate;
   // An insertion publication after the completed numerical phase of this tick.
   std::optional<UpdateResult> insertion;
+  double insertion_publication_ms{};
 };
 }  // namespace field

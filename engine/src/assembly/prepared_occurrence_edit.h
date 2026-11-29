@@ -27,6 +27,7 @@ struct PreparedOccurrenceEditResult {
   field::UpdateResult publication;
   detail::PreparationResult preparation;
   bool queued{};
+  double preparation_ms{}, preflight_ms{};
 };
 struct PreparedLodEdit {
   warm::Exposure exposure{warm::Exposure::Aggregate};

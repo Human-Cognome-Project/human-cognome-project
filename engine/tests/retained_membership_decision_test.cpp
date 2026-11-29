@@ -1,4 +1,5 @@
 #include "retained_membership_fixture.h"
+#include "assembly/prepared_occurrence_edit.h"
 #include "assembly/prepared_submission.h"
 #include "snapshot.h"
 #include "hierarchy_entry_trace.h"
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <string_view>
 
 namespace {
 using namespace assembly;
@@ -172,26 +174,31 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
     if (row.id.path.empty() == is_parts) continue;
     const auto i = fixture.tools.at(row.definition);
     const auto &definition = fixture.base.tools[i];
+    const int sparse_addresses[]{2,0,6};
+    const auto address=is_parts ? int(binding.bodies.size()) : sparse_addresses[binding.bodies.size()];
     binding.bodies.push_back({{source->study(),row.id},definition.ref,row.node,1,
-        int(binding.bodies.size()),double(*definition.mass),{i+1,1,true}});
+        address,double(*definition.mass),{i+1,1,true}});
   }
   const auto rows = is_parts ? 17 : 12;
   const auto fields = is_parts ? 10 : 9;
   auto limits = capacity().limits();
-  limits[Budget::Potential] = limits[Budget::Particles] = 3;
+  limits[Budget::Potential] = is_parts ? 3 : 8;
+  limits[Budget::Particles] = is_parts ? 3 : 5;
   limits[Budget::Fields] = limits[Budget::CascadeNodes] = fields;
   limits[Budget::Participation] = limits[Budget::CascadeCoverage] =
-      limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = rows;
+      limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = rows+(is_parts ? 0 : 8);
   limits[Budget::Focus] = limits[Budget::Contacts] = limits[Budget::GeometryWork] =
       limits[Budget::CascadeLinks] = 0;
   limits[Budget::CascadeLevels] = 1;
   limits[Budget::BootstrapCommands] = 3+fields+rows;
+  if (!is_parts) limits[Budget::Batch] = 5;
   limits[Budget::PlacementCells] = 1;
   const auto make_request = [&](field::BudgetDemand d) {
     PreparedStudySubmission request{source,binding,
         field::PreparedCapacity(d,field::NumericalProfile::trial(),
                                 field::PreparedHierarchyMode::IndependentFields),resources()};
     request.path = path;
+    request.editable_occurrences = !is_parts;
     return request;
   };
   if (is_parts) {
@@ -215,6 +222,10 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
             state.response_trace.at("status") == "ok" &&
             state.response_trace.at("rows").size() == std::size_t(rows),
         "independent admission lost fields, bodies or rows");
+  if (!is_parts)
+    check(result.address_selection_work>0 && state.body_records[0].address==2 &&
+              state.body_records[1].address==0 && state.body_records[2].address==6,
+          "spare selection changed the declaration order or addresses");
 
   using EntryCounts = std::map<std::uint64_t,std::uint64_t>;
   using Key = std::pair<GroupKind,std::string>;
@@ -298,6 +309,77 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
         "independent field owner must tick with zero contact work");
   std::cout << "independent_field_admission,parts=" << is_parts << ",bodies=3,fields=" << fields << ",rows="
             << rows << ",geometry_work=" << tick.geometry_work << " PASS\n";
+  if (is_parts) return;
+
+  const auto &handle=*result.handle;
+  const auto before=viewport::observe(session,owner,handle);
+  PreparedOccurrenceEdit edit{{source->study(),{10,{}}},true};
+  edit.clone_from=OccurrenceKey{source->study(),{1,{}}};
+  const field::FrameAnchor insertion_point{0.75,0,0};
+  edit.insertion_point=insertion_point;
+  edit.expected_generation=*before.prepared_generation;
+  auto queued=session.edit_prepared(handle,owner,edit);
+  check(queued.queued && queued.publication.status==field::UpdateStatus::Ok &&
+            queued.publication.generation==edit.expected_generation,
+        "independent insertion was not queued against the completed generation");
+  const auto short_tick=session.tick_prepared(handle,owner,parameters,tick.required_work-1,0);
+  const auto refused=viewport::observe(session,owner,handle);
+  check(short_tick.status==field::TickStatus::CapacityExhausted &&
+            short_tick.failure.budget==Budget::TickWork &&
+            short_tick.failure.required==tick.required_work &&
+            short_tick.failure.capacity+1==short_tick.failure.required &&
+            !short_tick.insertion && refused.tick==before.tick &&
+            refused.prepared_generation==before.prepared_generation &&
+            refused.body_records.size()==before.body_records.size() &&
+            refused.report.particles64==before.report.particles64 &&
+            refused.report.groups64==before.report.groups64,
+        "short tick published part of the pending insertion");
+  const auto retry=session.tick_prepared(handle,owner,parameters);
+  const auto admitted=viewport::observe(session,owner,handle);
+  const auto position_of=[&](const viewport::CompletedState &sample,std::uint64_t entry) {
+    const auto identity=occurrence_text(source->study(),{entry,{}});
+    const auto &particles=sample.report.prepared.particles;
+    const auto found=std::find_if(particles.begin(),particles.end(),
+        [&](const auto &body) {return std::string_view(body.occurrence.id)==identity;});
+    check(found!=particles.end(),"inserted identity missing from completed report");
+    field::FrameAnchor point{};
+    for (int axis=0;axis<3;++axis)
+      point[axis]=sample.report.particles64[(field::kPosX+axis)*capacity+found->occurrence.slot];
+    return point;
+  };
+  const auto sibling_mass=[&](const viewport::CompletedState &sample) {
+    const auto &groups=sample.report.prepared.groups;
+    for (const auto &node : sample.comparisons) {
+      const auto record=node.field.record;
+      if (groups[record].kind==GroupKind::SiblingDefinition && groups[record].value==warm::key(fixture.english))
+        return sample.report.groups64[field::kCenM*groups.size()+record];
+    }
+    throw std::runtime_error("inserted sibling field missing");
+  };
+  check(retry.status==field::TickStatus::Ok && retry.insertion &&
+            retry.insertion->status==field::UpdateStatus::Ok && admitted.tick==2 &&
+            admitted.body_records.size()==4 && admitted.body_records.back().address==1 &&
+            position_of(admitted,10)==insertion_point && sibling_mass(admitted)==4,
+        "retry did not admit one occurrence at its requested point and lowest spare address");
+  parameters.gravity=field::Parameters64{}.gravity;
+  parameters.dt=1e-6;
+  const auto next=session.tick_prepared(handle,owner,parameters);
+  const auto after=viewport::observe(session,owner,handle);
+  check(next.status==field::TickStatus::Ok && !next.insertion && after.tick==3 &&
+            after.body_records.size()==4 && sibling_mass(after)==4 &&
+            position_of(after,10)!=insertion_point,
+        "N+1 did not use the inserted mass exactly once");
+  edit.occurrence.source.entry=11;
+  edit.expected_generation=*after.prepared_generation;
+  check(session.edit_prepared(handle,owner,edit).queued,"second sparse insertion was not queued");
+  check(session.tick_prepared(handle,owner,parameters).status==field::TickStatus::Ok,
+        "second sparse insertion tick failed");
+  const auto second=viewport::observe(session,owner,handle);
+  check(second.body_records.size()==5 && second.body_records.back().address==3 &&
+            position_of(second,11)==insertion_point && sibling_mass(second)==6,
+        "second insertion must use the next free sparse address");
+  std::cout << "independent_insertion_retry,short_by=1,admission_tick=2,next_tick=3,"
+            << "sparse_addresses=1/3,address_selection_work=" << result.address_selection_work << " PASS\n";
 }
 }
 int main(int argc, char **argv) {

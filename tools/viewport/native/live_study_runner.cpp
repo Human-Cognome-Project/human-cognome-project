@@ -50,6 +50,12 @@ const char *status(field::TickStatus value) {
   }
   return "unknown";
 }
+Json insertion_stage(const field::UpdateResult &stage, double elapsed_ms) {
+  return {{"status",status(stage.status)},{"elapsed_ms",elapsed_ms},
+      {"structure_visits",stage.structural_visits},{"index_visits",stage.index_visits},
+      {"hierarchy_nodes",stage.hierarchy_nodes},{"responses",stage.responses},
+      {"repair_fields",stage.repair_fields},{"repair_visits",stage.repair_visits}};
+}
 }
 
 void write_live_event(const LiveStudyInput &input, const Json &event) {
@@ -213,6 +219,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         {"admitted_bodies",publication.claims.particles_after},{"fields",publication.claims.fields_after},
         {"responses",publication.responses},
         {"structure_visits",publication.structural_visits},{"index_visits",publication.index_visits}};
+    created["admission"]["address_selection_work"]=submitted.address_selection_work;
+    created["admission"]["owner_metadata_setup_work"]=submitted.metadata_work.charged;
     created["native_claims"]={{"sampled",publication.claims.sampled},
         {"particles_peak",publication.claims.particles_peak},{"fields_peak",publication.claims.fields_peak}};
     created["reservation"]={{"typed_workspace_bytes",reserved_workspace},
@@ -336,10 +344,11 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           last = result;
           if (result.insertion) {
             const auto &published=*result.insertion;
-            insertions.push_back({{"tick",result.completed_ticks},{"status",status(published.status)},
-                {"structure_visits",published.structural_visits},{"index_visits",published.index_visits},
-                {"failure",{{"budget",field::budget_name(published.failure.budget)},
-                    {"required",published.failure.required},{"capacity",published.failure.capacity}}}});
+            auto stage=insertion_stage(published,result.insertion_publication_ms);
+            stage["tick"]=result.completed_ticks;
+            stage["failure"]={{"budget",field::budget_name(published.failure.budget)},
+                {"required",published.failure.required},{"capacity",published.failure.capacity}};
+            insertions.push_back(std::move(stage));
             if (published.status!=field::UpdateStatus::Ok) rejected=true;
           }
           if (!completed) first_tick_ms =
@@ -383,6 +392,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             publication.status!=field::UpdateStatus::NoChange) rejected=true;
         emit({{"command",command},{"entry",entry},{"status",status(publication.status)},
             {"queued",result.queued},{"position",insertion_point},
+            {"preparation",{{"status",int(result.preparation.status)},{"work",result.preparation.charged},
+                {"next_required",result.preparation.next_required},{"elapsed_ms",result.preparation_ms}}},
+            {"preflight",insertion_stage(publication,result.preflight_ms)},
             {"failure",{{"budget",field::budget_name(publication.failure.budget)},
                 {"required",publication.failure.required},{"capacity",publication.failure.capacity}}}});
       } else if ((command == "add" || command == "remove") && !argument.empty()) {

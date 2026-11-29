@@ -206,6 +206,7 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
   out.preparation_status = prepared.status;
   out.plan_work = prepared.plan_work;
   out.metadata_work = prepared.metadata_work;
+  out.address_selection_work = prepared.address_selection_work;
   out.failure = prepared.failure;
   if (!prepared.owner) {
     staging.clear();
