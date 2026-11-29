@@ -108,6 +108,7 @@ class LiveHierarchy {
   const taichi::lang::Ndarray &movement_fields() const;
   UpdateStatus prepare_refresh(const LiveRefreshSpec &,
                                const PreparedCounts &,
+                               const int *group_begins, const int *group_ends,
                                std::size_t commands,
                                bool source_changed,
                                UpdateResult &,

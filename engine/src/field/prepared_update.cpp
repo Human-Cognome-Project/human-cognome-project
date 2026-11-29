@@ -1227,7 +1227,7 @@ UpdateResult Harness::update_prepared_impl(
   answer.index_visits += 2 * candidate.edges + g;
   if (refresh) {
     const auto status = live_hierarchy_->prepare_refresh(
-        *refresh, candidate, count, changed, answer, work_limit);
+        *refresh, candidate, offsets, offsets + gs, count, changed, answer, work_limit);
     if (status != UpdateStatus::Ok)
       return reject(status);
     if (s.generation == UINT64_MAX) {
