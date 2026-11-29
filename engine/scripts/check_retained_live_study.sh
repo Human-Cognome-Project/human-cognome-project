@@ -10,7 +10,8 @@ case "$exit_mode" in
   quit|idle-stop|output-disconnect|batch-stop|offer-stop) ;;
   population-aggregate|population-parts)
     set -- "$@" --paused --dt 0.000001 --exposure "${exit_mode#population-}" \
-      --letter 02.00.00.00.03 --letter 02.01.00.00.1Y --letter 02.01.00.00.03 ;;
+      --letter 02.00.00.00.03 --letter 02.01.00.00.1Y --letter 02.01.00.00.03
+    if [[ $exit_mode == population-parts ]]; then set -- "$@" --insertion-slots 1; fi ;;
   live-insertion)
     set -- "$@" --paused --dt 0.001 --exposure aggregate --insertion-slots 2 \
       --letter 02.00.20.00.1W ;;
@@ -234,7 +235,10 @@ if [[ $exit_mode == population-* ]]; then
        "$particles" == *'/00.00.00.00.3n","exact_mass":"2"'* ]]
     test "$(json_number admitted_bodies)" -eq 4
     test "$(json_number fields)" -eq 17
-    test "$(json_number participation)" -eq 30
+    admission=$(printf '%s\n' "$event" | sed -nE 's/.*"admission":\{([^}]*)\}.*/\1/p')
+    [[ "$admission" == *'"participation":30,'* ]]
+    test "$(json_number batch)" -eq 16
+    test "$(json_number participation)" -eq 44
   fi
 
   step=population-tick
@@ -243,6 +247,24 @@ if [[ $exit_mode == population-* ]]; then
   [[ "$event" == *'"status":"ok"'* && "$event" == *'"completed_tick":1,'* &&
      "$event" == *'"contacts":0,'* && "$event" == *'"geometry_work":0,'* &&
      "$event" == *'"contact_evaluations":0,'* ]]
+  if [[ $exposure == parts ]]; then
+    step=population-parts-insertion
+    inserted_parts() {
+      printf '%s\n' "$event" | tr '{' '\n' |
+        sed -nE 's|^"aggregate":"[^"]+/0",.*"id":"[^"]+/0/(0/[01])",.*"position":\[([^]]+)\].*|\1 \2|p'
+    }
+    send insert 0 2
+    receive '"queued":true'
+    test "$(json_number completed_tick)" -eq 1
+    test -z "$(inserted_parts)"
+    send tick 1
+    receive '"tick":2}'
+    [[ "$event" == *'"status":"ok","structure_visits":'* ]]
+    test "$(inserted_parts)" = "$(printf '0/0 0.0,0.0,0.0\n0/1 0.0,0.0,0.0')"
+    send tick 1
+    receive '"completed_tick":3,'
+    inserted_parts | awk '$2=="0.0,0.0,0.0" { exit 1 } END { if (NR!=2) exit 1 }'
+  fi
   release_catalogue 0
   printf 'PASS: retained population at %s exposure opened, ticked and released\n' "$exposure"
   exit 0

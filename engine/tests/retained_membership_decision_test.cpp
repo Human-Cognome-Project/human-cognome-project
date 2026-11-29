@@ -1,6 +1,7 @@
 #include "retained_membership_fixture.h"
 #include "assembly/prepared_occurrence_edit.h"
 #include "assembly/prepared_submission.h"
+#include "prepared_letter_profile.h"
 #include "snapshot.h"
 #include "hierarchy_entry_trace.h"
 #include "field/cascade_source.h"
@@ -405,6 +406,101 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
   std::cout << "independent_insertion_retry,short_by=1,descriptor_refusal_retry=1,admission_tick=2,next_tick=3,"
             << "sparse_addresses=1/3,address_selection_work=" << result.address_selection_work << " PASS\n";
 }
+
+void parts_insertion(ActiveSession &session, field::HostPath path, bool short_reserve) {
+  letter_fixture::Fixture fixture;
+  constexpr auto exposure=warm::Exposure::Parts;
+  auto recipe=normalize_structural_letters(fixture.base,
+      {{1,fixture.ref(fixture.english),exposure},{2,fixture.ref(fixture.accented),exposure}});
+  const auto owner=recipe.owner;
+  const auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(
+      std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
+  auto request=viewport::retained_population_submission(source,path,1);
+  auto limits=request.capacity.limits();
+  check(limits[Budget::Particles]==5 && limits[Budget::Participation]==15 &&
+        limits[Budget::Batch]==8,"parts reserve must include every body and row in the largest root");
+  if (short_reserve) {
+    --limits[Budget::Particles];
+    request.capacity=field::PreparedCapacity(limits,request.capacity.profile(),request.capacity.hierarchy_mode());
+  }
+  const auto submitted=session.submit_prepared(std::move(request),owner);
+  check(submitted.handle.has_value(),"editable parts submission failed");
+  const auto &handle=*submitted.handle;
+  const auto observe=[&] {
+    return viewport::observe(session,owner,handle,{},viewport::ResponseRequest{1000000});
+  };
+  field::Parameters64 parameters;
+  parameters.gravity=0;
+  const auto first=session.tick_prepared(handle,owner,parameters);
+  check(first.status==field::TickStatus::Ok && first.completed_ticks==1,"parts seed tick failed");
+  const auto before=observe();
+  check(before.body_records.size()==3 && before.native_participation_rows==9 &&
+        before.response_trace.at("status")=="ok","wrong initial parts cohort");
+  const auto check_unchanged=[&](const auto &after) {
+    check(after.tick==before.tick && after.prepared_generation==before.prepared_generation &&
+        after.body_records.size()==before.body_records.size() &&
+        after.native_participation_rows==before.native_participation_rows &&
+        after.response_trace==before.response_trace &&
+        after.report.particles64==before.report.particles64 && after.report.groups64==before.report.groups64,
+        "refusal changed the committed parts cohort");
+  };
+  PreparedOccurrenceEdit edit{{source->study(),{10,{}}},true};
+  edit.clone_from=OccurrenceKey{source->study(),{2,{}}};
+  const field::FrameAnchor point{0.75,0,0};
+  edit.insertion_point=point;
+  edit.expected_generation=*before.prepared_generation;
+  const auto queued=session.edit_prepared(handle,owner,edit);
+  check_unchanged(observe());
+  if (short_reserve) {
+    const auto &failure=queued.publication.failure;
+    check(!queued.queued && queued.publication.status==field::UpdateStatus::CapacityExhausted &&
+          failure.budget==Budget::Particles && failure.required==5 && failure.capacity==4,
+          "one short body reserve did not refuse the complete root");
+    const auto next=session.tick_prepared(handle,owner,parameters);
+    check(next.status==field::TickStatus::Ok && !next.insertion && observe().body_records.size()==3,
+          "capacity refusal left a pending parts insertion");
+    return;
+  }
+  check(queued.queued && queued.publication.status==field::UpdateStatus::Ok,
+        "coincident parts insertion did not queue");
+  const auto refused=session.tick_prepared(handle,owner,parameters,first.required_work-1,0);
+  check(refused.status==field::TickStatus::CapacityExhausted && refused.failure.budget==Budget::TickWork &&
+        !refused.insertion,"one short tick did not refuse before parts publication");
+  check_unchanged(observe());
+  const auto retry=session.tick_prepared(handle,owner,parameters);
+  const auto at_n=observe();
+  check(retry.status==field::TickStatus::Ok && retry.insertion &&
+        retry.insertion->status==field::UpdateStatus::Ok && at_n.tick==2 &&
+        *at_n.prepared_generation==*before.prepared_generation+1 &&
+        at_n.body_records.size()==5 && at_n.native_participation_rows==15,
+        "retry did not publish both paths and all rows in one generation");
+  const auto position=[&](const auto &sample,int record) {
+    field::FrameAnchor out{};
+    for (int axis=0; axis<3; ++axis)
+      out[axis]=sample.report.particles64[(field::kPosX+axis)*limits[Budget::Particles]+record];
+    return out;
+  };
+  for (std::uint32_t part=0;part<2;++part) {
+    const warm::OccurrencePath path{0,part};
+    const auto pinned=std::find_if(before.report.origins.begin(),before.report.origins.end(),
+        [&](const auto &row) { return row.occurrence.source==warm::OccurrenceId{2,path}; });
+    const auto inserted=std::find_if(at_n.report.origins.begin(),at_n.report.origins.end(),
+        [&](const auto &row) { return row.occurrence.source==warm::OccurrenceId{10,path}; });
+    check(pinned!=before.report.origins.end() && inserted!=at_n.report.origins.end() &&
+          inserted->shared==pinned->shared && position(at_n,at_n.body_records[3+part].record)==point,
+          "parts insertion changed a pin or missed its exact starting point");
+  }
+  parameters.gravity=field::Parameters64{}.gravity;
+  parameters.dt=1e-6;
+  const auto next=session.tick_prepared(handle,owner,parameters);
+  const auto after=observe();
+  check(next.status==field::TickStatus::Ok && !next.insertion && after.tick==3 &&
+        after.prepared_generation==at_n.prepared_generation &&
+        after.native_participation_rows==15 && after.body_records.size()==5 &&
+        position(after,after.body_records[3].record)!=point && position(after,after.body_records[4].record)!=point,
+        "N+1 did not use parts mass exactly once");
+  std::cout << "retained_parts_insertion,short_tick_retry=1,paths=2,added_rows=6,admission_tick=2,next_tick=3 PASS\n";
+}
 }
 int main(int argc, char **argv) {
   try {
@@ -419,6 +515,8 @@ int main(int argc, char **argv) {
     ActiveSession session(settings);
     independent_fields(session,path,warm::Exposure::Aggregate);
     independent_fields(session,path,warm::Exposure::Parts);
+    parts_insertion(session,path,true);
+    parts_insertion(session,path,false);
     return 0;
   } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

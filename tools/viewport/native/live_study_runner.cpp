@@ -127,9 +127,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         context.occurrences.emplace(id,std::move(display));
       }
       else {
-        // The only new-entry operation copies a declared root aggregate.
-        // Labels describe the validated definition; live membership comes
-        // exclusively from the completed owner report above.
+        // New entries copy declared pins at the active exposure. Labels use
+        // the definition and root identity from the completed owner report.
         const assembly::Origin *origin=nullptr;
         for (const auto &item : state.report.origins)
           if (assembly::occurrence_text(item.occurrence) == id) origin=&item;

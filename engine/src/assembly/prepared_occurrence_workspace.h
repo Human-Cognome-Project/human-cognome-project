@@ -14,8 +14,17 @@ class PreparedOccurrenceWorkspace {
     std::uint64_t count{}, ordinal{};
     float share{};
   };
+  struct IncomingBody {
+    std::size_t slot{}, source_template{};
+  };
   field::UpdateResult prepare(const PreparedStudyOwner &, const PreparedOccurrenceEdit &,
                               PreparationWork &);
+  field::UpdateResult select_occurrence(const PreparedStudyOwner &, const PreparedOccurrenceEdit &,
+                                        PreparationWork &, std::size_t &outgoing_at);
+  field::UpdateResult select_parts(const PreparedStudyOwner &, const PreparedOccurrenceEdit &,
+                                   PreparationWork &);
+  void stage_source(const PreparedStudyOwner &, std::size_t source_template, std::uint64_t entry,
+                    std::size_t staged, PreparationWork &);
   field::LiveRefreshSpec hierarchy() const;
   void publish(PreparedStudyOwner &);
   ReservedVector<std::size_t> live_, next_, node_fields_;
@@ -23,7 +32,10 @@ class PreparedOccurrenceWorkspace {
   ReservedVector<std::size_t> templates_;
   ReservedVector<int> addresses_;
   ReservedVector<unsigned char> known_;
-  AdmissionOccurrenceCommand incoming_source_;
+  ReservedVector<IncomingBody> incoming_;
+  ReservedVector<AdmissionOccurrenceCommand> incoming_sources_;
+  ReservedVector<field::PlacementIntrinsic> incoming_intrinsics_;
+  ReservedVector<field::FrameAnchor> starts_;
   ReservedVector<engine::RecordHandle> next_bodies_;
   ReservedVector<field::UpdateCommand> definitions_, commands_;
   ReservedVector<field::PlacementIntrinsic> intrinsics_;
@@ -33,10 +45,7 @@ class PreparedOccurrenceWorkspace {
   // Per field record, count rows first and then scatter into its descriptor span.
   ReservedVector<std::size_t> field_cursors_;
   ReservedVector<field::LiveRefreshContribution> contributions_;
-  field::PlacementIntrinsic incoming_;
   std::uint64_t address_selection_work_{};
-  std::size_t incoming_template_{}, incoming_slot_{};
-  int incoming_address_{};
-  bool adding_{}, new_identity_{};
+  bool parts_{}, adding_{}, new_identity_{};
 };
 }  // namespace assembly::detail

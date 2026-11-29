@@ -556,13 +556,13 @@ assembly::PreparedStudySubmission retained_population_submission(
   std::set<std::pair<GroupKind,warm::ObjectKey>> fields;
   const auto &memberships = source->memberships();
   std::uint64_t edges = memberships.contribution_count();
-  std::map<std::uint64_t,std::uint64_t> membership_rows;
+  struct InsertionSize { std::uint64_t bodies{}, rows{}; };
+  std::map<std::uint64_t,InsertionSize> insertions;
   for (std::size_t i=0; i<memberships.contribution_count(); ++i) {
     const auto member = memberships.contribution(i);
     fields.emplace(member.kind,member.target.object);
-    if (insertion_slots) ++membership_rows[member.occurrence.source.entry];
+    if (insertion_slots) ++insertions[member.occurrence.source.entry].rows;
   }
-  std::uint64_t max_insert_rows=0;
   for (const auto &row : recipe.structural_occurrences) {
     const bool aggregate = source->exposure(row.id.entry)==warm::Exposure::Aggregate;
     if (row.id.path.empty()!=aggregate) continue;
@@ -576,13 +576,23 @@ assembly::PreparedStudySubmission retained_population_submission(
     for (const auto &parent : definition.parents)
       fields.emplace(GroupKind::ParentValue,parent.target.object);
     edges += 1+definition.parents.size();
-    if (insertion_slots)
-      max_insert_rows=std::max(max_insert_rows,1+definition.parents.size()+membership_rows[row.id.entry]);
+    if (insertion_slots) {
+      auto &insertion=insertions[row.id.entry];
+      ++insertion.bodies;
+      insertion.rows+=1+definition.parents.size();
+    }
   }
 
   const std::uint64_t particles = binding.bodies.size(), groups = fields.size();
   const auto commands = particles+groups+edges;
-  const auto reserved_particles=particles+insertion_slots;
+  std::uint64_t max_insert_bodies=0, max_insert_rows=0, max_insert_commands=0;
+  for (const auto &item : insertions) {
+    const auto &insertion=item.second;
+    max_insert_bodies=std::max(max_insert_bodies,insertion.bodies);
+    max_insert_rows=std::max(max_insert_rows,insertion.rows);
+    max_insert_commands=std::max(max_insert_commands,insertion.bodies+insertion.rows);
+  }
+  const auto reserved_particles=particles+insertion_slots*max_insert_bodies;
   const auto reserved_edges=edges+insertion_slots*max_insert_rows;
   const auto reserved_rows=reserved_particles+groups+reserved_edges;
   constexpr std::uint64_t max_commands = 1<<20;
@@ -604,7 +614,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   limits[Budget::References] = references;
   limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
   limits[Budget::BootstrapCommands] = commands;
-  if (insertion_slots) limits[Budget::Batch] = 1+max_insert_rows;
+  if (insertion_slots) limits[Budget::Batch] = max_insert_commands;
   limits[Budget::PlacementWork] = 64*(reserved_rows+reserved_particles);
   // Native staging visits, coverage/response checks, and scalar copies are
   // work limits only. The backing reservations above are linear in source rows.

@@ -21,7 +21,8 @@ void help() {
       "Use open SELECTION REVISION with the offered retained recipe pin.\n"
       "With --retained, repeat --letter ADDRESS to offer a catalogue and use open DEFINITION REVISION.\n"
       "With --exposure aggregate|parts, use bare open to start all requested letters with independent fields.\n"
-      "With aggregate exposure, --insertion-slots N reserves space for insert ENTRY TEMPLATE [X Y Z]. The default point is the origin.\n"
+      "With --exposure, --insertion-slots N reserves space for insert ENTRY TEMPLATE [X Y Z].\n"
+      "Every exposed body of the new root enters at the supplied point, which defaults to the origin.\n"
       "With --letter, --focus-byte ADDRESS selects a shared direct byte of the declared roots.\n"
       "In that catalogue, bare add ENTRY uses a declared or remembered template. New entries require a selector.\n";
   std::cout << "Retained catalogues accept save FILE and load FILE. Use --retained --load FILE to mount a saved study.\n";
@@ -81,8 +82,8 @@ int main(int argc, char **argv) {
     if (focus_byte && letters.empty() && !load_file) throw std::invalid_argument("--focus-byte requires a retained letter catalogue");
     if (exposure && (preset!=Preset::Retained || letters.empty() || focus_byte || load_file))
       throw std::invalid_argument("--exposure requires --retained and --letter, without --focus-byte or --load");
-    if (insertion_slots && exposure != warm::Exposure::Aggregate)
-      throw std::invalid_argument("--insertion-slots requires aggregate exposure");
+    if (insertion_slots && !exposure)
+      throw std::invalid_argument("--insertion-slots requires --exposure");
     viewport::ignore_live_sigpipe();
     viewport::LiveCommandInput input(command_file,preset==Preset::Retained);
     viewport::LiveStudyInput run{input,std::cout,settings,path,responses};
