@@ -415,6 +415,8 @@ const std::vector<int> &LiveHierarchy::child_links() const {
 
 UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
                                             const PreparedCounts &candidate,
+                                            const int *group_begins,
+                                            const int *group_ends,
                                             std::size_t commands,
                                             bool changed,
                                             UpdateResult &out,
@@ -622,11 +624,11 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
           reject(UpdateStatus::InvalidInput);
         r.coverage[k] = occurrence.record;
       }
-      std::size_t full = 0;
-      for (std::size_t e = 0; e < candidate.edges; ++e) {
-        charge();
-        full += same_handle(s.prospective_edges[e].second, node.field);
-      }
+      // The candidate ledger validates each endpoint against its full
+      // prospective handle before grouping rows by field record.
+      charge();
+      const auto field = node.field.record;
+      const auto full = std::size_t(group_ends[field] - group_begins[field]);
       if (full != ns - source_begin)
         reject(UpdateStatus::Unsupported);
       const auto child_begin = nl;

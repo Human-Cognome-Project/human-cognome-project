@@ -530,7 +530,15 @@ void refresh_rejections(engine::Runtime &runtime, HostPath path) {
   {
     RefreshRequest q(f.h);
     q.cohorts[2].pop_back();
-    reject(q);
+    require(reject(q).status == UpdateStatus::Unsupported,
+            "incomplete refresh cohort must refuse");
+  }
+  {
+    RefreshRequest q(f.h);
+    require(q.cohorts[2].size() > 1, "missing complete cohort control");
+    q.cohorts[2].back() = q.cohorts[2].front();
+    require(reject(q).status == UpdateStatus::Unsupported,
+            "duplicate source row cannot make up an omitted cohort row");
   }
   {
     RefreshRequest q(f.h);
