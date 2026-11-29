@@ -38,9 +38,11 @@ struct StorageExtent {
 class PreparedStorage {
  public:
   static std::vector<StorageExtent> workspace_layout(
-      const BudgetDemand &limits, NumericalProfile profile = {});
+      const BudgetDemand &limits, NumericalProfile profile = {},
+      PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree);
   static std::size_t workspace_bytes(const BudgetDemand &limits,
-                                     NumericalProfile profile = {});
+                                     NumericalProfile profile = {},
+                                     PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree);
   static std::size_t binding_reserve_bytes(bool cuda,
                                            bool geometry = false,
                                            bool cascade = false,
@@ -50,7 +52,8 @@ class PreparedStorage {
                                            bool ticks = false,
                                            bool placement = false);
   static std::size_t required_scratch(const BudgetDemand &limits, bool cuda,
-                                      NumericalProfile profile = {});
+                                      NumericalProfile profile = {},
+                                      PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree);
 
   PreparedStorage(engine::Runtime &runtime, const PreparedCapacity &capacity);
   BudgetFailure check(const PreparedCounts &counts, std::size_t batch,

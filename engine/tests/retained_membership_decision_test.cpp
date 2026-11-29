@@ -4,6 +4,7 @@
 #include "hierarchy_entry_trace.h"
 #include "field/cascade_source.h"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <map>
 
@@ -135,12 +136,178 @@ void native_check(const Input &input, int workers, field::HostPath path) {
     << ",scratch_capacity=" << request.capacity.limits()[Budget::ScratchBytes]
     << ",prior_scratch_capacity=" << prepared_owner_fixture::capacity().limits()[Budget::ScratchBytes] << " PASS\n";
 }
+
+void independent_fields(ActiveSession &session, field::HostPath path, warm::Exposure exposure) {
+  using namespace letter_fixture;
+  Fixture fixture;
+  const auto is_parts = exposure == warm::Exposure::Parts;
+  const auto byte_a = fixture.byte('A');
+  const auto byte_b = fixture.byte('B');
+  const auto b = fixture.add(object("02.00.00.00.04"),"B",2,{byte_b});
+  for (const auto &pin : {byte_b,b})
+    fixture.base.geometry.push_back({pin.object,{},{{{},0.5}}});
+  const auto eng = fixture.add(object("02.00.00.00.00"),"English",0);
+  const auto en_alphabet = fixture.add(object("02.00.00.00.01"),"English alphabet",0);
+  const auto fre = fixture.add(object("02.01.00.00.00"),"French",0);
+  const auto fr_alphabet = fixture.add(object("02.01.00.00.01"),"French alphabet",0);
+  fixture.tool(fixture.base,en_alphabet.object).member_of = {eng};
+  fixture.tool(fixture.base,fr_alphabet.object).member_of = {fre};
+  fixture.tool(fixture.base,fixture.english).member_of = {en_alphabet};
+  fixture.tool(fixture.base,fixture.french).member_of = {fr_alphabet};
+  fixture.tool(fixture.base,b.object).member_of = {en_alphabet};
+  auto recipe = normalize_structural_letters(fixture.base,
+      {{1,fixture.ref(fixture.english),exposure},
+       {2,fixture.ref(fixture.french),exposure},{3,b,exposure}});
+  const auto owner = recipe.owner;
+  auto source = std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  const auto &stored = source->shared_recipe();
+  AdmissionBindings binding;
+  binding.source = {owner,source->study(),source->generation(),stored.ref};
+  for (const auto &node : stored.nodes)
+    binding.layout.push_back({{nullptr,node.parent,static_cast<assembly::ScaleRole>(node.role)},node.parent<0 ? 1. : 64.});
+  for (const auto &row : stored.structural_occurrences) {
+    if (row.id.path.empty() == is_parts) continue;
+    const auto i = fixture.tools.at(row.definition);
+    const auto &definition = fixture.base.tools[i];
+    binding.bodies.push_back({{source->study(),row.id},definition.ref,row.node,1,
+        int(binding.bodies.size()),double(*definition.mass),{i+1,1,true}});
+  }
+  const auto rows = is_parts ? 15 : 12;
+  auto limits = capacity().limits();
+  limits[Budget::Potential] = limits[Budget::Particles] = 3;
+  limits[Budget::Fields] = limits[Budget::CascadeNodes] = 9;
+  limits[Budget::Participation] = limits[Budget::CascadeCoverage] =
+      limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = rows;
+  limits[Budget::Focus] = limits[Budget::Contacts] = limits[Budget::GeometryWork] =
+      limits[Budget::CascadeLinks] = 0;
+  limits[Budget::CascadeLevels] = 1;
+  limits[Budget::BootstrapCommands] = 3+9+rows;
+  limits[Budget::PlacementCells] = 1;
+  const auto make_request = [&](field::BudgetDemand d) {
+    PreparedStudySubmission request{source,binding,
+        field::PreparedCapacity(d,field::NumericalProfile::trial(),
+                                field::PreparedHierarchyMode::IndependentFields),resources()};
+    request.path = path;
+    return request;
+  };
+  if (is_parts) {
+    auto too_small = limits;
+    --too_small[Budget::Participation];
+    const auto refusal = session.submit_prepared(make_request(too_small),owner);
+    check(!refusal.handle && refusal.failure.budget == Budget::Participation &&
+              refusal.failure.required == std::uint64_t(rows),
+          "independent admission must refuse one short participation reservation");
+  }
+  const auto result = session.submit_prepared(make_request(limits),owner);
+  if (!result.handle)
+    std::cerr << "independent admission status " << int(result.preparation_status)
+              << ", publication " << int(result.publication.status)
+              << ", budget " << field::budget_name(result.failure.budget) << '\n';
+  check(result.handle.has_value(), "selector-free independent admission failed");
+  const auto state = viewport::observe(session,owner,*result.handle,{},viewport::ResponseRequest{1000000});
+  const auto &report = state.report;
+  check(state.tick == 0 && report.prepared.focal_groups.empty() &&
+            state.body_records.size() == 3 && state.comparisons.size() == 9 &&
+            state.response_trace.at("status") == "ok" &&
+            state.response_trace.at("rows").size() == std::size_t(rows),
+        "independent admission lost fields, bodies or rows");
+
+  using EntryCounts = std::map<std::uint64_t,std::uint64_t>;
+  using Key = std::pair<GroupKind,std::string>;
+  std::map<Key,EntryCounts> expected;
+  const auto add = [&](GroupKind kind, const warm::ObjectKey &object, EntryCounts counts) {
+    check(expected.emplace(Key{kind,warm::key(object)},std::move(counts)).second,
+          "duplicate field in the source reference");
+  };
+  if (is_parts) {
+    add(GroupKind::SiblingDefinition,byte_a.object,{{1,2},{2,2}});
+    add(GroupKind::SiblingDefinition,byte_b.object,{{3,2}});
+    add(GroupKind::ParentValue,object(floor_address(4)),{{1,1},{2,1},{3,1}});
+    add(GroupKind::ParentValue,object(floor_address(1)),{{1,1},{2,1}});
+    add(GroupKind::ParentValue,object(floor_address(2)),{{3,1}});
+  } else {
+    add(GroupKind::SiblingDefinition,fixture.english,{{1,2}});
+    add(GroupKind::SiblingDefinition,fixture.french,{{2,2}});
+    add(GroupKind::SiblingDefinition,b.object,{{3,2}});
+    add(GroupKind::ParentValue,byte_a.object,{{1,2},{2,2}});
+    add(GroupKind::ParentValue,byte_b.object,{{3,2}});
+  }
+  for (const auto &pin : {eng,en_alphabet}) add(GroupKind::Membership,pin.object,{{1,2},{3,2}});
+  for (const auto &pin : {fre,fr_alphabet}) add(GroupKind::Membership,pin.object,{{2,2}});
+  std::map<std::string,std::uint64_t> entries;
+  for (const auto &origin : report.origins)
+    entries.emplace(occurrence_text(origin.occurrence),origin.occurrence.source.entry);
+  std::map<std::uint64_t,field::FrameAnchor> positions;
+  std::map<int,std::uint64_t> native_entries;
+  const auto capacity = report.prepared.capacity;
+  for (const auto &body : report.prepared.particles) {
+    field::FrameAnchor x{};
+    for (int axis=0; axis<3; ++axis) {
+      x[axis] = report.particles64[(field::kPosX+axis)*capacity+body.occurrence.slot];
+      check(std::abs(x[axis]) <= 0.5, "seed escaped the accepted spread");
+    }
+    const auto entry = entries.at(std::string(body.occurrence.id));
+    check(body.exact_mass == 2 && positions.emplace(entry,x).second &&
+              native_entries.emplace(body.occurrence.slot,entry).second,
+          "independent admission changed a physical identity or mass");
+  }
+  check(positions.at(1) != positions.at(2), "fresh population was seeded at one point");
+  std::map<int,std::string> packet_comparisons;
+  for (const auto &packet : state.response_trace.at("packets"))
+    packet_comparisons.emplace(packet.at("slot").get<int>(),packet.at("comparison").get<std::string>());
+  std::map<std::string,EntryCounts> counts;
+  for (const auto &row : state.response_trace.at("rows")) {
+    check(row.at("kind") == "local" && row.at("child") == row.at("parent") &&
+              row.at("denominator") == "2",
+          "independent field response must read its own source packet and coverage");
+    const auto &comparison = packet_comparisons.at(row.at("child").get<int>());
+    const auto entry = native_entries.at(row.at("body").at("record").get<int>());
+    counts[comparison][entry] += std::stoull(row.at("numerator").get<std::string>());
+  }
+  for (const auto &node : state.comparisons) {
+    const auto slot = node.field.record;
+    const auto &group = report.prepared.groups[slot];
+    const auto at = expected.find({group.kind,group.value});
+    check(at != expected.end() && !node.child_count, "unexpected field or child link");
+    check(counts.at(std::to_string(node.comparison)) == at->second,
+          "published field has incorrect source rows");
+    std::uint64_t mass = 0;
+    field::FrameAnchor moment{};
+    for (const auto &[entry,count] : at->second) {
+      mass += count;
+      for (int axis=0; axis<3; ++axis) moment[axis] += count*positions.at(entry)[axis];
+    }
+    const auto size = report.prepared.groups.size();
+    check(report.groups64[field::kCenM*size+slot] == mass, "field mass differs from exact coverage");
+    for (int axis=0; axis<3; ++axis)
+      check(std::abs(report.groups64[(field::kCenX+axis)*size+slot]-moment[axis]/mass) < 1e-15,
+            "native centroid differs from its source positions");
+    expected.erase(at);
+  }
+  check(expected.empty(), "a derived field was omitted");
+  field::Parameters64 parameters;
+  parameters.gravity = 0;
+  const auto tick = session.tick_prepared(*result.handle,owner,parameters);
+  check(tick.status == field::TickStatus::Ok && tick.completed_ticks == 1 &&
+            tick.geometry_work == 0 && tick.generation == state.report.prepared_generation,
+        "independent field owner must tick with zero contact work");
+  std::cout << "independent_field_admission,parts=" << is_parts << ",bodies=3,fields=9,rows="
+            << rows << ",geometry_work=" << tick.geometry_work << " PASS\n";
+}
 }
 int main(int argc, char **argv) {
   try {
     if (argc != 3) throw std::runtime_error("workers path required");
     Input input; plan_checks(input);
-    native_check(input,std::stoi(argv[1]),std::string(argv[2]) == "direct" ? field::HostPath::CpuDirect : field::HostPath::BulkCopy);
+    const auto workers = std::stoi(argv[1]);
+    const auto path = std::string(argv[2]) == "direct" ? field::HostPath::CpuDirect : field::HostPath::BulkCopy;
+    native_check(input,workers,path);
+    engine::InstanceSettings settings;
+    settings.read_environment = false;
+    settings.cpu_threads = workers;
+    ActiveSession session(settings);
+    independent_fields(session,path,warm::Exposure::Aggregate);
+    independent_fields(session,path,warm::Exposure::Parts);
     return 0;
   } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

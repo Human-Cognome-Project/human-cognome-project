@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <map>
 #include <new>
 
 namespace assembly::detail {
@@ -139,6 +140,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   need(w.equal(assembly.memberships_.study_,p.study()));
   const auto &recipe = p.recipe();
   const auto &limits = capacity.limits();
+  const bool independent = capacity.independent_fields();
   const auto cap = [&](Budget kind, std::uint64_t required) {
     w.charge(1);
     if (required > limits[kind])
@@ -156,7 +158,12 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     need(coordinate == 0,AdmissionPlanStatus::Unsupported);
   cap(Budget::Particles,b.bodies.size()); cap(Budget::Fields,b.fields.size());
   cap(Budget::CascadeNodes,b.comparisons.size()); cap(Budget::Focus,b.focus.size());
-  need(!b.bodies.empty() && !b.fields.empty() && !b.focus.empty());
+  need(!b.bodies.empty());
+  if (independent)
+    need(b.fields.empty() && b.comparisons.empty() && !b.character_rollup &&
+         !b.endpoint_rollup && b.nibble_scopes.empty());
+  else
+    need(!b.fields.empty() && !b.focus.empty());
   need(b.layout.size() == recipe.nodes.size() && !b.layout.empty());
   ReservedVector<double> units{ReservationAllocator<double>(domain_.get())};
   reserve(units,b.layout.size(),w);
@@ -291,7 +298,42 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   }
   edges = sum(edges,assembly.memberships_.contributions_.size());
   cap(Budget::Participation,edges); cap(Budget::Contacts,recipe.contacts.size());
-  const auto commands = sum(sum(ordered.size(),b.fields.size()),sum(edges,recipe.contacts.size()));
+  // The pinned source owns these keys throughout preparation. Assign field
+  // addresses in key order so body and packet record order cannot affect them.
+  using SourceField = std::pair<GroupKind,const warm::ObjectKey *>;
+  const auto less = [&w](const SourceField &a, const SourceField &c) {
+    w.charge(1);
+    if (a.first != c.first) return a.first < c.first;
+    w.copy_key(*a.second); w.copy_key(*c.second);
+    return *a.second < *c.second;
+  };
+  using FieldEntry = std::pair<const SourceField,std::size_t>;
+  std::map<SourceField,std::size_t,decltype(less),ReservationAllocator<FieldEntry>>
+      derived(less,ReservationAllocator<FieldEntry>(domain_.get()));
+  if (independent) {
+    const auto add = [&](GroupKind kind, const warm::ObjectKey &object) {
+      w.charge(1);
+      const SourceField key{kind,&object};
+      const auto at = derived.lower_bound(key);
+      if (at != derived.end() && !less(key,at->first)) return;
+      cap(Budget::Fields,sum(derived.size(),1));
+      cap(Budget::CascadeNodes,sum(derived.size(),1));
+      derived.emplace_hint(at,key,0);
+    };
+    for (auto index : ordered) {
+      const auto *definition = ProjectionAccess::resolve(p,index,&w);
+      need(definition);
+      add(GroupKind::SiblingDefinition,definition->ref.object);
+      for (const auto &parent : definition->parents)
+        add(GroupKind::ParentValue,parent.target.object);
+    }
+    for (const auto &member : assembly.memberships_.contributions_) {
+      need(member.target_index < assembly.memberships_.targets_.size());
+      add(member.kind,assembly.memberships_.targets_[member.target_index].object);
+    }
+  }
+  const auto field_count = independent ? derived.size() : b.fields.size();
+  const auto commands = sum(sum(ordered.size(),field_count),sum(edges,recipe.contacts.size()));
   cap(Budget::BootstrapCommands,commands);
   need(commands <= INT_MAX,AdmissionPlanStatus::Overflow);
   std::sort(ordered.begin(),ordered.end(),[&](std::size_t a, std::size_t c) {
@@ -300,8 +342,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     return left < right;
   });
   reserve(commands_,commands,w); reserve(intrinsics_,ordered.size(),w);
-  reserve(occurrences_,ordered.size(),w); reserve(fields_,b.fields.size(),w);
-  reserve(focus_,b.focus.size(),w); reserve(nodes_,b.comparisons.size(),w);
+  reserve(occurrences_,ordered.size(),w); reserve(fields_,field_count,w);
+  reserve(focus_,b.focus.size(),w); reserve(nodes_,independent ? field_count : b.comparisons.size(),w);
   reserve(contributions_,edges,w);
   for (const auto *id : {&b.source.owner,&b.source.study,&b.source.generation,
                         &b.source.recipe.selection,&b.source.recipe.revision}) w.copy_key(*id);
@@ -356,6 +398,17 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     w.charge(sizeof(AdmissionOccurrenceCommand));
     occurrences_.push_back({std::move(key),std::move(ref),command,o.node,units[o.node]});
   }
+  const auto define_field = [&](GroupKind kind, const warm::ObjectKey &key, int native_kind, int address) {
+    UpdateCommand c; c.operation = UpdateOp::DefineField; c.kind = native_kind; c.address = address;
+    const int command = append(c);
+    auto object = copy_object(key,domain_,w);
+    w.charge(sizeof(AdmissionFieldCommand));
+    fields_.push_back({{kind,std::move(object)},command});
+  };
+  for (auto &[key,index] : derived) {
+    index = fields_.size();
+    define_field(key.first,*key.second,1,int(index));
+  }
   for (std::size_t i=0; i<b.fields.size(); ++i) {
     w.charge(1); const auto &f = b.fields[i];
     need(f.kind > 0 && f.kind <= 255 && f.address >= 0 &&
@@ -364,13 +417,14 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     for (std::size_t j=0; j<i; ++j) {
       w.charge(1); need(b.fields[j].address != f.address && !same_field(b.fields[j].field,f.field,w));
     }
-    UpdateCommand c; c.operation = UpdateOp::DefineField; c.kind = f.kind; c.address = f.address;
-    const int command = append(c);
-    auto object = copy_object(f.field.object,domain_,w);
-    w.charge(sizeof(AdmissionFieldCommand));
-    fields_.push_back({{f.field.kind,std::move(object)},command});
+    define_field(f.field.kind,f.field.object,f.kind,f.address);
   }
   const auto field_index = [&](GroupKind kind, const warm::ObjectKey &object) {
+    if (independent) {
+      const auto at = derived.find({kind,&object});
+      need(at != derived.end());
+      return at->second;
+    }
     for (std::size_t i=0; i<fields_.size(); ++i) {
       w.charge(1);
       if (fields_[i].field.kind == kind && w.equal(fields_[i].field.object,object)) return i;
@@ -455,6 +509,57 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   need(commands_.size() == commands);
   // Every declared field owns all and only its emitted source rows. The caller
   // chooses the tree, while cohort order comes from this one canonical ledger.
+  const auto select_focus = [&] {
+    // An explicit ActiveAssembly override takes precedence over recipe focus.
+    const auto requested = assembly.focus_override_ ? assembly.focal_fields_.size() : recipe.focal_fields.size();
+    need(requested == b.focus.size());
+    for (std::size_t i=0; i<b.focus.size(); ++i) {
+      w.charge(1); const auto &key = b.focus[i];
+      if (assembly.focus_override_) need(same_focus(assembly.focal_fields_[i],key,w));
+      else need(int(recipe.focal_fields[i].kind) == int(key.kind) &&
+                w.equal(recipe.focal_fields[i].object,key.object));
+      const auto f = field_index(key.kind,key.object);
+      for (std::size_t j=0; j<i; ++j) need(!same_field(key,b.focus[j],w));
+      w.charge(sizeof(UpdateRef)); focus_.push_back(UpdateRef::pending(fields_[f].command));
+    }
+  };
+  if (independent) {
+    cap(Budget::CascadeLevels,1);
+    cap(Budget::CascadeReferences,edges);
+    cap(Budget::LiveResponses,edges);
+    ReservedVector<std::size_t> cursor{ReservationAllocator<std::size_t>(domain_.get())};
+    reserve(cursor,field_count,w);
+    cursor.resize(field_count);
+    const auto first_edge = ordered.size()+field_count;
+    const auto index_of = [&](const UpdateCommand &edge) {
+      return std::size_t(edge.second.command)-ordered.size();
+    };
+    for (std::size_t i=first_edge; i<first_edge+edges; ++i) {
+      w.charge(1);
+      ++cursor[index_of(commands_[i])];
+    }
+    std::size_t offset = 0;
+    for (std::size_t i=0; i<field_count; ++i) {
+      field::LiveRefreshNode node;
+      node.field_command = fields_[i].command;
+      node.comparison = i+1;
+      node.level = 0;
+      node.cohort_begin = offset;
+      node.cohort_count = cursor[i];
+      offset += cursor[i];
+      cursor[i] = node.cohort_begin;
+      w.charge(sizeof(node));
+      nodes_.push_back(node);
+    }
+    contributions_.resize(edges);
+    for (std::size_t i=first_edge; i<first_edge+edges; ++i) {
+      w.charge(sizeof(field::LiveRefreshContribution));
+      const auto &edge = commands_[i];
+      contributions_[cursor[index_of(edge)]++] = {edge.first,{},int(i)};
+    }
+    select_focus();
+    return;
+  }
   need(b.comparisons.size() == fields_.size());
   const auto rollup_children = [&](std::size_t node, GroupKind kind,
                                    const warm::ObjectKey *character) {
@@ -729,18 +834,6 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     }
     need(leaf && (!separate_memberships || roots==1));
   }
-  // Inherited recipe focus is typed; explicit ActiveAssembly override retains
-  // its existing lossless text representation, including an explicit empty list.
-  const auto requested = assembly.focus_override_ ? assembly.focal_fields_.size() : recipe.focal_fields.size();
-  need(requested == b.focus.size());
-  for (std::size_t i=0; i<b.focus.size(); ++i) {
-    w.charge(1); const auto &key = b.focus[i];
-    if (assembly.focus_override_) need(same_focus(assembly.focal_fields_[i],key,w));
-    else need(int(recipe.focal_fields[i].kind) == int(key.kind) &&
-              w.equal(recipe.focal_fields[i].object,key.object));
-    const auto f = field_index(key.kind,key.object);
-    for (std::size_t j=0; j<i; ++j) need(!same_field(key,b.focus[j],w));
-    w.charge(sizeof(UpdateRef)); focus_.push_back(UpdateRef::pending(fields_[f].command));
-  }
+  select_focus();
 }
 }

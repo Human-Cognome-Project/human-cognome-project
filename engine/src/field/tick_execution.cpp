@@ -340,7 +340,8 @@ void TickExecution::add(Surface id,
 engine::Runtime &TickExecution::checked_runtime(Harness &h) {
   if (!h.prepared_ || !h.activity_ || !h.profile_.wide() ||
       !h.prepared_->capacity.limits()[Budget::TickWork] ||
-      !h.prepared_->capacity.limits()[Budget::GeometryWork] ||
+      (!h.prepared_->capacity.independent_fields() &&
+       !h.prepared_->capacity.limits()[Budget::GeometryWork]) ||
       h.runtime_->arch() != taichi::Arch::x64 ||
       &h.activity_->runtime_ != h.runtime_ || h.activity_->p_ != h.particles_ ||
       h.activity_->g_ != h.groups_ ||
@@ -414,12 +415,15 @@ TickExecution::TickExecution(Harness &h)
   current_ = std::make_unique<Geometry>(*this, true);
   candidate_ = std::make_unique<Geometry>(*this, true);
   installed_ = std::make_unique<Geometry>(*this, false);
-  for (int id : {Pairs, PairFlags, SourceMap, Offsets, Orders, Stats}) {
-    auto &a = candidate_->arrays[id];
-    const auto &shape = a->shape;
-    const int rank = int(shape.size());
-    copies_.push_back({installed_->arrays[id].get(), a.get(), nullptr, a->dtype,
-                       rank, rank == 1 ? 1 : shape[0], shape.back(), false});
+  const bool contacts = !h.prepared_->capacity.independent_fields();
+  if (contacts) {
+    for (int id : {Pairs, PairFlags, SourceMap, Offsets, Orders, Stats}) {
+      auto &a = candidate_->arrays[id];
+      const auto &shape = a->shape;
+      const int rank = int(shape.size());
+      copies_.push_back({installed_->arrays[id].get(), a.get(), nullptr, a->dtype,
+                         rank, rank == 1 ? 1 : shape[0], shape.back(), false});
+    }
   }
   for (int side = 0; side < 4; ++side)
     contact_csr_[side] = allocate(r, i, side < 2 ? 2 : 1, side < 2 ? 2 : 1,
@@ -431,18 +435,22 @@ TickExecution::TickExecution(Harness &h)
   // writes disabled; neither numerical values nor committed bits change.
   copy(false);
   selection_.stage();
-  current_->discover(h.prepared_->capacity.limits()[Budget::GeometryWork]);
-  split_contacts();
+  if (contacts) {
+    current_->discover(h.prepared_->capacity.limits()[Budget::GeometryWork]);
+    split_contacts();
+  }
   run_physics({});
   h.launch_determine(this);  // Trial ticks publish speed during integration;
                              // provision this shared enabled binding as well.
   if (h.live_hierarchy_)
     for (int phase = 0; phase < 3; ++phase)
       run_hierarchy(phase, {});
-  candidate_->discover(h.prepared_->capacity.limits()[Budget::GeometryWork]);
-  coverage(*current_, *installed_, before_, false);
-  coverage(*candidate_, *current_, after_, false);
-  coverage(*candidate_, *installed_, compare_, false);
+  if (contacts) {
+    candidate_->discover(h.prepared_->capacity.limits()[Budget::GeometryWork]);
+    coverage(*current_, *installed_, before_, false);
+    coverage(*candidate_, *current_, after_, false);
+    coverage(*candidate_, *installed_, compare_, false);
+  }
   check_numerics();
   copy(true, false);
   selection_.abandon();
@@ -854,9 +862,10 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   k.launch(ctx);
 }
 void TickExecution::run_physics(const Parameters64 &p) {
+  const bool contacts = !h_.prepared_->capacity.independent_fields();
   const auto &old = h_.previous_parameters_;
   const bool changed = p.gravity != old.gravity || p.dt != old.dt ||
-                       p.contact_stiffness != old.contact_stiffness ||
+                       (contacts && p.contact_stiffness != old.contact_stiffness) ||
                        p.reach_strength != old.reach_strength;
   h_.activity_->begin(h_, h_.mode_ == TickMode::AllLoaded,
                       h_.invalidated_ || changed, p.reach_strength != 0, this);
@@ -866,9 +875,11 @@ void TickExecution::run_physics(const Parameters64 &p) {
     run_hierarchy(0, p);
   } else
     h_.launch_force(p, this);
-  h_.launch_contact(p, this);
+  if (contacts)
+    h_.launch_contact(p, this);
   h_.launch_integrate(p, this);
-  h_.activity_->touch_contacts(h_, p.contact_stiffness, this);
+  if (contacts)
+    h_.activity_->touch_contacts(h_, p.contact_stiffness, this);
   if (h_.live_hierarchy_installed())
     run_hierarchy(1, p);
   else {
@@ -883,11 +894,12 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
              n = l[Budget::CascadeNodes];
-  q.copy_values = 2 * copy_values_ +
-                  2 * (7 * std::max<std::uint64_t>(p, 1) +
-                       13 * std::max<std::uint64_t>(c, 1) + 20) +
-                  4 * std::max<std::uint64_t>(p, 1) +
-                  2 * std::max<std::uint64_t>(c, 1);
+  q.copy_values = 2 * copy_values_;
+  if (!h_.prepared_->capacity.independent_fields())
+    q.copy_values += 2 * (7 * std::max<std::uint64_t>(p, 1) +
+                         13 * std::max<std::uint64_t>(c, 1) + 20) +
+                     4 * std::max<std::uint64_t>(p, 1) +
+                     2 * std::max<std::uint64_t>(c, 1);
   for (const auto &slot : copies_)
     if (!slot.staged)
       q.copy_values += std::uint64_t(slot.rows) * slot.stride;
@@ -920,6 +932,7 @@ TickResult TickExecution::tick(std::uint64_t expected,
                                std::uint64_t geometry_limit) {
   auto &s = *h_.prepared_;
   const auto &l = s.capacity.limits();
+  const bool contacts = !s.capacity.independent_fields();
   TickResult q;
   q.numerical_profile = h_.profile_;
   q.context = s.particles.context();
@@ -981,7 +994,7 @@ TickResult TickExecution::tick(std::uint64_t expected,
     const auto start = std::chrono::steady_clock::now();
     copy(false);
     selection_.stage();
-    if (!collect_geometry(*current_, q.current))
+    if (contacts && !collect_geometry(*current_, q.current))
       return q;
     const auto hierarchy_references =
         h_.live_hierarchy_ ? h_.live_hierarchy_->reference_count() : 0;
@@ -991,26 +1004,30 @@ TickResult TickExecution::tick(std::uint64_t expected,
     if (current_references > l[Budget::References])
       return exhaust(Budget::References, current_references,
                      l[Budget::References]);
-    coverage(*current_, *installed_, before_, true);
-    split_contacts();
+    if (contacts) {
+      coverage(*current_, *installed_, before_, true);
+      split_contacts();
+    }
     if (s.failure_point == 200)
       throw std::runtime_error("injected candidate failure");
     run_physics(p);
-    if (!collect_geometry(*candidate_, q.candidate))
+    if (contacts && !collect_geometry(*candidate_, q.candidate))
       return q;
     const auto references = s.live.references() + hierarchy_references +
                             2 * (std::uint64_t(installed_->counts[PairCount]) +
                                  q.current.contacts + q.candidate.contacts);
     if (references > l[Budget::References])
       return exhaust(Budget::References, references, l[Budget::References]);
-    coverage(*candidate_, *current_, after_, true);
-    coverage(*candidate_, *installed_, compare_, false);
+    if (contacts) {
+      coverage(*candidate_, *current_, after_, true);
+      coverage(*candidate_, *installed_, compare_, false);
+    }
     check_numerics();
     h_.runtime_->synchronize();
     ++q.synchronizations;
     engine::readback(*status_, status_values_.data(), sizeof(status_values_));
     q.readback_bytes += sizeof(status_values_);
-    q.coverage_changed = status_values_[0] != 0;
+    q.coverage_changed = contacts && status_values_[0] != 0;
     Demand report =
         h_.activity_->report(h_.exposed_, h_.exposed_fields_,
                              values_[Counters].get(), values_[Focus].get());
@@ -1041,7 +1058,8 @@ TickResult TickExecution::tick(std::uint64_t expected,
     selection_.publish();
     h_.runtime_->synchronize();
     ++q.synchronizations;
-    installed_->counts = candidate_->counts;
+    if (contacts)
+      installed_->counts = candidate_->counts;
     if (q.coverage_changed) {
       ++s.generation;
       if (h_.live_hierarchy_)

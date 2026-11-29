@@ -42,6 +42,17 @@ coverage retain their existing meaning. Distinct ordinals and physical copies
 remain distinct. Parent coverage equals the sum of child coverage per occurrence.
 Counts are not inferred from f32 shares.
 
+Prepared CPU admission also supports independent fields for the retained PoC.
+The owner derives the field identities and source spans from the exposed
+occurrences, their ordered parents and pinned memberships. Each comparison
+reduces its own sources directly. Overlapping cohorts and singletons can have
+independent comparisons. An empty focal selection does not change the field
+inventory. Fresh admission stages the agreed spread around the default
+operative origin and publishes the initial centre and mass for every field
+through the existing bootstrap transaction. This path uses zero contact rows
+and skips derived contact discovery. Legacy shared workspace reservations are
+still accounted for. The stock field motion rule remains in use at this stage.
+
 Every expressed node has its own comparison identity and Q setting. Same-level
 expressed comparisons are permitted only through the private live validation
 variant; the public candidate-only level contract is unchanged. Anonymous

@@ -29,6 +29,8 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
   profile_.validate();
   if (scoped_rows() && (!profile_.wide() || !limits_[Budget::LiveResponses]))
     throw std::invalid_argument("scoped bootstrap requires a prepared f64 live hierarchy");
+  if (independent_fields() && (!limits_[Budget::LiveResponses] || limits_[Budget::Contacts]))
+    throw std::invalid_argument("independent fields require a live hierarchy without contact rows");
   if (limits[Budget::BootstrapCommands] > (std::uint64_t{1} << 20))
     throw std::invalid_argument("bootstrap commands exceed native reservation");
   if (profile_.wide() &&
@@ -66,7 +68,7 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
     throw std::invalid_argument(
         "tick work exceeds signed native counter range");
   if (limits[Budget::TickWork] &&
-      (!profile.wide() || !limits[Budget::GeometryWork]))
+      (!profile.wide() || (!independent_fields() && !limits[Budget::GeometryWork])))
     throw std::invalid_argument(
         "contact-safe ticks require f64 geometry capacity");
   if (limits[Budget::PlacementWork] > std::uint64_t(INT64_MAX) ||

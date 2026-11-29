@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cfenv>
 #include <cmath>
+#include <random>
 #include <stdexcept>
 #include "engine/transfer.h"
 #include "field/activity.h"
@@ -160,7 +161,8 @@ Placement::Placement(Harness &h) : h_(h) {
   publish(false);
   initialize(0);
   balance_exchange(0);
-  if (h.prepared_->capacity.limits()[Budget::LiveResponses])
+  if (h.prepared_->capacity.limits()[Budget::LiveResponses] &&
+      !h.prepared_->capacity.independent_fields())
     contacts_ = std::make_unique<AdmissionContacts>(h);
   r.synchronize();
   native_bytes_ = native_requested(r) - before;
@@ -476,21 +478,22 @@ PlacementResult Placement::stage(std::uint64_t expected,
   return attempt(expected, commands, command_count, inputs, body_count, work,
                  cells, false, bootstrap, focus, focus_count);
 }
-PlacementResult Placement::stage_restart(const UpdateCommand *commands, std::size_t count,
+PlacementResult Placement::stage_starts(const UpdateCommand *commands, std::size_t count,
     const PlacementIntrinsic *intrinsics, std::size_t bodies, const FrameAnchor *positions,
     std::uint64_t work) {
   auto &s=*h_.prepared_;
   const auto &limits=s.capacity.limits();
+  const bool seed = !positions && s.capacity.independent_fields();
   PlacementResult out;
   out.status=PlacementStatus::InvalidInput;
-  if (!commands || !intrinsics || !positions || !bodies || bodies>count ||
+  if (!commands || !intrinsics || (!positions && !seed) || !bodies || bodies>count ||
       count>limits[Budget::BootstrapCommands] || bodies>limits[Budget::Particles]) return out;
-  if (h_.profile_.body_fraction_bits!=52 || std::fegetround()!=FE_TONEAREST) {
+  if ((!seed && h_.profile_.body_fraction_bits!=52) || std::fegetround()!=FE_TONEAREST) {
     out.status=PlacementStatus::Unsupported;
     return out;
   }
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
-  const auto required=s.new_row_values.size()+std::uint64_t(bodies)*(8+4*std::uint64_t(bodies));
+  const auto required=s.new_row_values.size()+std::uint64_t(bodies)*(8+(seed ? 0 : 4*std::uint64_t(bodies)));
   if (work>limits[Budget::PlacementWork] || required>work) {
     out.status=PlacementStatus::CapacityExhausted;
     out.failure={Budget::PlacementWork,work>limits[Budget::PlacementWork] ? work : required,
@@ -502,6 +505,11 @@ PlacementResult Placement::stage_restart(const UpdateCommand *commands, std::siz
     if (in.command>=count || commands[in.command].operation!=UpdateOp::DefineParticle ||
         !in.geometry.complete || !in.geometry.definition || !in.geometry.revision ||
         !NumericalProfile::supported_real(in.mass) || in.mass<=0 || !radius_supported(in.radius)) return out;
+    if (seed) {
+      // Structural admission emits body definitions first in canonical order.
+      if (in.command != i) return out;
+      continue;
+    }
     for (double value : positions[i])
       if (!coordinate(value)) { out.status=PlacementStatus::InvalidNumerics; return out; }
     for (std::size_t j=0; j<i; ++j) {
@@ -514,11 +522,14 @@ PlacementResult Placement::stage_restart(const UpdateCommand *commands, std::siz
   auto &rows=s.new_row_values.doubles();
   std::fill(rows.begin(),rows.end(),0.);
   const auto stride=s.capacity.command_capacity();
+  std::minstd_rand spread;
   for (std::size_t i=0; i<bodies; ++i) {
     const auto &in=intrinsics[i];
     rows[kMass*stride+in.command]=in.mass;
     rows[kRadius*stride+in.command]=in.radius;
-    for (int axis=0; axis<3; ++axis) rows[(kPosX+axis)*stride+in.command]=positions[i][axis];
+    for (int axis=0; axis<3; ++axis)
+      rows[(kPosX+axis)*stride+in.command] =
+          seed ? double(spread()-1)/std::minstd_rand::max()-0.5 : positions[i][axis];
   }
   try {
     engine::upload(*s.new_rows_array,s.new_row_values.data(),s.new_row_values.bytes());

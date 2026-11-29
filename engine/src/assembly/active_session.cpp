@@ -23,8 +23,14 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
   if (b.source.owner != source->owner() || b.source.study != source->study() ||
       b.source.generation != source->generation() ||
       b.source.recipe.selection != recipe.ref.selection ||
-      b.source.recipe.revision != recipe.ref.revision || b.focus.empty())
+      b.source.recipe.revision != recipe.ref.revision ||
+      (b.focus.empty() && !request.capacity.independent_fields()))
     return false;
+  if (request.capacity.independent_fields() &&
+      (request.editable_occurrences || request.lod_alternative || request.restart)) {
+    out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
+    return false;
+  }
   // The supported letter subset declares root plus an optional primary step.
   // No caller-owned native pointer crosses this setup boundary.
   if (b.layout.size() != recipe.nodes.size() || b.layout.empty() || b.layout.size() > 2) {
@@ -47,7 +53,7 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
   }
   const auto &limits = request.capacity.limits();
   const auto scratch = field::detail::PreparedStorage::required_scratch(
-      limits,false,request.capacity.profile());
+      limits,false,request.capacity.profile(),request.capacity.hierarchy_mode());
   if (scratch > limits[field::Budget::ScratchBytes]) {
     out.preparation_status = detail::AdmissionPlanStatus::CapacityExhausted;
     out.failure = {field::Budget::ScratchBytes,scratch,limits[field::Budget::ScratchBytes]};
