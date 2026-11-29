@@ -50,6 +50,6 @@ struct PreparedSubmissionResult {
   field::BudgetFailure failure;
   detail::ReservationResult reservation;
   field::UpdateResult publication;
-  std::uint64_t address_selection_work{};
+  std::uint64_t address_selection_work{}, descriptor_index_bytes{};
 };
 }  // namespace assembly

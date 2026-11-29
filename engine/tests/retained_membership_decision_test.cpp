@@ -224,7 +224,8 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
         "independent admission lost fields, bodies or rows");
   if (!is_parts)
     check(result.address_selection_work>0 && state.body_records[0].address==2 &&
-              state.body_records[1].address==0 && state.body_records[2].address==6,
+              state.body_records[1].address==0 && state.body_records[2].address==6 &&
+              result.descriptor_index_bytes>=limits[Budget::Fields]*sizeof(std::size_t),
           "spare selection changed the declaration order or addresses");
 
   using EntryCounts = std::map<std::uint64_t,std::uint64_t>;
@@ -318,9 +319,31 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
   const field::FrameAnchor insertion_point{0.75,0,0};
   edit.insertion_point=insertion_point;
   edit.expected_generation=*before.prepared_generation;
+  // Get an exact preparation witness without queuing an edit. Then stop the
+  // descriptor scatter partway through and retry against the same ledger.
+  edit.hierarchy_work=0;
+  const auto no_preflight=session.edit_prepared(handle,owner,edit);
+  check(!no_preflight.queued && no_preflight.publication.status==field::UpdateStatus::CapacityExhausted &&
+            no_preflight.publication.failure.budget==Budget::CascadeWork &&
+            no_preflight.preparation.status==PreparationStatus::Ok && no_preflight.preparation.charged>0,
+        "short native preflight published the edit or lost its preparation work");
+  edit.hierarchy_work=UINT64_MAX;
+  edit.preparation_work=no_preflight.preparation.charged-1;
+  const auto short_preparation=session.edit_prepared(handle,owner,edit);
+  const auto before_retry=viewport::observe(session,owner,handle);
+  check(!short_preparation.queued &&
+            short_preparation.preparation.status==PreparationStatus::WorkExhausted &&
+            short_preparation.preparation.next_required==no_preflight.preparation.charged &&
+            before_retry.tick==before.tick && before_retry.prepared_generation==before.prepared_generation &&
+            before_retry.body_records.size()==before.body_records.size() &&
+            before_retry.report.particles64==before.report.particles64 &&
+            before_retry.report.groups64==before.report.groups64,
+        "a partial descriptor advanced the committed tick, generation, or values");
+  edit.preparation_work=no_preflight.preparation.charged;
   auto queued=session.edit_prepared(handle,owner,edit);
   check(queued.queued && queued.publication.status==field::UpdateStatus::Ok &&
-            queued.publication.generation==edit.expected_generation,
+            queued.publication.generation==edit.expected_generation &&
+            queued.preparation.charged==edit.preparation_work,
         "independent insertion was not queued against the completed generation");
   const auto short_tick=session.tick_prepared(handle,owner,parameters,tick.required_work-1,0);
   const auto refused=viewport::observe(session,owner,handle);
@@ -371,6 +394,7 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
         "N+1 did not use the inserted mass exactly once");
   edit.occurrence.source.entry=11;
   edit.expected_generation=*after.prepared_generation;
+  edit.preparation_work=UINT64_MAX;
   check(session.edit_prepared(handle,owner,edit).queued,"second sparse insertion was not queued");
   check(session.tick_prepared(handle,owner,parameters).status==field::TickStatus::Ok,
         "second sparse insertion tick failed");
@@ -378,7 +402,7 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
   check(second.body_records.size()==5 && second.body_records.back().address==3 &&
             position_of(second,11)==insertion_point && sibling_mass(second)==6,
         "second insertion must use the next free sparse address");
-  std::cout << "independent_insertion_retry,short_by=1,admission_tick=2,next_tick=3,"
+  std::cout << "independent_insertion_retry,short_by=1,descriptor_refusal_retry=1,admission_tick=2,next_tick=3,"
             << "sparse_addresses=1/3,address_selection_work=" << result.address_selection_work << " PASS\n";
 }
 }

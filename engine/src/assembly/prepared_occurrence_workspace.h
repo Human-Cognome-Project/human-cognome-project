@@ -30,6 +30,8 @@ class PreparedOccurrenceWorkspace {
   ReservedVector<Participation> participation_;
   ReservedVector<field::LiveRefreshNode> nodes_;
   ReservedVector<int> children_;
+  // Per field record, count rows first and then scatter into its descriptor span.
+  ReservedVector<std::size_t> field_cursors_;
   ReservedVector<field::LiveRefreshContribution> contributions_;
   field::PlacementIntrinsic incoming_;
   std::uint64_t address_selection_work_{};

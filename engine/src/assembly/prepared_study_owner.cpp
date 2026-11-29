@@ -111,7 +111,10 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
         ::new (static_cast<void *>(p)) PreparedOccurrenceWorkspace(*owner,work);
       });
     }
-    if (owner->edits_) out.address_selection_work=owner->edits_->address_selection_work_;
+    if (owner->edits_) {
+      out.address_selection_work=owner->edits_->address_selection_work_;
+      out.descriptor_index_bytes=owner->edits_->field_cursors_.capacity()*sizeof(std::size_t);
+    }
     out.owner = std::move(owner);
     out.status = AdmissionPlanStatus::Ok;
   } catch (const PreparationStop &stop) {

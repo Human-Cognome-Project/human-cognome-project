@@ -45,6 +45,7 @@ PreparedOccurrenceWorkspace::PreparedOccurrenceWorkspace(PreparedStudyOwner &own
       participation_(ReservationAllocator<Participation>(owner.domain_.get())),
       nodes_(ReservationAllocator<field::LiveRefreshNode>(owner.domain_.get())),
       children_(ReservationAllocator<int>(owner.domain_.get())),
+      field_cursors_(ReservationAllocator<std::size_t>(owner.domain_.get())),
       contributions_(ReservationAllocator<field::LiveRefreshContribution>(owner.domain_.get())) {
   const auto &plan = *owner.plan_;
   const auto count = plan.occurrences().size();
@@ -100,6 +101,8 @@ PreparedOccurrenceWorkspace::PreparedOccurrenceWorkspace(PreparedStudyOwner &own
   const auto hierarchy = plan.hierarchy();
   reserve(nodes_,hierarchy.node_count,work); reserve(node_fields_,hierarchy.node_count,work);
   reserve(children_,hierarchy.child_count,work);
+  work.elements(limits[field::Budget::Fields],sizeof(std::size_t));
+  field_cursors_.resize(limits[field::Budget::Fields]);
   reserve(contributions_,limits[field::Budget::CascadeReferences],work);
   for (std::size_t i=0; i<count; ++i) {
     work.charge(1); live_.push_back(i);
@@ -270,33 +273,54 @@ field::UpdateResult PreparedOccurrenceWorkspace::prepare(const PreparedStudyOwne
     next_.push_back(live_[i]); next_bodies_.push_back(owner.bodies_[i]);
   }
   if (adding_) { next_.push_back(selected); next_bodies_.push_back({}); }
+
+  // The sealed ledger and this edit's commands name current field records.
+  // Rebuild the counts on each attempt. The descriptor keeps full occurrence
+  // handles and generation-stamped source rows in committed then pending order.
+  const auto visit_rows = [&](const auto &visit) {
+    for (std::size_t row=0; row<s.live.edges; ++row) {
+      work.charge(1);
+      const auto &edge=s.edges[row];
+      if (!adding_ && field::detail::same_handle(edge.first,outgoing)) continue;
+      visit(edge.second.record,field::LiveRefreshContribution{
+          UpdateRef::existing(edge.first),{s.generation,row,edge.ordinal},-1});
+    }
+    if (adding_) for (std::size_t command=1; command<commands_.size(); ++command) {
+      work.charge(1);
+      const auto &pending=commands_[command];
+      visit(pending.second.handle.record,field::LiveRefreshContribution{
+          pending.first,{},int(command)});
+    }
+  };
+  work.elements(field_cursors_.size(),sizeof(std::size_t));
+  std::fill(field_cursors_.begin(),field_cursors_.end(),0);
+  visit_rows([&](int record,const field::LiveRefreshContribution &) {
+    ++field_cursors_[record];
+  });
+
+  std::size_t total=0;
+  const auto limit=s.capacity.limits()[field::Budget::CascadeReferences];
   for (std::size_t i=0; i<nodes_.size(); ++i) {
     work.charge(1);
     auto &node=nodes_[i]; node.field=owner.fields_[node_fields_[i]]; node.field_command=-1;
-    node.cohort_begin=contributions_.size();
-    const auto contribution = [&](const field::LiveRefreshContribution &row) {
-      work.charge(sizeof(row));
-      const auto limit=s.capacity.limits()[field::Budget::CascadeReferences];
-      if (contributions_.size() >= limit) {
-        result.status=field::UpdateStatus::CapacityExhausted;
-        result.failure={field::Budget::CascadeReferences,contributions_.size()+1,limit}; return false;
-      }
-      contributions_.push_back(row); return true;
-    };
-    for (std::size_t row=0; row<s.live.edges; ++row) {
-      work.charge(1); const auto &edge=s.edges[row];
-      if (!field::detail::same_handle(edge.second,node.field) ||
-          (!adding_ && field::detail::same_handle(edge.first,outgoing))) continue;
-      if (!contribution({UpdateRef::existing(edge.first),{s.generation,row,edge.ordinal},-1})) return result;
-    }
-    if (adding_) for (std::size_t command=1; command<commands_.size(); ++command) {
-      work.charge(1); const auto &edge=commands_[command];
-      if (field::detail::same_handle(edge.second.handle,node.field))
-        if (!contribution({UpdateRef::pending(0),{},int(command)})) return result;
-    }
-    node.cohort_count=contributions_.size()-node.cohort_begin;
+    auto &cursor=field_cursors_[node.field.record];
+    node.cohort_begin=total;
+    node.cohort_count=cursor;
     if (!node.cohort_count) { result.status=field::UpdateStatus::Unsupported; return result; }
+    if (node.cohort_count>limit-total) {
+      result.status=field::UpdateStatus::CapacityExhausted;
+      result.failure={field::Budget::CascadeReferences,limit+1,limit};
+      return result;
+    }
+    cursor=total;
+    total+=node.cohort_count;
   }
+  work.elements(total,sizeof(field::LiveRefreshContribution));
+  contributions_.resize(total);
+  visit_rows([&](int record,const field::LiveRefreshContribution &row) {
+    work.charge(sizeof(row));
+    contributions_[field_cursors_[record]++]=row;
+  });
   result.status=field::UpdateStatus::Ok;
   return result;
 }
