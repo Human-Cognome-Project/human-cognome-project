@@ -207,6 +207,7 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
   out.plan_work = prepared.plan_work;
   out.metadata_work = prepared.metadata_work;
   out.address_selection_work = prepared.address_selection_work;
+  out.descriptor_index_bytes = prepared.descriptor_index_bytes;
   out.failure = prepared.failure;
   if (!prepared.owner) {
     staging.clear();

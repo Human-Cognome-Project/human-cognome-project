@@ -225,6 +225,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         {"particles_peak",publication.claims.particles_peak},{"fields_peak",publication.claims.fields_peak}};
     created["reservation"]={{"typed_workspace_bytes",reserved_workspace},
         {"numerical_array_bytes",reserved_numerical},{"scratch_allowance_bytes",limits[field::Budget::ScratchBytes]},
+        {"descriptor_index_bytes",submitted.descriptor_index_bytes},
         {"tick_work_limit",limits[field::Budget::TickWork]}};
   }
   if (physical_mass) created["physical_mass_per_occurrence"] = *physical_mass;
