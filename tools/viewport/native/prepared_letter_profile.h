@@ -39,6 +39,7 @@ warm::Bundle retained_catalogue_recipe(warm::Bundle,const std::vector<warm::Tool
                                       const std::optional<warm::ObjectKey> &focus_byte);
 assembly::PreparedStudySubmission editable_retained_catalogue_submission(
     std::shared_ptr<const assembly::ActiveAssembly>,std::uint64_t initial_entry,field::HostPath);
+double retained_population_units(const warm::Node &);
 assembly::PreparedStudySubmission retained_population_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,field::HostPath,
     std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure={},

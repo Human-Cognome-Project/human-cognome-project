@@ -250,6 +250,7 @@ if [[ $exit_mode == population-restart ]]; then
   receive '"completed_tick":3,'
   send save "$out/aggregate.restart.json"
   receive '"status":"ok"'
+  [[ "$(cat "$out/aggregate.restart.json")" == *'"version":4'* ]]
   aggregate_positions=$(positions)
   test "$(json_number saved_tick)" -eq 3
   send lod parts
@@ -267,7 +268,14 @@ if [[ $exit_mode == population-restart ]]; then
   receive '"completed_tick":5,'
   running_positions=$(positions)
   running_generation=$(json_number generation)
-  sed '/"position": \[/ { n; s/.*/        1e100,/; }' "$out/parts.restart.json" > "$out/invalid.restart.json"
+  sed 's/"template_entry":2/"template_entry":1/' "$out/aggregate.restart.json" > "$out/stale.restart.json"
+  send load "$out/stale.restart.json"
+  receive '"status":"invalid_input"'
+  [[ "$event" == *'saved catalogue structure or occurrence bindings differ'* ]]
+  test "$(positions)" = "$running_positions"
+  test "$(json_number generation)" -eq "$running_generation"
+  test "$(json_number completed_tick)" -eq 5
+  sed -E 's/("positions":\[\[)[^,]+/\1 1e100/' "$out/parts.restart.json" > "$out/invalid.restart.json"
   send load "$out/invalid.restart.json"
   receive '"status":"invalid_numerics"'
   test "$(positions)" = "$running_positions"
