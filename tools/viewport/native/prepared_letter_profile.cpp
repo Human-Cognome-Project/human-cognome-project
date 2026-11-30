@@ -538,6 +538,10 @@ assembly::PreparedStudySubmission editable_retained_catalogue_submission(
   return request;
 }
 
+double retained_population_units(const warm::Node &node) {
+  return node.parent < 0 ? 1. : 64.;
+}
+
 namespace {
 struct RetainedPopulationPlan {
   assembly::detail::AdmissionBindings binding;
@@ -556,7 +560,7 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
   binding.source = {source.owner(),source.study(),source.generation(),recipe.ref};
   for (const auto &node : recipe.nodes)
     binding.layout.push_back({{nullptr,node.parent,static_cast<ScaleRole>(node.role)},
-        node.parent < 0 ? 1. : 64.});
+        retained_population_units(node)});
 
   std::map<warm::ObjectKey,std::size_t> definitions;
   for (std::size_t i=0; i<recipe.tools.size(); ++i)

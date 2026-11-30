@@ -166,6 +166,24 @@ insertion reserve. The population can be saved at either exposure with empty
 focus. Restart files have an 8 MiB limit. A save above that limit reports an
 error and preserves the previous checkpoint at that path.
 
+Population saves use compact V4. The position array holds binary64 XYZ in
+increasing unsigned entry order and then lexicographic part-path order. The
+prepared recipe supplies each position's definition and scale. A clone's own
+entry and its original declared template entry preserve its identity even at
+coincident positions. The file's `recovery` section carries exact revision pins
+and ordered selectors for rebuilding the catalogue in a fresh warm database.
+The loader also accepts V1–V3. Focused saves use the inline format.
+
+V4 checks a SHA-256 fingerprint of the normalized recipe, recovery and instance
+binding manifest before handing position data to the native owner. Its
+`unsigned-entry-then-path-v1` convention hashes the UTF-8 domain
+`hcp.retained.checkpoint-structure-and-bindings.v1` followed by LF and the CBOR
+encoding of the `manifest`, `structure` and `bindings` object. Object keys are
+sorted by UTF-8 bytes, arrays retain their declared order, integer and length
+fields use the shortest encoding, and finite floating values use the shortest
+exact binary32 or binary64 encoding. Binding rows contain entry, path,
+definition, revision and scale in that order.
+
 Quit the producer. Configure a second fresh warm v2 database with the same
 read-only retained sources and start the receiver.
 
@@ -173,15 +191,17 @@ read-only retained sources and start the receiver.
 engine/build/viewport/viewport_live_study --retained --load FILE
 ```
 
-The receiver checks the recorded catalogue against the retained sources, then
-uses the saved pins to publish the catalogue in its own warm database. Its
+The startup adapter acquires and checks the recorded catalogue against the
+retained sources and uses the saved pins to publish it in the receiver's warm
+database. The hot owner then receives the staged bindings and positions. Its
 `create` record shows `saved_tick` and a receiving `completed_tick` of zero.
 The native owner restores positions and initializes motion under D3. A later
 trajectory can differ from the producer’s. To inspect receiver tick zero interactively,
 start with `--paused`, then enter `tick 1` to advance one step.
 
-`load FILE` on an open study stages a replacement from the same study and exact
-recipe. The saved letter order and focus must match the pinned catalogue.
+`load FILE` on an open study uses the already staged recipe to check and
+prepare a replacement for the same study. The saved letter order and focus
+must match the pinned catalogue.
 A selector mismatch, stale pin or invalid position preserves the current tick
 and positions. The `observation` from a completed event is the input for
 the browser’s **Open snapshot** action.

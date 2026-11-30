@@ -80,9 +80,11 @@ Json snapshot(const assembly::ActiveReport &report, const CaptureContext &captur
 Json capture(assembly::ActiveSession &session, const warm::Uuid &owner,
              const CaptureContext &context);
 void write(const std::string &path, const Json &snapshot);
+enum class JsonLayout { Indented, Compact };
 // Readers of a watched path never see a partial file: the content is written to a
 // hidden, uniquely named temporary in the same directory, closed, then renamed over the target.
 // A byte limit includes the trailing newline and is checked before opening the temporary.
 void write_atomic(const std::string &path, const Json &snapshot,
-                  std::optional<std::size_t> maximum_bytes = std::nullopt);
+                  std::optional<std::size_t> maximum_bytes = std::nullopt,
+                  JsonLayout layout = JsonLayout::Indented);
 }  // namespace viewport

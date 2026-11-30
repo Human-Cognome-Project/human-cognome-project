@@ -117,46 +117,94 @@ void retained_checkpoint_size(const std::filesystem::path &dir, const membership
   const auto tool = std::find_if(recipe.tools.begin(), recipe.tools.end(),
       [&](const auto &candidate) { return candidate.ref.object == root.definition; });
   check(tool != recipe.tools.end(), "restart fixture has a pinned definition");
-  auto &notation = tool->notation.emplace();
-
   viewport::CompletedState state{};
   state.tick = 10;
   auto &report = state.report;
   report.handle.study = warm::new_uuid();
-  const assembly::OccurrenceKey key{report.handle.study, root.id};
-  report.origins.push_back({key, tool->ref, std::nullopt});
-  report.prepared.capacity = 1;
   report.prepared.scales.resize(recipe.nodes.size());
   report.prepared.scales.at(root.node).units = 64.;
-  auto &body = report.prepared.particles.emplace_back().occurrence;
-  body.id = assembly::occurrence_text(key);
-  body.slot = 0;
-  body.study_node = root.node;
-  report.particles64.resize(field::kParticleFieldCount);
+
+  constexpr double longer = -0.12345678901234568;
+  constexpr double shorter = -0.1234567890123456;
+  constexpr std::uint64_t first_clone = 10000000;
+  constexpr std::uint64_t reserve = 1 << 18;
+  check(viewport::Json(longer).dump().size()==viewport::Json(shorter).dump().size()+1,
+        "boundary witness changes one emitted digit");
+  const auto populate = [&](std::size_t clones, std::size_t short_coordinates) {
+    check(clones<=reserve && short_coordinates<=3*(clones+1),"boundary fixture exceeded its reserve");
+    const auto bodies=clones+1;
+    report.origins.clear();
+    report.prepared.particles.clear();
+    report.prepared_clones.clear();
+    report.prepared.capacity=int(bodies);
+    report.particles64.assign(field::kParticleFieldCount*bodies,0.);
+    for (std::size_t i=0; i<bodies; ++i) {
+      const auto entry=i ? first_clone+i-1 : root.id.entry;
+      const assembly::OccurrenceKey key{report.handle.study,{entry,{}}};
+      report.origins.push_back({key,tool->ref,std::nullopt});
+      auto &body=report.prepared.particles.emplace_back().occurrence;
+      body.id=assembly::occurrence_text(key);
+      body.slot=int(i);
+      body.study_node=root.node;
+      if (i) report.prepared_clones.push_back({entry,root.id.entry});
+      for (std::size_t axis=0; axis<3; ++axis)
+        report.particles64[(field::kPosX+axis)*bodies+i]=axis*bodies+i<short_coordinates ? shorter : longer;
+    }
+  };
 
   const auto file = (dir / "restart.json").string();
-  const auto save = [&] { viewport::save_retained_restart(file, state, recipe, recipe.ref, 0.1, 0); };
-  save();
-  notation.resize(maximum_bytes - std::filesystem::file_size(file), 'x');
-  save();
-  check(std::filesystem::file_size(file) == maximum_bytes, "restart save accepts the exact byte limit");
-  const auto checkpoint = slurp(file);
+  const auto save = [&] { viewport::save_retained_restart(file,state,recipe,recipe.ref,0.1,reserve); };
+  // Reuse the historical inline writer's shape for one V3 fixture.
+  populate(0,0);
+  recipe.focal_fields.push_back({warm::FieldKind::ParentValue,tool->parents.front().target.object});
+  viewport::save_retained_restart(file,state,recipe,recipe.ref,0.1);
+  auto legacy=viewport::Json::parse(slurp(file));
+  check(legacy.at("version")==2,"focused save still emits V2");
+  legacy["version"]=3;
+  legacy["population"]={{"insertion_slots",0},{"clones",viewport::Json::array()}};
+  legacy["structure"]["focus"]=viewport::Json::array();
+  recipe.focal_fields.clear();
+  viewport::write_atomic(file,legacy);
+  const auto previous=viewport::read_retained_restart(file);
+  const auto inline_pose=viewport::prepare_retained_restart(previous,recipe);
+  check(previous.population && !previous.compact && inline_pose.positions.size()==1 &&
+        inline_pose.positions.front().position==field::FrameAnchor{longer,longer,longer},
+        "inline V3 population remains readable");
 
-  notation.push_back('x');
-  state.tick = 11;
-  bool size_refused = false;
+  populate(1,0);
+  save();
+  const auto one=std::filesystem::file_size(file);
+  populate(2,0);
+  save();
+  const auto two=std::filesystem::file_size(file);
+  check(two>one && two<maximum_bytes,"cannot size V4 clone rows");
+  const auto row_bytes=two-one;
+  const auto added=(maximum_bytes-two)/row_bytes+1;
+  const auto trimmed=two+added*row_bytes-maximum_bytes;
+  // The clone ids all have the same width. Shorten emitted XYZ tokens to
+  // reach the exact byte ceiling while leaving all bindings intact.
+  populate(2+added,trimmed);
+  save();
+  check(std::filesystem::file_size(file)==maximum_bytes,"V4 accepts the exact byte limit");
+  const auto checkpoint=slurp(file);
+
+  report.particles64.front()=longer;
+  state.tick=11;
+  bool size_refused=false;
   try {
     save();
   } catch (const viewport::UsageError &error) {
-    size_refused = std::string_view(error.what()) == "restart file exceeds the 8388608 byte limit";
+    size_refused=std::string_view(error.what())=="restart file exceeds the 8388608 byte limit";
   }
-  check(size_refused, "one byte over the limit reports the oversized restart");
-  check(slurp(file) == checkpoint, "oversized save preserves the prior checkpoint bytes");
-  notation.pop_back();
-  const auto saved = viewport::read_retained_restart(file);
-  viewport::verify_retained_restart(saved, recipe);
-  check(saved.population && saved.tick == 10 && saved.state.positions.size() == 1,
-        "both reload routes can read the preserved population checkpoint");
+  check(size_refused,"one more emitted V4 byte is refused");
+  check(slurp(file)==checkpoint,"oversized V4 save preserves the prior checkpoint bytes");
+  const auto saved=viewport::read_retained_restart(file);
+  const auto pose=viewport::prepare_retained_restart(saved,recipe);
+  check(saved.compact && saved.tick==10 && pose.positions.size()==3+added &&
+        pose.positions.front().position==field::FrameAnchor{shorter,longer,longer} &&
+        pose.positions.back().occurrence.entry==first_clone+1+added &&
+        pose.positions.back().definition==tool->ref,
+        "the preserved V4 checkpoint resolves its original XYZ and clone bindings");
 }
 }
 int main() {

@@ -63,8 +63,7 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
       {"catalogue",std::move(available)}});
 
   std::optional<std::uint64_t> chosen;
-  if (saved) chosen=saved->state.positions.front().occurrence.entry;
-  bool opened = chosen.has_value();
+  bool opened = saved.has_value();
   const auto waiting = Clock::now();
   std::string line;
   while (!opened && input.commands.read_line(line)) {
