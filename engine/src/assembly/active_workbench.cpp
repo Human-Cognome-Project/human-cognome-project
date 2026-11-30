@@ -86,7 +86,7 @@ ActiveAssembly ActiveAssembly::assemble(warm::Bundle shared, warm::Uuid owner,
                                         bool required,
                                         std::optional<LocalInput> local, const warm::Uuid &study,
                                         MembershipBasis basis) {
-  return ActiveAssembly(project_letters(shared,study), std::move(owner), required,
+  return ActiveAssembly(project_recipe(shared,study), std::move(owner), required,
                         std::move(local),basis);
 }
 ActiveAssembly ActiveAssembly::revise(std::optional<LocalInput> local) const {

@@ -113,6 +113,7 @@ ProjectionStorage LetterProjection::storage(detail::PreparationWork *meter, bool
     c.bundle(recipe());
   }
   c.buffer(exposures_); c.buffer(occurrences_);
+  if (recipe().recipe_version == 3) c.buffer(composition_);
   for (const auto &o : occurrences_) {
     c.id(o.source);
     if (o.byte) c.tool_ref(o.byte->character);

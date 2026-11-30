@@ -190,15 +190,20 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
     }
     return *root;
   };
+  const bool composed = projection.recipe().recipe_version == 3;
   for (std::size_t i=0;i<projection.occurrence_count();++i) {
     const auto &o=detail::ProjectionAccess::row(projection,i);
     work.charge(1);
     if (!alternatives && !o.active) continue;
-    const auto owner=o.byte ? detail::ProjectionAccess::byte_owner_index(projection,i,&work) : i;
+    const auto owner = composed ? detail::ProjectionAccess::construction_root(projection,i,work)
+        : o.byte ? detail::ProjectionAccess::byte_owner_index(projection,i,&work) : i;
     need(owner<projection.occurrence_count(),
          "membership: inconsistent byte ownership");
     const auto &live = get(detail::ProjectionAccess::definition(projection,i,&work));
     need(live.mass && *live.mass > 0, "membership: unknown live mass");
+    const auto count = composed && !alternatives
+        ? detail::ProjectionAccess::composition(projection,i).represented_mass : *live.mass;
+    if (!count) continue;
     const auto append = [&](const warm::ObjectKey &group) {
       work.charge(1);
       work.copy_key(o.source);
@@ -218,12 +223,12 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
         }
       }
       Row contribution{std::move(occurrence),
-          GroupKind::Membership,target_index,*live.mass};
+          GroupKind::Membership,target_index,count};
       out.contributions_.push_back(std::move(contribution));
     };
     const auto &inherited = follow(detail::ProjectionAccess::definition(projection,owner,&work));
     for (const auto &group : inherited) append(group);
-    if (basis == MembershipBasis::ExposedAndOwning && o.byte)
+    if ((composed && i != owner) || (basis == MembershipBasis::ExposedAndOwning && o.byte))
       for (const auto &group : follow(live.ref))
         if (inherited.find(group) == inherited.end()) append(group);
   }

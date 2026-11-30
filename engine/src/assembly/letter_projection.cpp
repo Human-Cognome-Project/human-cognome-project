@@ -254,7 +254,12 @@ bool operator==(const OccurrenceKey &a, const OccurrenceKey &b) {
   return a.study == b.study && a.source == b.source;
 }
 std::string occurrence_text(const warm::Uuid &study, const warm::OccurrenceId &source) {
-  need(!study.nil() && (source.path.empty() || source.path.size() == 2),
+  return occurrence_text(study,source,2);
+}
+std::string occurrence_text(const warm::Uuid &study, const warm::OccurrenceId &source,
+                            int recipe_version) {
+  need(!study.nil() && recipe_version >= 1 && recipe_version <= 3 &&
+           (recipe_version == 3 || source.path.empty() || source.path.size() == 2),
        "invalid occurrence key");
   auto text = std::string(study.str()) + "/" + std::to_string(source.entry);
   for (auto ordinal : source.path) text += "/" + std::to_string(ordinal);
@@ -263,11 +268,19 @@ std::string occurrence_text(const warm::Uuid &study, const warm::OccurrenceId &s
 std::string occurrence_text(const OccurrenceKey &k) {
   return occurrence_text(k.study,k.source);
 }
+std::string occurrence_text(const OccurrenceKey &k, int recipe_version) {
+  return occurrence_text(k.study,k.source,recipe_version);
+}
 
 LetterProjection project_letters(const warm::Bundle &b,const warm::Uuid &study) {
   need(b.recipe_version == 1 || b.recipe_version == 2,
        "letter projection requires recipe v1 or v2");
+  return project_recipe(b,study);
+}
+
+LetterProjection project_recipe(const warm::Bundle &b,const warm::Uuid &study) {
   warm::validate(b);
+  const bool composed = b.recipe_version == 3;
   need(b.tools.size() <= UINT32_MAX && b.occurrences.size() <= UINT32_MAX &&
        b.structural_occurrences.size() <= UINT32_MAX,"projection recipe index overflow");
   LetterProjection out;
@@ -314,23 +327,34 @@ LetterProjection project_letters(const warm::Bundle &b,const warm::Uuid &study) 
   for (const auto &s : b.selections) {
     const warm::OccurrenceId aggregate{s.entry, {}};
     auto &aggregate_source = ordered.at(std::cref(aggregate));
-    const auto &letter = *tools.at(*aggregate_source.definition);
-    const auto expanded = expand(tools, letter);
-    if (letter.parents.size() == 1)
-      aggregate_source.complete_character = &letter.parents[0].target;
-    for (std::size_t i = 0; i < expanded.size(); ++i) {
-      const auto &v = expanded[i];
-      need(s.parts[i] == warm::OccurrenceId{s.entry, {v.path.begin(),v.path.end()}},
-           "invalid persisted byte path");
-      provenance.emplace(
-          std::cref(s.parts[i]),
-          ProvenanceSource{s.entry, v.character, v.path[0], v.path[1]});
+    if (!composed) {
+      const auto &letter = *tools.at(*aggregate_source.definition);
+      const auto expanded = expand(tools, letter);
+      if (letter.parents.size() == 1)
+        aggregate_source.complete_character = &letter.parents[0].target;
+      for (std::size_t i = 0; i < expanded.size(); ++i) {
+        const auto &v = expanded[i];
+        need(s.parts[i] == warm::OccurrenceId{s.entry, {v.path.begin(),v.path.end()}},
+             "invalid persisted byte path");
+        provenance.emplace(
+            std::cref(s.parts[i]),
+            ProvenanceSource{s.entry, v.character, v.path[0], v.path[1]});
+      }
     }
     if (s.exposure == warm::Exposure::Aggregate)
       aggregate_source.active = true;
     else
       for (const auto &part : s.parts)
         ordered.at(std::cref(part)).active = true;
+  }
+  std::vector<int> levels;
+  if (composed) {
+    levels.reserve(b.nodes.size());
+    for (const auto &node : b.nodes)
+      levels.push_back(node.role == warm::ScaleRole::Root ||
+                               node.role == warm::ScaleRole::PrimaryStep
+                           ? int(levels.size()) : levels[node.parent]);
+    out.composition_.reserve(ordered.size());
   }
   if (b.recipe_version == 1)
     out.input_.capacity = int(ordered.size());
@@ -352,6 +376,14 @@ LetterProjection project_letters(const warm::Bundle &b,const warm::Uuid &study) 
     const auto &id = source_id.get();
     const auto &t = *tools.at(*o.definition);
     const auto slot = b.recipe_version == 1 ? int(out.occurrences_.size()) : -1;
+    if (composed) {
+      std::optional<std::uint32_t> parent;
+      if (!id.path.empty()) {
+        const warm::OccurrenceId prefix{id.entry,{id.path.begin(),id.path.end()-1}};
+        parent = ordered.at(std::cref(prefix)).projection_index;
+      }
+      out.composition_.push_back({parent,levels[o.node],o.active ? *t.mass : 0});
+    }
     // Stage allocating members before aggregate publication, so partial
     // initialization also unwinds correctly on the supported GCC 11 path.
     auto occurrence = id;
@@ -365,7 +397,7 @@ LetterProjection project_letters(const warm::Bundle &b,const warm::Uuid &study) 
           source.character_ordinal, source.byte_ordinal};
     }
     if (o.complete_character) record.complete_character = *o.complete_character;
-    auto id_text = InputText(occurrence_text(out.study_,record.source));
+    auto id_text = InputText(occurrence_text(out.study_,record.source,b.recipe_version));
     auto definition_text = InputText(warm::key(*o.definition));
     if (b.recipe_version == 1) {
       const auto &initial = *o.initial;
@@ -376,18 +408,55 @@ LetterProjection project_letters(const warm::Bundle &b,const warm::Uuid &study) 
            point(initial.position), point(initial.velocity)});
     }
     out.structural_input_.occurrences.push_back({std::move(id_text),std::move(definition_text),o.node});
-    if (record.active)
-      for (std::size_t j=0;j<t.parents.size();++j) {
-        need(out.occurrences_.size()<=UINT32_MAX && j<=UINT32_MAX,"projection parent selector overflow");
-        const auto &p=t.parents[j];
-        auto parent_source = record.source;
-        out.parents_.push_back({std::move(parent_source),std::uint32_t(out.occurrences_.size()),std::uint32_t(j),
-                                GroupKind::ParentValue,p.ordinal,p.contribution});
-      }
     // All record/key consumers are finished; no reference into the vector survives.
     out.occurrences_.push_back(std::move(record));
     const auto *resolved=out.resolve_definition(out.occurrences_.size()-1,nullptr);
     need(resolved && resolved->ref == t.ref,"projection definition/source revision mismatch");
+  }
+  // An active descendant replaces a portion of the nearest active ancestor
+  // at its own level. Retain the rest of that ancestor's exact ordered shares.
+  std::map<std::pair<std::size_t,std::uint32_t>,std::uint64_t> exposed_shares;
+  for (std::size_t i=0;i<out.composition_.size();++i) {
+    if (!out.occurrences_[i].active) continue;
+    const auto &binding = out.composition_[i];
+    const auto mass = binding.represented_mass;
+    bool subtracted = false;
+    auto child = i;
+    while (const auto parent = out.composition_[child].parent) {
+      auto &ancestor = out.composition_[*parent];
+      const bool active = out.occurrences_[*parent].active;
+      if (ancestor.level_node != out.composition_[child].level_node)
+        need(active,"composed exposure omits a parent from another level");
+      if (!subtracted && active && ancestor.level_node == binding.level_node) {
+        need(ancestor.represented_mass >= mass,"overlapping composed representation");
+        ancestor.represented_mass -= mass;
+        exposed_shares[{*parent,out.occurrences_[child].source.path.back()}] += mass;
+        subtracted = true;
+      }
+      child = *parent;
+    }
+  }
+  for (std::size_t i=0;i<out.occurrences_.size();++i) {
+    const auto &record = out.occurrences_[i];
+    if (!record.active) continue;
+    const auto &tool = b.tools[record.definition_index];
+    for (std::size_t j=0;j<tool.parents.size();++j) {
+      need(j<=UINT32_MAX,"projection parent selector overflow");
+      const auto &p = tool.parents[j];
+      auto count = p.contribution;
+      if (composed) {
+        const auto found = exposed_shares.find({i,p.ordinal});
+        if (found != exposed_shares.end()) {
+          need(found->second <= count,"overlapping composed construction share");
+          count -= found->second;
+        }
+      }
+      if (count) {
+        auto parent_source = record.source;
+        out.parents_.push_back({std::move(parent_source),std::uint32_t(i),std::uint32_t(j),
+                                GroupKind::ParentValue,p.ordinal,count});
+      }
+    }
   }
   for (const auto &s : b.selections) {
     Selection selection{InputText(occurrence_text(out.study_, {s.entry, {}})),
@@ -396,12 +465,12 @@ LetterProjection project_letters(const warm::Bundle &b,const warm::Uuid &study) 
                             ? Exposure::Aggregate
                             : Exposure::Parts};
     for (const auto &id : s.parts)
-      selection.parts.push_back(InputText(occurrence_text(out.study_, id)));
+      selection.parts.push_back(InputText(occurrence_text(out.study_,id,b.recipe_version)));
     out.structural_input_.selections.push_back(std::move(selection));
   }
   for (const auto &c : b.contacts) {
-    auto a = InputText(occurrence_text(out.study_,c.a));
-    auto other = InputText(occurrence_text(out.study_,c.b));
+    auto a = InputText(occurrence_text(out.study_,c.a,b.recipe_version));
+    auto other = InputText(occurrence_text(out.study_,c.b,b.recipe_version));
     out.structural_input_.contacts.push_back({std::move(a),std::move(other)});
   }
   for (const auto &f : b.focal_fields)
@@ -649,6 +718,8 @@ LetterProjection::LetterProjection(const LetterProjection &other,
     : study_(other.study_,domain), recipe_(std::move(recipe)),
       exposures_(other.exposures_.begin(),other.exposures_.end(),detail::SharedReservationAllocator<warm::Exposure>(domain)),
       occurrences_(projection_rows(other.occurrences_,domain)),
+      composition_(other.composition_.begin(),other.composition_.end(),
+                   detail::SharedReservationAllocator<detail::ProjectionComposition>(domain)),
       parents_(projection_rows(other.parents_,domain)),
       spare_parents_(projection_rows(other.spare_parents_,domain)),
       exposure_reserved_(other.exposure_reserved_), input_(projection_input(other.input_,domain)), structural_input_(projection_input(other.structural_input_,domain)) {}
@@ -668,7 +739,7 @@ const warm::Tool *LetterProjection::resolve_source(std::size_t index,
     return equal(original.id,row.source) && original.node==row.node &&
         equal(original.definition,tool.ref.object);
   };
-  if (!(b.recipe_version==1 ? source(b.occurrences) : b.recipe_version==2 && source(b.structural_occurrences)) ||
+  if (!(b.recipe_version==1 ? source(b.occurrences) : source(b.structural_occurrences)) ||
       !tool.mass || !*tool.mass) return nullptr;
   return &tool;
 }
@@ -678,6 +749,24 @@ const warm::Tool *LetterProjection::resolve_definition(std::size_t index,
   const auto *tool=resolve_source(index,work);
   if (!tool) return nullptr;
   const auto &row=occurrences_[index];
+  if (recipe().recipe_version == 3) {
+    if (index >= composition_.size()) return nullptr;
+    if (work) work->charge(1);
+    const auto parent = composition_[index].parent;
+    if (!parent) return row.source.path.empty() ? tool : nullptr;
+    if (*parent >= index || row.source.path.empty()) return nullptr;
+    const auto *owner = resolve_source(*parent,work);
+    const auto &prefix = occurrences_[*parent].source;
+    const auto ordinal = row.source.path.back();
+    if (work) work->elements(row.source.path.size(),1);
+    if (!owner || prefix.entry != row.source.entry ||
+        prefix.path.size() != row.source.path.size()-1 ||
+        !std::equal(prefix.path.begin(),prefix.path.end(),row.source.path.begin()) ||
+        ordinal >= owner->parents.size()) return nullptr;
+    const auto &edge = owner->parents[ordinal];
+    const auto matches = work ? work->equal(edge.target,tool->ref) : edge.target==tool->ref;
+    return edge.ordinal==ordinal && matches ? tool : nullptr;
+  }
   if (!row.byte) return row.source.path.empty() ? tool : nullptr;
   const auto &byte=*row.byte;
   const auto *owner_tool=resolve_source(byte.owner_index,work);
@@ -710,8 +799,21 @@ ProjectedOccurrence LetterProjection::occurrence(std::size_t index) const {
     byte.emplace(ByteProvenance{std::move(owner),std::move(value.byte->character),
         value.byte->character_ordinal,value.byte->byte_ordinal});
   }
+  std::optional<ComposedBinding> composition;
+  if (recipe().recipe_version == 3) {
+    const auto &binding = composition_[index];
+    std::optional<ConstructionParent> parent;
+    if (binding.parent) {
+      const auto ordinal = row.source.path.back();
+      auto key = projection_key(study_,occurrences_[*binding.parent].source,{});
+      const auto &edge = resolve_source(*binding.parent,nullptr)->parents[ordinal];
+      parent.emplace(ConstructionParent{std::move(key),ordinal,edge.contribution});
+    }
+    composition.emplace(ComposedBinding{std::move(parent),binding.level_node,
+                                        *recipe().nodes[row.node].units,binding.represented_mass});
+  }
   return {{std::move(study),std::move(value.source)},std::move(definition),value.slot,value.node,value.active,
-      std::move(byte),std::move(value.complete_character)};
+      std::move(byte),std::move(value.complete_character),std::move(composition)};
 }
 
 warm::Exposure LetterProjection::exposure(std::uint64_t entry) const {
@@ -741,7 +843,10 @@ const warm::Parent *LetterProjection::resolve_parent_source(bool spare,std::size
   if(!tool || parent.parent_index>=tool->parents.size())return nullptr;
   const auto &edge=tool->parents[parent.parent_index];
   if(work)work->charge(1);
-  if(edge.ordinal!=parent.ordinal || edge.contribution!=parent.count)return nullptr;
+  // V3 participation uses the exact residual of this ordered edge.
+  if(edge.ordinal!=parent.ordinal || !parent.count ||
+     (recipe().recipe_version==3 ? parent.count>edge.contribution : parent.count!=edge.contribution))
+    return nullptr;
   return &edge;
 }
 

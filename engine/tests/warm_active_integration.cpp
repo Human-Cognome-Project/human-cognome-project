@@ -3,6 +3,7 @@
 #include <map>
 
 #include "active_workbench_checks.h"
+#include "composed_projection_fixture.h"
 #include "shared_manager.h"
 
 namespace {
@@ -69,6 +70,33 @@ void compare(const Bundle &a, const Bundle &b) {
         "full occurrence paths, geometry, explicit units, exposure and initial "
         "values exact");
 }
+void composed_projection(Toolbox &store, const Uuid &owner, const Uuid &actor, const Uuid &epoch) {
+  auto fixture = composed_fixture::folded(owner,actor,epoch);
+  const auto root = fixture.tools[0].ref;
+  const auto owning_group = fixture.tools[7].ref;
+  const auto leaf_group = fixture.tools[8].ref;
+  SharedManager manager(store,{object("00")},[](const ObjectKey &) -> std::optional<ColdRecord> {
+    throw Error("composed projection unexpectedly requested cold input");
+  });
+  const auto ticket = manager.publish(std::move(fixture));
+  const auto consumer = new_uuid();
+  const auto before = assembly::ActiveAssembly::assemble(manager.acquire(ticket,consumer).bundle,actor,false);
+  auto request = manager.pinned(ticket,consumer).bundle;
+  request.ref = {new_uuid(),new_uuid()};
+  request.tools.clear();
+  composed_fixture::expand(request);
+  const auto expanded = manager.publish_selection(ticket,consumer,std::move(request),{root});
+  const auto after = assembly::ActiveAssembly::assemble(
+      manager.acquire(expanded,consumer).bundle,actor,false,{},before.study());
+  composed_fixture::verify(before,after,root,owning_group,leaf_group);
+  check(manager.pinned(ticket,consumer).bundle.selections[1].exposure==warm::Exposure::Aggregate &&
+            after.shared_recipe().tools.size()==before.shared_recipe().tools.size() &&
+            manager.activity().source_calls==0,
+        "warm expansion reuses the acquired tool closure and leaves both original roots folded");
+  manager.release(expanded,consumer);
+  manager.release(ticket,consumer);
+  std::cout << "PASS: two non-text occurrences, six ordinals, explicit levels and exact disjoint shares\n";
+}
 }  // namespace
 int main(int argc, char **argv) {
   try {
@@ -93,6 +121,11 @@ int main(int argc, char **argv) {
          {actor}}};
     Administrator admin(conn);
     admin.configure(directory);
+    if (argc == 2 && std::string(argv[1]) == "--composed") {
+      Toolbox store(conn,context);
+      composed_projection(store,instance,actor,epoch);
+      return harness::report("warm_composed_projection");
+    }
     ColdReader core(env("HCP_CORE_TEST_CONNINFO")),
         ling(env("HCP_LING_TEST_CONNINFO"));
     check(core.read_only() && ling.read_only(),

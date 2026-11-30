@@ -1,4 +1,5 @@
 #include "assembly/active_assembly.h"
+#include "composed_projection_fixture.h"
 #include "harness.h"
 #include "letter_projection_fixture.h"
 
@@ -189,6 +190,29 @@ void structural_inputs(letter_fixture::Fixture &f) {
   refuses<warm::Error>([&] { source.revise(local).bind_structure(nodes); },
                       "structural active binding does not yet support local overlays");
 }
+void composed_inputs() {
+  const auto owner = warm::new_uuid();
+  auto recipe = composed_fixture::folded(warm::new_uuid(),owner,warm::new_uuid());
+  const auto before = ActiveAssembly::assemble(recipe,owner,false);
+  composed_fixture::expand(recipe);
+  recipe.ref.revision = warm::new_uuid();
+  const auto expanded = ActiveAssembly::assemble(recipe,owner,false,{},before.study());
+  composed_fixture::verify(before,expanded.revise({}),recipe.tools[0].ref,
+                           recipe.tools[7].ref,recipe.tools[8].ref);
+  CHECK_TRUE(before.exposure(composed_fixture::expanded_entry)==warm::Exposure::Aggregate,
+             "expanded projection preserves its original folded view");
+  refuses<warm::Error>([&] { project_letters(recipe); },
+                      "letter projection requires recipe v1 or v2");
+  refuses<warm::Error>([&] { expanded.bind_structure(bindings(recipe)); },
+                      "structural binding requires recipe v2; explicitly adapt legacy recipes");
+
+  auto &parts = recipe.selections[1].parts;
+  const warm::OccurrenceId prior_parent{composed_fixture::expanded_entry,{0,0,0}};
+  parts.erase(std::find(parts.begin(),parts.end(),prior_parent));
+  warm::validate(recipe);
+  refuses<warm::Error>([&] { ActiveAssembly::assemble(recipe,owner,false); },
+                      "composed exposure omits a parent from another level");
+}
 }  // namespace
 
 int main() {
@@ -196,6 +220,7 @@ int main() {
     letter_fixture::Fixture f;
     logical_inputs(f);
     structural_inputs(f);
+    composed_inputs();
   } catch (const std::exception &e) {
     harness::record(false, "unexpected exception", e.what());
   }

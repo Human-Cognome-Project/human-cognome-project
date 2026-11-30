@@ -76,9 +76,10 @@ the active selection. V3 focus can use memberships of both the exposed
 occurrence and its owning root.
 
 The Warm toolbox and shared manager can publish and acquire these recipes
-from supplied or retained exact definitions. This slice covers stored
-construction and space. Shared projection, live field participation,
-operator LoD exchange and checkpoint reconstruction from v3 follow in #511.
+from supplied or retained exact definitions. Acquired recipes enter the
+[shared active projection](../../../engine/docs/ACTIVE-WORKBENCH.md#shared-composed-projection).
+Native admission, operator LoD exchange and checkpoint reconstruction from v3
+follow in #511.
 
 ## Schema and migration contract
 
