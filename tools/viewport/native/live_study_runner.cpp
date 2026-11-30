@@ -73,13 +73,15 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const bool independent=request.capacity.independent_fields();
   const bool catalogue_edits=!independent && request.lod_alternative && !request.lod_alternative->initially_live.empty();
   const bool byte_focus=request.capacity.separate_membership_roots();
-  const auto limits=request.capacity.limits();
+  auto limits=request.capacity.limits();
   const auto reserved_workspace = independent ? field::detail::PreparedStorage::workspace_bytes(
       limits,request.capacity.profile(),request.capacity.hierarchy_mode()) : 0;
   const auto reserved_numerical = independent ? request.capacity.numerical_bytes() : 0;
   auto resources=request.resources;
+  std::optional<std::uint64_t> insertion_slots;
+  if (independent) insertion_slots=input.insertion_slots;
   std::optional<warm::BundleRef> catalogue_ref;
-  if (catalogue_edits && source_metadata.contains("catalogue_selection"))
+  if ((catalogue_edits || independent) && source_metadata.contains("catalogue_selection"))
     catalogue_ref=warm::BundleRef{warm::Uuid(source_metadata.at("catalogue_selection").get<std::string>()),
         warm::Uuid(source_metadata.at("catalogue_revision").get<std::string>())};
   const auto startup=LiveClock::now();
@@ -288,19 +290,29 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         if (!catalogue_ref) throw UsageError("position restart requires a retained letter catalogue");
         if (command=="save") {
           const auto state=observe();
-          save_retained_restart(argument,state,source->shared_recipe(),*catalogue_ref,parameters.dt);
+          save_retained_restart(argument,state,source->shared_recipe(),*catalogue_ref,parameters.dt,insertion_slots);
           emit({{"command",command},{"status","ok"},{"saved_tick",state.tick}});
         } else {
           const auto saved=read_retained_restart(argument);
           if (saved.catalogue.selection!=catalogue_ref->selection || saved.catalogue.revision!=catalogue_ref->revision)
             throw UsageError("saved catalogue pin differs from the open catalogue");
+          if (saved.population.has_value()!=independent)
+            throw UsageError("saved profile differs from the open catalogue");
           auto candidate=retained_restart_submission(std::make_shared<const assembly::ActiveAssembly>(source->revise({})),saved,input.path);
+          const auto candidate_limits=candidate.capacity.limits();
           auto candidate_source=candidate.source;
           auto candidate_resources=candidate.resources;
           const auto result=session.restore_prepared(handle,std::move(candidate),source->owner());
           if (!result.handle) {
             rejected=true;
-            emit({{"command",command},{"status",status(result.publication.status)},{"saved_tick",saved.tick}});
+            const auto &failure=result.failure;
+            Json refusal{{"command",command},
+                {"status",failure.exhausted() ? "capacity_exhausted" : status(result.publication.status)},
+                {"preparation_status",int(result.preparation_status)},{"saved_tick",saved.tick}};
+            if (failure.exhausted())
+              refusal["failure"]={{"budget",field::budget_name(failure.budget)},
+                  {"required",failure.required},{"capacity",failure.capacity}};
+            emit(std::move(refusal));
             continue;
           }
           parameters.dt=saved.dt;
@@ -308,6 +320,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           handle=*result.handle;
           source=std::move(candidate_source);
           resources=std::move(candidate_resources);
+          limits=candidate_limits;
+          if (saved.population) insertion_slots=saved.population->insertion_slots;
           emit({{"command",command},{"status","ok"},{"saved_tick",saved.tick}});
         }
       } else if(command == "lod" && (argument=="aggregate" || argument=="parts")) {
@@ -438,6 +452,11 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           {"preparation_status",int(result.preparation.status)},
           {"preparation_work",result.preparation.charged}});
       } else throw UsageError("expected dt [X], run [MS], pause, observe, list, insert ENTRY TEMPLATE [X Y Z], add ENTRY [TEMPLATE_ENTRY], add ENTRY DEFINITION REVISION, remove ENTRY, lod aggregate|parts, tick [N [GEOMETRY_WORK]], save FILE, load FILE or quit");
+    } catch (const field::CapacityError &error) {
+      rejected=true;
+      emit({{"command",command},{"status","capacity_exhausted"},
+          {"failure",{{"budget",field::budget_name(error.failure.budget)},
+                      {"required",error.failure.required},{"capacity",error.failure.capacity}}}});
     } catch (const UsageError &error) {
       rejected=true; emit({{"command",command},{"status","invalid_input"},{"message",error.what()}});
     }

@@ -13,7 +13,8 @@ class PreparedLodWorkspace {
  public:
   PreparedLodWorkspace(PreparedStudyOwner &, const ActiveAssembly &,
       ReservedUnique<StructuralAdmissionPlan>, bool editable, bool fixed_character,
-      const std::vector<std::uint64_t> &initially_live, PreparationWork &);
+      const std::vector<std::uint64_t> &initially_live,const std::vector<PreparedRootClone> &initial_clones,
+      PreparationWork &);
  private:
   struct Participation { std::size_t occurrence{}, field{}; field::UpdateCommand command; };
   struct LiveTemplate { std::size_t occurrence{}; field::UpdateRef body; };

@@ -3,7 +3,9 @@
 #include "prepared_letter_profile.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
+#include <map>
 
 namespace viewport {
 namespace {
@@ -22,7 +24,11 @@ std::vector<std::string> catalogue_letters(const warm::Bundle &recipe) {
     if (row.id.path.empty()) letters.push_back(warm::address_text(row.definition.address));
   return letters;
 }
-std::optional<std::string> catalogue_focus_byte(const warm::Bundle &recipe) {
+std::optional<std::string> catalogue_focus_byte(const warm::Bundle &recipe,bool population) {
+  if (population) {
+    if (!recipe.focal_fields.empty()) throw UsageError("retained population restart requires empty focus");
+    return std::nullopt;
+  }
   if (recipe.focal_fields.size()!=1) throw UsageError("restart requires one catalogue focus");
   const auto &focus=recipe.focal_fields.front();
   if (focus.kind==warm::FieldKind::SiblingDefinition) return warm::address_text(focus.object.address);
@@ -56,7 +62,8 @@ Json structure(const warm::Bundle &recipe) {
           {"occurrences",std::move(occurrences)},{"focus",std::move(focus)},{"nodes",std::move(nodes)}};
 }
 void verify_structure(const RetainedRestart &saved,const warm::Bundle &recipe) {
-  if (saved.letters!=catalogue_letters(recipe) || saved.focus_byte!=catalogue_focus_byte(recipe))
+  if (saved.letters!=catalogue_letters(recipe) ||
+      saved.focus_byte!=catalogue_focus_byte(recipe,saved.population.has_value()))
     throw UsageError("saved catalogue selectors differ from the pinned recipe");
   if (saved.structure!=structure(recipe))
     throw UsageError("saved catalogue structure differs from the selected recipe");
@@ -97,10 +104,10 @@ RetainedRestart read_retained_restart(const std::string &path) {
     if (!input.read(data.data(),size)) throw UsageError("restart file could not be read");
     const auto file=Json::parse(data);
     const auto &version=file.at("version");
-    if (file.at("schema")!=schema || (version!=1 && version!=2))
+    if (file.at("schema")!=schema || (version!=1 && version!=2 && version!=3))
       throw UsageError("unsupported restart format");
     RetainedRestart out;
-    if (version==2) {
+    if (version!=1) {
       const auto &value=file.at("dt");
       if (!value.is_number()) throw UsageError("invalid restart timestep");
       out.dt=value.get<double>();
@@ -117,6 +124,23 @@ RetainedRestart read_retained_restart(const std::string &path) {
     out.letters=file.at("letters").get<std::vector<std::string>>();
     if (out.letters.empty()) throw UsageError("restart catalogue is empty");
     if (!file.at("focus_byte").is_null()) out.focus_byte=file.at("focus_byte").get<std::string>();
+    if (version==3) {
+      const auto &population=file.at("population");
+      const auto &slots=population.at("insertion_slots");
+      const auto &clones=population.at("clones");
+      if (out.focus_byte || !slots.is_number_unsigned() || slots.get<std::uint64_t>()>(1<<20) ||
+          !clones.is_array() || clones.size()>slots.get<std::uint64_t>())
+        throw UsageError("invalid retained population restart");
+      out.population.emplace();
+      out.population->insertion_slots=slots.get<std::uint64_t>();
+      for (const auto &row : clones) {
+        const auto &entry=row.at("entry"), &original=row.at("template_entry");
+        if (!entry.is_number_unsigned() || !original.is_number_unsigned() ||
+            (!out.population->clones.empty() && out.population->clones.back().entry>=entry.get<std::uint64_t>()))
+          throw UsageError("invalid restart clone mapping");
+        out.population->clones.push_back({entry.get<std::uint64_t>(),original.get<std::uint64_t>()});
+      }
+    }
     out.structure=file.at("structure");
     out.revisions=file.at("revisions");
     out.state.frame=coordinates(file.at("frame"));
@@ -172,32 +196,57 @@ void rebind_retained_revisions(const RetainedRestart &saved,warm::Bundle &recipe
 }
 
 void save_retained_restart(const std::string &path,const CompletedState &state,
-    const warm::Bundle &recipe,const warm::BundleRef &catalogue,double dt) {
+    const warm::Bundle &recipe,const warm::BundleRef &catalogue,double dt,
+    std::optional<std::uint64_t> insertion_slots) {
   auto positions=Json::array();
   const auto &report=state.report;
+  std::map<std::string,const assembly::Origin *,std::less<>> origins;
+  for (const auto &origin : report.origins)
+    origins.emplace(assembly::occurrence_text(origin.occurrence),&origin);
+  std::map<warm::OccurrenceId,const warm::ObjectKey *> declarations;
+  for (const auto &row : recipe.structural_occurrences)
+    declarations.emplace(row.id,&row.definition);
+  std::map<std::uint64_t,std::uint64_t> template_entries;
+  auto clones=Json::array();
+  if (insertion_slots) {
+    for (const auto &clone : report.prepared_clones) {
+      template_entries.emplace(clone.entry,clone.template_entry);
+      clones.push_back({{"entry",clone.entry},{"template_entry",clone.template_entry}});
+    }
+  }
+  auto pins=revisions(recipe);
   for (const auto &particle : report.prepared.particles) {
     const auto &body=particle.occurrence;
-    const auto origin=std::find_if(report.origins.begin(),report.origins.end(),[&](const auto &item) {
-      return assembly::occurrence_text(item.occurrence)==std::string(body.id);
-    });
-    if (origin==report.origins.end() || !origin->shared ||
-        std::none_of(recipe.structural_occurrences.begin(),recipe.structural_occurrences.end(),[&](const auto &row) {
-          return row.id==origin->occurrence.source && row.definition==origin->shared->object;
-        })) throw UsageError("restart requires declared catalogue occurrences");
+    const auto at=origins.find(std::string_view(body.id));
+    if (at==origins.end() || !at->second->shared)
+      throw UsageError("restart requires pinned catalogue occurrences");
+    const auto &origin=*at->second;
+    auto declared_id=origin.occurrence.source;
+    const auto original=template_entries.find(declared_id.entry);
+    if (original!=template_entries.end()) declared_id.entry=original->second;
+    const auto declared=declarations.find(declared_id);
+    const auto key=warm::key(origin.shared->object);
+    const auto revision=pins.find(key);
+    if (declared==declarations.end() || !(*declared->second==origin.shared->object) ||
+        revision==pins.end() || *revision!=origin.shared->revision.str())
+      throw UsageError("restart requires pinned catalogue occurrences");
     field::FrameAnchor position;
     for (int axis=0; axis<3; ++axis)
       position[axis]=report.particles64.at((field::kPosX+axis)*report.prepared.capacity+body.slot);
-    positions.push_back({{"entry",origin->occurrence.source.entry},{"path",origin->occurrence.source.path},
-        {"definition",warm::key(origin->shared->object)},{"revision",origin->shared->revision.str()},
+    positions.push_back({{"entry",origin.occurrence.source.entry},{"path",origin.occurrence.source.path},
+        {"definition",key},{"revision",origin.shared->revision.str()},
         {"units",report.prepared.scales.at(body.study_node).units},{"position",position}});
   }
-  const auto byte_focus=catalogue_focus_byte(recipe);
+  const auto byte_focus=catalogue_focus_byte(recipe,insertion_slots.has_value());
   try {
-    write_atomic(path,{{"schema",schema},{"version",2},{"dt",dt},{"study",report.handle.study.str()},
+    Json file{{"schema",schema},{"version",insertion_slots ? 3 : 2},{"dt",dt},{"study",report.handle.study.str()},
         {"catalogue",pin(catalogue)},{"recipe",pin(recipe.ref)},{"saved_tick",state.tick},
         {"exposure",report.prepared_exposure==warm::Exposure::Parts ? "parts" : "aggregate"},
         {"letters",catalogue_letters(recipe)},{"focus_byte",byte_focus ? Json(*byte_focus) : Json(nullptr)},{"structure",structure(recipe)},
-        {"revisions",revisions(recipe)},{"frame",report.frame_anchor},{"positions",std::move(positions)}});
+        {"revisions",std::move(pins)},{"frame",report.frame_anchor},{"positions",std::move(positions)}};
+    if (insertion_slots)
+      file["population"]={{"insertion_slots",*insertion_slots},{"clones",std::move(clones)}};
+    write_atomic(path,file);
   } catch (const std::exception &) {
     throw UsageError("restart file could not be saved");
   }
@@ -207,6 +256,14 @@ assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,const RetainedRestart &saved,field::HostPath path) {
   verify_retained_restart(saved,source->shared_recipe());
   if (source->study()!=saved.study) throw UsageError("restart belongs to a different study");
+  if (saved.population) {
+    auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,saved.exposure);
+    request.lod_alternative->initial_clones=saved.population->clones;
+    request.restart=saved.state;
+    return request;
+  }
+  if (source->exposure(source->shared_recipe().selections.front().entry)!=warm::Exposure::Aggregate)
+    source=std::make_shared<const assembly::ActiveAssembly>(source->expose_all(warm::Exposure::Aggregate));
   std::vector<std::uint64_t> entries;
   for (const auto &row : saved.state.positions)
     if (entries.empty() || entries.back()!=row.occurrence.entry) entries.push_back(row.occurrence.entry);

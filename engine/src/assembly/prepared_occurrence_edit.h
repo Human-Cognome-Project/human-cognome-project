@@ -5,6 +5,11 @@
 #include "field/prepared_update.h"
 
 namespace assembly {
+// A live root copied from one of the immutable declared roots.
+struct PreparedRootClone {
+  std::uint64_t entry{}, template_entry{};
+};
+
 // Change live presence in this study. A new root occurrence must name a
 // declared root template; its exact definition, mass, geometry and field
 // participation are reused. No definition or exposure replacement is implied.

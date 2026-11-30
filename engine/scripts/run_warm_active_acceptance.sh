@@ -85,7 +85,7 @@ hcp_active_verify_sources() {
 trap hcp_active_verify_sources EXIT
 warm_databases=("$hcp_active_db")
 restart_env=()
-if [[ $hcp_active_mode == retained-live-study && $hcp_active_live_exit == catalogue-restart ]]; then
+if [[ $hcp_active_mode == retained-live-study && $hcp_active_live_exit == *-restart ]]; then
   warm_databases+=("${hcp_active_db}_receiver")
   restart_env=(--env "HCP_RETAINED_RESTART_CONNINFO=dbname=${hcp_active_db}_receiver")
 fi
