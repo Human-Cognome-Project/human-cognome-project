@@ -675,14 +675,49 @@ assembly::PreparedStudySubmission retained_population_submission(
     live_roots.reserve(recipe.selections.size());
     for (const auto &selection : recipe.selections) live_roots.push_back(selection.entry);
   }
-  const auto groups=primary.fields.size();
-  const auto reserved_rows=reserved_particles+groups+reserved_edges;
   constexpr std::uint64_t max_commands = 1<<20;
+  std::uint64_t groups=primary.fields.size();
+  if (composed) {
+    // Every declaration can appear once. Native claims overlap until the new
+    // ledger is ready. Each level owns its own sibling, parent and group fields.
+    std::map<warm::ObjectKey,const warm::Tool *> tools;
+    std::set<warm::ObjectKey> membership_targets;
+    for (const auto &tool : recipe.tools) {
+      tools.emplace(tool.ref.object,&tool);
+      for (const auto &member : tool.member_of) membership_targets.insert(member.object);
+    }
+    auto fields=primary.fields;
+    std::vector<int> levels;
+    for (const auto &node : recipe.nodes)
+      levels.push_back(node.parent<0 || node.role==warm::ScaleRole::PrimaryStep ?
+          int(levels.size()) : levels.at(node.parent));
+    reserved_edges=0;
+    std::set<int> used_levels;
+    for (const auto &row : recipe.structural_occurrences) {
+      const auto level=levels.at(row.node);
+      const auto &tool=*tools.at(row.definition);
+      reserved_edges+=1+tool.parents.size()+membership_targets.size();
+      if (reserved_edges>max_commands)
+        throw field::CapacityError({Budget::Participation,reserved_edges,max_commands});
+      fields.emplace(GroupKind::SiblingDefinition,row.definition,level);
+      for (const auto &parent : tool.parents)
+        fields.emplace(GroupKind::ParentValue,parent.target.object,level);
+      if (used_levels.insert(level).second)
+        for (const auto &target : membership_targets)
+          fields.emplace(GroupKind::Membership,target,level);
+    }
+    const auto declared=recipe.structural_occurrences.size();
+    reserved_particles=potential=2*declared;
+    groups=2*fields.size();
+    commands=declared+fields.size()+reserved_edges;
+    batch=2*commands;
+  }
+  const auto reserved_rows=reserved_particles+groups+reserved_edges;
   if (commands>max_commands)
     throw field::CapacityError({Budget::BootstrapCommands,commands,max_commands});
   if (batch>max_commands) throw field::CapacityError({Budget::Batch,batch,max_commands});
   // Refresh keeps both hierarchy descriptors alongside the native ledger.
-  const auto reference_headers=insertion_slots || alternate
+  const auto reference_headers=insertion_slots || alternate || composed
       ? std::max(2*(reserved_particles+groups),reserved_particles+3*groups)
       : 2*(reserved_particles+groups);
   const auto references=reference_headers+8*reserved_edges;
@@ -701,7 +736,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   limits[Budget::BootstrapCommands] = commands;
   limits[Budget::Batch] = batch;
   limits[Budget::PlacementWork] = 64*(reserved_rows+reserved_particles);
-  if (alternate) {
+  if (alternate || composed) {
     std::uint64_t sort_width=0;
     for (auto width=reserved_particles; width>1; width>>=1) ++sort_width;
     limits[Budget::PlacementWork]+=32*batch+(192+4*sort_width)*reserved_particles+8;

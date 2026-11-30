@@ -238,7 +238,17 @@ This admission route uses contact-free independent fields.
 An unqualified focus selects its participating levels. Each focal field
 in the snapshot carries the binding ID of its root or primary node.
 
-The create event lists the active source paths, including fully represented
+Use `expand ENTRY PATH [PATH ...]` to select declared paths for one entry.
+Use `.` for the root and slash-separated construction ordinals such as
+`0/1` for its descendants. Include required parents at preceding conceptual
+levels. Use `refold ENTRY` to return that entry to aggregate exposure.
+These commands publish on the current handle at its completed tick. Other
+entries keep their current exposure and native particle claims. New bodies
+start at their entry's native centre at the nearest represented level.
+The exact Warm publication supplies the declarations throughout. Use `tick 1`
+to advance the updated fields.
+
+Each composed observation lists the active source paths, including fully represented
 parents with zero residual mass. The body records and exact participation
 rows show the positive represented shares admitted to native state. Each
 field reports the node that introduces its conceptual level.

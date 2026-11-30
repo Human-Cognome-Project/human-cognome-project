@@ -237,6 +237,7 @@ void Placement::build_point_exchange() {
   auto *requests=b.create_ndarray_arg_load({2},PrimitiveType::f64,2,0);
   auto *counters=b.create_ndarray_arg_load({3},PrimitiveType::u64,1,0);
   auto *group_count=b.create_arg_load({4},PrimitiveType::i32,false,0);
+  auto *branch_anchor=b.create_arg_load({5},PrimitiveType::i32,false,0);
   const auto counter=[&](int i) { return b.create_external_ptr(counters,{b.get_int32(i)}); };
   const auto input=[&](int column,Stmt *index) {
     return b.create_global_load(b.create_external_ptr(rows,{b.get_int32(column),index}));
@@ -262,8 +263,10 @@ void Placement::build_point_exchange() {
       auto *mass=math.checked(b.create_cast(b.create_global_load(
           b.create_external_ptr(bodies,{b.get_int32(kMass),row})),PrimitiveType::f64),-128,128);
       math.invalid(b.create_cmp_le(mass,math.f(0)));
-      math.invalid(b.create_cmp_ne(mass,b.create_cast(input(1,i),PrimitiveType::f64)));
-      accumulate_exchange(b,math,sum,bodies,row,mass);
+      auto *exact=b.create_cast(input(1,i),PrimitiveType::f64);
+      auto *represented=b.create_cast(b.create_cast(exact,h_.real_type()),PrimitiveType::f64);
+      math.invalid(b.create_cmp_ne(mass,b.create_select(branch_anchor,represented,exact)));
+      accumulate_exchange(b,math,sum,bodies,row,b.create_select(branch_anchor,exact,mass));
     }
     const auto state=finish_exchange(b,math,sum);
     b.create_atomic_or(counter(0),b.create_cast(b.create_local_load(status),PrimitiveType::u64));
@@ -281,11 +284,12 @@ void Placement::build_point_exchange() {
       h_.profile_.retained_float() ? "placement_point_exchange_f32" : "placement_point_exchange",
       b.extract_ir(),
       {Param::array(h_.real_type(),2),Param::array(PrimitiveType::u64,2),
-       Param::array(PrimitiveType::f64,2),Param::array(PrimitiveType::u64),Param::scalar(PrimitiveType::i32)},
+       Param::array(PrimitiveType::f64,2),Param::array(PrimitiveType::u64),
+       Param::scalar(PrimitiveType::i32),Param::scalar(PrimitiveType::i32)},
       engine::MathMode::Strict);
 }
 
-void Placement::reduce_point_exchange(int groups) {
+void Placement::reduce_point_exchange(int groups, bool branch_anchor) {
   auto call=point_exchange_.invocation(true);
   auto &c=call.get();
   if (!c.prepared) {
@@ -296,6 +300,7 @@ void Placement::reduce_point_exchange(int groups) {
     c.set_arg_ndarray({3},*counts_);
   }
   engine::argument_int(c,4,groups);
+  engine::argument_int(c,5,branch_anchor);
   point_exchange_.launch(c);
 }
 
@@ -304,10 +309,10 @@ PlacementResult Placement::stage_exchange(std::uint64_t expected,
     const PlacementIntrinsic *inputs, std::size_t body_count,
     const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     std::uint64_t work, std::uint64_t cells,
-    const PlacementExchangeGroup *groups, std::size_t group_count) {
+    const PlacementExchangeGroup *groups, std::size_t group_count, bool branch_anchor) {
   if (h_.prepared_->capacity.independent_fields())
     return stage_point_exchange(expected,commands,command_count,inputs,body_count,
-                                outgoing,outgoing_count,work,groups,group_count);
+                                outgoing,outgoing_count,work,groups,group_count,branch_anchor);
   if (!outgoing || !outgoing_count) {
     PlacementResult result;
     result.status = PlacementStatus::InvalidInput;
@@ -321,7 +326,8 @@ PlacementResult Placement::stage_exchange(std::uint64_t expected,
 PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     const UpdateCommand *commands, std::size_t count, const PlacementIntrinsic *inputs,
     std::size_t bodies, const engine::RecordHandle *outgoing, std::size_t outgoing_count,
-    std::uint64_t work, const PlacementExchangeGroup *groups, std::size_t group_count) {
+    std::uint64_t work, const PlacementExchangeGroup *groups, std::size_t group_count,
+    bool branch_anchor) {
   auto &s=*h_.prepared_;
   const auto &limits=s.capacity.limits();
   PlacementResult out;
@@ -332,15 +338,15 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   out.status=PlacementStatus::InvalidInput;
   if (!commands || !inputs || !outgoing || !groups || !group_count ||
       group_count>bodies || group_count>outgoing_count || bodies>count ||
-      outgoing_count!=s.live.particles) return out;
+      (branch_anchor ? outgoing_count>s.live.particles : outgoing_count!=s.live.particles)) return out;
   const auto exhaust=[&](Budget budget,std::uint64_t required,std::uint64_t allowed) {
     out.status=PlacementStatus::CapacityExhausted;
     out.failure={budget,required,allowed};
     return out;
   };
   if (count>limits[Budget::Batch]) return exhaust(Budget::Batch,count,limits[Budget::Batch]);
-  if (outgoing_count+bodies>limits[Budget::Particles])
-    return exhaust(Budget::Particles,outgoing_count+bodies,limits[Budget::Particles]);
+  if (s.live.particles+bodies>limits[Budget::Particles])
+    return exhaust(Budget::Particles,s.live.particles+bodies,limits[Budget::Particles]);
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
   std::uint64_t sort_width=0;
   for (auto width=outgoing_count; width>1; width>>=1) ++sort_width;
@@ -356,7 +362,8 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     if (in.command!=i || in.order!=i || commands[i].operation!=UpdateOp::DefineParticle ||
         !in.geometry.complete || !in.geometry.definition || !in.geometry.revision ||
         !commands[i].exact_mass || !*commands[i].exact_mass ||
-        *commands[i].exact_mass>(UINT64_C(1)<<53) || in.mass!=double(*commands[i].exact_mass) ||
+        (!branch_anchor && *commands[i].exact_mass>(UINT64_C(1)<<53)) ||
+        in.mass!=double(*commands[i].exact_mass) ||
         !radius_supported(in.radius)) return out;
     request_values_[i]=in.mass;
     request_values_[stride+i]=in.radius;
@@ -369,6 +376,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   auto *old_offsets=masses+row_stride;
   auto *new_offsets=old_offsets+row_stride;
   std::uint64_t total_mass=0;
+  constexpr auto exact_double_limit=UINT64_C(1)<<53;
   for (std::size_t i=0;i<outgoing_count;++i) {
     const auto &claim=outgoing[i];
     const auto row=claim.record;
@@ -380,14 +388,14 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     keep_values_[row]=1;
     records[i]=row;
     const auto mass=s.source_masses[row];
-    if (!mass || mass>(UINT64_C(1)<<53)-total_mass) {
+    if (!mass || (!branch_anchor && mass>exact_double_limit-total_mass)) {
       out.status=PlacementStatus::Unsupported;
       return out;
     }
-    total_mass+=mass;
+    if (!branch_anchor) total_mass+=mass;
   }
   std::size_t retired=0;
-  for (std::size_t i=0;i<count;++i) if (commands[i].operation==UpdateOp::RetireParticle) {
+  for (std::size_t i=0;!branch_anchor && i<count;++i) if (commands[i].operation==UpdateOp::RetireParticle) {
     const auto &ref=commands[i].first;
     const auto row=ref.handle.record;
     if (ref.command>=0 || row<0 || row>=h_.particles_ || !keep_values_[row] ||
@@ -395,7 +403,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     keep_values_[row]=0;
     ++retired;
   }
-  if (retired!=outgoing_count) return out;
+  if (!branch_anchor && retired!=outgoing_count) return out;
   old_offsets[0]=new_offsets[0]=0;
   std::size_t old_end=0,new_end=0;
   for (std::size_t i=0;i<group_count;++i) {
@@ -412,14 +420,16 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     std::uint64_t old_mass=0,new_mass=0;
     for (auto j=group.outgoing_begin;j<old_end;++j) {
       masses[j]=s.source_masses[records[j]];
-      old_mass+=masses[j];
+      if (!branch_anchor) old_mass+=masses[j];
     }
-    for (auto j=group.incoming_begin;j<new_end;++j) {
+    for (auto j=group.incoming_begin;!branch_anchor && j<new_end;++j) {
       const auto mass=*commands[j].exact_mass;
-      if (mass>(UINT64_C(1)<<53)-new_mass) return out;
+      if (mass>exact_double_limit-new_mass) return out;
       new_mass+=mass;
     }
-    if (old_mass!=new_mass) return out;
+    // Adding another conceptual level uses the branch centre without counting
+    // it as a transfer of physical mass between representations.
+    if (!branch_anchor && old_mass!=new_mass) return out;
   }
   if (old_end!=outgoing_count || new_end!=bodies) return out;
   try {
@@ -427,7 +437,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     engine::upload(*point_exchange_rows_,records,point_exchange_values_.size()*sizeof(std::uint64_t));
     engine::upload(*requests_,request_values_.data(),request_values_.size()*sizeof(double));
     out.upload_bytes=point_exchange_values_.size()*sizeof(std::uint64_t)+request_values_.size()*sizeof(double);
-    reduce_point_exchange(int(group_count));
+    reduce_point_exchange(int(group_count),branch_anchor);
     // The native reduction's centre and velocity become the transient
     // replacement rows directly. Coincident parts require no search.
     initialize(int(bodies),point_exchange_mode);

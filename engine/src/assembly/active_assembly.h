@@ -8,7 +8,7 @@
 
 namespace assembly {
 namespace testing { struct ActiveAssemblyAccess; }
-namespace detail { class StructuralAdmissionPlan; class PreparedLodWorkspace; }
+namespace detail { class StructuralAdmissionPlan; class PreparedLodWorkspace; class PreparedStudyOwner; }
 struct LocalRef {
   warm::ObjectKey object;
   warm::Uuid version, owner;
@@ -93,9 +93,11 @@ class ActiveAssembly {
  private:
   friend class detail::StructuralAdmissionPlan;
   friend class detail::PreparedLodWorkspace;
+  friend class detail::PreparedStudyOwner;
   friend struct testing::ActiveAssemblyAccess;
   ActiveAssembly(LetterProjection projection, warm::Uuid owner, bool required,
                  std::optional<LocalInput> local, MembershipBasis);
+  ActiveAssembly select_composed(warm::RecipeTable<warm::Selection>) const;
   LetterProjection projection_;
   MembershipFields memberships_;
   warm::Uuid owner_, generation_;

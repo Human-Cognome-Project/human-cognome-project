@@ -111,6 +111,19 @@ ActiveAssembly ActiveAssembly::expose_all(warm::Exposure target) const {
   out.focal_fields_=focal_fields_;out.focus_override_=focus_override_;
   return out;
 }
+ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection> selections) const {
+  require(!local_ && inputs_available() && shared_recipe().recipe_version==3);
+  auto view=shared_recipe();
+  view.selections=std::move(selections);
+  auto active=project_recipe(view,study());
+  // The projected occurrences and counts are live study state. Definition and
+  // declaration lookups continue to use the exact acquired publication.
+  active.recipe_=projection_.recipe_;
+  ActiveAssembly out(std::move(active),owner_,requires_local_,{},membership_basis_);
+  out.focal_fields_=focal_fields_;
+  out.focus_override_=focus_override_;
+  return out;
+}
 ActiveAssembly ActiveAssembly::restart() const {
   auto rebuilt = assemble(projection_.recipe(),owner_,requires_local_,local_,{},membership_basis_);
   rebuilt.focal_fields_ = focal_fields_;

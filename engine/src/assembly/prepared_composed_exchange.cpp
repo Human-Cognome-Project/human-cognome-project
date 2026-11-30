@@ -1,0 +1,446 @@
+#include "assembly/prepared_study_owner.h"
+#include "field/cascade_source.h"
+#include "field/prepared_storage.h"
+
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <tuple>
+
+namespace assembly::detail {
+namespace {
+using field::UpdateOp;
+using field::UpdateRef;
+using field::UpdateStatus;
+using Clock = std::chrono::steady_clock;
+
+template<class T>
+ReservedVector<T> table(ReservationDomain *domain, PreparationWork &work,
+                        std::size_t capacity) {
+  work.elements(capacity,sizeof(T));
+  ReservedVector<T> result{ReservationAllocator<T>(domain)};
+  result.reserve(capacity);
+  return result;
+}
+
+void require_mapping(bool valid) {
+  if (!valid) throw std::logic_error("inconsistent composed exchange mapping");
+}
+}
+
+PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
+    const warm::Uuid &owner,const ExecutionHandle &handle,const PreparedComposedEdit &request) {
+  authorize(owner,handle);
+  PreparedOccurrenceEditResult out;
+  out.publication.generation=generation_;
+  const auto &recipe=source_->shared_recipe();
+  if (!ready()) { out.publication.status=UpdateStatus::Unready; return out; }
+  if (recipe.recipe_version!=3 || !recipe.contacts.empty() || lod_ || edits_ || pending_insertion_) {
+    out.publication.status=UpdateStatus::Unsupported;
+    return out;
+  }
+  if (request.expected_generation!=generation_) {
+    out.publication.status=UpdateStatus::Stale;
+    return out;
+  }
+
+  auto &s=h_.prepared_storage();
+  const auto &limits=s.capacity.limits();
+  auto *domain=domain_.get();
+  const auto started=Clock::now();
+  PreparationWork work(request.preparation_work);
+  bool committing=false;
+  try {
+    const auto selected=std::find_if(recipe.selections.begin(),recipe.selections.end(),[&](const auto &row) {
+      work.charge(1);
+      return row.entry==request.entry;
+    });
+    if (selected==recipe.selections.end() ||
+        request.paths.size()>recipe.structural_occurrences.size()) return out;
+    const auto exposure=request.paths.empty() ? warm::Exposure::Aggregate : warm::Exposure::Parts;
+    auto parts=warm::RecipeTable<warm::OccurrenceId>{SharedReservationAllocator<warm::OccurrenceId>(domain_)};
+    work.elements(request.paths.size(),sizeof(warm::OccurrenceId));
+    parts.reserve(request.paths.size());
+    for (const auto &path : request.paths) {
+      work.elements(path.size(),sizeof(std::uint32_t));
+      warm::OccurrencePath copy(path.begin(),path.end(),SharedReservationAllocator<std::uint32_t>(domain_));
+      parts.push_back({request.entry,std::move(copy)});
+    }
+    std::sort(parts.begin(),parts.end(),[&](const auto &a,const auto &b) {
+      work.copy_key(a); work.copy_key(b);
+      return a<b;
+    });
+    if (exposure==warm::Exposure::Aggregate && source_->exposure(request.entry)==exposure) {
+      out.publication.status=UpdateStatus::NoChange;
+      out.preparation=work.result();
+      return out;
+    }
+
+    // Keep the current selection of the other entries, including any edits
+    // made since the exact shared recipe was acquired.
+    using SelectionIndex=std::pair<const std::uint64_t,std::size_t>;
+    std::map<std::uint64_t,std::size_t,std::less<>,ReservationAllocator<SelectionIndex>>
+        indexes(std::less<>{},ReservationAllocator<SelectionIndex>(domain));
+    warm::RecipeTable<warm::Selection> selections{SharedReservationAllocator<warm::Selection>(domain_)};
+    work.elements(recipe.selections.size(),sizeof(warm::Selection));
+    selections.reserve(recipe.selections.size());
+    for (const auto &row : recipe.selections) {
+      work.charge(1);
+      indexes.emplace(row.entry,selections.size());
+      selections.push_back({row.entry,source_->exposure(row.entry),{}});
+    }
+    for (std::size_t i=0;i<source_->projected_occurrence_count();++i) {
+      work.charge(1);
+      auto row=source_->projected_occurrence(i);
+      if (!row.active) continue;
+      auto &selection=selections[indexes.at(row.key.source.entry)];
+      if (selection.exposure==warm::Exposure::Parts) {
+        work.copy_key(row.key.source);
+        selection.parts.push_back(std::move(row.key.source));
+      }
+    }
+    auto &next_selection=selections[selected-recipe.selections.begin()];
+    if (next_selection.exposure==exposure && next_selection.parts==parts) {
+      out.publication.status=UpdateStatus::NoChange;
+      out.preparation=work.result();
+      return out;
+    }
+    next_selection.exposure=exposure;
+    next_selection.parts=std::move(parts);
+
+    work.elements(recipe.structural_occurrences.size(),sizeof(warm::StructuralOccurrence));
+    work.elements(recipe.nodes.size(),sizeof(warm::Node));
+    for (const auto &tool : recipe.tools) {
+      work.charge(sizeof(tool));
+      work.copy_key(tool.ref);
+      work.elements(tool.parents.size(),sizeof(warm::Parent));
+      work.elements(tool.member_of.size(),sizeof(warm::ToolRef));
+    }
+    auto next=std::make_shared<const ActiveAssembly>(source_->select_composed(std::move(selections)));
+    require_mapping(&next->shared_recipe()==&recipe);
+    AdmissionBindings bindings;
+    bindings.source={owner,next->study(),next->generation(),recipe.ref};
+    bindings.layout.assign(composed_layout_.begin(),composed_layout_.end());
+    bindings.focus.assign(composed_focus_.begin(),composed_focus_.end());
+    for (std::size_t i=0;i<next->projected_occurrence_count();++i) {
+      work.charge(1);
+      auto row=next->projected_occurrence(i);
+      if (!row.active || !row.composition->represented_mass) continue;
+      const auto definition=std::find_if(recipe.tools.begin(),recipe.tools.end(),[&](const auto &tool) {
+        return work.equal(tool.ref,row.definition);
+      });
+      require_mapping(definition!=recipe.tools.end());
+      const auto geometry=std::uint64_t(definition-recipe.tools.begin())+1;
+      bindings.bodies.push_back({std::move(row.key),std::move(row.definition),row.node,3,
+          int(bindings.bodies.size()),double(row.composition->represented_mass),{geometry,1,true}});
+    }
+    auto planned=StructuralAdmissionPlan::build(*next,bindings,s.capacity,domain_,
+        request.preparation_work-work.result().charged);
+    if (planned.work.status!=PreparationStatus::Ok) {
+      out.preparation=planned.work;
+      out.preparation.charged+=work.result().charged;
+      if (out.preparation.next_required) out.preparation.next_required+=work.result().charged;
+      return out;
+    }
+    work.charge(planned.work.charged);
+    if (!planned.plan) {
+      out.preparation=work.result();
+      out.publication.failure=planned.failure;
+      switch (planned.status) {
+        case AdmissionPlanStatus::CapacityExhausted:
+        case AdmissionPlanStatus::AllocationExhausted:
+          out.publication.status=UpdateStatus::CapacityExhausted; break;
+        case AdmissionPlanStatus::Unsupported: out.publication.status=UpdateStatus::Unsupported; break;
+        case AdmissionPlanStatus::InvalidNumerics: out.publication.status=UpdateStatus::InvalidNumerics; break;
+        default: break;
+      }
+      return out;
+    }
+    auto &plan=*planned.plan;
+    using Handle=engine::RecordHandle;
+    const auto P=plan.occurrences().size(), F=plan.fields().size(), first_edge=P+F;
+    const auto spec=plan.hierarchy();
+    require_mapping(spec.node_count==F && !spec.child_count &&
+                    spec.contribution_count==plan.commands().size()-first_edge);
+    auto commands=table<field::UpdateCommand>(domain,work,bodies_.size()+fields_.size()+s.live.edges+plan.commands().size());
+    auto intrinsics=table<field::PlacementIntrinsic>(domain,work,P);
+    auto next_bodies=table<Handle>(domain,work,P);
+    auto next_fields=table<Handle>(domain,work,F);
+    auto body_refs=table<UpdateRef>(domain,work,P);
+    auto field_refs=table<UpdateRef>(domain,work,F);
+    auto old_selected=table<unsigned char>(domain,work,s.particle_headers.size());
+    auto kept_bodies=table<unsigned char>(domain,work,bodies_.size());
+    auto field_indexes=table<int>(domain,work,s.field_headers.size());
+    auto addresses=table<int>(domain,work,F);
+    auto levels=table<int>(domain,work,scales_.size());
+    auto level_has_body=table<unsigned char>(domain,work,scales_.size());
+    old_selected.resize(s.particle_headers.size());
+    kept_bodies.resize(bodies_.size());
+    field_indexes.resize(s.field_headers.size(),-1);
+    level_has_body.resize(scales_.size());
+    for (const auto &scale : scales_) {
+      work.charge(1);
+      const auto &node=scale.node;
+      levels.push_back(node.parent<0 || node.role==ScaleRole::PrimaryStep ?
+          int(levels.size()) : levels.at(node.parent));
+    }
+    const auto root=std::find_if(recipe.structural_occurrences.begin(),recipe.structural_occurrences.end(),
+        [&](const auto &row) {
+          work.charge(1);
+          return row.id.entry==request.entry && row.id.path.empty();
+        });
+    require_mapping(root!=recipe.structural_occurrences.end());
+    const auto root_level=levels[root->node];
+    for (std::size_t i=0;i<bodies_.size();++i) {
+      work.charge(1);
+      old_selected[bodies_[i].record]=occurrences_[i].occurrence.entry==request.entry;
+      if (old_selected[bodies_[i].record]) level_has_body[levels[occurrences_[i].node]]=1;
+    }
+    const auto capacity=[&](field::Budget kind,std::size_t required) {
+      if (required<=limits[kind]) return true;
+      out.publication.status=UpdateStatus::CapacityExhausted;
+      out.publication.failure={kind,required,limits[kind]};
+      out.preparation=work.result();
+      return false;
+    };
+    const auto allocate=[&](std::size_t &cursor,field::Budget kind,const auto &claims) {
+      for (;cursor<limits[kind];++cursor) {
+        work.charge(1);
+        if (std::none_of(claims.begin(),claims.end(),[&](const auto &claim) {
+              work.charge(1);
+              return std::size_t(claim.address)==cursor;
+            })) return capacity(kind,++cursor);
+      }
+      return capacity(kind,cursor+1);
+    };
+    std::size_t particle_address=0,field_address=0;
+    struct Incoming {
+      int anchor_level;
+      std::size_t body;
+      field::UpdateCommand command;
+    };
+    auto incoming=table<Incoming>(domain,work,P);
+    for (std::size_t i=0;i<P;++i) {
+      const auto &row=plan.occurrences()[i];
+      const auto at=std::lower_bound(occurrences_.begin(),occurrences_.end(),row.occurrence,
+          [&](const auto &candidate,const auto &key) {
+            work.copy_key(candidate.occurrence); work.copy_key(key);
+            return candidate.occurrence<key;
+          });
+      auto command=plan.commands()[row.command];
+      if (at!=occurrences_.end() && work.equal(at->occurrence,row.occurrence)) {
+        const auto j=std::size_t(at-occurrences_.begin());
+        const auto claim=bodies_[j];
+        require_mapping(at->node==row.node && work.equal(at->definition,row.definition));
+        if (s.source_masses[claim.record]==*command.exact_mass) {
+          kept_bodies[j]=1;
+          next_bodies.push_back(claim);
+          body_refs.push_back(UpdateRef::existing(claim));
+          continue;
+        }
+      }
+      require_mapping(row.occurrence.entry==request.entry);
+      if (!allocate(particle_address,field::Budget::Potential,bodies_)) return out;
+      command.address=int(particle_address-1);
+      // Keep starts in the nearest occupied level of this entry's scale
+      // ancestry. Never combine physical masses from distinct levels.
+      auto level=levels[row.node];
+      while (level>=0 && !level_has_body[level]) {
+        work.charge(1);
+        const auto parent=scales_[level].node.parent;
+        level=parent<0 ? -1 : levels[parent];
+      }
+      // A construction branch may bind to a sibling scale. Its owning
+      // occurrence supplies the fallback when that scale has no live start.
+      if (level<0 && level_has_body[root_level]) level=root_level;
+      if (level<0) {
+        out.preparation=work.result();
+        out.publication.status=UpdateStatus::Unsupported;
+        return out;
+      }
+      incoming.push_back({level,i,command});
+      body_refs.push_back({});
+      next_bodies.push_back({});
+    }
+    std::sort(incoming.begin(),incoming.end(),[&](const auto &a,const auto &b) {
+      work.charge(1);
+      return std::tie(a.anchor_level,a.body)<std::tie(b.anchor_level,b.body);
+    });
+    auto anchors=table<Handle>(domain,work,bodies_.size());
+    auto groups=table<field::PlacementExchangeGroup>(domain,work,scales_.size());
+    for (const auto &input : incoming) {
+      work.charge(1);
+      if (groups.empty() || input.anchor_level!=incoming[groups.back().incoming_begin].anchor_level) {
+        const auto first=anchors.size();
+        for (std::size_t i=0;i<bodies_.size();++i) {
+          work.charge(1);
+          if (old_selected[bodies_[i].record] && levels[occurrences_[i].node]==input.anchor_level)
+            anchors.push_back(bodies_[i]);
+        }
+        groups.push_back({first,anchors.size()-first,commands.size(),0});
+      }
+      ++groups.back().incoming_count;
+      auto intrinsic=plan.intrinsics()[input.body];
+      intrinsic.command=intrinsic.order=commands.size();
+      body_refs[input.body]=UpdateRef::pending(int(commands.size()));
+      intrinsics.push_back(intrinsic);
+      commands.push_back(input.command);
+    }
+    for (std::size_t i=0;i<F;++i) {
+      const auto &row=plan.fields()[i];
+      const auto at=std::find_if(field_sources_.begin(),field_sources_.end(),[&](const auto &candidate) {
+        work.charge(1);
+        const auto &a=candidate.field,&b=row.field;
+        return a.kind==b.kind && a.level_node==b.level_node && work.equal(a.object,b.object);
+      });
+      if (at!=field_sources_.end()) {
+        const auto claim=fields_[at-field_sources_.begin()];
+        field_indexes[claim.record]=int(i);
+        next_fields.push_back(claim);
+        field_refs.push_back(UpdateRef::existing(claim));
+        addresses.push_back(claim.address);
+        continue;
+      }
+      if (!allocate(field_address,field::Budget::Fields,fields_)) return out;
+      auto command=plan.commands()[row.command];
+      command.address=int(field_address-1);
+      field_refs.push_back(UpdateRef::pending(int(commands.size())));
+      next_fields.push_back({});
+      addresses.push_back(command.address);
+      commands.push_back(command);
+    }
+    const auto retire=[&](UpdateOp op,Handle claim) {
+      work.charge(sizeof(field::UpdateCommand));
+      field::UpdateCommand command;
+      command.operation=op;
+      command.first=UpdateRef::existing(claim);
+      commands.push_back(command);
+    };
+    for (std::size_t i=0;i<bodies_.size();++i) {
+      work.charge(1);
+      if (kept_bodies[i]) continue;
+      require_mapping(old_selected[bodies_[i].record]);
+      retire(UpdateOp::RetireParticle,bodies_[i]);
+    }
+    for (auto claim : fields_) {
+      work.charge(1);
+      if (field_indexes[claim.record]<0) retire(UpdateOp::RetireField,claim);
+    }
+    using Contribution=field::LiveRefreshContribution;
+    auto nodes=table<field::LiveRefreshNode>(domain,work,F);
+    auto contributions=table<Contribution>(domain,work,spec.contribution_count);
+    auto cursors=table<std::size_t>(domain,work,F);
+    for (std::size_t i=0;i<F;++i) {
+      auto node=spec.nodes[i];
+      node.field=next_fields[i];
+      node.field_command=field_refs[i].command;
+      node.comparison=std::uint64_t(addresses[i])+1;
+      cursors.push_back(node.cohort_begin);
+      nodes.push_back(node);
+    }
+    contributions.resize(spec.contribution_count);
+    const auto append=[&](std::size_t field,const Contribution &row) {
+      work.charge(sizeof(Contribution));
+      const auto &node=nodes.at(field);
+      auto &cursor=cursors[field];
+      require_mapping(cursor<node.cohort_begin+node.cohort_count);
+      contributions[cursor++]=row;
+    };
+    // The native ledger retains unedited rows in their original order.
+    // New participation for this entry follows those survivors.
+    std::uint64_t position=0;
+    for (std::size_t i=0;i<s.live.edges;++i) {
+      work.charge(1);
+      const auto &edge=s.edges[i];
+      if (!old_selected[edge.first.record]) {
+        const auto field=field_indexes[edge.second.record];
+        require_mapping(field>=0);
+        append(field,{UpdateRef::existing(edge.first),{generation_,i,edge.ordinal},-1});
+        ++position;
+      } else {
+        field::UpdateCommand command;
+        command.operation=UpdateOp::RemoveParticipation;
+        command.row=i;
+        command.generation=generation_;
+        command.ordinal=edge.ordinal;
+        commands.push_back(command);
+      }
+    }
+    for (std::size_t i=first_edge;i<plan.commands().size();++i) {
+      work.charge(1);
+      auto command=plan.commands()[i];
+      const auto body=std::size_t(command.first.command),field=std::size_t(command.second.command)-P;
+      require_mapping(command.operation==UpdateOp::InsertParticipation);
+      if (plan.occurrences()[body].occurrence.entry!=request.entry) continue;
+      command.first=body_refs[body];
+      command.second=field_refs[field];
+      command.position=position++;
+      append(field,{command.first,{},int(commands.size())});
+      commands.push_back(command);
+    }
+    require_mapping(position==spec.contribution_count);
+    for (std::size_t i=0;i<F;++i)
+      require_mapping(cursors[i]==nodes[i].cohort_begin+nodes[i].cohort_count);
+    if (!capacity(field::Budget::Batch,commands.size())) return out;
+
+    auto focus=table<UpdateRef>(domain,work,plan.focus().size());
+    for (auto ref : plan.focus()) focus.push_back(field_refs.at(std::size_t(ref.command)-P));
+    const UpdateRef empty_focus{};
+    const field::LiveRefreshSpec hierarchy{nodes.data(),nodes.size(),nullptr,0,
+        contributions.data(),contributions.size()};
+    out.preparation=work.result();
+    out.preparation_ms=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
+    const auto tick=s.completed_ticks;
+    committing=true;
+    out.publication=h_.stage_current_admission(generation_,commands.data(),commands.size(),
+        intrinsics.data(),intrinsics.size(),hierarchy,request.placement_work,1,
+        request.hierarchy_work,true,false,focus.empty()?&empty_focus:focus.data(),focus.size(),
+        anchors.empty()?nullptr:anchors.data(),anchors.size(),
+        groups.empty()?nullptr:groups.data(),groups.size(),nullptr,true);
+    if (out.publication.status==UpdateStatus::Ok) {
+      require_mapping(s.failure_point!=7 && s.completed_ticks==tick &&
+                      s.generation==out.publication.generation);
+      const auto publish=[&](const auto &refs,auto &claims,const auto &headers) {
+        for (std::size_t i=0;i<refs.size();++i) {
+          const auto command=refs[i].command;
+          if (command>=0) {
+            claims[i]=s.resolved.at(command);
+            require_mapping(claims[i].address==commands[command].address);
+          }
+          require_mapping(claims[i].context && claims[i].incarnation &&
+                          field::detail::same_handle(claims[i],headers.at(claims[i].record)));
+        }
+      };
+      publish(body_refs,next_bodies,s.particle_headers);
+      publish(field_refs,next_fields,s.field_headers);
+      for (std::size_t i=0;i<P;++i)
+        require_mapping(s.source_masses[next_bodies[i].record]==*plan.commands()[i].exact_mass);
+      bodies_.swap(next_bodies);
+      fields_.swap(next_fields);
+      occurrences_.swap(plan.occurrences_);
+      field_sources_.swap(plan.fields_);
+      source_.swap(next);
+      generation_=out.publication.generation;
+      require_mapping(ready());
+    }
+    if (!h_.ready()) phase_=PreparedOwnerPhase::Failed;
+  } catch (const PreparationStop &stop) {
+    out.preparation=stop.result;
+  } catch (const ReservationStop &) {
+    if (committing) { h_.ready_=false; phase_=PreparedOwnerPhase::Failed; throw; }
+    out.publication.status=UpdateStatus::CapacityExhausted;
+    out.preparation=work.result();
+  } catch (const std::bad_alloc &) {
+    if (committing) { h_.ready_=false; phase_=PreparedOwnerPhase::Failed; throw; }
+    out.publication.status=UpdateStatus::CapacityExhausted;
+    out.preparation=work.result();
+  } catch (const warm::Error &) {
+    if (committing) { h_.ready_=false; phase_=PreparedOwnerPhase::Failed; throw; }
+    out.preparation=work.result();
+  } catch (...) {
+    if (committing) { h_.ready_=false; phase_=PreparedOwnerPhase::Failed; }
+    throw;
+  }
+  return out;
+}
+}

@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <vector>
 #include "assembly/letter_projection.h"
 #include "assembly/preparation_work.h"
 #include "field/prepared_update.h"
@@ -39,5 +40,11 @@ struct PreparedLodEdit {
   std::uint64_t expected_generation{};
   std::uint64_t preparation_work{UINT64_MAX}, placement_work{UINT64_MAX},
       placement_cells{UINT64_MAX}, hierarchy_work{UINT64_MAX};
+};
+struct PreparedComposedEdit {
+  std::uint64_t entry{}, expected_generation{};
+  std::vector<warm::OccurrencePath> paths; // Empty selects the folded aggregate.
+  std::uint64_t preparation_work{UINT64_MAX}, placement_work{UINT64_MAX},
+      hierarchy_work{UINT64_MAX};
 };
 }  // namespace assembly

@@ -108,10 +108,11 @@ void composed_projection(Toolbox &store, const Uuid &owner, const Uuid &actor, c
   std::cout << "PASS: exact intermediate and shared memberships through partial expansion, full expansion and refolding\n";
 }
 void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &actor,
-                               const Uuid &epoch) {
+                               const Uuid &epoch, bool live_exchange) {
   auto recipe = composed_fixture::folded(owner,actor,epoch);
   const auto root=recipe.tools[0].ref;
-  composed_fixture::expand(recipe,recipe.tools[7].ref,2);
+  if (live_exchange) recipe.focal_fields={{FieldKind::Membership,recipe.tools[7].ref.object}};
+  else composed_fixture::expand(recipe,recipe.tools[7].ref,2);
   const auto sibling=int(recipe.nodes.size());
   recipe.nodes.push_back({0,warm::ScaleRole::PrimaryStep,18.75});
   for (auto &row : recipe.structural_occurrences)
@@ -150,9 +151,10 @@ int main(int argc, char **argv) {
          {actor}}};
     Administrator admin(conn);
     admin.configure(directory);
-    if (argc == 2 && std::string(argv[1]) == "--seed-composed-admission") {
+    const auto mode=argc==2 ? std::string_view(argv[1]) : std::string_view{};
+    if (mode=="--seed-composed-admission" || mode=="--seed-composed-exchange") {
       Toolbox store(conn,context);
-      publish_composed_admission(store,instance,actor,epoch);
+      publish_composed_admission(store,instance,actor,epoch,mode=="--seed-composed-exchange");
       return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "--composed") {

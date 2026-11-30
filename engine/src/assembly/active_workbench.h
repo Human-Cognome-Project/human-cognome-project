@@ -57,6 +57,10 @@ class ActiveSession {
                                              const PreparedOccurrenceEdit &);
   PreparedOccurrenceEditResult lod_prepared(const ExecutionHandle &, const warm::Uuid &owner,
                                             const PreparedLodEdit &);
+  PreparedOccurrenceEditResult exchange_composed(const ExecutionHandle &, const warm::Uuid &owner,
+                                                 const PreparedComposedEdit &);
+  // A view of the current selection, valid until the study's next mutation.
+  const ActiveAssembly &prepared_source(const ExecutionHandle &, const warm::Uuid &owner) const;
   field::TickResult tick_prepared(const ExecutionHandle &, const warm::Uuid &owner,
       const field::Parameters64 &, std::uint64_t tick_work = UINT64_MAX,
       std::uint64_t geometry_work = UINT64_MAX);

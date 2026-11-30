@@ -11,6 +11,16 @@
 
 namespace viewport {
 namespace {
+warm::OccurrencePath composed_path(const std::string &path) {
+  if (path==".") return {};
+  warm::OccurrencePath out;
+  for (std::size_t begin=0;;) {
+    const auto end=path.find('/',begin);
+    out.push_back(std::uint32_t(parse_count("path ordinal",path.substr(begin,end-begin),0,UINT32_MAX)));
+    if (end==std::string::npos) return out;
+    begin=end+1;
+  }
+}
 const warm::ToolRef &catalogue_pin(
     const std::vector<assembly::detail::AdmissionBody> &catalogue,
     const std::string &definition, const std::string &revision_text) {
@@ -126,6 +136,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const auto emit=[&](Json result) {
     const auto capture_started=LiveClock::now();
     const auto state=observe();
+    const auto &active=composed ? session.prepared_source(handle,source->owner()) : *source;
     const auto display_started=LiveClock::now();
     CaptureContext context{handle,state.tick,label,{},source_metadata};
     std::map<std::string,const assembly::Origin *,std::less<>> origins;
@@ -139,7 +150,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       const auto &origin=*at->second;
       const auto notation=labels.find(origin.shared->object);
       const auto &occurrence=origin.occurrence.source;
-      const bool parts=composed ? source->exposure(occurrence.entry)==warm::Exposure::Parts :
+      const bool parts=composed ? active.exposure(occurrence.entry)==warm::Exposure::Parts :
           state.report.prepared_exposure
           ? *state.report.prepared_exposure==warm::Exposure::Parts : !occurrence.path.empty();
       const auto aggregate=occurrence.path.empty() ? std::string(id)
@@ -205,6 +216,19 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       }
     }
     if (composed) {
+      result["source_occurrences"]=Json::array();
+      for (std::size_t i=0;i<active.projected_occurrence_count();++i) {
+        const auto row=active.projected_occurrence(i);
+        if (!row.active) continue;
+        const auto &binding=*row.composition;
+        Json entry{{"id",assembly::occurrence_text(row.key,recipe_version)},
+            {"definition",warm::key(row.definition.object)},{"revision",row.definition.revision.str()},
+            {"node",row.node},{"level_node",binding.level_node},{"units",binding.units},
+            {"represented_mass",std::to_string(binding.represented_mass)}};
+        if (binding.parent) entry["parent"]={{"id",assembly::occurrence_text(binding.parent->occurrence,recipe_version)},
+            {"ordinal",binding.parent->ordinal},{"exact_share",std::to_string(binding.parent->share)}};
+        result["source_occurrences"].push_back(std::move(entry));
+      }
       result["participation"]=Json::array();
       for (const auto &row : state.report.prepared.participation)
         result["participation"].push_back({{"occurrence",row.occurrence},{"field_record",row.group},
@@ -251,21 +275,6 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   if (physical_mass) created["physical_mass_per_occurrence"] = *physical_mass;
   if (source_mass) created["exact_source_mass_per_occurrence"] = *source_mass;
   if (saved_tick) created["saved_tick"]=*saved_tick;
-  if (composed) {
-    created["source_occurrences"]=Json::array();
-    for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
-      const auto row=source->projected_occurrence(i);
-      if (!row.active) continue;
-      const auto &binding=*row.composition;
-      Json entry{{"id",assembly::occurrence_text(row.key,recipe_version)},
-          {"definition",warm::key(row.definition.object)},{"revision",row.definition.revision.str()},
-          {"node",row.node},{"level_node",binding.level_node},{"units",binding.units},
-          {"represented_mass",std::to_string(binding.represented_mass)}};
-      if (binding.parent) entry["parent"]={{"id",assembly::occurrence_text(binding.parent->occurrence,recipe_version)},
-          {"ordinal",binding.parent->ordinal},{"exact_share",std::to_string(binding.parent->share)}};
-      created["source_occurrences"].push_back(std::move(entry));
-    }
-  }
   created["mass_policy"] = physical_mass
       ? (source_metadata.at("kind")=="fixture_only" ? "baseline_source_mass" : "retained_profile_mass")
       : "definition_source_mass";
@@ -293,6 +302,37 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     words>>argument; words>>extra;
     try {
       if (command == "quit" && argument.empty()) break;
+      if (command=="expand" || command=="refold") {
+        if (!composed) throw UsageError("per-entry exposure requires a composed recipe");
+        assembly::PreparedComposedEdit edit;
+        edit.entry=parse_count("entry",argument,0,UINT64_MAX);
+        if (command=="expand") {
+          if (extra.empty()) throw UsageError("expand requires one or more declared paths");
+          do { edit.paths.push_back(composed_path(extra)); } while (words>>extra);
+        } else if (!extra.empty()) {
+          throw UsageError("refold requires only the entry");
+        }
+        edit.expected_generation=*observe().prepared_generation;
+        const auto started=LiveClock::now();
+        const auto result=session.exchange_composed(handle,source->owner(),edit);
+        const auto &p=result.publication;
+        if (p.status!=field::UpdateStatus::Ok && p.status!=field::UpdateStatus::NoChange) rejected=true;
+        Json claims{{"sampled",p.claims.sampled}};
+        if (p.claims.sampled) {
+          const auto &c=p.claims;
+          claims["particles"]={{"before",c.particles_before},{"peak",c.particles_peak},{"after",c.particles_after}};
+          claims["fields"]={{"before",c.fields_before},{"peak",c.fields_peak},{"after",c.fields_after}};
+        }
+        emit({{"command",command},{"entry",argument},{"status",status(p.status)},
+            {"native_claims",std::move(claims)},{"preparation_work",result.preparation.charged},
+            {"preparation_status",int(result.preparation.status)},
+            {"exchange",{{"outgoing_record_visits",p.exchange_record_visits},
+                         {"placement_synchronizations",p.placement_synchronizations},
+                         {"elapsed_ms",std::chrono::duration<double,std::milli>(LiveClock::now()-started).count()}}},
+            {"failure",{{"budget",field::budget_name(p.failure.budget)},
+                        {"required",p.failure.required},{"capacity",p.failure.capacity}}}});
+        continue;
+      }
       if (!extra.empty() && command != "add" && command != "tick" && command != "insert")
         throw UsageError("too many command arguments");
       std::string revision, trailing;

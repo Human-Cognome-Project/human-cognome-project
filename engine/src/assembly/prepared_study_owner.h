@@ -40,6 +40,8 @@ class PreparedStudyOwner {
   PreparedOccurrenceEditResult edit(const warm::Uuid &, const ExecutionHandle &,
       const PreparedOccurrenceEdit &);
   PreparedOccurrenceEditResult lod(const warm::Uuid &, const ExecutionHandle &, const PreparedLodEdit &);
+  PreparedOccurrenceEditResult exchange_composed(const warm::Uuid &, const ExecutionHandle &,
+                                                 const PreparedComposedEdit &);
   // Detached completed physical values; source/claim metadata has one builder
   // shared with the viewport observer. No comparison policy is selected here.
   ActiveReport report(const warm::Uuid &, const ExecutionHandle &);
@@ -111,6 +113,8 @@ class PreparedStudyOwner {
   // Only prepared assignments/swaps occur after commit; no key allocation.
   ReservedVector<engine::RecordHandle> bodies_, fields_;
   ReservedVector<ScaleBinding> scales_; // Pointer-free reporting metadata.
+  ReservedVector<AdmissionLayout> composed_layout_; // Borrows session-owned nodes.
+  ReservedVector<FieldKey> composed_focus_;
   // Moved from the private plan after all native claim checks. No key copy or
   // allocation at publication. Original command ordinals are historical only;
   // replay storage is retired, while standalone plan APIs remain unchanged.

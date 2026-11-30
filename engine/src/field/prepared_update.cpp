@@ -675,7 +675,7 @@ UpdateResult Harness::stage_current_admission(
     bool bootstrap, const UpdateRef *focus, std::size_t focus_count,
     const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     const PlacementExchangeGroup *exchange_groups, std::size_t exchange_group_count,
-    const FrameAnchor *starts) {
+    const FrameAnchor *starts, bool branch_anchor) {
   UpdateResult out;
   if (!prepared_ || !ready_) {
     out.status = UpdateStatus::Unready;
@@ -693,6 +693,7 @@ UpdateResult Harness::stage_current_admission(
     return out;
   }
   const bool independent = prepared_->capacity.independent_fields();
+  if (branch_anchor && (!independent || bootstrap || !commit || starts)) return out;
   if (bootstrap && (prepared_->populated || prepared_->live.references() ||
                     live_hierarchy_installed() || (!independent && !focus_count) ||
                     (focus_count && !focus))) {
@@ -704,12 +705,14 @@ UpdateResult Harness::stage_current_admission(
   if ((exchange_groups || exchange_group_count) &&
       (!outgoing || !exchange_groups || !exchange_group_count)) return out;
   if (starts && ((bootstrap && !commit) || (!bootstrap && !independent) || outgoing)) return out;
-  const auto placed = (starts || (bootstrap && independent))
+  PlacementResult empty;
+  empty.status=PlacementStatus::Ok;
+  const auto placed = branch_anchor && !bodies ? empty : (starts || (bootstrap && independent))
       ? placement_->stage_starts(bootstrap,commands,count,intrinsics,bodies,starts,placement_work)
       : outgoing
       ? placement_->stage_exchange(expected, commands, count, intrinsics, bodies,
                                     outgoing, outgoing_count, placement_work, placement_cells,
-                                    exchange_groups, exchange_group_count)
+                                    exchange_groups, exchange_group_count,branch_anchor)
       : placement_->stage(expected, commands, count, intrinsics,
                                          bodies, placement_work, placement_cells,
                                          bootstrap, focus, focus_count);
@@ -762,6 +765,7 @@ UpdateResult Harness::update_prepared_impl(
   const bool bootstrap = mode == PreparedUpdateMode::BootstrapProjection ||
                          mode == PreparedUpdateMode::BootstrapPreflight ||
                          mode == PreparedUpdateMode::BootstrapCommit;
+  const bool replace_focus = bootstrap || (independent && focus);
   const bool generated_commit = mode == PreparedUpdateMode::GeneratedCommit ||
                                 mode == PreparedUpdateMode::BootstrapCommit;
   answer.generation = s.generation;
@@ -794,7 +798,7 @@ UpdateResult Harness::update_prepared_impl(
   const auto command_budget = bootstrap ? Budget::BootstrapCommands : Budget::Batch;
   if (count > limits[command_budget])
     return exhausted(command_budget, count);
-  if (bootstrap && focus_count > limits[Budget::Focus])
+  if (replace_focus && focus_count > limits[Budget::Focus])
     return exhausted(Budget::Focus, focus_count);
   if (!count && !refresh)
     return reject(UpdateStatus::NoChange);
@@ -826,7 +830,7 @@ UpdateResult Harness::update_prepared_impl(
         !reserve(count, 4 * (P + G + limits[Budget::Focus] + 12)) ||
         !reserve(E + C, 4 * (count + 1)) || !reserve(G, 4 * E) ||
         !reserve(E, 64 * logarithm) ||
-        (bootstrap && !reserve(focus_count, E + focus_count + 1)) ||
+        (replace_focus && !reserve(focus_count, E + focus_count + 1)) ||
         (generated_commit &&
          !reserve(P + G + count, 4))) {
       answer.failure = {Budget::CascadeWork,
@@ -864,7 +868,7 @@ UpdateResult Harness::update_prepared_impl(
     s.destinations[p + row] = row;
   }
   detail::PreparedCounts candidate = s.live;
-  if (bootstrap)
+  if (replace_focus)
     candidate.focus = focus_count;
   std::size_t pclaims = 0, gclaims = 0;
   for (std::size_t c = 0; c < count; ++c) {
@@ -894,7 +898,7 @@ UpdateResult Harness::update_prepared_impl(
         if (cmd.first.command >= 0 || h.record < 0 || h.record >= end ||
             !same(headers[h.record], h) || s.validation[offset + h.record] != 1)
           return reject(UpdateStatus::Stale);
-        if (!particle)
+        if (!particle && !replace_focus)
           for (std::size_t f = 0; f < s.live.focus; ++f)
             if (same(s.focal[f], h))
               return reject(UpdateStatus::InvalidInput);
@@ -1101,18 +1105,18 @@ UpdateResult Harness::update_prepared_impl(
   std::fill(s.candidate_focus.begin(), s.candidate_focus.end(), 0);
   for (std::size_t i = 0; i < candidate.focus; ++i) {
     RecordHandle selected;
-    if (bootstrap) {
-      if (focus[i].command < 0 || !same(focus[i].handle, RecordHandle{}) ||
+    if (replace_focus) {
+      if ((bootstrap && (focus[i].command < 0 || !same(focus[i].handle, RecordHandle{}))) ||
           !resolve(focus[i], false, selected))
         return reject(UpdateStatus::InvalidInput);
     } else {
       selected = s.focal[i];
     }
-    if (bootstrap &&
+    if (replace_focus &&
         std::find(s.candidate_focus.begin(), s.candidate_focus.begin() + i,
                   selected.record) != s.candidate_focus.begin() + i)
       return reject(UpdateStatus::InvalidInput);
-    if (bootstrap) {
+    if (replace_focus) {
       bool member = false;
       for (std::size_t edge = 0; edge < candidate.edges; ++edge)
         member |= s.prospective_edges[edge].second.record == selected.record;
@@ -1469,12 +1473,13 @@ UpdateResult Harness::update_prepared_impl(
     if (s.failure_point == 5)
       throw std::runtime_error(
           "injected failure before generation publication");
-    if (bootstrap) {
+    if (replace_focus) {
       for (std::size_t i = 0; i < candidate.focus; ++i) {
         s.candidate_focus[i] = s.destinations[p + s.candidate_focus[i]];
         s.focal[i] = s.field_headers[s.candidate_focus[i]];
       }
       activity_->set_focus(s.candidate_focus.data(), candidate.focus);
+      for (std::size_t i=candidate.focus;i<s.focal.size();++i) s.focal[i]={};
       answer.upload_bytes += s.candidate_focus.size() * sizeof(int);
       ++answer.synchronizations;
     }
