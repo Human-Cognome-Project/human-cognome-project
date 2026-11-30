@@ -17,6 +17,7 @@
 #include <sstream>
 #include <set>
 #include <thread>
+#include <tuple>
 
 #include "shared_manager.h"
 
@@ -92,7 +93,7 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
     const warm::Uuid &owner, const viewport::RetainedRestart *saved,
     std::optional<warm::Exposure> exposure, std::optional<std::uint64_t> chosen,
     Clock::time_point acquisition_started, double selection_wait_ms,
-    const CatalogueRoots *warm_offer = nullptr) {
+    std::optional<CatalogueRoots> warm_offer = std::nullopt) {
   using namespace warm;
   const auto selection = selected.ref;
   const auto roots = selected.selections.size();
@@ -126,7 +127,10 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
         metadata["acquisition_and_staging_ms"] = ms(acquisition_started)-selection_wait_ms;
         metadata["requested_roots"] = roots;
       }
-      if (warm_offer) offer_catalogue(input,catalogue,*warm_offer);
+      if (warm_offer) {
+        offer_catalogue(input,catalogue,*warm_offer);
+        warm_offer.reset();
+      }
       code = viewport::run_live_study(live_input,std::move(request),"Retained catalogue",metadata,
           {},{},saved ? std::optional(saved->tick) : std::nullopt);
     }
@@ -226,17 +230,20 @@ int run_warm_catalogue(const viewport::LiveStudyInput &input, const WarmContext 
   const auto catalogue = manager.configured_ticket(saved.catalogue);
   const auto selection = manager.configured_ticket(saved.recipe);
   const auto catalogue_consumer = new_uuid(), study_consumer = new_uuid();
-  auto [catalogued,catalogue_pin] = viewport::acquire_guarded(
-      [&] { return acquire(catalogue,catalogue_consumer); },
-      [&] { manager.release(catalogue,catalogue_consumer); });
-  auto [selected,study_pin] = viewport::acquire_guarded(
-      [&] { return acquire(selection,study_consumer); },
-      [&] { manager.release(selection,study_consumer); });
-  viewport::verify_retained_catalogue(saved,catalogued.bundle);
-  const auto declarations = catalogue_roots(catalogued.bundle);
-  catalogue_pin.release();
-  return run_selected_catalogue(input,manager,std::move(selected.bundle),study_pin,catalogue.ref(),owner,
-      &saved,saved.exposure,std::nullopt,acquisition_started,0,&declarations);
+  auto [selected_bundle,study_pin,declarations] = [&] {
+    auto [catalogued,catalogue_pin] = viewport::acquire_guarded(
+        [&] { return acquire(catalogue,catalogue_consumer); },
+        [&] { manager.release(catalogue,catalogue_consumer); });
+    auto [selected,study_pin] = viewport::acquire_guarded(
+        [&] { return acquire(selection,study_consumer); },
+        [&] { manager.release(selection,study_consumer); });
+    viewport::verify_retained_catalogue(saved,catalogued.bundle);
+    auto declarations = catalogue_roots(catalogued.bundle);
+    catalogue_pin.release();
+    return std::tuple{std::move(selected.bundle),std::move(study_pin),std::move(declarations)};
+  }();
+  return run_selected_catalogue(input,manager,std::move(selected_bundle),study_pin,catalogue.ref(),owner,
+      &saved,saved.exposure,std::nullopt,acquisition_started,0,std::move(declarations));
 }
 }
 static int run_capture(const viewport::Options &options, const viewport::LiveStudyInput *live = nullptr,
