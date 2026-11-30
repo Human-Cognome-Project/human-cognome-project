@@ -309,6 +309,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tools/viewport/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/viewport
       - name: Install native execution dependencies
         run: |
           sudo bash engine/scripts/hosted_ubuntu_mirror.sh

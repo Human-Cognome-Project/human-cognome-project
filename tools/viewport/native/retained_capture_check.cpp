@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <vector>
 
 namespace {
 using Json = nlohmann::json;
@@ -21,17 +22,16 @@ Json read(const std::filesystem::path &path) {
 void composed_admission(const std::filesystem::path &path) {
   std::ifstream in(path);
   need(bool(in),"missing composed study events");
-  std::map<std::string,Json> events;
+  std::vector<Json> events;
   std::string line;
-  while (std::getline(in,line)) {
-    auto event=Json::parse(line);
-    const auto name=event.at("command").get<std::string>();
-    need(events.emplace(name,std::move(event)).second,"duplicate composed study event");
-  }
-  const auto &created=events.at("create"), &ticked=events.at("tick");
-  need(events.size()==5 && events.at("open").at("status")=="ok" &&
-       events.at("recipe_release").at("acquisitions")==1 &&
-       events.at("recipe_release").at("releases")==1 &&
+  while (std::getline(in,line)) events.push_back(Json::parse(line));
+  const std::vector<std::string> sequence{"catalogue_available","open","open","create","tick","recipe_release"};
+  need(events.size()==sequence.size(),"composed open should reject once before creating the study");
+  for (std::size_t i=0;i<sequence.size();++i)
+    need(events[i].at("command")==sequence[i],"unexpected composed operator event order");
+  const auto &created=events[3], &ticked=events[4], &released=events[5];
+  need(events[1].at("status")=="invalid_input" && events[2].at("status")=="ok" &&
+       released.at("acquisitions")==1 && released.at("releases")==1 &&
        created.at("actual_backend")=="native_cpu" &&
        created.at("observation").at("source").at("profile")=="retained-composed",
        "missing configured warm acquisition or native CPU release");
@@ -62,21 +62,36 @@ void composed_admission(const std::filesystem::path &path) {
       {{0,shared+"00.00.00.00.Z1",0},16*s},
       {{1,shared+"00.00.00.00.Z2",0},16*s},
       {{2,shared+"00.00.00.00.Z8",0},16*s},
-      {{0,shared+"00.00.00.00.Z2",1},6*s},
+      {{0,shared+"00.00.00.00.Z2",1},2*s},
       {{0,shared+"00.00.00.00.Z4",1},2*s},
-      {{1,shared+"00.00.00.00.Z3",1},6*s},
+      {{1,shared+"00.00.00.00.Z3",1},2*s},
       {{1,shared+"00.00.00.00.Z5",1},2*s},
-      {{2,shared+"00.00.00.00.Z8",1},8*s},
+      {{2,shared+"00.00.00.00.Z8",1},4*s},
       {{0,shared+"00.00.00.00.Z7",3},2*s},
       {{2,shared+"00.00.00.00.Z8",3},2*s},
       {{2,shared+"00.00.00.00.Z9",3},2*s},
       {{2,shared+"00.00.00.00.ZA",3},2*s},
-      {{2,shared+"00.00.00.00.ZB",3},2*s}};
+      {{2,shared+"00.00.00.00.ZB",3},2*s},
+      {{0,shared+"00.00.00.00.Z2",5},4*s},
+      {{1,shared+"00.00.00.00.Z3",5},4*s},
+      {{2,shared+"00.00.00.00.Z8",5},4*s}};
   for (const auto *event : {&created,&ticked}) {
     const auto tick=event==&created ? 0 : 1;
     const auto &snapshot=event->at("observation");
     need(event->at("status")=="ok" && event->at("completed_tick")==tick &&
+         snapshot.at("source").at("kind")=="retained_warm_to_active" &&
          snapshot.at("numerics").at("profile")=="retained_f32","wrong native tick or precision");
+    std::vector<int> levels;
+    for (const auto &focus : snapshot.at("frame").at("focal_fields")) {
+      const auto level=focus.at("level_node").get<int>();
+      need(focus.at("kind")=="membership" && focus.at("value")==shared+"00.00.00.00.Z8" &&
+           focus.at("mass")==float(totals.at({2,shared+"00.00.00.00.Z8",level})),
+           "incorrect focal membership identity or mass");
+      levels.push_back(level);
+    }
+    need(levels==std::vector<int>{0,1,3,5} &&
+         snapshot.at("bindings").at(1).at("level")==snapshot.at("bindings").at(5).at("level"),
+         "focus must distinguish sibling primary levels at the same depth");
     std::map<std::string,std::uint64_t> particles;
     for (const auto &p : snapshot.at("particles")) {
       const auto id=p.at("id").get<std::string>();
@@ -116,7 +131,7 @@ void composed_admission(const std::filesystem::path &path) {
   for (std::size_t i=0;i<masses.size();++i)
     moved |= before.at("particles").at(i).at("position")!=after.at("particles").at(i).at("position");
   need(moved,"the composed tick did not publish a position change");
-  std::cout << "Verified 10 source identities, 7 native records, 13 level-qualified fields and 28 exact shares at tick zero and tick one.\n";
+  std::cout << "Verified composed open retry, warm acquisition, 7 native records and 28 shares across 16 fields at ticks zero and one.\n";
 }
 bool positive(const Json &j) {
   if (!j.is_string()) return false;

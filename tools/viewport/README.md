@@ -200,6 +200,11 @@ the engine's legacy origin, expressed as negative reference. Last-tick
 advance conceptual level; compression/naming roles inherit it at 1:1. No raw
 SNode depth or unit-factor logarithm determines level.
 
+Composed focal fields carry `level_node`, the binding ID of their root or
+primary node. Two sibling primary nodes can share a depth and units while
+identifying distinct fields. The reader checks each focal identity using
+its kind, value and level node. Legacy snapshots use kind and value.
+
 `native/snapshot.h` exposes a value writer and an owner-checked capture entry
 point. The trusted synchronous caller binds `CaptureContext` to its submitted
 assembly and exact execution handle, owns the successful completed-tick count,

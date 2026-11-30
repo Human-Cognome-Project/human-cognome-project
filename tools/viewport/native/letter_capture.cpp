@@ -127,7 +127,8 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
       auto live_input=input;
       if (saved && !live_input.dt) live_input.dt=saved->dt;
       if (saved && saved->population) live_input.insertion_slots=saved->population->insertion_slots;
-      viewport::Json metadata{{"kind",warm_offer ? "retained_warm_to_active" : "retained_cold_to_warm_to_active"},
+      viewport::Json metadata{{"kind",(composed || warm_offer)
+               ? "retained_warm_to_active" : "retained_cold_to_warm_to_active"},
            {"profile",composed ? "retained-composed" : exposure ? "retained-population" : "retained-catalogue"},
            {"catalogue_selection",catalogue.selection.str()},{"catalogue_revision",catalogue.revision.str()},
            {"selection",selection.selection.str()},{"revision",selection.revision.str()}};
@@ -185,10 +186,12 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
     if (!(words>>command) || command[0]=='#') continue;
     if (command=="quit" && !(words>>extra)) break;
     const char *status = "invalid_input";
-    if ((exposure || composed) && command=="open" && !(words>>extra)) {
-      opened = true;
-      status = "ok";
-    } else if (!exposure && command=="open" && (words>>definition>>revision) && !(words>>extra)) {
+    if (command=="open" && (exposure || composed)) {
+      if (!(words>>extra)) {
+        opened = true;
+        status = "ok";
+      }
+    } else if (command=="open" && (words>>definition>>revision) && !(words>>extra)) {
       try {
         const Uuid exact(revision);
         for (const auto &[entry,pin] : declarations)

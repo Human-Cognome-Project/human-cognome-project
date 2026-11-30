@@ -110,14 +110,21 @@ void composed_projection(Toolbox &store, const Uuid &owner, const Uuid &actor, c
 void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &actor,
                                const Uuid &epoch) {
   auto recipe = composed_fixture::folded(owner,actor,epoch);
-  composed_fixture::expand(recipe,recipe.tools[9].ref,2);
+  const auto root=recipe.tools[0].ref;
+  composed_fixture::expand(recipe,recipe.tools[7].ref,2);
+  const auto sibling=int(recipe.nodes.size());
+  recipe.nodes.push_back({0,warm::ScaleRole::PrimaryStep,18.75});
+  for (auto &row : recipe.structural_occurrences)
+    if (row.id==OccurrenceId{composed_fixture::expanded_entry,{1}})
+      row.node=sibling;
   SharedManager manager(store,{object("00")},[](const ObjectKey &) -> std::optional<ColdRecord> {
     throw Error("composed admission unexpectedly requested cold input");
   });
   const auto pin=manager.publish(std::move(recipe));
   std::cout << "{\"instance\":\"" << owner.str() << "\",\"composed_recipe\":{\"selection\":\""
             << pin.ref().selection.str() << "\",\"revision\":\"" << pin.ref().revision.str()
-            << "\"}}\n";
+            << "\"}}\n"
+            << "open ignored " << key(root.object) << ' ' << root.revision.str() << '\n';
 }
 }  // namespace
 int main(int argc, char **argv) {

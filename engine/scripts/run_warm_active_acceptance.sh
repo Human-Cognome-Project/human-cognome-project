@@ -147,4 +147,8 @@ if test "$hcp_active_mode" != legacy && test "$hcp_active_mode" != composed; the
   docker cp "$hcp_active_container:/tmp/$hcp_active_db-probe" "$hcp_active_evidence/retained-probe" || hcp_active_result=1
 fi
 test "$hcp_active_result" = 0
+if test "$hcp_active_mode" = composed-native; then
+  node "$hcp_active_repo/tools/viewport/tests/check-composed-admission.mjs" \
+    "$hcp_active_evidence/retained-probe/events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"
+fi
 printf 'Retained warm fixture: %s\nEvidence: %s\n' "$hcp_active_db" "$hcp_active_evidence"

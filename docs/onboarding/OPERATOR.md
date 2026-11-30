@@ -235,6 +235,8 @@ through `HCP_WARM_TEST_CONNINFO`. Start `viewport_live_study --retained
 --paused`, enter `open`, and use `tick 1` to advance the declared selection.
 Mixed exposure and the supplied space units come from the acquired recipe.
 This admission route uses contact-free independent fields.
+An unqualified focus selects its participating levels. Each focal field
+in the snapshot carries the binding ID of its root or primary node.
 
 The create event lists the active source paths, including fully represented
 parents with zero residual mass. The body records and exact participation
