@@ -6,8 +6,7 @@
 #include "toolbox.h"
 
 namespace warm {
-// A capability minted only by the shared publication path. Recovery takes this
-// capability, not an arbitrary private selection ID supplied in a request.
+// A capability minted by shared publication or trusted public configuration.
 class SharedTicket {
  public:
   const BundleRef &ref() const { return ref_; }
@@ -29,8 +28,11 @@ class SharedManager {
   };
   using Source = std::function<std::optional<ColdRecord>(const ObjectKey &)>;
   SharedManager(Toolbox &shared_store, std::vector<ObjectKey> public_prefixes,
-                Source public_source);
+                Source public_source, std::vector<BundleRef> configured_publications = {});
   std::optional<ColdRecord> read(const ObjectKey &object);
+  // Match a requested exact reference against the host's public allowlist
+  // before any lookup. The host configures the shared store and owning instance.
+  SharedTicket configured_ticket(const BundleRef &requested) const;
   SharedTicket publish(Bundle explicitly_public_recipe,
                        std::optional<Uuid> expected_head = {});
   // Publish new v2 structure using only exact root pins advertised by the
@@ -50,6 +52,7 @@ class SharedManager {
   Toolbox &store_;
   std::vector<ObjectKey> prefixes_;
   Source source_;
+  std::vector<BundleRef> configured_publications_;
   Activity activity_;
 };
 }  // namespace warm

@@ -302,6 +302,50 @@ if [[ $exit_mode == population-restart ]]; then
   subsequent_insertion 2
   release_catalogue 0
   printf 'PASS: retained population restored aggregate and parts positions and clone templates with empty focus\n'
+
+  step=population-restart-warm-authority
+  event=$catalogue_offer
+  catalogue_selection=$(json_text selection)
+  [[ $catalogue_selection =~ ^[0-9a-f-]{36}$ ]]
+  export HCP_RETAINED_WARM_CONTEXT
+  HCP_RETAINED_WARM_CONTEXT=$(warm_sql "SELECT jsonb_build_object('instance', c.owner,
+    'catalogue', jsonb_build_object('selection', c.selection, 'revision', c.revision),
+    'recipe', jsonb_build_object('selection', r.selection, 'revision', r.revision))
+    FROM warm_toolbox.bundle_revision c CROSS JOIN warm_toolbox.bundle_revision r
+    WHERE c.selection='$catalogue_selection' AND r.selection<>c.selection")
+  test -n "$HCP_RETAINED_WARM_CONTEXT"
+  retained_tools=$(warm_sql 'SELECT count(*) FROM warm_toolbox.tool_revision')
+  warm_receiver=(env -u HCP_CORE_TEST_CONNINFO -u HCP_LING_TEST_CONNINFO "${restart_receiver[@]}" --paused --threads 2 --direct)
+  refused=0
+  "${warm_receiver[@]}" --retained --load "$out/stale.restart.json" </dev/null >"$out/warm-refused.stdout" 2>"$out/warm-refused.stderr" || refused=$?
+  test "$refused" -eq 1
+  test ! -s "$out/warm-refused.stdout"
+  [[ "$(cat "$out/warm-refused.stderr")" == *'saved catalogue structure or occurrence bindings differ'* ]]
+  test "$(state)" = '2|2|0'
+
+  step=population-restart-warm-aggregate
+  start_study "$out/warm-aggregate.stderr" "${warm_receiver[@]}" --load "$out/aggregate.restart.json"
+  receive '"command":"catalogue_available"'
+  test "$event" = "$catalogue_offer"
+  receive '"command":"create"'
+  [[ "$event" == *'"kind":"retained_warm_to_active"'* ]]
+  check_loaded 3 "$aggregate_positions"
+  test "$(state)" = '2|2|1'
+  template_repeat
+  release_catalogue 0
+
+  step=population-restart-warm-parts
+  start_study "$out/warm-parts.stderr" "${warm_receiver[@]}" --load "$out/parts.restart.json"
+  receive '"command":"catalogue_available"'
+  test "$event" = "$catalogue_offer"
+  receive '"command":"create"'
+  [[ "$event" == *'"kind":"retained_warm_to_active"'* ]]
+  check_loaded 4 "$parts_positions"
+  test "$(state)" = '2|2|1'
+  template_repeat
+  release_catalogue 0
+  test "$(warm_sql 'SELECT count(*) FROM warm_toolbox.tool_revision')" = "$retained_tools"
+  printf 'PASS: configured warm startup reused both exact publications without cold credentials\n'
   exit 0
 fi
 if [[ $exit_mode == population-* ]]; then
