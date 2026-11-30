@@ -214,7 +214,7 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
 
 int run_warm_catalogue(const viewport::LiveStudyInput &input, const WarmContext &context,
     const viewport::RetainedRestart &saved, const warm::Uuid &actor, const warm::Uuid &owner,
-    Clock::time_point acquisition_started) {
+    Clock::time_point acquisition_started, const std::vector<std::string> &requested_letters) {
   using namespace warm;
   const auto &[catalogue_ref,recipe_ref] = *context.publications;
   if (saved.catalogue.selection!=catalogue_ref.selection || saved.catalogue.revision!=catalogue_ref.revision ||
@@ -239,7 +239,7 @@ int run_warm_catalogue(const viewport::LiveStudyInput &input, const WarmContext 
     auto [selected,study_pin] = viewport::acquire_guarded(
         [&] { return acquire(selection,study_consumer); },
         [&] { manager.release(selection,study_consumer); });
-    viewport::verify_retained_catalogue(saved,catalogued.bundle);
+    viewport::verify_retained_catalogue(saved,catalogued.bundle,requested_letters);
     auto declarations = catalogue_roots(catalogued.bundle);
     catalogue_pin.release();
     return std::tuple{std::move(selected.bundle),std::move(study_pin),std::move(declarations)};
@@ -290,8 +290,8 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     const auto context = live ? configured_warm_context() : std::nullopt;
     if (context && context->publications) {
       if (!saved || !saved->compact)
-        throw viewport::UsageError("configured warm publications require a V4 population checkpoint");
-      return run_warm_catalogue(*live,*context,*saved,actor,owner,started_acquisition);
+        throw viewport::UsageError("configured warm publications require a compact population checkpoint");
+      return run_warm_catalogue(*live,*context,*saved,actor,owner,started_acquisition,letters);
     }
     if (options.prepared_english_pair)
       for (const auto *name : {"HCP_WARM_TEST_CONNINFO", "HCP_CORE_TEST_CONNINFO", "HCP_LING_TEST_CONNINFO"}) {
@@ -604,11 +604,25 @@ int viewport::run_retained_live_study(const LiveStudyInput &input,const std::vec
   options.prepared_english_pair = true;
   options.retained_memberships = true;
   if (!load_file) return run_capture(options,&input,letters,focus_byte,{},exposure);
-  const auto saved=read_retained_restart(*load_file);
+  auto saved=read_retained_restart(*load_file);
+  if (saved.packed) {
+    if (!saved.packed->active.empty())
+      throw UsageError("explicit checkpoint exposure requires a study-directed assembly receiver");
+    const auto context=configured_warm_context();
+    if (context && context->publications) {
+      if (focus_byte) throw UsageError("requested catalogue differs from the restart file");
+      const auto restored_exposure = saved.exposure;
+      return run_capture(options,&input,letters,{},std::move(saved),restored_exposure);
+    }
+    read_retained_recovery(saved);
+    for (const auto &object : saved.packed->selectors)
+      saved.letters.push_back(warm::address_text(object.address));
+  }
   if ((!letters.empty() && letters!=saved.letters) || (focus_byte && focus_byte!=saved.focus_byte))
     throw UsageError("requested catalogue differs from the restart file");
-  return run_capture(options,&input,saved.letters,saved.focus_byte,saved,
-                     saved.population ? std::optional{saved.exposure} : std::nullopt);
+  const std::optional loaded{std::move(saved)};
+  return run_capture(options,&input,loaded->letters,loaded->focus_byte,loaded,
+                     loaded->population ? std::optional{loaded->exposure} : std::nullopt);
 }
 
 int viewport_letter_capture(int argc, char **argv) {

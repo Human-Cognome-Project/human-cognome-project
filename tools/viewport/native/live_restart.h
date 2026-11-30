@@ -2,6 +2,8 @@
 
 #include "live_study.h"
 
+#include <filesystem>
+
 namespace viewport {
 struct RetainedPopulationRestart {
   std::uint64_t insertion_slots{};
@@ -10,6 +12,22 @@ struct RetainedPopulationRestart {
 struct CompactRestartPositions {
   std::string fingerprint;
   std::vector<field::FrameAnchor> xyz;
+};
+struct PackedOccurrence {
+  warm::OccurrenceId id;
+  std::uint32_t node{};
+  bool operator==(const PackedOccurrence &other) const {
+    return id == other.id && node == other.node;
+  }
+};
+struct PackedRestartTemplate {
+  Json manifest;
+  std::filesystem::path recovery;
+  bool wide{};
+  std::vector<assembly::ScaleBinding> space;
+  // Empty for a uniform catalogue exposure. Explicit rows are in XYZ order.
+  std::vector<PackedOccurrence> active;
+  std::vector<warm::ObjectKey> selectors;
 };
 struct RetainedRestart {
   warm::Uuid study;
@@ -21,17 +39,23 @@ struct RetainedRestart {
   std::optional<std::string> focus_byte;
   std::optional<RetainedPopulationRestart> population;
   std::optional<CompactRestartPositions> compact;
+  std::optional<PackedRestartTemplate> packed;
   Json structure, revisions;
   assembly::PreparedRestart state;
 };
 
 RetainedRestart read_retained_restart(const std::string &path);
-void verify_retained_catalogue(const RetainedRestart &, const warm::Bundle &);
+void read_retained_recovery(RetainedRestart &);
+void verify_retained_catalogue(const RetainedRestart &, const warm::Bundle &,
+                               const std::vector<std::string> &requested_letters = {});
 assembly::PreparedRestart prepare_retained_restart(const RetainedRestart &, const warm::Bundle &);
 void rebind_retained_revisions(const RetainedRestart &, warm::Bundle &);
-void save_retained_restart(const std::string &path, const CompletedState &,
+enum class PopulationCheckpoint { Packed, V4 };
+enum class CheckpointSave { Saved, VisibleDurabilityUnconfirmed };
+CheckpointSave save_retained_restart(const std::string &path, const CompletedState &,
                            const warm::Bundle &, const warm::BundleRef &catalogue, double dt,
-                           std::optional<std::uint64_t> insertion_slots={});
+                           std::optional<std::uint64_t> insertion_slots={},
+                           PopulationCheckpoint format=PopulationCheckpoint::Packed);
 assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly>, const RetainedRestart &, field::HostPath,
     field::PreparedMotion);

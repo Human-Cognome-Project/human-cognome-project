@@ -7,9 +7,17 @@
 #include <llvm/Support/SHA256.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
 #include <fstream>
+#include <limits>
 #include <map>
+#include <unistd.h>
+#include <utility>
 
 namespace viewport {
 namespace {
@@ -29,6 +37,29 @@ std::vector<std::string> catalogue_letters(const warm::Bundle &recipe) {
   for (const auto &row : recipe.structural_occurrences)
     if (row.id.path.empty()) letters.push_back(warm::address_text(row.definition.address));
   return letters;
+}
+std::vector<warm::ObjectKey> object_selectors(const warm::Bundle &recipe) {
+  std::map<std::uint64_t, warm::ObjectKey> roots;
+  for (const auto &row : recipe.structural_occurrences)
+    if (row.id.path.empty() && !roots.emplace(row.id.entry, row.definition).second)
+      throw UsageError("duplicate checkpoint template root");
+  std::vector<warm::ObjectKey> selectors;
+  selectors.reserve(recipe.selections.size());
+  for (const auto &selection : recipe.selections) {
+    const auto root = roots.find(selection.entry);
+    if (root == roots.end()) throw UsageError("checkpoint template root is missing");
+    selectors.push_back(root->second);
+  }
+  return selectors;
+}
+std::string selector_key(const warm::ObjectKey &selector) {
+  if (!selector.scope.nil()) throw UsageError("checkpoint selectors must be public objects");
+  return warm::address_text(selector.address);
+}
+Json selector_keys(const std::vector<warm::ObjectKey> &selectors) {
+  auto keys = Json::array();
+  for (const auto &selector : selectors) keys.push_back(selector_key(selector));
+  return keys;
 }
 std::optional<std::string> catalogue_focus_byte(const warm::Bundle &recipe,bool population) {
   if (population) {
@@ -95,6 +126,14 @@ field::FrameAnchor coordinates(const Json &value) {
   return value.get<field::FrameAnchor>();
 }
 
+// The letter projection's formatter also enforces its current two-ordinal
+// path shape. The packed adapter names the same IDs for arbitrary paths.
+std::string packed_occurrence_text(const assembly::OccurrenceKey &key) {
+  auto text = std::string(key.study.str()) + "/" + std::to_string(key.source.entry);
+  for (auto ordinal : key.source.path) text += "/" + std::to_string(ordinal);
+  return text;
+}
+
 Json recovery(const RetainedRestart &saved) {
   return {{"catalogue",pin(saved.catalogue)},{"recipe",pin(saved.recipe)},
           {"letters",saved.letters},{"revisions",saved.revisions}};
@@ -111,13 +150,13 @@ Json compact_manifest(const RetainedRestart &saved) {
 }
 
 using RevisionPins = std::map<warm::ObjectKey,warm::Uuid>;
-RevisionPins saved_pins(const RetainedRestart &saved, const warm::Bundle &recipe) {
-  if (!saved.revisions.is_object() || saved.revisions.size()!=recipe.tools.size())
+RevisionPins saved_pins(const Json &revisions, const warm::Bundle &recipe) {
+  if (!revisions.is_object() || revisions.size()!=recipe.tools.size())
     throw UsageError("saved catalogue differs from the retained sources");
   RevisionPins pins;
   for (const auto &tool : recipe.tools) {
-    const auto at=saved.revisions.find(warm::key(tool.ref.object));
-    if (at==saved.revisions.end()) throw UsageError("saved catalogue pin is missing");
+    const auto at=revisions.find(warm::key(tool.ref.object));
+    if (at==revisions.end()) throw UsageError("saved catalogue pin is missing");
     pins.emplace(tool.ref.object,uuid(*at));
   }
   return pins;
@@ -158,6 +197,62 @@ std::vector<assembly::PreparedRestartPosition> population_bindings(const Retaine
   return rows;
 }
 
+// The packed selection addresses actual rows, including paths that coexist
+// with their construction ancestors. Space bindings define exposed levels.
+class PackedBindings {
+ public:
+  PackedBindings(const RetainedRestart &saved, const warm::Bundle &recipe)
+      : packed_(*saved.packed) {
+    for (const auto &root : recipe.selections)
+      if (!live_.emplace(root.entry, root.entry).second)
+        throw UsageError("duplicate packed checkpoint declaration");
+    for (const auto &row : recipe.structural_occurrences)
+      if (!live_.count(row.id.entry) || !rows_.emplace(row.id, &row).second)
+        throw UsageError("invalid packed checkpoint declaration");
+    for (const auto &clone : saved.population->clones) {
+      if (!rows_.count({clone.template_entry,{}}) ||
+          !live_.emplace(clone.entry, clone.template_entry).second)
+        throw UsageError("invalid restart clone binding");
+    }
+  }
+
+  std::vector<PackedOccurrence> uniform(warm::Exposure exposure) const {
+    std::vector<PackedOccurrence> selected;
+    for (const auto &[entry, original] : live_) {
+      const auto start = selected.size();
+      for (auto row = rows_.lower_bound({original,{}});
+           row != rows_.end() && row->first.entry == original; ++row) {
+        if (row->first.path.empty() == (exposure == warm::Exposure::Aggregate))
+          selected.push_back({{entry,row->first.path},std::uint32_t(row->second->node)});
+      }
+      if (selected.size() == start) return {};
+    }
+    return selected;
+  }
+
+  std::vector<assembly::PreparedRestartPosition> resolve(
+      const std::vector<PackedOccurrence> &selection, const RevisionPins &pins) const {
+    std::vector<assembly::PreparedRestartPosition> positions;
+    positions.reserve(selection.size());
+    for (const auto &selected : selection) {
+      const auto original = live_.find(selected.id.entry);
+      if (original == live_.end() || selected.node >= packed_.space.size() ||
+          (!positions.empty() && !(positions.back().occurrence < selected.id)))
+        throw UsageError("invalid packed checkpoint occurrence selection");
+      const auto row = rows_.find({original->second,selected.id.path});
+      if (row == rows_.end()) throw UsageError("packed checkpoint occurrence path is undeclared");
+      const auto &object = row->second->definition;
+      positions.push_back({selected.id,{object,pins.at(object)},packed_.space[selected.node].units,{}});
+    }
+    return positions;
+  }
+
+ private:
+  const PackedRestartTemplate &packed_;
+  std::map<std::uint64_t,std::uint64_t> live_;
+  std::map<warm::OccurrenceId,const warm::StructuralOccurrence *> rows_;
+};
+
 std::string fingerprint(const RetainedRestart &saved, const warm::Bundle &recipe,
                         const std::vector<assembly::PreparedRestartPosition> &bindings) {
   auto rows=Json::array();
@@ -179,21 +274,43 @@ std::string fingerprint(const RetainedRestart &saved, const warm::Bundle &recipe
   return hex;
 }
 
+#include "live_restart_packed.inc"
+
 std::vector<assembly::PreparedRestartPosition> verify_compact_bindings(
     const RetainedRestart &saved, const warm::Bundle &recipe, const RevisionPins &pins) {
   const auto &compact=*saved.compact;
+  if (saved.packed) {
+    const PackedBindings bindings(saved,recipe);
+    const auto &active = saved.packed->active;
+    const auto implicit = active.empty() ? bindings.uniform(saved.exposure) : std::vector<PackedOccurrence>{};
+    const auto &selected = active.empty() ? implicit : active;
+    if (selected.size() != compact.xyz.size())
+      throw UsageError("saved position count differs from the restart bindings");
+    auto rows = bindings.resolve(selected,pins);
+    if (compact.fingerprint != packed_binding_digest(rows,selected))
+      throw UsageError("saved catalogue structure or occurrence bindings differ");
+    return rows;
+  }
   auto rows=population_bindings(saved,recipe,pins,compact.xyz.size());
-  if (compact.fingerprint!=fingerprint(saved,recipe,rows))
+  const auto expected=fingerprint(saved,recipe,rows);
+  if (compact.fingerprint!=expected)
     throw UsageError("saved catalogue structure or occurrence bindings differ");
   return rows;
 }
 
 void verify_pinned_recipe(const RetainedRestart &saved, const warm::Bundle &recipe,
                           const warm::BundleRef &ref) {
-  verify_selectors(saved,recipe);
-  if (recipe.ref.selection!=ref.selection || recipe.ref.revision!=ref.revision ||
-      saved.revisions!=revisions(recipe))
+  if (recipe.ref.selection!=ref.selection || recipe.ref.revision!=ref.revision)
     throw UsageError("saved recipe differs from the selected catalogue revision");
+  const auto pins = revisions(recipe);
+  if (saved.packed) {
+    if (saved.packed->manifest != template_manifest(saved, recipe, pins))
+      throw UsageError("shared checkpoint template differs from the exact warm publication");
+  } else {
+    verify_selectors(saved,recipe);
+    if (saved.revisions!=pins)
+      throw UsageError("saved recipe differs from the selected catalogue revision");
+  }
 }
 }
 
@@ -202,6 +319,9 @@ RetainedRestart read_retained_restart(const std::string &path) {
     std::ifstream input(path,std::ios::binary | std::ios::ate);
     if (!input) throw UsageError("restart file is unavailable");
     const auto size=input.tellg();
+    input.seekg(0);
+    if (size >= std::streamoff(packed_magic.size()) && read_bytes(input, packed_magic.size()) == packed_magic)
+      return read_packed_checkpoint(input, path);
     if (size<=0 || size>std::streamoff(maximum_bytes))
       throw UsageError("restart file has an unsupported size");
     std::string data(std::size_t(size),'\0');
@@ -282,17 +402,30 @@ RetainedRestart read_retained_restart(const std::string &path) {
   }
 }
 
-void verify_retained_catalogue(const RetainedRestart &saved, const warm::Bundle &catalogue) {
+void read_retained_recovery(RetainedRestart &saved) {
+  try {
+    decode_recovery(saved);
+  } catch (const Json::exception &) {
+    throw UsageError("invalid packed checkpoint recovery");
+  } catch (const warm::Error &) {
+    throw UsageError("invalid packed checkpoint recovery identity");
+  }
+}
+
+void verify_retained_catalogue(const RetainedRestart &saved, const warm::Bundle &catalogue,
+                               const std::vector<std::string> &requested_letters) {
   if (!saved.compact || catalogue.recipe_version!=2)
-    throw UsageError("configured warm recovery requires a V4 population and structural catalogue");
+    throw UsageError("configured warm recovery requires a compact population and structural catalogue");
+  if (!requested_letters.empty() && requested_letters != catalogue_letters(catalogue))
+    throw UsageError("requested catalogue differs from the restart file");
   verify_pinned_recipe(saved,catalogue,saved.catalogue);
-  verify_compact_bindings(saved,catalogue,saved_pins(saved,catalogue));
+  verify_compact_bindings(saved,catalogue,saved_pins(saved.packed ? revisions(catalogue) : saved.revisions,catalogue));
 }
 
 assembly::PreparedRestart prepare_retained_restart(const RetainedRestart &saved,const warm::Bundle &recipe) {
   verify_pinned_recipe(saved,recipe,saved.recipe);
   if (saved.compact) {
-    auto rows=verify_compact_bindings(saved,recipe,saved_pins(saved,recipe));
+    auto rows=verify_compact_bindings(saved,recipe,saved_pins(saved.packed ? revisions(recipe) : saved.revisions,recipe));
     for (std::size_t i=0; i<rows.size(); ++i) rows[i].position=saved.compact->xyz[i];
     return {saved.state.frame,std::move(rows)};
   }
@@ -301,11 +434,13 @@ assembly::PreparedRestart prepare_retained_restart(const RetainedRestart &saved,
   return saved.state;
 }
 void rebind_retained_revisions(const RetainedRestart &saved,warm::Bundle &recipe) {
-  verify_selectors(saved,recipe);
+  if (!saved.packed) verify_selectors(saved,recipe);
   if (!saved.compact && saved.structure!=structure(recipe))
     throw UsageError("saved catalogue structure differs from the selected recipe");
   try {
-    const auto pins=saved_pins(saved,recipe);
+    const auto pins=saved_pins(saved.revisions,recipe);
+    if (saved.packed && saved.packed->manifest != template_manifest(saved, recipe, saved.revisions))
+      throw UsageError("shared checkpoint template differs from the retained sources");
     if (saved.compact) verify_compact_bindings(saved,recipe,pins);
     const auto rebind=[&](warm::ToolRef &ref) { ref.revision=pins.at(ref.object); };
     for (auto &tool : recipe.tools) {
@@ -321,53 +456,92 @@ void rebind_retained_revisions(const RetainedRestart &saved,warm::Bundle &recipe
   recipe.ref=saved.catalogue;
 }
 
-void save_retained_restart(const std::string &path,const CompletedState &state,
+CheckpointSave save_retained_restart(const std::string &path,const CompletedState &state,
     const warm::Bundle &recipe,const warm::BundleRef &catalogue,double dt,
-    std::optional<std::uint64_t> insertion_slots) {
+    std::optional<std::uint64_t> insertion_slots, PopulationCheckpoint format) {
+  const auto name = std::filesystem::path(path).filename().string();
+  if (name.rfind("hcp-template-", 0) == 0)
+    throw UsageError("checkpoint name is reserved for shared templates");
   const auto &report=state.report;
   if (report.prepared.particles.empty()) throw UsageError("restart positions are missing");
+  const bool packed=insertion_slots && format==PopulationCheckpoint::Packed;
+  const bool wide=report.numerical_profile.wide();
   RetainedRestart saved;
   saved.study=report.handle.study;
   saved.catalogue=catalogue;
   saved.recipe=recipe.ref;
   saved.exposure=report.prepared_exposure.value_or(warm::Exposure::Aggregate);
-  saved.letters=catalogue_letters(recipe);
+  if (!packed) saved.letters=catalogue_letters(recipe);
   saved.focus_byte=catalogue_focus_byte(recipe,insertion_slots.has_value());
   saved.revisions=revisions(recipe);
   saved.state.frame=report.frame_anchor;
-  const auto pins=saved_pins(saved,recipe);
+  const auto pins=saved_pins(saved.revisions,recipe);
   std::vector<assembly::PreparedRestartPosition> bindings;
   std::map<warm::OccurrenceId,const warm::ObjectKey *> declarations;
   if (insertion_slots) {
     saved.population=RetainedPopulationRestart{*insertion_slots,report.prepared_clones};
-    bindings=population_bindings(saved,recipe,pins,report.prepared.particles.size());
+    if (packed) {
+      saved.packed.emplace(PackedRestartTemplate{{},{},wide,report.prepared.scales,{},object_selectors(recipe)});
+      validate_packed_space(saved.packed->space);
+    } else {
+      bindings=population_bindings(saved,recipe,pins,report.prepared.particles.size());
+    }
   } else {
     for (const auto &row : recipe.structural_occurrences)
       declarations.emplace(row.id,&row.definition);
   }
 
   auto positions=Json::array();
+  struct CapturedRow {
+    PackedOccurrence occurrence;
+    const warm::ToolRef *definition;
+    std::array<std::uint64_t,3> xyz;
+  };
+  std::vector<CapturedRow> captured;
+  if (packed) captured.reserve(report.prepared.particles.size());
   std::map<std::string,const assembly::Origin *,std::less<>> origins;
-  for (const auto &origin : report.origins)
-    origins.emplace(assembly::occurrence_text(origin.occurrence),&origin);
+  for (const auto &origin : report.origins) {
+    const auto id = packed ? packed_occurrence_text(origin.occurrence)
+                           : assembly::occurrence_text(origin.occurrence);
+    if (!origins.emplace(id,&origin).second && packed)
+      throw UsageError("duplicate packed checkpoint provenance");
+  }
   for (const auto &particle : report.prepared.particles) {
     const auto &body=particle.occurrence;
     const auto at=origins.find(std::string_view(body.id));
     if (at==origins.end() || !at->second->shared)
       throw UsageError("restart requires pinned catalogue occurrences");
     const auto &origin=*at->second;
+    if (packed && origin.occurrence.study != saved.study)
+      throw UsageError("packed checkpoint occurrence belongs to a different study");
     const auto units=report.prepared.scales.at(body.study_node).units;
     field::FrameAnchor position;
+    std::array<std::uint64_t,3> bits{};
     for (int axis=0; axis<3; ++axis)
-      position[axis]=report.particle_value((field::kPosX+axis)*report.prepared.capacity+body.slot);
+      if (const auto index=(field::kPosX+axis)*report.prepared.capacity+body.slot; packed) {
+        if (wide) {
+          position[axis]=report.particles64.at(index);
+          bits[axis]=checkpoint_bits<std::uint64_t>(position[axis]);
+        } else {
+          const auto narrow=checkpoint_bits<std::uint32_t>(report.particles.at(index));
+          position[axis]=widen_checkpoint_float(narrow);
+          bits[axis]=narrow;
+        }
+      } else {
+        position[axis]=report.particle_value(index);
+      }
     if (saved.population) {
-      const auto &binding=bindings.at(positions.size());
-      if (!(origin.occurrence.source==binding.occurrence && *origin.shared==binding.definition &&
-            units==binding.units))
-        throw UsageError("completed positions differ from the ordered restart bindings");
       if (!std::all_of(position.begin(),position.end(),[](double value) { return std::isfinite(value); }))
         throw UsageError("completed restart position is nonfinite");
-      positions.push_back(position);
+      if (packed) {
+        captured.push_back({{origin.occurrence.source,std::uint32_t(body.study_node)},&*origin.shared,bits});
+      } else {
+        const auto &binding=bindings.at(positions.size());
+        if (!(origin.occurrence.source==binding.occurrence && *origin.shared==binding.definition &&
+              units==binding.units))
+          throw UsageError("completed positions differ from the ordered restart bindings");
+        positions.push_back(position);
+      }
     } else {
       const auto declared=declarations.find(origin.occurrence.source);
       const auto revision=pins.find(origin.shared->object);
@@ -380,6 +554,27 @@ void save_retained_restart(const std::string &path,const CompletedState &state,
     }
   }
   try {
+    if (packed) {
+      std::sort(captured.begin(),captured.end(),[](const auto &a,const auto &b) {
+        return a.occurrence.id < b.occurrence.id;
+      });
+      auto &active = saved.packed->active;
+      std::vector<std::array<std::uint64_t,3>> xyz;
+      active.reserve(captured.size());
+      xyz.reserve(captured.size());
+      for (const auto &row : captured) {
+        active.push_back(row.occurrence);
+        xyz.push_back(row.xyz);
+      }
+      const PackedBindings resolver(saved,recipe);
+      bindings = resolver.resolve(active,pins);
+      for (std::size_t i=0; i<captured.size(); ++i)
+        if (!(bindings[i].definition == *captured[i].definition))
+          throw UsageError("completed positions differ from the ordered restart bindings");
+      const auto digest = packed_binding_digest(bindings,active);
+      if (active == resolver.uniform(saved.exposure)) active.clear();
+      return write_packed_checkpoint(path,saved,recipe,digest,xyz,state.tick,dt);
+    }
     auto file=saved.population ? compact_manifest(saved) : recovery(saved);
     file["schema"]=schema;
     file["version"]=saved.population ? 4 : 2;
@@ -396,8 +591,11 @@ void save_retained_restart(const std::string &path,const CompletedState &state,
       file["frame"]=saved.state.frame;
     }
     write_atomic(path,file,maximum_bytes,saved.population ? JsonLayout::Compact : JsonLayout::Indented);
+    return CheckpointSave::Saved;
   } catch (const std::length_error &) {
     throw UsageError("restart file exceeds the " + std::to_string(maximum_bytes) + " byte limit");
+  } catch (const UsageError &) {
+    throw;
   } catch (const std::exception &) {
     throw UsageError("restart file could not be saved");
   }
@@ -407,17 +605,25 @@ assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,const RetainedRestart &saved,field::HostPath path,
     field::PreparedMotion motion) {
   if (source->study()!=saved.study) throw UsageError("restart belongs to a different study");
+  if (saved.packed && !saved.packed->active.empty())
+    throw UsageError("explicit checkpoint exposure requires a study-directed assembly receiver");
   auto state=prepare_retained_restart(saved,source->shared_recipe());
   if (saved.population) {
     // Files whose coordinates require FP64 retain that backing on restart.
     const auto exact_float = [](const auto &row) {
       return std::all_of(row.position.begin(),row.position.end(),field::NumericalProfile::exact_float);
     };
-    const auto profile = motion==field::PreparedMotion::DirectTarget &&
-        std::all_of(state.positions.begin(),state.positions.end(),exact_float)
+    const bool fp32 = saved.packed ? !saved.packed->wide
+        : std::all_of(state.positions.begin(),state.positions.end(),exact_float);
+    const auto profile = motion==field::PreparedMotion::DirectTarget && fp32
         ? field::NumericalProfile::retained() : field::NumericalProfile::trial();
     auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,
                                                 saved.exposure,motion,profile);
+    if (saved.packed && !std::equal(saved.packed->space.begin(),saved.packed->space.end(),
+          request.bindings.layout.begin(),request.bindings.layout.end(),[](const auto &a,const auto &b) {
+            return a.node.parent == b.node.parent && a.node.role == b.node.role && a.units == b.units;
+          }))
+      throw UsageError("checkpoint space differs from the prepared catalogue space");
     request.lod_alternative->initial_clones=saved.population->clones;
     request.restart=std::move(state);
     return request;

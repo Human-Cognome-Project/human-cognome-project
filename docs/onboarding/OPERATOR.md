@@ -165,21 +165,41 @@ tracks wider catalogue qualification.
 
 ### Save and reload a retained CPU study
 
-Enter `save FILE` after a completed command. The file records the exact public
-catalogue and recipe pins, live declared occurrences, exposure, selected focus,
-reference frame and completed binary64 positions. Retained population saves
-include live-inserted roots, their original declared templates, and the
-insertion reserve. The population can be saved at either exposure with empty
-focus. Restart files have an 8 MiB limit. A save above that limit reports an
-error and preserves the previous checkpoint at that path.
+Enter `save FILE` after a completed command. A retained population save uses
+packed V5 at either exposure. The instance file records the study, saved tick,
+timestep, frame, exposure, insertion reserve, and live clone-to-template pairs.
+XYZ is stored as little-endian IEEE 754 binary32 or binary64 at the active
+width, in increasing unsigned-entry and then lexicographic part-path order.
+Each clone pair contains two unsigned 64-bit entries. The pinned recipe
+supplies the underlying definitions and their ordered construction.
+The instance records its defined space with node parents, scale roles and
+units. Uniform catalogue saves use a compact exposure marker when it
+matches all completed rows. An explicit selection stores each active entry,
+path and space node. Such a file can carry mixed bindings at the format
+boundary. Opening that selection as a live study requires the
+study-directed assembly work in [#511](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511).
 
-Population saves use compact V4. The position array holds binary64 XYZ in
-increasing unsigned entry order and then lexicographic part-path order. The
-prepared recipe supplies each position's definition and scale. A clone's own
-entry and its original declared template entry preserve its identity even at
-coincident positions. The file's `recovery` section carries exact revision pins
-and ordered selectors for rebuilding the catalogue in a fresh warm database.
-The loader also accepts V1–V3. Focused saves use the inline format.
+The first save in a directory publishes two shared files named
+`hcp-template-DIGEST.json` and `hcp-template-DIGEST.recovery`. The digest
+identifies the versioned template manifest, which records the exact public
+catalogue and recipe pins, rollup basis, and digests of the normalized
+structure, ordered selectors and revision pins. Later saves of either
+exposure reuse the same files when they refer to the same template. For a
+fresh transfer, copy the instance files and both shared files into the same
+directory. A configured warm receiver needs the instance and manifest files.
+It obtains the selectors and revisions from the authorized publications.
+
+V5 verifies the bounded header and the ordered clone and XYZ payload against
+SHA-256 digests before preparing the restore. The header is at most 4 KiB.
+Clone and XYZ data use blocks of at most 4,096 rows. Recovery selectors and
+revision pins use bounded JSON fragments of at most 256 entries. Selectors
+name public objects in declared order. Shared files are committed before the
+instance file is atomically replaced. A refusal before replacement preserves
+the previous instance. If the directory sync fails after replacement, the
+operator returns `durability_unconfirmed` with `checkpoint_visible: true`.
+
+The loader accepts V1–V4 JSON checkpoints within their 8 MiB limit. Focused
+saves use inline V2 and share that byte ceiling.
 
 V4 checks a SHA-256 fingerprint of the normalized recipe, recovery and instance
 binding manifest before handing position data to the native owner. Its
@@ -210,7 +230,7 @@ start with `--paused`, then enter `tick 1` to advance one step.
 
 To keep the same manager instance across processes, configure
 `HCP_RETAINED_WARM_CONTEXT` as a JSON object with a non-nil `instance` UUID
-when preparing the public catalogue in a dedicated warm store. For a V4
+when preparing the public catalogue in a dedicated warm store. For a V4 or V5
 receiver, set the same instance and add the `catalogue` and `recipe`
 objects, each with the manager's exact `selection` and `revision` UUIDs.
 Take those references from the trusted warm publication record. Keep this
