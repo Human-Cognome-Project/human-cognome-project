@@ -22,9 +22,9 @@ struct PreparedRestart {
   field::FrameAnchor frame{};
   std::vector<PreparedRestartPosition> positions;
 };
-// Explicit setup operation for the existing shared v2/f64 subset. Layout roles,
-// units and all model/resource choices are supplied; native layout pointers must
-// be null and are materialized by the session. No viewport values or starts.
+// Explicit setup for shared prepared studies. Layout roles, units and
+// model/resource choices are supplied. The session creates the native layout
+// from the declared nodes and owns its pointers.
 // Passed by value so the session can consume these temporary binding tables.
 struct PreparedStudySubmission {
   std::shared_ptr<const ActiveAssembly> source;

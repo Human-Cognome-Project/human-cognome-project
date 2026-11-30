@@ -271,23 +271,25 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
   }
   report.owner = rows.source.owner();
   report.instance = rows.source.instance();
+  report.recipe_version = rows.source.shared_recipe().recipe_version;
   report.origins = rows.source.origins();
   std::set<std::string> reported_origins;
   if (edits_ || lod_)
     for (const auto &origin : report.origins)
-      reported_origins.insert(occurrence_text(origin.occurrence));
+      reported_origins.insert(occurrence_text(origin.occurrence,report.recipe_version));
   auto &mapping = report.prepared;
   mapping.capacity = h_.particle_capacity();
   mapping.scales.assign(rows.scales.begin(),rows.scales.end());
   mapping.groups.resize(h_.field_capacity());
   for (std::size_t i=0; i<rows.field_sources.size(); ++i) {
     const auto field = rows.field(i);
-    mapping.groups.at(field.claim.record) = {field.source.field.kind,warm::key(field.source.field.object)};
+    mapping.groups.at(field.claim.record) = {field.source.field.kind,
+        warm::key(field.source.field.object),field.source.field.level_node};
   }
   for (std::size_t i=0; i<rows.occurrences.size(); ++i) {
     const auto body = rows.body(i);
     const auto &entry = body.source;
-    const auto id=occurrence_text(rows.source.study(),entry.occurrence);
+    const auto id=occurrence_text(rows.source.study(),entry.occurrence,report.recipe_version);
     if ((edits_ || lod_) && reported_origins.insert(id).second)
       report.origins.push_back({{rows.source.study(),entry.occurrence},entry.definition,{}});
     Occurrence occurrence{InputText(id),
@@ -295,6 +297,18 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
     mapping.particles.push_back({std::move(occurrence),body.exact_mass,{},{},0,0});
   }
   const auto &s = h_.prepared_storage();
+  if (report.recipe_version == 3) {
+    std::vector<std::string> ids(mapping.capacity);
+    for (const auto &body : mapping.particles)
+      ids.at(body.occurrence.slot) = std::string(body.occurrence.id);
+    mapping.participation.reserve(s.live.edges);
+    for (std::size_t i=0;i<s.live.edges;++i) {
+      const auto &edge=s.edges[i];
+      mapping.participation.push_back({ids.at(edge.first.record),edge.first.record,
+          edge.second.record,mapping.groups.at(edge.second.record).value,
+          static_cast<std::uint32_t>(edge.ordinal),s.source_counts[i],edge.share});
+    }
+  }
   for (std::size_t i=0; i<s.live.focus; ++i) mapping.focal_groups.push_back(s.focal[i].record);
   return report;
 }

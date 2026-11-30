@@ -69,6 +69,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
                    std::optional<double> physical_mass, std::optional<std::uint64_t> source_mass,
                    std::optional<std::uint64_t> saved_tick) {
   auto source=request.source;
+  const auto recipe_version=source->shared_recipe().recipe_version;
+  const bool composed=recipe_version==3;
   const auto catalogue=request.bindings.bodies;
   const bool independent=request.capacity.independent_fields();
   const bool direct_targets=request.capacity.direct_targets();
@@ -82,7 +84,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   std::optional<std::uint64_t> insertion_slots;
   if (independent) insertion_slots=input.insertion_slots;
   std::optional<warm::BundleRef> catalogue_ref;
-  if ((catalogue_edits || independent) && source_metadata.contains("catalogue_selection"))
+  if (!composed && (catalogue_edits || independent) && source_metadata.contains("catalogue_selection"))
     catalogue_ref=warm::BundleRef{warm::Uuid(source_metadata.at("catalogue_selection").get<std::string>()),
         warm::Uuid(source_metadata.at("catalogue_revision").get<std::string>())};
   const auto startup=LiveClock::now();
@@ -128,7 +130,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     CaptureContext context{handle,state.tick,label,{},source_metadata};
     std::map<std::string,const assembly::Origin *,std::less<>> origins;
     for (const auto &origin : state.report.origins)
-      origins.emplace(assembly::occurrence_text(origin.occurrence),&origin);
+      origins.emplace(assembly::occurrence_text(origin.occurrence,recipe_version),&origin);
     for (const auto &body : state.report.prepared.particles) {
       const auto id=std::string_view(body.occurrence.id);
       const auto at=origins.find(id);
@@ -137,7 +139,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       const auto &origin=*at->second;
       const auto notation=labels.find(origin.shared->object);
       const auto &occurrence=origin.occurrence.source;
-      const bool parts=state.report.prepared_exposure
+      const bool parts=composed ? source->exposure(occurrence.entry)==warm::Exposure::Parts :
+          state.report.prepared_exposure
           ? *state.report.prepared_exposure==warm::Exposure::Parts : !occurrence.path.empty();
       const auto aggregate=occurrence.path.empty() ? std::string(id)
           : assembly::occurrence_text(origin.occurrence.study,{occurrence.entry,{}});
@@ -155,7 +158,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     result["pace_ms"]=period.count();
     result["running"]=running;
     auto exposure = state.report.prepared_exposure;
-    if (independent && !exposure) exposure=source->shared_recipe().selections.front().exposure;
+    if (independent && !composed && !exposure) exposure=source->shared_recipe().selections.front().exposure;
     if (exposure) result["exposure"]=*exposure==warm::Exposure::Parts?"parts":"aggregate";
     if (independent) {
       result["motion"]=direct_targets ? "direct_target" : "force_velocity";
@@ -189,6 +192,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           item["mass"] = value(field::kCenM);
           item["position"] = {value(field::kCenX),value(field::kCenY),value(field::kCenZ)};
         }
+        if (composed) item["level_node"]=group.level_node;
         result["live_fields"].push_back(std::move(item));
       }
       if (independent) {
@@ -199,6 +203,12 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             {"force_evaluations",demand.force_evaluations},{"centroid_reduction_edges",demand.centroid_reduction_edges},
             {"contact_evaluations",demand.contact_evaluations},{"last_tick_ms",demand.tick_ms}};
       }
+    }
+    if (composed) {
+      result["participation"]=Json::array();
+      for (const auto &row : state.report.prepared.participation)
+        result["participation"].push_back({{"occurrence",row.occurrence},{"field_record",row.group},
+            {"ordinal",row.ordinal},{"exact_count",std::to_string(row.exact_count)},{"share",row.share}});
     }
     result["live_occurrences"]=Json::array();
     for (std::size_t i=0; i<state.body_records.size(); ++i) {
@@ -214,7 +224,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   };
   Json available=Json::array();
   for (const auto &entry : catalogue)
-    available.push_back({{"entry",entry.occurrence.source.entry},{"id",assembly::occurrence_text(entry.occurrence)},
+    available.push_back({{"entry",entry.occurrence.source.entry},
+        {"id",assembly::occurrence_text(entry.occurrence,recipe_version)},
         {"definition",warm::key(entry.definition.object)},{"revision",entry.definition.revision.str()}});
   Json created{{"command","create"},{"status","ok"},{"catalogue",available},
     {"actual_backend","native_cpu"},{"host_path",input.path == field::HostPath::BulkCopy ? "bulk" : "direct"},
@@ -240,6 +251,21 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   if (physical_mass) created["physical_mass_per_occurrence"] = *physical_mass;
   if (source_mass) created["exact_source_mass_per_occurrence"] = *source_mass;
   if (saved_tick) created["saved_tick"]=*saved_tick;
+  if (composed) {
+    created["source_occurrences"]=Json::array();
+    for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
+      const auto row=source->projected_occurrence(i);
+      if (!row.active) continue;
+      const auto &binding=*row.composition;
+      Json entry{{"id",assembly::occurrence_text(row.key,recipe_version)},
+          {"definition",warm::key(row.definition.object)},{"revision",row.definition.revision.str()},
+          {"node",row.node},{"level_node",binding.level_node},{"units",binding.units},
+          {"represented_mass",std::to_string(binding.represented_mass)}};
+      if (binding.parent) entry["parent"]={{"id",assembly::occurrence_text(binding.parent->occurrence,recipe_version)},
+          {"ordinal",binding.parent->ordinal},{"exact_share",std::to_string(binding.parent->share)}};
+      created["source_occurrences"].push_back(std::move(entry));
+    }
+  }
   created["mass_policy"] = physical_mass
       ? (source_metadata.at("kind")=="fixture_only" ? "baseline_source_mass" : "retained_profile_mass")
       : "definition_source_mass";

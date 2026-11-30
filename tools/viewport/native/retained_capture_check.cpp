@@ -6,6 +6,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <tuple>
 
 namespace {
 using Json = nlohmann::json;
@@ -16,6 +17,106 @@ void need(bool ok, const char *why) { if (!ok) throw std::runtime_error(why); }
 Json read(const std::filesystem::path &path) {
   std::ifstream in(path); need(bool(in),"missing evidence file");
   return Json::parse(in);
+}
+void composed_admission(const std::filesystem::path &path) {
+  std::ifstream in(path);
+  need(bool(in),"missing composed study events");
+  std::map<std::string,Json> events;
+  std::string line;
+  while (std::getline(in,line)) {
+    auto event=Json::parse(line);
+    const auto name=event.at("command").get<std::string>();
+    need(events.emplace(name,std::move(event)).second,"duplicate composed study event");
+  }
+  const auto &created=events.at("create"), &ticked=events.at("tick");
+  need(events.size()==5 && events.at("open").at("status")=="ok" &&
+       events.at("recipe_release").at("acquisitions")==1 &&
+       events.at("recipe_release").at("releases")==1 &&
+       created.at("actual_backend")=="native_cpu" &&
+       created.at("observation").at("source").at("profile")=="retained-composed",
+       "missing configured warm acquisition or native CPU release");
+  const auto study=created.at("observation").at("capture").at("study").get<std::string>();
+  const std::string expanded=study+"/18446744073709551615", folded=study+"/7";
+  constexpr std::uint64_t s=9007199254740993;
+  const std::map<std::string,std::uint64_t> masses{
+      {folded,8*s},{expanded,8*s},{expanded+"/0",2*s},{expanded+"/1",4*s},
+      {expanded+"/0/0/0",2*s},{expanded+"/0/0/0/0/0/0",s},{expanded+"/0/0/0/0/0/1",s}};
+  const auto &sources=created.at("source_occurrences");
+  std::set<std::string> zero;
+  need(sources.size()==10,"missing declared active identities");
+  for (const auto &row : sources) {
+    const auto id=row.at("id").get<std::string>();
+    const auto mass=std::stoull(row.at("represented_mass").get<std::string>());
+    if (!mass) zero.insert(id);
+    else need(masses.at(id)==mass,"declared represented mass differs");
+    if (id==expanded+"/0/0/0/0/0/1")
+      need(row.at("node")==4 && row.at("units")==47.25 && row.at("level_node")==3 &&
+           row.at("parent").at("id")==expanded+"/0/0/0/0/0" &&
+           row.at("parent").at("ordinal")==1 && row.at("parent").at("exact_share")==std::to_string(s),
+           "deep occurrence lost its exact construction or scale");
+  }
+  need(zero==std::set<std::string>{expanded+"/0/0",expanded+"/0/0/0/0",expanded+"/0/0/0/0/0"},
+       "fully represented parents lost their logical identity");
+  using Field=std::tuple<int,std::string,int>;
+  const std::map<Field,std::uint64_t> totals{
+      {{0,shared+"00.00.00.00.Z1",0},16*s},
+      {{1,shared+"00.00.00.00.Z2",0},16*s},
+      {{2,shared+"00.00.00.00.Z8",0},16*s},
+      {{0,shared+"00.00.00.00.Z2",1},6*s},
+      {{0,shared+"00.00.00.00.Z4",1},2*s},
+      {{1,shared+"00.00.00.00.Z3",1},6*s},
+      {{1,shared+"00.00.00.00.Z5",1},2*s},
+      {{2,shared+"00.00.00.00.Z8",1},8*s},
+      {{0,shared+"00.00.00.00.Z7",3},2*s},
+      {{2,shared+"00.00.00.00.Z8",3},2*s},
+      {{2,shared+"00.00.00.00.Z9",3},2*s},
+      {{2,shared+"00.00.00.00.ZA",3},2*s},
+      {{2,shared+"00.00.00.00.ZB",3},2*s}};
+  for (const auto *event : {&created,&ticked}) {
+    const auto tick=event==&created ? 0 : 1;
+    const auto &snapshot=event->at("observation");
+    need(event->at("status")=="ok" && event->at("completed_tick")==tick &&
+         snapshot.at("numerics").at("profile")=="retained_f32","wrong native tick or precision");
+    std::map<std::string,std::uint64_t> particles;
+    for (const auto &p : snapshot.at("particles")) {
+      const auto id=p.at("id").get<std::string>();
+      need(p.at("exposure")==(id==folded ? "aggregate" : "parts") &&
+           particles.emplace(id,std::stoull(p.at("exact_mass").get<std::string>())).second,
+           "wrong mixed exposure for native body");
+    }
+    need(particles==masses,"native record masses differ from represented source");
+    std::map<int,Field> fields;
+    for (const auto &field : event->at("live_fields")) {
+      Field identity{field.at("kind").get<int>(),field.at("object").get<std::string>(),
+                     field.at("level_node").get<int>()};
+      need(field.at("mass")==float(totals.at(identity)) &&
+           fields.emplace(field.at("record").get<int>(),std::move(identity)).second,
+           "duplicate native field record or incorrect FP32 field mass");
+    }
+    std::map<Field,std::uint64_t> actual;
+    std::set<std::tuple<std::string,int,unsigned>> distinct;
+    for (const auto &edge : event->at("participation")) {
+      const auto id=edge.at("occurrence").get<std::string>();
+      const auto record=edge.at("field_record").get<int>();
+      const auto ordinal=edge.at("ordinal").get<unsigned>();
+      const auto count=std::stoull(edge.at("exact_count").get<std::string>());
+      need(count && count<=particles.at(id) && distinct.emplace(id,record,ordinal).second,
+           "duplicate or oversized native share");
+      if (id==expanded+"/0" && std::get<0>(fields.at(record))==1)
+        need(ordinal==1 && count==2*s,"native parent ledger recovered a replaced ordinal");
+      actual[fields.at(record)]+=count;
+    }
+    need(fields.size()==totals.size() && distinct.size()==28 && actual==totals,
+         "native field totals vary from the exact represented shares");
+  }
+  const auto &before=created.at("observation"), &after=ticked.at("observation");
+  need(before.at("execution").at("body_records")==after.at("execution").at("body_records"),
+       "native body claims changed across the ordinary tick");
+  bool moved=false;
+  for (std::size_t i=0;i<masses.size();++i)
+    moved |= before.at("particles").at(i).at("position")!=after.at("particles").at(i).at("position");
+  need(moved,"the composed tick did not publish a position change");
+  std::cout << "Verified 10 source identities, 7 native records, 13 level-qualified fields and 28 exact shares at tick zero and tick one.\n";
 }
 bool positive(const Json &j) {
   if (!j.is_string()) return false;
@@ -140,6 +241,10 @@ Json qualify(const Json &before, const Json &after, const Json &activity, const 
 }
 int main(int argc, char **argv) {
   try {
+    if (argc==3 && std::string_view(argv[1])=="--composed-admission") {
+      composed_admission(argv[2]);
+      return 0;
+    }
     need(argc == 2,"supply evidence directory");
     const std::filesystem::path dir(argv[1]);
     const auto before = read(dir/"capture/letter-study-tick0.json"), after = read(dir/"capture/letter-study.json"),

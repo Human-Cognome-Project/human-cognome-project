@@ -11,7 +11,7 @@ hcp_active_live_exit=${6:-quit}
 hcp_active_program=warm_active_integration
 hcp_active_program_path="$hcp_active_build/$hcp_active_program"
 case "$hcp_active_mode" in
-  legacy|composed) ;;
+  legacy|composed|composed-native) ;;
   prepared-membership-refusal|prepared-retained-positive)
     hcp_active_program=viewport_letter_capture
     hcp_active_program_path="$hcp_active_build/viewport/$hcp_active_program" ;;
@@ -30,7 +30,12 @@ mkdir -p "$hcp_active_evidence/package/libs" "$hcp_active_evidence/package/runti
 cp "$hcp_active_program_path" "$hcp_active_evidence/package/"
 ldd "$hcp_active_evidence/package/$hcp_active_program" > "$hcp_active_evidence/libraries.txt"
 git -C "$hcp_active_repo" rev-parse HEAD > "$hcp_active_evidence/source-pin.txt"
-if test "$hcp_active_mode" != legacy && test "$hcp_active_mode" != composed; then
+if test "$hcp_active_mode" = composed-native; then
+  cp "$hcp_active_repo/engine/scripts/check_composed_admission.sh" "$hcp_active_evidence/package/"
+  cp "$hcp_active_build/viewport/"{viewport_live_study,viewport_retained_capture_check} "$hcp_active_evidence/package/"
+  ldd "$hcp_active_evidence/package/viewport_live_study" >> "$hcp_active_evidence/libraries.txt"
+  ldd "$hcp_active_evidence/package/viewport_retained_capture_check" >> "$hcp_active_evidence/libraries.txt"
+elif test "$hcp_active_mode" != legacy && test "$hcp_active_mode" != composed; then
   if test "$hcp_active_mode" = prepared-membership-refusal; then
     cp "$hcp_active_repo/engine/scripts/check_retained_prepared_capture.sh" "$hcp_active_evidence/package/"
   elif test "$hcp_active_mode" = retained-live-study; then
@@ -97,7 +102,7 @@ for warm_database in "${warm_databases[@]}"; do
     docker exec -i --user postgres "$hcp_active_container" psql -X -q -v ON_ERROR_STOP=1 \
       --dbname "$warm_database" -f - < "$hcp_active_repo/kernels/database/warm/migrations/002-structural-recipes.sql"
   fi
-  if test "$hcp_active_mode" = composed; then
+  if [[ "$hcp_active_mode" = composed || "$hcp_active_mode" = composed-native ]]; then
     docker exec -i --user postgres "$hcp_active_container" psql -X -q -v ON_ERROR_STOP=1 \
       --dbname "$warm_database" -f - < "$hcp_active_repo/kernels/database/warm/migrations/003-composed-recipes.sql"
   fi
@@ -109,6 +114,10 @@ hcp_active_command=("/tmp/$hcp_active_db/libs/$hcp_active_loader_name"
 # container shell and PostgreSQL utilities must use their own runtime libraries.
 if test "$hcp_active_mode" = composed; then
   hcp_active_command+=(--composed)
+elif test "$hcp_active_mode" = composed-native; then
+  hcp_active_command=(bash "/tmp/$hcp_active_db/check_composed_admission.sh"
+    "/tmp/$hcp_active_db-probe" "/tmp/$hcp_active_db"
+    "/tmp/$hcp_active_db/libs/$hcp_active_loader_name" --library-path "/tmp/$hcp_active_db/libs")
 elif test "$hcp_active_mode" = prepared-membership-refusal; then
   hcp_active_command=(bash "/tmp/$hcp_active_db/check_retained_prepared_capture.sh"
     "/tmp/$hcp_active_db-probe" "${hcp_active_command[@]}")
@@ -134,7 +143,7 @@ docker exec --user postgres \
   | tee "$hcp_active_evidence/native-checks.txt"
 hcp_active_result=$?
 set -e
-if test "$hcp_active_mode" != legacy; then
+if test "$hcp_active_mode" != legacy && test "$hcp_active_mode" != composed; then
   docker cp "$hcp_active_container:/tmp/$hcp_active_db-probe" "$hcp_active_evidence/retained-probe" || hcp_active_result=1
 fi
 test "$hcp_active_result" = 0

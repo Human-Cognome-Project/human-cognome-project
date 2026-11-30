@@ -226,6 +226,21 @@ The native owner restores positions and initializes motion under D3. A later
 trajectory can differ from the producer’s. To inspect receiver tick zero interactively,
 start with `--paused`, then enter `tick 1` to advance one step.
 
+### Open a composed warm recipe
+
+Set `HCP_RETAINED_WARM_CONTEXT` to an object with the trusted manager's
+`instance` UUID and a `composed_recipe` object containing its exact
+`selection` and `revision` UUIDs. Use the dedicated schema 3 Warm store
+through `HCP_WARM_TEST_CONNINFO`. Start `viewport_live_study --retained
+--paused`, enter `open`, and use `tick 1` to advance the declared selection.
+Mixed exposure and the supplied space units come from the acquired recipe.
+This admission route uses contact-free independent fields.
+
+The create event lists the active source paths, including fully represented
+parents with zero residual mass. The body records and exact participation
+rows show the positive represented shares admitted to native state. Each
+field reports the node that introduces its conceptual level.
+
 ### Reuse an exact warm checkpoint recipe
 
 To keep the same manager instance across processes, configure

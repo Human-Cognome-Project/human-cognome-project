@@ -23,8 +23,16 @@ levels describe separate representations of the same underlying mass.
 
 The [acquired control](../tests/composed_projection_fixture.h) publishes two
 identical non-text objects to Warm. It follows one through a six-ordinal path,
-partial and full expansion, and refolding while the other stays folded. The v3
-projection is a logical handoff for the native admission work in
+partial and full expansion, and refolding while the other stays folded.
+
+Fresh v3 admission uses the retained CPU operator and independent native
+fields. The session builds the declared native nodes and validates their
+supplied units. Each field is qualified by the conceptual level that
+introduces its space binding. The native ledger uses the projected exact
+represented masses, parent ordinals and membership counts. A fully represented
+parent remains in the source identities with zero residual mass. The native
+particle records contain the positive represented shares. V3 live branch
+exchange and checkpoint restart follow under
 [#511](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511).
 
 ## Logical header and standalone target — 2026-11-23
