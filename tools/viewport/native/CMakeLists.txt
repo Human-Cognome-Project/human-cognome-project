@@ -84,6 +84,10 @@ set_tests_properties(semantic_scoped_nibble_no_unroll semantic_unicode_exchange_
 add_executable(viewport_snapshot_test snapshot_test.cpp)
 target_link_libraries(viewport_snapshot_test PRIVATE viewport_live_study_commands)
 target_include_directories(viewport_snapshot_test PRIVATE ../../../engine/tests)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_compile_definitions(viewport_snapshot_test PRIVATE HCP_TEST_CHECKPOINT_IO_FAULTS)
+  target_link_options(viewport_snapshot_test PRIVATE "LINKER:--wrap=open,--wrap=fsync")
+endif()
 add_test(NAME viewport_snapshot_test COMMAND viewport_snapshot_test)
 set_tests_properties(viewport_snapshot_test PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 180)

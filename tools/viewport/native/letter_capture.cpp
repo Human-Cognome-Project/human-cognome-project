@@ -606,6 +606,8 @@ int viewport::run_retained_live_study(const LiveStudyInput &input,const std::vec
   if (!load_file) return run_capture(options,&input,letters,focus_byte,{},exposure);
   auto saved=read_retained_restart(*load_file);
   if (saved.packed) {
+    if (!saved.packed->active.empty())
+      throw UsageError("explicit checkpoint exposure requires a study-directed assembly receiver");
     const auto context=configured_warm_context();
     if (context && context->publications) {
       if (focus_byte) throw UsageError("requested catalogue differs from the restart file");
@@ -613,6 +615,8 @@ int viewport::run_retained_live_study(const LiveStudyInput &input,const std::vec
       return run_capture(options,&input,letters,{},std::move(saved),restored_exposure);
     }
     read_retained_recovery(saved);
+    for (const auto &object : saved.packed->selectors)
+      saved.letters.push_back(warm::address_text(object.address));
   }
   if ((!letters.empty() && letters!=saved.letters) || (focus_byte && focus_byte!=saved.focus_byte))
     throw UsageError("requested catalogue differs from the restart file");

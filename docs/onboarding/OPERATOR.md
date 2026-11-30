@@ -171,7 +171,13 @@ timestep, frame, exposure, insertion reserve, and live clone-to-template pairs.
 XYZ is stored as little-endian IEEE 754 binary32 or binary64 at the active
 width, in increasing unsigned-entry and then lexicographic part-path order.
 Each clone pair contains two unsigned 64-bit entries. The pinned recipe
-supplies each coordinate row's occurrence binding, definition and scale.
+supplies the underlying definitions and their ordered construction.
+The instance records its defined space with node parents, scale roles and
+units. Uniform catalogue saves use a compact exposure marker when it
+matches all completed rows. An explicit selection stores each active entry,
+path and space node. Such a file can carry mixed bindings at the format
+boundary. Opening that selection as a live study requires the
+study-directed assembly work in [#511](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511).
 
 The first save in a directory publishes two shared files named
 `hcp-template-DIGEST.json` and `hcp-template-DIGEST.recovery`. The digest
@@ -186,8 +192,11 @@ It obtains the selectors and revisions from the authorized publications.
 V5 verifies the bounded header and the ordered clone and XYZ payload against
 SHA-256 digests before preparing the restore. The header is at most 4 KiB.
 Clone and XYZ data use blocks of at most 4,096 rows. Recovery selectors and
-revision pins use bounded JSON fragments of at most 256 entries. Shared files
-are committed before the instance file is atomically replaced.
+revision pins use bounded JSON fragments of at most 256 entries. Selectors
+name public objects in declared order. Shared files are committed before the
+instance file is atomically replaced. A refusal before replacement preserves
+the previous instance. If the directory sync fails after replacement, the
+operator returns `durability_unconfirmed` with `checkpoint_visible: true`.
 
 The loader accepts V1–V4 JSON checkpoints within their 8 MiB limit. Focused
 saves use inline V2 and share that byte ceiling.

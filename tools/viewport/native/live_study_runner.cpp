@@ -296,8 +296,15 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         if (!catalogue_ref) throw UsageError("position restart requires a retained letter catalogue");
         if (command=="save") {
           const auto state=observe();
-          save_retained_restart(argument,state,source->shared_recipe(),*catalogue_ref,parameters.dt,insertion_slots);
-          emit({{"command",command},{"status","ok"},{"saved_tick",state.tick}});
+          const auto saved=save_retained_restart(argument,state,source->shared_recipe(),*catalogue_ref,
+                                                 parameters.dt,insertion_slots);
+          if (saved==CheckpointSave::VisibleDurabilityUnconfirmed) {
+            rejected=true;
+            emit({{"command",command},{"status","durability_unconfirmed"},{"saved_tick",state.tick},
+                  {"checkpoint_visible",true},{"message","new checkpoint is visible but its directory could not be synced"}});
+          } else {
+            emit({{"command",command},{"status","ok"},{"saved_tick",state.tick}});
+          }
         } else {
           const auto saved=read_retained_restart(argument);
           if (saved.catalogue.selection!=catalogue_ref->selection || saved.catalogue.revision!=catalogue_ref->revision)

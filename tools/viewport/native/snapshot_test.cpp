@@ -4,12 +4,16 @@
 
 #include <unistd.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include <atomic>
 #include <algorithm>
 #include <cmath>
+#include <cerrno>
+#include <cstdarg>
 #include <csignal>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -19,6 +23,38 @@
 
 #include "membership_fixture.h"
 #include "origin_reference.h"
+
+#ifdef HCP_TEST_CHECKPOINT_IO_FAULTS
+namespace {
+enum class CheckpointFault { None, DirectoryOpen, DirectorySync };
+std::atomic<CheckpointFault> checkpoint_fault{CheckpointFault::None};
+}
+extern "C" int __real_open(const char *,int,...);
+extern "C" int __real_fsync(int);
+extern "C" int __wrap_open(const char *path,int flags,...) {
+  if ((flags & O_DIRECTORY) && checkpoint_fault == CheckpointFault::DirectoryOpen) {
+    errno = EACCES;
+    return -1;
+  }
+  if (flags & O_CREAT) {
+    std::va_list args;
+    va_start(args,flags);
+    const auto mode=va_arg(args,mode_t);
+    va_end(args);
+    return __real_open(path,flags,mode);
+  }
+  return __real_open(path,flags);
+}
+extern "C" int __wrap_fsync(int fd) {
+  struct stat info{};
+  if (checkpoint_fault == CheckpointFault::DirectorySync &&
+      ::fstat(fd,&info) == 0 && S_ISDIR(info.st_mode)) {
+    errno = EIO;
+    return -1;
+  }
+  return __real_fsync(fd);
+}
+#endif
 
 namespace {
 int checks = 0;
@@ -233,7 +269,8 @@ void retained_checkpoint_size(const std::filesystem::path &dir, const membership
           pose.positions.back().occurrence.entry==first_clone+large_clones-1,
           "packed FP64 restores sign, small values and wide clone bindings");
     viewport::read_retained_recovery(saved);
-    check(!saved.letters.empty() && saved.revisions.size()==recipe.tools.size(),
+    check(saved.packed->selectors == std::vector<warm::ObjectKey>{root.definition} &&
+          saved.revisions.size()==recipe.tools.size(),
           "packed fresh recovery decodes the shared exact pins");
   }
   const auto before = slurp(packed);
@@ -278,6 +315,132 @@ void retained_checkpoint_size(const std::filesystem::path &dir, const membership
     corrupt=std::string_view(error.what())=="packed checkpoint payload checksum differs";
   }
   check(corrupt,"packed reader refuses a changed coordinate bit");
+}
+
+void mixed_checkpoint_selection(const std::filesystem::path &dir,
+                                const membership_fixture::Fixture &fixture) {
+  const auto left=fixture.request(fixture.english,10,warm::Exposure::Aggregate);
+  const auto right=fixture.request(fixture.french,20,warm::Exposure::Parts);
+  auto recipe=assembly::normalize_structural_letters(fixture.base,
+      {{left.entry,left.letter,left.exposure},{right.entry,right.letter,right.exposure}});
+  const auto part=std::find_if(recipe.structural_occurrences.begin(),recipe.structural_occurrences.end(),
+      [](const auto &row) { return !row.id.path.empty(); });
+  check(part!=recipe.structural_occurrences.end(),"mixed fixture has a component definition");
+  const auto symbol=part->definition;
+  const warm::OccurrenceId head_a{10,{}}, part_a{10,{4}}, head_b{20,{}},
+                           parent_b{20,{5}}, part_b{20,{5,0,7}};
+  recipe.structural_occurrences.clear();
+  for (const auto &row : std::array<warm::StructuralOccurrence,5>{{
+           {head_a,fixture.english,0}, {part_a,symbol,1},
+           {head_b,fixture.french,0}, {parent_b,fixture.french,1}, {part_b,symbol,2}}})
+    recipe.structural_occurrences.push_back(row);
+  recipe.nodes.clear();
+  recipe.nodes.push_back({-1,warm::ScaleRole::Root});
+  recipe.nodes.push_back({0,warm::ScaleRole::PrimaryStep});
+  recipe.nodes.push_back({1,warm::ScaleRole::SecondaryCompression});
+  // These are format-boundary inputs from a defined space. The letter
+  // compiler does not currently admit these paths as a live mixed study.
+  viewport::CompletedState state{};
+  state.tick=20;
+  auto &report=state.report;
+  report.handle.study=warm::new_uuid();
+  report.numerical_profile=field::NumericalProfile::trial();
+  report.prepared.scales={
+      {{nullptr,-1,assembly::ScaleRole::Root},3.},
+      {{nullptr,0,assembly::ScaleRole::PrimaryStep},19.},
+      {{nullptr,1,assembly::ScaleRole::SecondaryCompression},19.}};
+  const auto set_rows=[&](std::initializer_list<viewport::PackedOccurrence> active) {
+    report.prepared.capacity=int(active.size());
+    report.prepared.particles.clear();
+    report.origins.clear();
+    report.particles64.assign(field::kParticleFieldCount*active.size(),0.);
+    int slot=0;
+    for (const auto &row : active) {
+      const auto definition=std::find_if(recipe.structural_occurrences.begin(),
+          recipe.structural_occurrences.end(),[&](const auto &candidate) { return candidate.id==row.id; });
+      check(definition!=recipe.structural_occurrences.end(),"mixed fixture has a declared occurrence");
+      const auto source=std::find_if(recipe.tools.begin(),recipe.tools.end(),
+          [&](const auto &tool) { return tool.ref.object==definition->definition; });
+      check(source!=recipe.tools.end(),"mixed fixture has a pinned definition");
+      const assembly::OccurrenceKey key{report.handle.study,row.id};
+      report.origins.push_back({key,source->ref,std::nullopt});
+      auto &body=report.prepared.particles.emplace_back().occurrence;
+      body.slot=slot;
+      auto id=std::string(key.study.str()) + "/" + std::to_string(row.id.entry);
+      for (auto ordinal : row.id.path) id += "/" + std::to_string(ordinal);
+      body.id=id;
+      body.study_node=int(row.node);
+      report.particles64[slot]=double(10+slot);
+      ++slot;
+    }
+  };
+  const auto save=[&](const std::string &file) {
+    return viewport::save_retained_restart(file,state,recipe,recipe.ref,0.1,0);
+  };
+  const auto first=(dir/"mixed-first.packed").string();
+  set_rows({{part_b,2},{head_a,0}});
+  check(save(first)==viewport::CheckpointSave::Saved,"mixed checkpoint saved");
+  const auto checkpoint=viewport::read_retained_restart(first);
+  const auto prepared=viewport::prepare_retained_restart(checkpoint,recipe);
+  check(checkpoint.packed && checkpoint.packed->active.size()==2 &&
+        prepared.positions.size()==2 &&
+        prepared.positions[0].occurrence==head_a && prepared.positions[0].definition.object==fixture.english &&
+        prepared.positions[0].units==3. && prepared.positions[0].position[0]==11. &&
+        prepared.positions[1].occurrence==part_b && prepared.positions[1].definition.object==symbol &&
+        prepared.positions[1].units==19. && prepared.positions[1].position[0]==10.,
+        "mixed replay retains canonical XYZ associations and actual units");
+  const auto second=(dir/"mixed-second.packed").string();
+  set_rows({{part_a,1},{head_b,0}});
+  check(save(second)==viewport::CheckpointSave::Saved,"second same-count selection saved");
+  const auto opposite=viewport::read_retained_restart(second);
+  const auto alternative=viewport::prepare_retained_restart(opposite,recipe);
+  check(alternative.positions.size()==2 && alternative.positions[0].occurrence==part_a &&
+        alternative.positions[1].occurrence==head_b &&
+        checkpoint.packed->manifest==opposite.packed->manifest,
+        "the same template resolves a different selection of equal size");
+  auto wrong=checkpoint;
+  wrong.packed->active=opposite.packed->active;
+  bool wrong_binding=false;
+  try {
+    (void)viewport::prepare_retained_restart(wrong,recipe);
+  } catch (const viewport::UsageError &error) {
+    wrong_binding=std::string_view(error.what())=="saved catalogue structure or occurrence bindings differ";
+  }
+  check(wrong_binding,"same-count substitution fails at the binding gate");
+  const auto retry=viewport::prepare_retained_restart(viewport::read_retained_restart(first),recipe);
+  check(retry.positions[0].occurrence==head_a && retry.positions[1].occurrence==part_b,
+        "valid mixed checkpoint retries after a binding refusal");
+
+  const auto genealogy=(dir/"mixed-genealogy.packed").string();
+  set_rows({{head_b,0},{parent_b,1},{part_b,2}});
+  check(save(genealogy)==viewport::CheckpointSave::Saved,"genealogy checkpoint saved");
+  const auto linked=viewport::read_retained_restart(genealogy);
+  const auto linked_pose=viewport::prepare_retained_restart(linked,recipe);
+  check(linked_pose.positions.size()==3 && linked_pose.positions[0].occurrence==head_b &&
+        linked_pose.positions[1].occurrence==parent_b && linked_pose.positions[2].occurrence==part_b &&
+        linked.packed->space[1].node.parent==0 && linked.packed->space[2].node.parent==1 &&
+        linked.packed->space[2].node.role==assembly::ScaleRole::SecondaryCompression &&
+        linked_pose.positions[1].units==linked_pose.positions[2].units,
+        "prior exposed parent and within-level genealogy survive round trip");
+
+#ifdef HCP_TEST_CHECKPOINT_IO_FAULTS
+  const auto prior=slurp(genealogy);
+  ++state.tick;
+  checkpoint_fault=CheckpointFault::DirectoryOpen;
+  bool refused=false;
+  try { (void)save(genealogy); } catch (const viewport::UsageError &error) {
+    refused=std::string_view(error.what())=="checkpoint directory could not be opened";
+  }
+  checkpoint_fault=CheckpointFault::None;
+  check(refused && slurp(genealogy)==prior,"directory-open refusal preserves the last instance");
+  checkpoint_fault=CheckpointFault::DirectorySync;
+  const auto outcome=save(genealogy);
+  checkpoint_fault=CheckpointFault::None;
+  check(outcome==viewport::CheckpointSave::VisibleDurabilityUnconfirmed &&
+        slurp(genealogy)!=prior && viewport::read_retained_restart(genealogy).tick==state.tick,
+        "directory-sync failure reports the already-visible replacement");
+  check(save(genealogy)==viewport::CheckpointSave::Saved,"save retries after directory persistence failure");
+#endif
 }
 }
 int main() {
@@ -485,6 +648,7 @@ int main() {
     check(entries() == std::vector<std::string>({"latest.json"}), "failed write removes its temporary");
     rejects([&] { viewport::write_atomic((dir / "missing" / "latest.json").string(), doc_a); }, "missing directory reported");
     retained_checkpoint_size(dir, f);
+    mixed_checkpoint_selection(dir, f);
     fs::remove_all(dir);
     std::cout << checks << " viewport snapshot checks passed\n";
     return 0;
