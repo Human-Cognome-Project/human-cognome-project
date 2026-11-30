@@ -4,6 +4,7 @@
 #include "assembly/prepared_occurrence_edit.h"
 #include "field/prepared_storage.h"
 #include <iostream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -69,9 +70,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
                    std::optional<std::uint64_t> saved_tick) {
   auto source=request.source;
   const auto catalogue=request.bindings.bodies;
-  const bool catalogue_edits=request.lod_alternative && !request.lod_alternative->initially_live.empty();
-  const bool byte_focus=request.capacity.separate_membership_roots();
   const bool independent=request.capacity.independent_fields();
+  const bool catalogue_edits=!independent && request.lod_alternative && !request.lod_alternative->initially_live.empty();
+  const bool byte_focus=request.capacity.separate_membership_roots();
   const auto limits=request.capacity.limits();
   const auto reserved_workspace = independent ? field::detail::PreparedStorage::workspace_bytes(
       limits,request.capacity.profile(),request.capacity.hierarchy_mode()) : 0;
@@ -108,49 +109,50 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   std::optional<double> last_tick_dt;
   auto period=input.period;
   bool running=input.running;
+  std::map<warm::ObjectKey,std::pair<warm::Uuid,std::string>> labels;
+  for (const auto &tool : source->shared_recipe().tools)
+    if (tool.notation) labels.emplace(tool.ref.object,
+        std::pair{tool.ref.revision,std::string(*tool.notation)});
   const auto observe=[&] {
     const auto intent = independent ? std::nullopt :
         std::optional{viewport::IntentRequest{parameters.gravity,1000000}};
     return viewport::observe(session,source->owner(),handle,intent,input.responses);
   };
   const auto emit=[&](Json result) {
+    const auto capture_started=LiveClock::now();
     const auto state=observe();
-    auto context=viewport::context(*source,handle,state.tick,label);
-    const auto declared=context.occurrences;
-    context.occurrences.clear();
+    const auto display_started=LiveClock::now();
+    CaptureContext context{handle,state.tick,label,{},source_metadata};
+    std::map<std::string,const assembly::Origin *,std::less<>> origins;
+    for (const auto &origin : state.report.origins)
+      origins.emplace(assembly::occurrence_text(origin.occurrence),&origin);
     for (const auto &body : state.report.prepared.particles) {
-      const auto id=std::string(body.occurrence.id);
-      const auto existing=declared.find(id);
-      if (existing != declared.end()) {
-        auto display=existing->second;
-        if(state.report.prepared_exposure)display.exposure=*state.report.prepared_exposure==warm::Exposure::Parts?"parts":"aggregate";
-        context.occurrences.emplace(id,std::move(display));
-      }
-      else {
-        // New entries copy declared pins at the active exposure. Labels use
-        // the definition and root identity from the completed owner report.
-        const assembly::Origin *origin=nullptr;
-        for (const auto &item : state.report.origins)
-          if (assembly::occurrence_text(item.occurrence) == id) origin=&item;
-        if (!origin || !origin->shared || (!origin->occurrence.source.path.empty() &&
-            origin->occurrence.source.path.size()!=2))
-          throw std::runtime_error("unsupported live display provenance");
-        std::string label;
-        for (const auto &tool : source->shared_recipe().tools)
-          if (tool.ref == *origin->shared && tool.notation) label=std::string(*tool.notation);
-        auto aggregate=origin->occurrence;aggregate.source.path.clear();
-        context.occurrences.emplace(id,viewport::DisplayContext{origin->occurrence.source.path.empty()?"aggregate":"parts",
-            assembly::occurrence_text(aggregate),std::move(label)});
-      }
+      const auto id=std::string_view(body.occurrence.id);
+      const auto at=origins.find(id);
+      if (at==origins.end() || !at->second->shared)
+        throw std::runtime_error("unsupported live display provenance");
+      const auto &origin=*at->second;
+      const auto notation=labels.find(origin.shared->object);
+      const auto &occurrence=origin.occurrence.source;
+      const bool parts=state.report.prepared_exposure
+          ? *state.report.prepared_exposure==warm::Exposure::Parts : !occurrence.path.empty();
+      const auto aggregate=occurrence.path.empty() ? std::string(id)
+          : assembly::occurrence_text(origin.occurrence.study,{occurrence.entry,{}});
+      context.occurrences.emplace(std::string(id),DisplayContext{parts?"parts":"aggregate",aggregate,
+          notation!=labels.end() && notation->second.first==origin.shared->revision ? notation->second.second : ""});
     }
-    context.source=source_metadata;
+    if (independent) {
+      result["observation_timing"]={{"capture_ms",std::chrono::duration<double,std::milli>(
+                                         display_started-capture_started).count()},
+          {"provenance_ms",std::chrono::duration<double,std::milli>(LiveClock::now()-display_started).count()}};
+    }
     context.source["parameters"]["dt"]=parameters.dt;
     context.source["last_tick_dt"]=last_tick_dt ? Json(*last_tick_dt) : Json(nullptr);
     result["dt"]=parameters.dt;
     result["pace_ms"]=period.count();
     result["running"]=running;
     auto exposure = state.report.prepared_exposure;
-    if (independent) exposure = source->shared_recipe().selections.front().exposure;
+    if (independent && !exposure) exposure=source->shared_recipe().selections.front().exposure;
     if (exposure) result["exposure"]=*exposure==warm::Exposure::Parts?"parts":"aggregate";
     result["completed_tick"]=state.tick;
     result["generation"]=*state.prepared_generation;
@@ -310,7 +312,10 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         }
       } else if(command == "lod" && (argument=="aggregate" || argument=="parts")) {
         assembly::PreparedLodEdit edit{argument=="parts"?warm::Exposure::Parts:warm::Exposure::Aggregate,*observe().prepared_generation};
-        edit.preparation_work=10000000;edit.placement_work=100000000;edit.placement_cells=65536;edit.hierarchy_work=1000000;
+        if (!independent) {
+          edit.preparation_work=10000000;edit.placement_work=100000000;edit.placement_cells=65536;edit.hierarchy_work=1000000;
+        }
+        const auto started=LiveClock::now();
         const auto result=session.lod_prepared(handle,source->owner(),edit);
         const auto &p=result.publication;
         if(p.status!=field::UpdateStatus::Ok && p.status!=field::UpdateStatus::NoChange)rejected=true;
@@ -320,9 +325,13 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           claims["particles"]={{"before",c.particles_before},{"peak",c.particles_peak},{"after",c.particles_after}};
           claims["fields"]={{"before",c.fields_before},{"peak",c.fields_peak},{"after",c.fields_after}};
         }
-        emit({{"command",command},{"requested_exposure",argument},{"status",status(p.status)},
+        Json event{{"command",command},{"requested_exposure",argument},{"status",status(p.status)},
           {"native_claims",std::move(claims)},{"preparation_work",result.preparation.charged},
-          {"failure",{{"budget",field::budget_name(p.failure.budget)},{"required",p.failure.required},{"capacity",p.failure.capacity}}}});
+          {"failure",{{"budget",field::budget_name(p.failure.budget)},{"required",p.failure.required},{"capacity",p.failure.capacity}}}};
+        if (independent) event["exchange"]={{"outgoing_record_visits",p.exchange_record_visits},
+            {"placement_synchronizations",p.placement_synchronizations},{"synchronizations",p.synchronizations},
+            {"elapsed_ms",std::chrono::duration<double,std::milli>(LiveClock::now()-started).count()}};
+        emit(std::move(event));
       } else if (command == "tick") {
         const auto ticks=argument.empty() ? 1 : viewport::parse_count("tick",argument,1,1000000);
         const auto geometry_work=extra.empty() ? limits[field::Budget::GeometryWork]

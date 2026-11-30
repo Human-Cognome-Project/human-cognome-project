@@ -538,14 +538,22 @@ assembly::PreparedStudySubmission editable_retained_catalogue_submission(
   return request;
 }
 
-assembly::PreparedStudySubmission retained_population_submission(
-    std::shared_ptr<const assembly::ActiveAssembly> source, field::HostPath path,
-    std::uint64_t insertion_slots) {
+namespace {
+struct RetainedPopulationPlan {
+  assembly::detail::AdmissionBindings binding;
+  std::set<std::pair<assembly::GroupKind,warm::ObjectKey>> fields;
+  std::uint64_t edges{}, max_insert_bodies{}, max_insert_rows{}, max_insert_commands{};
+  std::uint64_t bootstrap_commands() const { return binding.bodies.size()+fields.size()+edges; }
+};
+
+RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &source,
+    bool size_insertion) {
   using namespace assembly;
   using field::Budget;
-  const auto &recipe = source->shared_recipe();
-  detail::AdmissionBindings binding;
-  binding.source = {source->owner(),source->study(),source->generation(),recipe.ref};
+  const auto &recipe=source.shared_recipe();
+  RetainedPopulationPlan plan;
+  auto &binding=plan.binding;
+  binding.source = {source.owner(),source.study(),source.generation(),recipe.ref};
   for (const auto &node : recipe.nodes)
     binding.layout.push_back({{nullptr,node.parent,static_cast<ScaleRole>(node.role)},
         node.parent < 0 ? 1. : 64.});
@@ -553,53 +561,87 @@ assembly::PreparedStudySubmission retained_population_submission(
   std::map<warm::ObjectKey,std::size_t> definitions;
   for (std::size_t i=0; i<recipe.tools.size(); ++i)
     definitions.emplace(recipe.tools[i].ref.object,i);
-  std::set<std::pair<GroupKind,warm::ObjectKey>> fields;
-  const auto &memberships = source->memberships();
-  std::uint64_t edges = memberships.contribution_count();
+  const auto &memberships=source.memberships();
+  plan.edges=memberships.contribution_count();
   struct InsertionSize { std::uint64_t bodies{}, rows{}; };
   std::map<std::uint64_t,InsertionSize> insertions;
   for (std::size_t i=0; i<memberships.contribution_count(); ++i) {
     const auto member = memberships.contribution(i);
-    fields.emplace(member.kind,member.target.object);
-    if (insertion_slots) ++insertions[member.occurrence.source.entry].rows;
+    plan.fields.emplace(member.kind,member.target.object);
+    if (size_insertion) ++insertions[member.occurrence.source.entry].rows;
   }
   for (const auto &row : recipe.structural_occurrences) {
-    const bool aggregate = source->exposure(row.id.entry)==warm::Exposure::Aggregate;
+    const bool aggregate = source.exposure(row.id.entry)==warm::Exposure::Aggregate;
     if (row.id.path.empty()!=aggregate) continue;
     const auto i = definitions.at(row.definition);
     const auto &definition = recipe.tools[i];
     if (binding.bodies.size()>=INT_MAX)
       throw field::CapacityError({Budget::Particles,binding.bodies.size()+1,INT_MAX});
-    binding.bodies.push_back({{source->study(),row.id},definition.ref,row.node,3,
+    binding.bodies.push_back({{source.study(),row.id},definition.ref,row.node,3,
         int(binding.bodies.size()),double(definition.mass.value()),{i+1,1,true}});
-    fields.emplace(GroupKind::SiblingDefinition,row.definition);
+    plan.fields.emplace(GroupKind::SiblingDefinition,row.definition);
     for (const auto &parent : definition.parents)
-      fields.emplace(GroupKind::ParentValue,parent.target.object);
-    edges += 1+definition.parents.size();
-    if (insertion_slots) {
+      plan.fields.emplace(GroupKind::ParentValue,parent.target.object);
+    plan.edges+=1+definition.parents.size();
+    if (size_insertion) {
       auto &insertion=insertions[row.id.entry];
       ++insertion.bodies;
       insertion.rows+=1+definition.parents.size();
     }
   }
 
-  const std::uint64_t particles = binding.bodies.size(), groups = fields.size();
-  const auto commands = particles+groups+edges;
-  std::uint64_t max_insert_bodies=0, max_insert_rows=0, max_insert_commands=0;
   for (const auto &item : insertions) {
     const auto &insertion=item.second;
-    max_insert_bodies=std::max(max_insert_bodies,insertion.bodies);
-    max_insert_rows=std::max(max_insert_rows,insertion.rows);
-    max_insert_commands=std::max(max_insert_commands,insertion.bodies+insertion.rows);
+    plan.max_insert_bodies=std::max(plan.max_insert_bodies,insertion.bodies);
+    plan.max_insert_rows=std::max(plan.max_insert_rows,insertion.rows);
+    plan.max_insert_commands=std::max(plan.max_insert_commands,insertion.bodies+insertion.rows);
   }
-  const auto reserved_particles=particles+insertion_slots*max_insert_bodies;
-  const auto reserved_edges=edges+insertion_slots*max_insert_rows;
+  return plan;
+}
+}
+
+assembly::PreparedStudySubmission retained_population_submission(
+    std::shared_ptr<const assembly::ActiveAssembly> source, field::HostPath path,
+    std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure) {
+  using namespace assembly;
+  using field::Budget;
+  std::shared_ptr<const ActiveAssembly> parts;
+  std::optional<RetainedPopulationPlan> alternate;
+  if (initial_exposure) {
+    parts=source;
+    source=std::make_shared<const ActiveAssembly>(parts->expose_all(warm::Exposure::Aggregate));
+    alternate=retained_population_plan(*parts,true);
+  }
+  auto primary=retained_population_plan(*source,insertion_slots!=0);
+  const auto &recipe=source->shared_recipe();
+  auto reserved_particles=primary.binding.bodies.size()+insertion_slots*primary.max_insert_bodies;
+  auto reserved_edges=primary.edges+insertion_slots*primary.max_insert_rows;
+  auto potential=reserved_particles;
+  auto commands=primary.bootstrap_commands();
+  auto batch=primary.max_insert_commands;
+  std::vector<std::uint64_t> live_roots;
+  if (alternate) {
+    commands=std::max(commands,alternate->bootstrap_commands());
+    reserved_particles+=alternate->binding.bodies.size()+insertion_slots*alternate->max_insert_bodies;
+    const auto parts_edges=alternate->edges+insertion_slots*alternate->max_insert_rows;
+    const auto exchange_edges=reserved_edges+parts_edges;
+    reserved_edges=std::max(reserved_edges,parts_edges);
+    primary.fields.merge(alternate->fields);
+    // Claims overlap both exposures. Only the projected participation
+    // ledger lives after retirement, while the batch also removes old rows.
+    batch=reserved_particles+exchange_edges+primary.fields.size();
+    potential=(recipe.selections.size()+insertion_slots)*(1+alternate->max_insert_bodies);
+    live_roots.reserve(recipe.selections.size());
+    for (const auto &selection : recipe.selections) live_roots.push_back(selection.entry);
+  }
+  const auto groups=primary.fields.size();
   const auto reserved_rows=reserved_particles+groups+reserved_edges;
   constexpr std::uint64_t max_commands = 1<<20;
   if (commands>max_commands)
     throw field::CapacityError({Budget::BootstrapCommands,commands,max_commands});
+  if (batch>max_commands) throw field::CapacityError({Budget::Batch,batch,max_commands});
   // Refresh keeps both hierarchy descriptors alongside the native ledger.
-  const auto reference_headers=insertion_slots
+  const auto reference_headers=insertion_slots || alternate
       ? std::max(2*(reserved_particles+groups),reserved_particles+3*groups)
       : 2*(reserved_particles+groups);
   const auto references=reference_headers+8*reserved_edges;
@@ -607,15 +649,21 @@ assembly::PreparedStudySubmission retained_population_submission(
   if (references>max_references)
     throw field::CapacityError({Budget::References,references,max_references});
   field::BudgetDemand limits;
-  limits[Budget::Potential] = limits[Budget::Particles] = reserved_particles;
+  limits[Budget::Potential] = potential;
+  limits[Budget::Particles] = reserved_particles;
   limits[Budget::Fields] = limits[Budget::CascadeNodes] = groups;
   limits[Budget::Participation] = limits[Budget::CascadeCoverage] =
       limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = reserved_edges;
   limits[Budget::References] = references;
   limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
   limits[Budget::BootstrapCommands] = commands;
-  if (insertion_slots) limits[Budget::Batch] = max_insert_commands;
+  limits[Budget::Batch] = batch;
   limits[Budget::PlacementWork] = 64*(reserved_rows+reserved_particles);
+  if (alternate) {
+    std::uint64_t sort_width=0;
+    for (auto width=reserved_particles; width>1; width>>=1) ++sort_width;
+    limits[Budget::PlacementWork]+=32*batch+(192+4*sort_width)*reserved_particles+8;
+  }
   // Native staging visits, coverage/response checks, and scalar copies are
   // work limits only. The backing reservations above are linear in source rows.
   limits[Budget::CascadeWork] = 64*(reserved_rows+1)*(reserved_rows+1);
@@ -625,12 +673,15 @@ assembly::PreparedStudySubmission retained_population_submission(
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
       limits,false,profile,mode) + 256*1024*1024;
   const auto metadata_bytes = 2*1024*1024 + 2048*(reserved_rows+recipe.tools.size());
-  PreparedStudySubmission request{std::move(source),std::move(binding),
+  PreparedStudySubmission request{std::move(source),std::move(primary.binding),
       field::PreparedCapacity(limits,profile,mode),
       std::make_shared<detail::ReservationDomain>(
           detail::ReservationBudget{metadata_bytes,metadata_bytes})};
   request.path = path;
   request.editable_occurrences = insertion_slots != 0;
+  if (alternate)
+    request.lod_alternative=PreparedLodAlternative{std::move(parts),std::move(alternate->binding),
+                                                  std::move(live_roots),*initial_exposure};
   return request;
 }
 }

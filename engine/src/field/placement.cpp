@@ -8,6 +8,7 @@
 #include "engine/transfer.h"
 #include "field/activity.h"
 #include "field/admission_contacts.h"
+#include "field/cascade_source.h"
 #include "field/placement_search.h"
 #include "field/prepared_storage.h"
 #include "taichi/jit/jit_module.h"
@@ -18,6 +19,7 @@ namespace {
 using namespace taichi::lang;
 using Param = engine::Param;
 using PlacementCounters = placement::Search;
+constexpr int point_exchange_mode=3;
 std::uint64_t native_requested(engine::Runtime &r) {
   r.synchronize();
   auto *impl = static_cast<LlvmProgramImpl *>(r.program().get_program_impl());
@@ -100,6 +102,10 @@ void Placement::append_layout(const PreparedCapacity &capacity,
   add("exchange-balance", 32, sizeof(double));
   add("exchange-source-masses", p, sizeof(std::uint64_t));
   add("exchange-accounting-control", 2, sizeof(Ndarray) + 4 * sizeof(int));
+  if (capacity.independent_fields() && l[Budget::Batch]) {
+    add("point-exchange-records-and-ranges",8*(p+1),sizeof(std::uint64_t));
+    add("point-exchange-array-control",1,sizeof(Ndarray)+4*sizeof(int));
+  }
   if (l[Budget::BootstrapCommands]) {
     add("bootstrap-focal-contributions", 6 * std::max<std::uint64_t>(
         l[Budget::Participation], 1), sizeof(std::uint64_t));
@@ -137,6 +143,10 @@ Placement::Placement(Harness &h) : h_(h) {
   exchange_state_ = allocate(r, d, {8});
   exchange_balance_ = allocate(r, d, {32});
   exchange_masses_ = allocate(r, PrimitiveType::u64, {p});
+  if (h.prepared_->capacity.independent_fields() && h.prepared_->capacity.limits()[Budget::Batch]) {
+    point_exchange_rows_=allocate(r,PrimitiveType::u64,{4,p+1});
+    point_exchange_values_.resize(4*std::size_t(p+1));
+  }
   if (h.prepared_->capacity.limits()[Budget::BootstrapCommands]) {
     const int e = std::max(h.edges_, 1);
     bootstrap_contributions_ = allocate(r, PrimitiveType::u64, {3, e});
@@ -163,6 +173,10 @@ Placement::Placement(Harness &h) : h_(h) {
   publish(false);
   initialize(0);
   balance_exchange(0);
+  if (point_exchange_rows_) {
+    build_point_exchange();
+    reduce_point_exchange(0);
+  }
   if (h.prepared_->capacity.limits()[Budget::LiveResponses] &&
       !h.prepared_->capacity.independent_fields())
     contacts_ = std::make_unique<AdmissionContacts>(h);
@@ -311,6 +325,7 @@ void Placement::build() {
          *starts = b.create_ndarray_arg_load({2}, PrimitiveType::f64, 2, 0),
          *exchange = b.create_ndarray_arg_load({4}, PrimitiveType::f64, 1, 0);
     auto *number = b.create_arg_load({3}, PrimitiveType::i32, false, 0);
+    auto *mode = b.create_arg_load({5}, PrimitiveType::i32, false, 0);
     const int capacity = std::max<std::uint64_t>(
         h_.prepared_->capacity.command_capacity(), 1);
     // One record per iteration: zero the whole prospective row, then scatter
@@ -331,25 +346,25 @@ void Placement::build() {
       auto *command = b.create_cast(b.create_global_load(
           b.create_external_ptr(inputs, {b.get_int32(2), rank})),
           PrimitiveType::i32);
-      for (int k = 0; k < 3; ++k)
+      for (int k = 0; k < 3; ++k) {
+        auto *point=b.create_global_load(b.create_external_ptr(inputs,{b.get_int32(3+k),rank}));
+        auto *certified=b.create_global_load(b.create_external_ptr(positions,{b.get_int32(k),rank}));
         b.create_global_store(
             b.create_external_ptr(starts, {b.get_int32(kPosX + k), command}),
-            b.create_global_load(b.create_external_ptr(positions,
-                {b.get_int32(k), rank})));
+            b.create_select(b.create_cmp_eq(mode,b.get_int32(point_exchange_mode)),point,certified));
+      }
       for (const auto &mapping : {std::pair<int, int>{kMass, 0},
                                   std::pair<int, int>{kRadius, 1}})
         b.create_global_store(
             b.create_external_ptr(starts, {b.get_int32(mapping.first), command}),
             b.create_global_load(b.create_external_ptr(inputs,
                 {b.get_int32(mapping.second), rank})));
-      auto transfer = b.get_if_guard(b.create_if(
-          b.create_arg_load({5}, PrimitiveType::i32, false, 0)), true);
+      auto transfer = b.get_if_guard(b.create_if(mode), true);
       for (int k = 0; k < 3; ++k) {
         auto *velocity = b.create_local_var(PrimitiveType::f64);
         b.create_local_store(velocity,b.create_global_load(b.create_external_ptr(exchange,{b.get_int32(3+k)})));
         {
-          auto grouped = b.get_if_guard(b.create_if(b.create_cmp_eq(
-              b.create_arg_load({5},PrimitiveType::i32,false,0),b.get_int32(2))),true);
+          auto grouped = b.get_if_guard(b.create_if(b.create_cmp_ge(mode,b.get_int32(2))),true);
           b.create_local_store(velocity,b.create_global_load(b.create_external_ptr(inputs,{b.get_int32(6+k),rank})));
         }
         b.create_global_store(b.create_external_ptr(starts, {b.get_int32(kVelX + k), command}),
@@ -455,6 +470,7 @@ std::size_t Placement::binding_bytes() const {
          solve_.prepared_bytes() + publish_.prepared_bytes() +
          initialize_.prepared_bytes() + exchange_reduce_.prepared_bytes() + exchange_target_.prepared_bytes() +
          exchange_balance_kernel_.prepared_bytes() +
+         (point_exchange_rows_ ? point_exchange_.prepared_bytes() : 0) +
          (bootstrap_contributions_ ? bootstrap_solve_.prepared_bytes() : 0) +
          (contacts_ ? contacts_->binding_bytes() : 0);
 }

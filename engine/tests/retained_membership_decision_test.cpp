@@ -527,6 +527,131 @@ void parts_insertion(ActiveSession &session, field::HostPath path, bool short_re
   std::cout << "retained_parts_insertion,template_repeats=declared_and_inserted,short_tick_retry=1,"
             << "paths=2,added_rows=6,admission_tick=2,next_tick=3 PASS\n";
 }
+
+void independent_exchange(ActiveSession &session, field::HostPath path) {
+  letter_fixture::Fixture fixture;
+  constexpr auto parts=warm::Exposure::Parts, aggregate=warm::Exposure::Aggregate;
+  auto recipe=normalize_structural_letters(fixture.base,
+      {{1,fixture.ref(fixture.english),parts},{2,fixture.ref(fixture.accented),parts},
+       {3,fixture.ref(fixture.french),parts}});
+  const auto owner=recipe.owner;
+  const auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(
+      std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
+  auto request=viewport::retained_population_submission(source,path,1,aggregate);
+  const auto capacity=request.capacity.limits()[Budget::Particles];
+  const auto submission=session.submit_prepared(std::move(request),owner);
+  check(submission.handle.has_value(),"prepared independent alternate did not open");
+  const auto &handle=*submission.handle;
+  const auto observe=[&] {
+    return viewport::observe(session,owner,handle,{},viewport::ResponseRequest{1000000});
+  };
+  auto initial=observe();
+  check(initial.report.prepared_exposure==aggregate && initial.body_records.size()==3,
+        "aggregate did not open as the selected exposure");
+  PreparedOccurrenceEdit insert{{source->study(),{10,{}}},true};
+  insert.clone_from=OccurrenceKey{source->study(),{2,{}}};
+  insert.insertion_point=field::FrameAnchor{0.75,0,0};
+  insert.expected_generation=*initial.prepared_generation;
+  check(session.edit_prepared(handle,owner,insert).queued,"exchange owner did not queue insertion");
+  PreparedLodEdit pending{parts,*initial.prepared_generation};
+  check(session.lod_prepared(handle,owner,pending).publication.status==field::UpdateStatus::Unsupported,
+        "exchange overwrote a pending insertion");
+  field::Parameters64 parameters;
+  parameters.dt=1e-6;
+  auto inserted=session.tick_prepared(handle,owner,parameters);
+  check(inserted.status==field::TickStatus::Ok && inserted.insertion &&
+        inserted.insertion->status==field::UpdateStatus::Ok && inserted.completed_ticks==1,
+        "pending insertion failed after blocked exchange");
+  check(session.tick_prepared(handle,owner,parameters).status==field::TickStatus::Ok,
+        "inserted aggregate did not tick");
+  auto extra=insert;
+  extra.occurrence.source.entry=11;
+  extra.expected_generation=*observe().prepared_generation;
+  const auto full=session.edit_prepared(handle,owner,extra);
+  check(!full.queued && full.publication.status==field::UpdateStatus::CapacityExhausted &&
+        full.publication.failure.budget==Budget::Potential,
+        "paired exposure reserve admitted more roots than it could address");
+
+  struct RootState { std::size_t bodies{}; double mass{}; std::array<double,6> moment{}; };
+  const auto roots=[&](const viewport::CompletedState &sample) {
+    std::map<std::uint64_t,RootState> by_root;
+    const auto &particles=sample.report.particles64;
+    for (const auto &body : sample.report.prepared.particles) {
+      const auto origin=std::find_if(sample.report.origins.begin(),sample.report.origins.end(),[&](const auto &row) {
+        return occurrence_text(row.occurrence)==std::string_view(body.occurrence.id);
+      });
+      check(origin!=sample.report.origins.end(),"published exchange body has no origin");
+      const auto record=body.occurrence.slot;
+      const auto mass=particles[field::kMass*capacity+record];
+      auto &root=by_root[origin->occurrence.source.entry];
+      ++root.bodies;
+      root.mass+=mass;
+      for (int axis=0;axis<3;++axis) {
+        root.moment[axis]+=mass*particles[(field::kPosX+axis)*capacity+record];
+        root.moment[3+axis]+=mass*particles[(field::kVelX+axis)*capacity+record];
+      }
+    }
+    return by_root;
+  };
+  const auto exchange=[&](warm::Exposure desired) {
+    const auto before=observe();
+    const auto previous_roots=roots(before);
+    PreparedLodEdit edit{desired,*before.prepared_generation};
+    edit.placement_work=0;
+    const auto check_refusal=[&](const field::UpdateResult &refused,Budget budget) {
+      const auto preserved=observe();
+      check(refused.status==field::UpdateStatus::CapacityExhausted &&
+            refused.failure.budget==budget && preserved.tick==before.tick &&
+            preserved.prepared_generation==before.prepared_generation &&
+            preserved.report.prepared_exposure==before.report.prepared_exposure &&
+            std::equal(before.body_records.begin(),before.body_records.end(),
+                       preserved.body_records.begin(),preserved.body_records.end(),field::detail::same_handle) &&
+            preserved.response_trace==before.response_trace &&
+            preserved.report.particles64==before.report.particles64 &&
+            preserved.report.groups64==before.report.groups64,"refused exchange changed published state");
+    };
+    check_refusal(session.lod_prepared(handle,owner,edit).publication,Budget::PlacementWork);
+    edit.placement_work=UINT64_MAX;
+    edit.hierarchy_work=0;
+    const auto late=session.lod_prepared(handle,owner,edit).publication;
+    check_refusal(late,Budget::CascadeWork);
+    check(late.exchange_record_visits==before.body_records.size() && late.placement_synchronizations==1,
+          "late refusal did not stage the outgoing cohort in one batch");
+    edit.hierarchy_work=UINT64_MAX;
+    const auto changed=session.lod_prepared(handle,owner,edit).publication;
+    const auto after=observe();
+    check(changed.status==field::UpdateStatus::Ok && after.tick==before.tick &&
+          *after.prepared_generation==*before.prepared_generation+1 &&
+          after.report.prepared_exposure==desired && after.response_trace.at("status")=="ok",
+          "exposure retry did not publish once");
+    check(changed.exchange_record_visits==before.body_records.size() &&
+          changed.placement_synchronizations==1,
+          "point exchange did not reduce the outgoing cohort in one batch");
+    edit.expected_generation=*after.prepared_generation;
+    const auto repeated=session.lod_prepared(handle,owner,edit).publication;
+    check(repeated.status==field::UpdateStatus::NoChange &&
+          repeated.generation==*after.prepared_generation &&
+          observe().prepared_generation==after.prepared_generation,
+          "repeating the current exposure published twice");
+    const auto next_roots=roots(after);
+    check(next_roots.size()==4 && next_roots.size()==previous_roots.size() &&
+          next_roots.at(10).bodies==(desired==parts ? 2u : 1u),
+          "exposure lost the inserted root or one of its parts");
+    for (const auto &[entry,root] : next_roots) {
+      const auto &old=previous_roots.at(entry);
+      check(root.mass==old.mass,"exchange changed root mass");
+      for (std::size_t i=0;i<root.moment.size();++i)
+        check(std::abs(old.moment[i]-root.moment[i])<1e-14,"exchange changed root centre or momentum");
+    }
+  };
+  exchange(parts);
+  check(session.tick_prepared(handle,owner,parameters).status==field::TickStatus::Ok,
+        "exchanged parts did not tick");
+  exchange(aggregate);
+  check(session.tick_prepared(handle,owner,parameters).status==field::TickStatus::Ok,
+        "restored aggregate did not tick");
+  std::cout << "independent_exposure_exchange,both_directions=1,refusal_retry=1,live_clone=1 PASS\n";
+}
 }
 int main(int argc, char **argv) {
   try {
@@ -543,6 +668,7 @@ int main(int argc, char **argv) {
     independent_fields(session,path,warm::Exposure::Parts);
     parts_insertion(session,path,true);
     parts_insertion(session,path,false);
+    independent_exchange(session,path);
     return 0;
   } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

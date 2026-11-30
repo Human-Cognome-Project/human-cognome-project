@@ -46,6 +46,7 @@ struct PlacementResult {
       heap_moves{}, proposals{}, synchronizations{}, upload_bytes{},
       readback_bytes{};
   std::array<double, 3> target{}, frame_anchor{};
+  std::uint64_t exchange_record_visits{};
 };
 // Candidate diagnostics only. No handle is claimed and no occurrence is
 // initialized by this query. B3 must coordinate source, hierarchy and geometry.

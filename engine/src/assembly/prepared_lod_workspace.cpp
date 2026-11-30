@@ -48,6 +48,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
      next_fields_(ReservationAllocator<engine::RecordHandle>(o.domain_.get())),outgoing_(ReservationAllocator<engine::RecordHandle>(o.domain_.get())),
      commands_(ReservationAllocator<field::UpdateCommand>(o.domain_.get())),
      intrinsics_(ReservationAllocator<field::PlacementIntrinsic>(o.domain_.get())),
+     starts_(ReservationAllocator<field::FrameAnchor>(o.domain_.get())),
      groups_(ReservationAllocator<field::PlacementExchangeGroup>(o.domain_.get())),
      fixed_groups_(ReservationAllocator<field::PlacementExchangeGroup>(o.domain_.get())),
      nodes_(ReservationAllocator<field::LiveRefreshNode>(o.domain_.get())),children_(ReservationAllocator<int>(o.domain_.get())),
@@ -64,16 +65,22 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
      field_indices_(ReservationAllocator<int>(o.domain_.get())),
      node_indices_(ReservationAllocator<int>(o.domain_.get())),
      scope_branches_(ReservationAllocator<int>(o.domain_.get())),
+     current_field_addresses_(ReservationAllocator<int>(o.domain_.get())),
+     current_field_records_(ReservationAllocator<int>(o.domain_.get())),
+     pending_fields_(ReservationAllocator<int>(o.domain_.get())),
+     field_cursors_(ReservationAllocator<std::size_t>(o.domain_.get())),
      live_templates_(ReservationAllocator<LiveTemplate>(o.domain_.get())),
-     catalogue_edits_(!initially_live.empty()),bootstrapping_(catalogue_edits_),
+     independent_(o.h_.prepared_storage().capacity.independent_fields()),
+     catalogue_edits_(independent_ || !initially_live.empty()),bootstrapping_(catalogue_edits_),
      fixed_presence_(!editable) {
-  need(!catalogue_edits_ || editable);
+  need(!catalogue_edits_ || editable || independent_);
   need(o.source_->projection_.recipe_.get()==alternative.projection_.recipe_.get() &&
        o.source_->study()==alternative.study() && o.source_->owner()==alternative.owner() &&
        !o.source_->local() && !alternative.local());
   const auto &a=*o.plan_; const auto &b=*plan;
-  need(!a.occurrences().empty() &&
-       a.focus().size()==1 && b.focus().size()==1);
+  need(!a.occurrences().empty() && a.focus().size()==(independent_ ? 0 : 1) &&
+       b.focus().size()==a.focus().size());
+  if (independent_) need(initially_live.size()==a.occurrences().size());
   if (fixed_presence_ || catalogue_edits_) {
     need(o.source_->shared_recipe().contacts.empty());
     reserve(fixed_groups_,a.occurrences().size(),w);
@@ -110,7 +117,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
         w.charge(1);
         need(body.mass==double(*side->commands()[body.command].exact_mass));
       }
-    for (const auto &old_field : a.fields())
+    if (!independent_) for (const auto &old_field : a.fields())
       for (const auto &new_field : b.fields()) {
         w.charge(1);
         need((old_field.field.kind==new_field.field.kind &&
@@ -142,7 +149,29 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
     const auto it=std::find_if(p.fields().begin(),p.fields().end(),[&](const auto &f){w.charge(1);return f.command==command;});
     need(it!=p.fields().end());return *it;
   };
-  if (fixed_character) {
+  if (independent_) {
+    // The two plans already sort by kind and pinned key. Merge their field
+    // identities so a shared field keeps its native address and comparison.
+    const auto less = [&](const FieldKey &x,const FieldKey &y) {
+      w.charge(1);
+      if (x.kind!=y.kind) return x.kind<y.kind;
+      w.copy_key(x.object);w.copy_key(y.object);
+      return x.object<y.object;
+    };
+    auto &first=sides_[0].field_addresses;
+    auto &second=sides_[1].field_addresses;
+    reserve(first,a.fields().size(),w);reserve(second,b.fields().size(),w);
+    int address=0;
+    for (std::size_t i=0,j=0; i<a.fields().size() || j<b.fields().size(); ++address) {
+      const bool take_first=j==b.fields().size() ||
+          (i<a.fields().size() && !less(b.fields()[j].field,a.fields()[i].field));
+      const bool take_second=i==a.fields().size() ||
+          (j<b.fields().size() && !less(a.fields()[i].field,b.fields()[j].field));
+      need(std::uint64_t(address)<fields);
+      if (take_first) { first.push_back(address);++i; }
+      if (take_second) { second.push_back(address);++j; }
+    }
+  } else if (fixed_character) {
     const auto &focus_a=focused(a), &focus_b=focused(b);
     const auto hierarchy=b.hierarchy();
     need(focus_a.field.kind==GroupKind::ParentValue && same(focus_a.field,focus_b.field) &&
@@ -157,14 +186,28 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
   sides_[1].plan=std::move(plan);
   for(std::size_t side=0;side<2;++side) {
     const auto &p=side?*sides_[1].plan:a;
-    reserve(sides_[side].edges,p.commands().size(),w);
+    auto &edges=sides_[side].edges;
+    auto &offsets=sides_[side].edge_offsets;
+    reserve(edges,p.commands().size(),w);
+    if (independent_) reserve(offsets,p.occurrences().size()+1,w);
     for(const auto &c:p.commands()) {
       w.charge(1); if(c.operation!=field::UpdateOp::InsertParticipation) continue;
       auto body=p.occurrences().size(),field=p.fields().size();
-      for(std::size_t j=0;j<p.occurrences().size();++j) {w.charge(1);if(p.occurrences()[j].command==c.first.command)body=j;}
-      for(std::size_t j=0;j<p.fields().size();++j) {w.charge(1);if(p.fields()[j].command==c.second.command)field=j;}
+      if (independent_) {
+        body=std::size_t(c.first.command);field=std::size_t(c.second.command)-p.occurrences().size();
+        need(body<p.occurrences().size() && field<p.fields().size() &&
+             (edges.empty() || edges.back().occurrence<=body));
+        while (offsets.size()<=body) { w.charge(1);offsets.push_back(edges.size()); }
+      } else {
+        for(std::size_t j=0;j<p.occurrences().size();++j) {w.charge(1);if(p.occurrences()[j].command==c.first.command)body=j;}
+        for(std::size_t j=0;j<p.fields().size();++j) {w.charge(1);if(p.fields()[j].command==c.second.command)field=j;}
+      }
       need(body<p.occurrences().size() && field<p.fields().size() && c.exact_count.has_value());
-      sides_[side].edges.push_back({body,field,c});
+      edges.push_back({body,field,c});
+    }
+    if (independent_) {
+      w.elements(p.occurrences().size()+1-offsets.size(),sizeof(std::size_t));
+      offsets.resize(p.occurrences().size()+1,edges.size());
     }
     const auto spec = p.hierarchy();
     if (spec.scoped_nibble_rows) {
@@ -178,7 +221,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
       }
     }
   }
-  if(!fixed_presence_) {
+  if(!fixed_presence_ || catalogue_edits_) {
     reserve(catalogue_,slots,w);reserve(templates_,slots,w);reserve(known_,slots,w);
     reserve(live_,slots,w);reserve(next_,slots,w);
     if (!catalogue_edits_) {
@@ -202,7 +245,14 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
       w.charge(1);
       address_stride_ = std::max(address_stride_,group.incoming_count+1);
     }
-    need(slots<=std::min(std::uint64_t(INT_MAX),limits[field::Budget::Potential])/address_stride_);
+    const auto root_limit=std::min(std::uint64_t(INT_MAX),limits[field::Budget::Potential])/address_stride_;
+    const auto root_slots=independent_ ? root_limit : slots;
+    need(a.occurrences().size()<=root_slots && root_slots<=root_limit && root_slots<=slots);
+    if (independent_) {
+      reserve(starts_,address_stride_-1,w);
+      reserve(current_field_addresses_,fields,w);reserve(current_field_records_,fields,w);
+      reserve(pending_fields_,fields,w);reserve(field_cursors_,fields,w);
+    }
     const auto buffer = [&](const AdmissionOccurrenceCommand &row) {
       auto value = copy(row,o.domain_,2,w);
       w.elements(address_length,sizeof(codec::AddressElement));
@@ -219,16 +269,19 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
       reserve(scope_branches_,limits[field::Budget::CascadeNodes],w);
       reserve(live_templates_,slots,w);
     }
-    for (std::size_t i=0; i<slots; ++i) {
+    for (std::size_t i=0; i<root_slots; ++i) {
       w.charge(1);
       const bool declared = i<a.occurrences().size();
       const auto root = declared ? i : 0;
       catalogue_.push_back(buffer(a.occurrences()[root]));
       templates_.push_back(root);
       known_.push_back(declared);
+      if (declared && contains(initially_live,catalogue_.back().occurrence.entry,w)) live_.push_back(i);
+    }
+    for (std::size_t i=0; i<slots; ++i) {
+      w.charge(1);
       rows_.push_back(buffer(a.occurrences().front()));
       candidate_rows_.push_back(buffer(a.occurrences().front()));
-      if (declared && contains(initially_live,catalogue_.back().occurrence.entry,w)) live_.push_back(i);
     }
     need(live_.size()==initially_live.size());
     return;
@@ -258,6 +311,7 @@ field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,c
   if(r.expected_generation!=o.generation_) {out.status=field::UpdateStatus::Stale;return out;}
   if(fixed_presence_){out.status=field::UpdateStatus::Unsupported;return out;}
   if(!w.equal(r.occurrence.study,o.source_->study()) || !r.occurrence.source.path.empty())return out;
+  if (independent_ && side_ && (!r.clone_from || r.definition_pin)) return out;
   const auto &declared=sides_[0].plan->occurrences(); auto immutable=declared.size();
   for(std::size_t i=0;i<declared.size();++i){w.charge(1);if(declared[i].occurrence.entry==r.occurrence.source.entry)immutable=i;}
   selected_=catalogue_.size();
@@ -278,8 +332,16 @@ field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,c
   new_identity_=selected_==catalogue_.size();
   if(new_identity_) {
     if(!r.present || source_template_==declared.size())return out;
-    for(std::size_t i=0;i<catalogue_.size();++i){w.charge(1);if(!contains(live_,i,w)){selected_=i;break;}}
-    if(selected_==catalogue_.size()) {out.status=field::UpdateStatus::CapacityExhausted;out.failure={field::Budget::Particles,live_.size()+1,catalogue_.size()};return out;}
+    if (independent_) selected_=live_.size();
+    else for(std::size_t i=0;i<catalogue_.size();++i){w.charge(1);if(!contains(live_,i,w)){selected_=i;break;}}
+    if (selected_==catalogue_.size()) {
+      out.status=field::UpdateStatus::CapacityExhausted;
+      out.failure=independent_
+          ? field::BudgetFailure{field::Budget::Potential,(live_.size()+1)*address_stride_,
+                                  o.h_.prepared_storage().capacity.limits()[field::Budget::Potential]}
+          : field::BudgetFailure{field::Budget::Particles,live_.size()+1,catalogue_.size()};
+      return out;
+    }
   }
   const bool active=contains(live_,selected_,w);
   if(active==r.present){out.status=field::UpdateStatus::NoChange;return out;}
@@ -290,7 +352,12 @@ field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,c
     w.copy_key(row.definition);w.copy_key(row.occurrence);
     incoming_source_=row;incoming_source_.occurrence.entry=r.occurrence.source.entry;
   }
-  return catalogue_edits_ ? build_catalogue(o,w) : build(o,w);
+  out=catalogue_edits_ ? build_catalogue(o,w) : build(o,w);
+  if (independent_ && out.status==field::UpdateStatus::Ok) {
+    w.elements(intrinsics_.size(),sizeof(field::FrameAnchor));
+    starts_.assign(intrinsics_.size(),*r.insertion_point);
+  }
+  return out;
 }
 field::UpdateResult PreparedLodWorkspace::exposure(const PreparedStudyOwner &o,const PreparedLodEdit &r,PreparationWork &w) {
   field::UpdateResult out;out.generation=o.generation_;
@@ -426,6 +493,16 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
     return side ? std::pair{group.incoming_begin,group.incoming_count}
                 : std::pair{group.outgoing_begin,group.outgoing_count};
   };
+  const auto visit_edges = [&](std::size_t body,const auto &visit) {
+    const auto begin=independent_ ? side.edge_offsets[body] : 0;
+    const auto end=independent_ ? side.edge_offsets[body+1] : side.edges.size();
+    for (std::size_t k=begin;k<end;++k) {
+      w.charge(1);
+      const auto &edge=side.edges[k];
+      if (edge.occurrence==body && !visit(edge)) return false;
+    }
+    return true;
+  };
   const auto insert = [&](const UpdateCommand &command) {
     w.charge(sizeof(command));
     if (commands_.size()==commands_.capacity()) {
@@ -443,6 +520,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   incoming_rows_.clear();incoming_positions_.clear();
   nodes_.clear();children_.clear();contributions_.clear();
   live_templates_.clear();
+  pending_fields_.clear();
   scoped_rows_ = false;
   w.elements(catalogue_.size(),sizeof(std::size_t));
   offsets_.assign(catalogue_.size(),SIZE_MAX);
@@ -471,7 +549,9 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   });
 
   w.elements(plan.fields().size(),sizeof(int));
-  field_indices_.assign(plan.fields().size(),-1);
+  // All declared roots are present in the independent catalogue. A clone
+  // can only add participants to the fields already derived on this side.
+  field_indices_.assign(plan.fields().size(),independent_ ? -2 : -1);
   std::size_t retired_begin = 0;
   for (const auto slot : next_) {
     w.charge(1);
@@ -517,32 +597,58 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
         live_templates_.push_back({index,fresh ? UpdateRef::pending(int(intrinsics_.back().command))
                                                 : UpdateRef::existing(next_bodies_.back())});
       }
-      for (const auto &edge : side.edges) {
-        w.charge(1);
-        if (edge.occurrence==index) field_indices_[edge.field]=-2;
-      }
+      if (!independent_) visit_edges(index,[&](const auto &edge) {
+        field_indices_[edge.field]=-2;
+        return true;
+      });
     }
   }
 
+  if (independent_) {
+    const auto fields=s.capacity.limits()[field::Budget::Fields];
+    w.elements(fields,2*sizeof(int));
+    current_field_addresses_.assign(fields,-1);
+    current_field_records_.assign(fields,-1);
+    for (std::size_t i=0;i<field_ordinals_.size();++i) {
+      w.charge(1);
+      const auto address=sides_[side_].field_addresses[field_ordinals_[i]];
+      current_field_addresses_[address]=int(i);
+    }
+  }
   for (std::size_t i=0; i<plan.fields().size(); ++i) {
     w.charge(1);
     if (field_indices_[i]!=-2) continue;
     const auto &field = plan.fields()[i];
     field_indices_[i] = int(next_fields_.size());
     next_field_ordinals_.push_back(i);
-    const auto retained = std::find_if(field_ordinals_.begin(),field_ordinals_.end(),[&](auto old) {
-      w.charge(1);return same(current_fields[old].field,field.field);
-    });
-    if (retained!=field_ordinals_.end()) {
-      next_fields_.push_back(o.fields_[retained-field_ordinals_.begin()]);
+    int retained=-1;
+    if (independent_) {
+      const auto address=side.field_addresses[i];
+      retained=current_field_addresses_[address];
+      current_field_addresses_[address]=-1;
+      if (retained>=0) current_field_records_[o.fields_[retained].record]=int(i);
+    } else {
+      const auto match=std::find_if(field_ordinals_.begin(),field_ordinals_.end(),[&](auto old) {
+        w.charge(1);return same(current_fields[old].field,field.field);
+      });
+      if (match!=field_ordinals_.end()) retained=int(match-field_ordinals_.begin());
+    }
+    if (retained>=0) {
+      next_fields_.push_back(o.fields_[retained]);
       field_commands_.push_back(-1);
     } else {
       next_fields_.push_back({});
       field_commands_.push_back(int(commands_.size()));
-      if (!insert(plan.commands()[field.command])) return out;
+      auto command=plan.commands()[field.command];
+      if (independent_) {
+        command.address=side.field_addresses[i];
+        pending_fields_.push_back(int(i));
+      }
+      if (!insert(command)) return out;
     }
   }
   const auto retired = [&](const engine::RecordHandle &claim) {
+    if (independent_) return changing_;
     return std::any_of(outgoing_.begin(),outgoing_.end(),[&](const auto &old) {
       w.charge(1);return field::detail::same_handle(claim,old);
     });
@@ -574,7 +680,9 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   }
   for (std::size_t old=0; old<field_ordinals_.size(); ++old) {
     w.charge(1);
-    const auto retained = std::any_of(next_field_ordinals_.begin(),next_field_ordinals_.end(),[&](auto i) {
+    const auto retained = independent_
+      ? current_field_addresses_[sides_[side_].field_addresses[field_ordinals_[old]]]<0
+      : std::any_of(next_field_ordinals_.begin(),next_field_ordinals_.end(),[&](auto i) {
       w.charge(1);
       return same(current_fields[field_ordinals_[old]].field,plan.fields()[i].field);
     });
@@ -585,10 +693,9 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
     if (!insert(command)) return out;
   }
   std::size_t position = s.live.edges-removed;
+  const auto edge_begin=commands_.size();
   for (std::size_t i=0; i<intrinsics_.size(); ++i) {
-    for (const auto &edge : side.edges) {
-      w.charge(1);
-      if (edge.occurrence!=incoming_rows_[i]) continue;
+    if (!visit_edges(incoming_rows_[i],[&](const auto &edge) {
       auto command = edge.command;
       const auto field = field_indices_[edge.field];
       need(field>=0);
@@ -596,9 +703,10 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
       command.second = field_commands_[field]<0 ? UpdateRef::existing(next_fields_[field])
                                                : UpdateRef::pending(field_commands_[field]);
       command.position = position++;
-      if (!insert(command)) return out;
-    }
+      return insert(command);
+    })) return out;
   }
+  if (independent_) return build_independent_refresh(o,edge_begin,w);
 
   const auto field_for = [&](int command) {
     for (std::size_t i=0; i<plan.fields().size(); ++i) {
@@ -733,9 +841,72 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   out.status = field::UpdateStatus::Ok;
   return out;
 }
+field::UpdateResult PreparedLodWorkspace::build_independent_refresh(const PreparedStudyOwner &o,
+    std::size_t edge_begin,PreparationWork &w) {
+  using field::UpdateRef;
+  const auto &s=o.h_.prepared_storage();
+  const auto limit=s.capacity.limits()[field::Budget::CascadeReferences];
+  const auto &side=sides_[target_];
+  const auto spec=side.plan->hierarchy();
+  field::UpdateResult out;
+  out.generation=s.generation;
+  need(spec.node_count==next_fields_.size() && !spec.child_count);
+  // On an insertion the old ledger remains in order. On exchange the
+  // entire replacement uses the newly appended, exact participation rows.
+  const auto visit = [&](const auto &emit) {
+    if (!changing_) for (std::size_t i=0;i<s.live.edges;++i) {
+      w.charge(1);
+      const auto &edge=s.edges[i];
+      emit(current_field_records_[edge.second.record],field::LiveRefreshContribution{
+          UpdateRef::existing(edge.first),{s.generation,i,edge.ordinal},-1});
+    }
+    for (std::size_t i=edge_begin;i<commands_.size();++i) {
+      w.charge(1);
+      const auto &edge=commands_[i];
+      const auto field=edge.second.command<0 ? current_field_records_[edge.second.handle.record]
+          : pending_fields_[std::size_t(edge.second.command)-intrinsics_.size()];
+      emit(field,field::LiveRefreshContribution{edge.first,{},int(i)});
+    }
+  };
+  w.elements(spec.node_count,sizeof(std::size_t));
+  field_cursors_.assign(spec.node_count,0);
+  visit([&](int field,const auto &) {
+    need(field>=0 && std::size_t(field)<field_cursors_.size());
+    ++field_cursors_[field];
+  });
+  std::size_t total=0;
+  for (std::size_t i=0;i<spec.node_count;++i) {
+    w.charge(1);
+    auto node=spec.nodes[i];
+    auto &cursor=field_cursors_[i];
+    if (cursor>limit-total) {
+      out.status=field::UpdateStatus::CapacityExhausted;
+      out.failure={field::Budget::CascadeReferences,total+cursor,limit};
+      return out;
+    }
+    need(cursor);
+    node.field=next_fields_[i];
+    node.field_command=field_commands_[i];
+    node.comparison=std::uint64_t(side.field_addresses[i])+1;
+    node.cohort_begin=total;
+    node.cohort_count=cursor;
+    cursor=total;
+    total+=node.cohort_count;
+    nodes_.push_back(node);
+  }
+  w.elements(total,sizeof(field::LiveRefreshContribution));
+  contributions_.resize(total);
+  visit([&](int field,const auto &row) {
+    w.charge(sizeof(row));
+    contributions_[field_cursors_[field]++]=row;
+  });
+  out.status=field::UpdateStatus::Ok;
+  return out;
+}
+
 field::LiveRefreshSpec PreparedLodWorkspace::hierarchy() const {return {nodes_.data(),nodes_.size(),children_.data(),children_.size(),contributions_.data(),contributions_.size(),scoped_rows_};}
 void PreparedLodWorkspace::publish(PreparedStudyOwner &o) {
-  const auto &s=o.h_.prepared_storage();const auto &p=*sides_[target_].plan;
+  const auto &s=o.h_.prepared_storage();
   for(std::size_t i=0;i<intrinsics_.size();++i) {
     const auto command=intrinsics_[i].command;const auto claim=s.resolved.at(command);
     need(claim.context==s.particles.context() && claim.incarnation && claim.record>=0 &&
@@ -746,7 +917,7 @@ void PreparedLodWorkspace::publish(PreparedStudyOwner &o) {
   for(std::size_t i=0;i<next_fields_.size();++i)if(field_commands_[i]>=0) {
     const auto claim=s.resolved.at(field_commands_[i]);
     need(claim.context==s.fields.context() && claim.incarnation && claim.record>=0 && field::detail::same_handle(claim,s.field_headers.at(claim.record)) &&
-         claim.address==p.commands()[p.fields()[catalogue_edits_ ? next_field_ordinals_[i] : i].command].address);
+         claim.address==commands_[field_commands_[i]].address);
     next_fields_[i]=claim;
   }
   if(changing_ && !fixed_presence_ && !catalogue_edits_)catalogue_.swap(next_catalogue_);
@@ -765,10 +936,11 @@ PreparedOccurrenceEditResult PreparedStudyOwner::commit_lod(PreparedOccurrenceEd
     const field::FrameAnchor *restart) {
   if(out.publication.status!=field::UpdateStatus::Ok)return out;
   const auto tick=h_.prepared_storage().completed_ticks;
+  const bool focused_bootstrap=lod_->bootstrapping_ && !lod_->independent_;
   try {
     if(!lod_->intrinsics_.empty())out.publication=h_.stage_current_admission(generation_,lod_->commands_.data(),lod_->commands_.size(),
         lod_->intrinsics_.data(),lod_->intrinsics_.size(),lod_->hierarchy(),placement_work,cells,hierarchy_work,true,lod_->bootstrapping_,
-        lod_->bootstrapping_ ? &lod_->bootstrap_focus_ : nullptr,lod_->bootstrapping_ ? 1 : 0,
+        focused_bootstrap ? &lod_->bootstrap_focus_ : nullptr,focused_bootstrap ? 1 : 0,
         lod_->changing_?lod_->outgoing_.data():nullptr,lod_->changing_?lod_->outgoing_.size():0,
         lod_->changing_?lod_->groups_.data():nullptr,lod_->changing_?lod_->groups_.size():0,restart);
     else out.publication=h_.refresh_live_hierarchy(generation_,lod_->commands_.data(),lod_->commands_.size(),lod_->hierarchy(),hierarchy_work);
@@ -795,7 +967,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit_lod_presence(const Prepare
 PreparedOccurrenceEditResult PreparedStudyOwner::lod(const warm::Uuid &owner,const ExecutionHandle &h,const PreparedLodEdit &r) {
   authorize(owner,h);PreparedOccurrenceEditResult out;out.publication.generation=generation_;
   if(!ready()){out.publication.status=field::UpdateStatus::Unready;return out;}
-  if(!lod_){out.publication.status=field::UpdateStatus::Unsupported;return out;}
+  if(!lod_ || pending_insertion_){out.publication.status=field::UpdateStatus::Unsupported;return out;}
   PreparationWork w(r.preparation_work);
   try{out.publication=lod_->exposure(*this,r,w);}catch(const PreparationStop &e){out.preparation=e.result;return out;}
   out.preparation=w.result();return commit_lod(out,r.placement_work,r.placement_cells,r.hierarchy_work);

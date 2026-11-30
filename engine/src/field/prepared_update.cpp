@@ -736,6 +736,10 @@ UpdateResult Harness::stage_current_admission(
   out.upload_bytes += placed.upload_bytes;
   out.readback_bytes += placed.readback_bytes;
   out.synchronizations += placed.synchronizations;
+  if (outgoing && independent) {
+    out.exchange_record_visits=placed.exchange_record_visits;
+    out.placement_synchronizations=placed.synchronizations;
+  }
   return out;
 }
 UpdateResult Harness::update_prepared_impl(

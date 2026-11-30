@@ -225,19 +225,17 @@ if [[ $exit_mode == population-* ]]; then
   test "$roots" -eq 3
   test "$mass" -eq 8
   test "$(json_number native_inventory_bytes)" -lt "$(json_number scratch_allowance_bytes)"
+  admission=$(printf '%s\n' "$event" | sed -nE 's/.*"admission":\{([^}]*)\}.*/\1/p')
   if [[ $exposure == aggregate ]]; then
     [[ "$particles" == *'/02.01.00.00.1Y","exact_mass":"4"'* ]]
     test "$(json_number admitted_bodies)" -eq 3
-    test "$(json_number fields)" -eq 11
-    test "$(json_number participation)" -eq 14
+    [[ "$admission" == *'"fields":11,'* && "$admission" == *'"participation":14,'* ]]
   else
     [[ "$particles" == *'/00.00.00.00.49","exact_mass":"2"'* &&
        "$particles" == *'/00.00.00.00.3n","exact_mass":"2"'* ]]
     test "$(json_number admitted_bodies)" -eq 4
-    test "$(json_number fields)" -eq 17
-    admission=$(printf '%s\n' "$event" | sed -nE 's/.*"admission":\{([^}]*)\}.*/\1/p')
-    [[ "$admission" == *'"participation":30,'* ]]
-    test "$(json_number batch)" -eq 16
+    [[ "$admission" == *'"fields":17,'* && "$admission" == *'"participation":30,'* ]]
+    test "$(json_number batch)" -gt 16
     test "$(json_number participation)" -eq 44
   fi
 
@@ -265,8 +263,27 @@ if [[ $exit_mode == population-* ]]; then
     receive '"completed_tick":3,'
     inserted_parts | awk '$2=="0.0,0.0,0.0" { exit 1 } END { if (NR!=2) exit 1 }'
   fi
+  step=population-exchange
+  opposite=parts
+  if [[ $exposure == parts ]]; then opposite=aggregate; fi
+  before_generation=$(json_number generation)
+  before_tick=$(json_number completed_tick)
+  send lod "$opposite"
+  receive '"command":"lod"'
+  [[ "$event" == *'"status":"ok"'* && "$event" == *'"exposure":"'"$opposite"'"'* ]]
+  test "$(json_number completed_tick)" -eq "$before_tick"
+  test "$(json_number generation)" -eq "$((before_generation+1))"
+  if [[ $exposure == parts ]]; then
+    [[ "$event" == *'"definition":"00000000-0000-0000-0000-000000000000/02.01.00.00.1Y","exact_mass":"4",'* ]]
+  fi
+  send lod "$exposure"
+  receive '"command":"lod"'
+  [[ "$event" == *'"status":"ok"'* && "$event" == *'"exposure":"'"$exposure"'"'* ]]
+  test "$(json_number completed_tick)" -eq "$before_tick"
+  test "$(json_number generation)" -eq "$((before_generation+2))"
+  if [[ $exposure == parts ]]; then test "$(inserted_parts | wc -l)" -eq 2; fi
   release_catalogue 0
-  printf 'PASS: retained population at %s exposure opened, ticked and released\n' "$exposure"
+  printf 'PASS: retained population at %s exposure opened, ticked, exchanged and released\n' "$exposure"
   exit 0
 fi
 if [[ $exit_mode == catalogue* ]]; then

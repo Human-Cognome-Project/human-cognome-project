@@ -115,7 +115,8 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
       auto request = [&] {
         if (exposure)
           return viewport::retained_population_submission(
-              std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,input.insertion_slots);
+              std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
+              input.insertion_slots,exposure);
         auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
         if (saved) return viewport::retained_restart_submission(std::move(aggregate),*saved,input.path);
         return viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);
@@ -258,8 +259,10 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     auto recipe = [&] {
       if (exposure) {
         std::vector<StructuralLetterRequest> requests;
+        // Both alternatives use the same parts-capable recipe. The prepared
+        // owner selects its initial exposure independently of that layout.
         for (const auto &root : catalogue)
-          requests.push_back({requests.size()+1,root,*exposure});
+          requests.push_back({requests.size()+1,root,warm::Exposure::Parts});
         return normalize_structural_letters(std::move(definitions),requests);
       }
       if (!catalogue.empty())

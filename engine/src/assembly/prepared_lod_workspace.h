@@ -21,21 +21,26 @@ class PreparedLodWorkspace {
     ReservedUnique<StructuralAdmissionPlan> plan;
     ReservedVector<Participation> edges;
     ReservedVector<std::size_t> scope_publishers;
+    ReservedVector<std::size_t> edge_offsets;
+    ReservedVector<int> field_addresses;
     explicit Side(ReservationDomain *d):edges(ReservationAllocator<Participation>(d)),
-        scope_publishers(ReservationAllocator<std::size_t>(d)){}
+        scope_publishers(ReservationAllocator<std::size_t>(d)),
+        edge_offsets(ReservationAllocator<std::size_t>(d)),field_addresses(ReservationAllocator<int>(d)){}
   };
   field::UpdateResult presence(const PreparedStudyOwner &, const PreparedOccurrenceEdit &, PreparationWork &);
   field::UpdateResult exposure(const PreparedStudyOwner &, const PreparedLodEdit &, PreparationWork &);
   field::UpdateResult build(const PreparedStudyOwner &, PreparationWork &);
   field::UpdateResult build_catalogue(const PreparedStudyOwner &, PreparationWork &);
+  field::UpdateResult build_independent_refresh(const PreparedStudyOwner &, std::size_t edge_begin,
+                                                PreparationWork &);
   void publish(PreparedStudyOwner &);
   field::LiveRefreshSpec hierarchy() const;
   const auto &field_sources() const { return sides_[side_].plan->fields(); }
   const auto &body_sources() const {
-    return fixed_presence_ ? sides_[side_].plan->occurrences() : catalogue_edits_ ? rows_ : catalogue_;
+    return catalogue_edits_ ? rows_ : fixed_presence_ ? sides_[side_].plan->occurrences() : catalogue_;
   }
   const auto *body_selection() const {
-    return fixed_presence_ ? nullptr : catalogue_edits_ ? &row_ordinals_ : &live_;
+    return catalogue_edits_ ? &row_ordinals_ : fixed_presence_ ? nullptr : &live_;
   }
   const auto *field_selection() const { return catalogue_edits_ ? &field_ordinals_ : nullptr; }
   warm::Exposure exposure() const { return side_ ? warm::Exposure::Parts : warm::Exposure::Aggregate; }
@@ -48,6 +53,7 @@ class PreparedLodWorkspace {
   ReservedVector<engine::RecordHandle> next_bodies_, next_fields_, outgoing_;
   ReservedVector<field::UpdateCommand> commands_;
   ReservedVector<field::PlacementIntrinsic> intrinsics_;
+  ReservedVector<field::FrameAnchor> starts_;
   ReservedVector<field::PlacementExchangeGroup> groups_, fixed_groups_;
   ReservedVector<field::LiveRefreshNode> nodes_;
   ReservedVector<int> children_;
@@ -57,10 +63,12 @@ class PreparedLodWorkspace {
   ReservedVector<std::size_t> incoming_rows_, incoming_positions_;
   ReservedVector<std::size_t> field_ordinals_, next_field_ordinals_;
   ReservedVector<int> field_indices_, node_indices_, scope_branches_;
+  ReservedVector<int> current_field_addresses_, current_field_records_, pending_fields_;
+  ReservedVector<std::size_t> field_cursors_;
   ReservedVector<LiveTemplate> live_templates_;
   field::UpdateRef bootstrap_focus_;
   std::size_t side_{}, target_{}, selected_{}, source_template_{}, path_capacity_{}, address_stride_{};
-  const bool catalogue_edits_;
+  const bool independent_, catalogue_edits_;
   bool bootstrapping_{};
   const bool fixed_presence_;
   bool changing_{}, adding_{}, new_identity_{}, scoped_rows_{};
