@@ -1,15 +1,17 @@
 #include "shared_manager.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
 
 namespace warm {
 SharedManager::SharedManager(Toolbox &store, std::vector<ObjectKey> prefixes,
-                             Source source)
+                             Source source, std::vector<BundleRef> configured_publications)
     : store_(store),
       prefixes_(std::move(prefixes)),
-      source_(std::move(source)) {
-  if (prefixes_.empty() || !source_)
+      source_(std::move(source)),
+      configured_publications_(std::move(configured_publications)) {
+  if (prefixes_.empty() || (!source_ && configured_publications_.empty()))
     throw Unauthorized("shared sources required");
   for (const auto &p : prefixes_) {
     // No private/temporary prefix families or unassigned roots are delegated.
@@ -41,8 +43,18 @@ void SharedManager::gate(const Bundle &b) const {
 }
 std::optional<ColdRecord> SharedManager::read(const ObjectKey &object) {
   gate(object);
+  if (!source_) throw Unauthorized("shared source unavailable");
   ++activity_.source_calls;
   return source_(object);
+}
+SharedTicket SharedManager::configured_ticket(const BundleRef &requested) const {
+  const auto match = std::find_if(configured_publications_.begin(), configured_publications_.end(),
+      [&](const BundleRef &ref) {
+        return ref.selection == requested.selection && ref.revision == requested.revision;
+      });
+  if (match == configured_publications_.end() || match->selection.nil() || match->revision.nil())
+    throw Unauthorized("public publication is not configured");
+  return SharedTicket(*match);
 }
 SharedTicket SharedManager::publish(Bundle b, std::optional<Uuid> expected) {
   gate(b);  // Entire request checked before storage preparation/lookup.
@@ -87,7 +99,16 @@ SharedTicket SharedManager::publish_selection(const SharedTicket &catalogue,
 
 Acquired SharedManager::acquire(const SharedTicket &t, const Uuid &consumer) {
   ++activity_.acquisitions;
-  return store_.acquire(t.ref_.selection, consumer, t.ref_.revision);
+  auto acquired = store_.acquire(t.ref_.selection, consumer, t.ref_.revision);
+  if (!configured_publications_.empty()) {
+    try {
+      gate(acquired.bundle);
+    } catch (...) {
+      release(t,consumer);
+      throw;
+    }
+  }
+  return acquired;
 }
 Acquired SharedManager::pinned(const SharedTicket &t, const Uuid &consumer) {
   ++activity_.pinned_reads;

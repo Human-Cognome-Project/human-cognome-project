@@ -26,6 +26,7 @@ struct RetainedRestart {
 };
 
 RetainedRestart read_retained_restart(const std::string &path);
+void verify_retained_catalogue(const RetainedRestart &, const warm::Bundle &);
 assembly::PreparedRestart prepare_retained_restart(const RetainedRestart &, const warm::Bundle &);
 void rebind_retained_revisions(const RetainedRestart &, warm::Bundle &);
 void save_retained_restart(const std::string &path, const CompletedState &,

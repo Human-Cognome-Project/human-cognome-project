@@ -187,6 +187,14 @@ std::vector<assembly::PreparedRestartPosition> verify_compact_bindings(
     throw UsageError("saved catalogue structure or occurrence bindings differ");
   return rows;
 }
+
+void verify_pinned_recipe(const RetainedRestart &saved, const warm::Bundle &recipe,
+                          const warm::BundleRef &ref) {
+  verify_selectors(saved,recipe);
+  if (recipe.ref.selection!=ref.selection || recipe.ref.revision!=ref.revision ||
+      saved.revisions!=revisions(recipe))
+    throw UsageError("saved recipe differs from the selected catalogue revision");
+}
 }
 
 RetainedRestart read_retained_restart(const std::string &path) {
@@ -274,11 +282,15 @@ RetainedRestart read_retained_restart(const std::string &path) {
   }
 }
 
+void verify_retained_catalogue(const RetainedRestart &saved, const warm::Bundle &catalogue) {
+  if (!saved.compact || catalogue.recipe_version!=2)
+    throw UsageError("configured warm recovery requires a V4 population and structural catalogue");
+  verify_pinned_recipe(saved,catalogue,saved.catalogue);
+  verify_compact_bindings(saved,catalogue,saved_pins(saved,catalogue));
+}
+
 assembly::PreparedRestart prepare_retained_restart(const RetainedRestart &saved,const warm::Bundle &recipe) {
-  verify_selectors(saved,recipe);
-  if (saved.recipe.selection!=recipe.ref.selection || saved.recipe.revision!=recipe.ref.revision ||
-      saved.revisions!=revisions(recipe))
-    throw UsageError("saved recipe differs from the selected catalogue revision");
+  verify_pinned_recipe(saved,recipe,saved.recipe);
   if (saved.compact) {
     auto rows=verify_compact_bindings(saved,recipe,saved_pins(saved,recipe));
     for (std::size_t i=0; i<rows.size(); ++i) rows[i].position=saved.compact->xyz[i];

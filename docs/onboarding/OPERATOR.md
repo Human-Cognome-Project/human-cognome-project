@@ -199,6 +199,25 @@ The native owner restores positions and initializes motion under D3. A later
 trajectory can differ from the producer’s. To inspect receiver tick zero interactively,
 start with `--paused`, then enter `tick 1` to advance one step.
 
+### Reuse an exact warm checkpoint recipe
+
+To keep the same manager instance across processes, configure
+`HCP_RETAINED_WARM_CONTEXT` as a JSON object with a non-nil `instance` UUID
+when preparing the public catalogue in a dedicated warm store. For a V4
+receiver, set the same instance and add the `catalogue` and `recipe`
+objects, each with the manager's exact `selection` and `revision` UUIDs.
+Take those references from the trusted warm publication record. Keep this
+configuration under the cache manager's control when receiving checkpoint
+files from another process.
+
+Use `--retained --paused --load FILE` with `HCP_WARM_TEST_CONNINFO` set to the
+manager's existing warm store. This route can run with both cold connection
+variables unset. It acquires the configured exact publications, verifies the
+checkpoint against them and holds the selected recipe's lease through study
+use. A mismatch or unavailable revision stops startup and releases any leases
+from the attempt. The create observation identifies `retained_warm_to_active`
+and reports `acquisition_and_staging_ms` separately from `native_startup_ms`.
+
 `load FILE` on an open study uses the already staged recipe to check and
 prepare a replacement for the same study. The saved letter order and focus
 must match the pinned catalogue.
