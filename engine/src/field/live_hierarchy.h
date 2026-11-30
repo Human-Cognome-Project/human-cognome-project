@@ -17,6 +17,7 @@ struct LiveHierarchyInspection {
   // to address live packet slots; precision and identity are per comparison.
   std::vector<CascadeNode> nodes;
   std::vector<double> slots, previous;
+  std::vector<float> slots32, previous32;
   std::vector<int> selectors, fields;
   std::vector<std::int64_t> visits;
   std::array<std::int64_t, 10> counters{};
@@ -90,7 +91,7 @@ struct PreparedCounts;
 struct NativeSet;
 class LiveHierarchy {
  public:
-  static void append_layout(const BudgetDemand &, std::vector<StorageExtent> &);
+  static void append_layout(const BudgetDemand &, NumericalProfile, std::vector<StorageExtent> &);
   explicit LiveHierarchy(Harness &);
   ~LiveHierarchy();
   bool installed() const;

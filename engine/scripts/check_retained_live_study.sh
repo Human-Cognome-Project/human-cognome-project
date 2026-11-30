@@ -214,6 +214,7 @@ if [[ $exit_mode == population-restart ]]; then
     test "$(json_number saved_tick)" -eq "$1"
     test "$(json_number completed_tick)" -eq 0
     test "$(positions)" = "$2"
+    [[ "$event" == *'"profile":"retained_f32","storage_bits":32'* ]]
     [[ "$event" == *'"focal_fields":[]'* ]]
     live_bodies=$(printf '%s\n' "$2" | wc -l)
     test "$(printf '%s\n' "$event" | tr '{' '\n' | awk '/"velocity":\[0\.0,0\.0,0\.0\]/ { ++n } END { print n+0 }')" -eq "$live_bodies"
@@ -242,6 +243,7 @@ if [[ $exit_mode == population-restart ]]; then
   send open
   receive '"command":"open"'
   receive '"command":"create"'
+  [[ "$event" == *'"body_fraction_bits":22,"field_fraction_bits":23,"profile":"retained_f32","storage_bits":32'* ]]
   send tick 1
   receive '"completed_tick":1,'
   send insert 10 2

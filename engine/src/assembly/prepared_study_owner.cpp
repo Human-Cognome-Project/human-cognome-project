@@ -305,9 +305,15 @@ ActiveReport PreparedStudyOwner::report(const warm::Uuid &authorization,
   out.frame_anchor = h_.frame_anchor();
   out.demand = h_.demand();
   out.numerical_profile = h_.numerical_profile();
-  out.particles64 = h_.particles64();
-  out.groups64 = h_.groups64();
-  out.determined64 = h_.determined64();
+  if (out.numerical_profile.wide()) {
+    out.particles64 = h_.particles64();
+    out.groups64 = h_.groups64();
+    out.determined64 = h_.determined64();
+  } else {
+    out.particles = h_.particle_data;
+    out.groups = h_.group_data;
+    out.determined = h_.determined();
+  }
   require_published(authorization,handle);
   return out;
 }

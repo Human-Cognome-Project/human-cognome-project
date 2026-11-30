@@ -43,6 +43,9 @@ std::unique_ptr<Ndarray> allocate(engine::Runtime &r,
 }
 }  // namespace
 
+bool Activity::transactional() const {
+  return prepared_ && prepared_->capacity.profile().transactional();
+}
 bool Activity::wide() const {
   return prepared_ && prepared_->capacity.profile().wide();
 }
@@ -92,7 +95,7 @@ Activity::Activity(engine::Runtime &r,
   contact_b_edges = links(k);
   counters = std::make_unique<Ndarray>(
       &r.program(), PrimitiveType::i64,
-      std::vector<int>{wide() ? TrialCounterCount : CounterCount});
+      std::vector<int>{transactional() ? TrialCounterCount : CounterCount});
   focus = std::make_unique<Ndarray>(&r.program(), real_type(wide()),
                                     std::vector<int>{11});
   selected_slots_array_ =
@@ -137,7 +140,7 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
     {
       auto *loop = b.create_range_for(
           b.get_int32(0),
-          b.get_int32(wide() ? TrialCounterCount : CounterCount), false,
+          b.get_int32(transactional() ? TrialCounterCount : CounterCount), false,
           threads);
       auto guard = b.get_loop_guard(loop);
       write(b, c, {b.get_loop_index(loop)}, b.get_int64(0));
@@ -171,7 +174,7 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
           b.create_range_for(b.get_int32(0), b.get_int32(1), false, threads);
       auto guard = b.get_loop_guard(loop);
       auto *mass = read(b, origin, {b.get_int32(6)});
-      if (wide()) mark_nonfinite(b, c, mass, TrialErrors);
+      if (transactional()) mark_nonfinite(b, c, mass, TrialErrors, wide());
       auto *denom =
           b.create_add(mass, b.create_sub(real(b, 1), b.create_sgn(mass)));
       for (int axis = 0; axis < 3; ++axis) {
@@ -181,7 +184,7 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
                 read(b, origin, {b.get_int32(axis)}),
                 b.create_div(read(b, origin, {b.get_int32(axis + 3)}), denom)),
             read(b, origin, {b.get_int32(8 + axis)}));
-        if (wide()) mark_nonfinite(b, c, value, TrialErrors);
+        if (transactional()) mark_nonfinite(b, c, value, TrialErrors, wide());
         auto changed =
             b.get_if_guard(b.create_if(b.create_cmp_ne(
                                value, read(b, origin, {b.get_int32(axis)}))),
@@ -295,7 +298,7 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
   }
   {
     IRBuilder b;
-    auto *ratios = wide() ? array(b, 10, PrimitiveType::u64, 1) : nullptr;
+    auto *ratios = transactional() ? array(b, 10, PrimitiveType::u64, 1) : nullptr;
     auto *particles = array(b, 0, f), *groups = array(b, 1, f),
          *edges = array(b, 2, i32), *shares = array(b, 3, PrimitiveType::f32),
          *gs = array(b, 4, i32), *gd = array(b, 5, f),
@@ -319,11 +322,11 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
     count(b, c, AdjacencyVisits);
     auto *mass =
         b.create_mul(read(b, particles, cell(b, kMass, p)),
-                     wide() ? source_ratio(b, ratios, edge, std::max(e_, 1))
+                     transactional() ? source_ratio(b, ratios, edge, std::max(e_, 1), f)
                             : read(b, shares, cell(b, kShare, edge)));
     auto *response = b.create_if(b.create_logical_and(
         b.create_cmp_ne(gravity, real(b, 0)),
-        wide() ? b.create_cmp_ne(
+        transactional() ? b.create_cmp_ne(
                      read(b, ratios,
                           {b.create_add(g, b.get_int32(2 * std::max(e_, 1)))}),
                      b.get_uint64(0))
@@ -361,7 +364,7 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
         ratio_parameters(
             {fa, fa, ia, engine::Param::array(PrimitiveType::f32, 2), ia, fa,
              cv, ia, iv, engine::Param::scalar(f)},
-            wide()),
+            transactional()),
         engine::MathMode::Strict);
   }
   {
@@ -372,7 +375,7 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
          *gd = array(b, 7, f), *c = array(b, 8, PrimitiveType::i64, 1);
     auto *all = scalar(b, 9);
     auto *offsets = array(b, 11, i32), *order = array(b, 12, i32, 1);
-    if (!wide()) {
+    if (!transactional()) {
       {
         auto *loop = b.create_struct_for(centroids.cells, false, threads);
         auto guard = b.get_loop_guard(loop);
@@ -501,7 +504,7 @@ void Activity::reset() {
   const std::array<std::int64_t, TrialCounterCount> count_zero{};
   engine::upload(
       *counters, count_zero.data(),
-      (wide() ? TrialCounterCount : CounterCount) * sizeof(std::int64_t));
+      (transactional() ? TrialCounterCount : CounterCount) * sizeof(std::int64_t));
   std::array<float, 11> origin{};
   std::copy(fixed_origin_.begin(), fixed_origin_.end(), origin.begin() + 8);
   if (wide()) {
@@ -685,7 +688,7 @@ void Activity::touch(Harness &h, double gravity, TickExecution *target) {
     ctx.set_arg_ndarray({8}, *group_edges);
   }
   engine::argument_float(ctx, 9, gravity);
-  if (wide() && !ctx.prepared)
+  if (transactional() && !ctx.prepared)
     ctx.set_arg_ndarray({10}, *prepared_->live_ratios_array);
   if (target && !ctx.prepared)
     target->redirect(TickKernel::Touch, ctx);
@@ -819,7 +822,7 @@ Demand Activity::report(std::uint64_t exposed,
   std::array<float, 8> origin{};
   engine::readback(
       *(candidate_counters ? candidate_counters : counters.get()), c.data(),
-      (wide() ? TrialCounterCount : CounterCount) * sizeof(std::int64_t));
+      (transactional() ? TrialCounterCount : CounterCount) * sizeof(std::int64_t));
   std::array<double, 8> origin64{};
   if (wide())
     engine::readback(*(candidate_focus ? candidate_focus : focus.get()),
@@ -831,7 +834,7 @@ Demand Activity::report(std::uint64_t exposed,
   }
   Demand d;
   if (prepared_) d.numerical_profile = prepared_->capacity.profile();
-  if (wide()) {
+  if (transactional()) {
     d.motion_attempts = c[TrialAttempts];
     d.numerical_errors = c[TrialErrors];
   }

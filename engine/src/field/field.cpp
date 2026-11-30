@@ -315,7 +315,7 @@ void Harness::validate_staging() const {
     for (std::size_t i = 0; i < data->size(); ++i) {
       const double value = (*data)[i];
       if (!std::isfinite(value) ||
-          (profile_.wide() && !NumericalProfile::supported_real(value))) {
+          (profile_.transactional() && !NumericalProfile::supported_real(value))) {
         throw std::invalid_argument(
             "field::Harness::upload: non-finite staging");
       }
@@ -574,7 +574,7 @@ void Harness::launch_force(const Parameters64 &p,
   if (!ctx.prepared) {
     ctx.set_arg_ndarray({11}, *activity_->particle_edges);
   }
-  if (profile_.wide() && !ctx.prepared)
+  if (profile_.transactional() && !ctx.prepared)
     ctx.set_arg_ndarray({12}, *prepared_->live_ratios_array);
   if (target && !ctx.prepared)
     target->redirect(detail::TickKernel::Force, ctx);
@@ -632,7 +632,7 @@ void Harness::launch_integrate(const Parameters64 &p,
          {kParticleFieldCount, std::max(particles_, 1)});
   }
   engine::argument_int(ctx, 1, particles_);
-  engine::argument_float(ctx, 2, p.dt);
+  engine::argument_float(ctx, 2, profile_.retained_float() ? double(p.dt > 0) : p.dt);
   if (!ctx.prepared) {
     bind(ctx, 3, universal_array_.get(), universal_values_, {1});
   }
@@ -659,7 +659,7 @@ void Harness::launch_integrate(const Parameters64 &p,
   if (!ctx.prepared) {
     ctx.set_arg_ndarray({11}, *activity_->particle_edges);
   }
-  if (profile_.wide() && !ctx.prepared)
+  if (profile_.transactional() && !ctx.prepared)
     bind(ctx, 12, determined_array_.get(),
          particles_ ? determined_values_ : empty_determined_values_,
          {std::max(particles_, 1)});
@@ -688,7 +688,7 @@ void Harness::launch_determine(detail::TickExecution *target) {
          {std::max(particles_, 1)});
   }
   engine::argument_int(ctx, 2, particles_);
-  if (profile_.wide() && !ctx.prepared)
+  if (profile_.transactional() && !ctx.prepared)
     ctx.set_arg_ndarray({3}, *activity_->counters);
   if (target && !ctx.prepared)
     target->redirect(detail::TickKernel::Determine, ctx);
@@ -723,7 +723,7 @@ void Harness::launch_centroid(const Parameters64 &,
     engine::argument_int(ctx, 5, groups_);
     engine::argument_int(ctx, 6, edges_);
     if (!ctx.prepared) {
-      ctx.set_arg_ndarray({7}, profile_.wide() ? *activity_->group_delta
+      ctx.set_arg_ndarray({7}, profile_.transactional() ? *activity_->group_delta
                                                : *activity_->group_flags);
     }
     if (!ctx.prepared) {
@@ -736,7 +736,7 @@ void Harness::launch_centroid(const Parameters64 &,
     if (!ctx.prepared) {
       ctx.set_arg_ndarray({11}, *activity_->group_edges);
     }
-    if (profile_.wide() && !ctx.prepared)
+    if (profile_.transactional() && !ctx.prepared)
       ctx.set_arg_ndarray({12}, *prepared_->live_ratios_array);
     if (target && !ctx.prepared)
       target->redirect(detail::TickKernel::Centroid, ctx);
@@ -898,7 +898,7 @@ void Harness::prepare_empty_execution() {
       throw std::runtime_error("geometry preparation did not finish empty");
     s.geometry_valid = false;
   }
-  if (s.capacity.limits()[Budget::CascadeNodes])
+  if (s.capacity.limits()[Budget::CascadeNodes] && !profile_.retained_float())
     centroid_cascade_ = std::make_unique<detail::CentroidCascade>(*this);
   if (s.capacity.limits()[Budget::TickWork]) {
     tick_execution_.reset(new detail::TickExecution(*this));
@@ -926,7 +926,7 @@ void Harness::prepare_empty_execution() {
     s.manifest.push_back({"placement-native-metadata-measured",
                           std::size_t(native), 1, 1, std::size_t(native)});
   }
-  if (live_hierarchy_ && tick_execution_)
+  if (live_hierarchy_ && tick_execution_ && profile_.wide())
     prepare_rebase_execution();
   s.binding_bytes =
       activity_->prepared_binding_bytes() + s.particles.prepared_bytes() +
@@ -951,7 +951,7 @@ void Harness::prepare_empty_execution() {
   const auto reserve = detail::PreparedStorage::binding_reserve_bytes(
       runtime_->on_cuda(), s.capacity.limits()[Budget::GeometryWork] != 0,
       s.capacity.limits()[Budget::CascadeNodes] != 0,
-      s.capacity.limits()[Budget::CascadeCoverage] != 0, profile_.wide(),
+      s.capacity.limits()[Budget::CascadeCoverage] != 0, profile_.transactional(),
       s.capacity.limits()[Budget::LiveResponses] != 0,
       s.capacity.limits()[Budget::TickWork] != 0,
       s.capacity.limits()[Budget::PlacementWork] != 0);
@@ -1027,7 +1027,7 @@ void Harness::initialize_prepared_fixture(const Parameters64 &p) {
   try {
     validate_prepared_bindings();
     validate_staging();
-    if (profile_.wide()) {
+    if (profile_.transactional()) {
       std::uint64_t visits = 0;
       if (!s.prepare_ratios(false, s.live.edges, visits))
         throw std::invalid_argument("invalid trial source accounting");
@@ -1059,15 +1059,13 @@ void Harness::initialize_prepared_fixture(const Parameters64 &p) {
     launch_determine();
     activity_->clear();
     runtime_->synchronize();
-    if (profile_.wide() &&
+    if (profile_.transactional() &&
         activity_->report(exposed_, exposed_fields_).numerical_errors)
       throw std::runtime_error("trial seed numerical invariant failed");
-    if (profile_.wide()) {
-      double mass;
+    if (profile_.transactional()) {
       if (path_ == HostPath::BulkCopy)
-        engine::readback(*universal_array_, &mass, sizeof(mass));
-      else
-        mass = universal_values_[0];
+        universal_values_.readback(*universal_array_);
+      const double mass = universal_values_[0];
       if (!NumericalProfile::supported_real(mass))
         throw std::runtime_error(
             "trial seed universal mass outside finite domain");
@@ -1084,7 +1082,7 @@ void Harness::initialize_prepared_fixture(const Parameters64 &p) {
 
 void Harness::validate_tick_parameters(const Parameters64 &p) const {
   validate_parameters(p);
-  if (profile_.wide())
+  if (profile_.transactional())
     for (double x : {p.gravity, p.dt, p.contact_stiffness, p.reach_strength})
       if (!NumericalProfile::supported_real(x))
         throw std::invalid_argument(
@@ -1129,7 +1127,7 @@ void Harness::tick_values(const Parameters64 &p) {
       launch_force(p);
     launch_contact(p);
     launch_integrate(p);
-    if (!profile_.wide())
+    if (!profile_.transactional())
       launch_determine();
     activity_->touch_contacts(*this, p.contact_stiffness);
     if (live_hierarchy_installed())

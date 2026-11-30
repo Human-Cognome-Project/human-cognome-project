@@ -164,6 +164,7 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
     const auto &v = h.inspect_live_hierarchy();
     out.requested_readback_bytes +=
         (v.slots.size() + v.previous.size()) * sizeof(double) +
+        (v.slots32.size() + v.previous32.size()) * sizeof(float) +
         v.selectors.size() * sizeof(int) +
         (v.counters.size() + v.visits.size()) * sizeof(std::int64_t);
     require(v.node_count == s.live.fields && v.order.size() >= v.node_count,
@@ -347,16 +348,14 @@ Json snapshot(const CompletedState &state, const CaptureContext &context) {
   auto value = snapshot(state.report, context);
   Json nodes = Json::array(), bodies = Json::array();
   for (const auto &node : state.comparisons) {
-    require(node.calculation == engine::numeric::Real::F64 &&
-                node.storage == engine::numeric::Real::F64 &&
-                node.retained_fraction_bits >= 0 &&
-                node.retained_fraction_bits <= 52,
+    require(node.retained_fraction_bits >= 0 &&
+                node.retained_fraction_bits <= engine::numeric::fraction_bits(node.storage),
             "viewport: unsupported comparison precision");
     nodes.push_back({{"comparison", std::to_string(node.comparison)},
                      {"field", record(node.field)},
                      {"level", node.level},
-                     {"calculation_bits", 64},
-                     {"storage_bits", 64},
+                     {"calculation_bits", 8*engine::numeric::element_bytes(node.calculation)},
+                     {"storage_bits", 8*engine::numeric::element_bytes(node.storage)},
                      {"fraction_bits", node.retained_fraction_bits}});
   }
   for (const auto &h : state.body_records)

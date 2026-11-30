@@ -116,7 +116,7 @@ void accumulate_exchange(IRBuilder &b,placement::Math &math,const ExchangeMoment
   b.create_local_store(sum[6],b.create_add(b.create_local_load(sum[6]),mass));
   for (int k=0;k<6;++k) {
     const int column=k<3 ? kPosX+k : kVelX+k-3;
-    auto *value=math.checked(b.create_global_load(b.create_external_ptr(body,{b.get_int32(column),row})),
+    auto *value=math.checked(b.create_cast(b.create_global_load(b.create_external_ptr(body,{b.get_int32(column),row})),PrimitiveType::f64),
                              -256,128);
     b.create_local_store(sum[k],b.create_add(b.create_local_load(sum[k]),b.create_mul(mass,value)));
     if (magnitude && k>=3) {
@@ -143,7 +143,7 @@ std::array<Stmt *,7> finish_exchange(IRBuilder &b,placement::Math &math,const Ex
 
 void Placement::build_exchange() {
   IRBuilder b;
-  auto *body = b.create_ndarray_arg_load({0}, PrimitiveType::f64, 2, 0),
+  auto *body = b.create_ndarray_arg_load({0}, h_.real_type(), 2, 0),
        *selected = b.create_ndarray_arg_load({1}, PrimitiveType::i32, 1, 0),
        *output = b.create_ndarray_arg_load({2}, PrimitiveType::f64, 1, 0),
        *balance = b.create_ndarray_arg_load({4}, PrimitiveType::f64, 1, 0);
@@ -166,7 +166,7 @@ void Placement::build_exchange() {
     auto chosen = b.get_if_guard(b.create_if(b.create_cmp_ne(
         b.create_global_load(b.create_external_ptr(selected, {row})), b.get_int32(0))), true);
     const auto value = [&](int k) {
-      return b.create_global_load(b.create_external_ptr(body, {b.get_int32(k), row}));
+      return b.create_cast(b.create_global_load(b.create_external_ptr(body, {b.get_int32(k), row})), PrimitiveType::f64);
     };
     auto *mass = m.checked(value(kMass), -128, 128);
     m.invalid(b.create_cmp_le(mass, m.f(0)));
@@ -187,8 +187,9 @@ void Placement::build_exchange() {
     b.create_global_store(b.create_external_ptr(balance, {b.get_int32(k)}), b.create_local_load(sum[3 + k]));
     b.create_global_store(b.create_external_ptr(balance, {b.get_int32(3 + k)}), b.create_local_load(magnitude[k]));
   }
-  exchange_reduce_ = engine::CompiledKernel(*h_.runtime_, "placement_exchange_state",
-      b.extract_ir(), {Param::array(PrimitiveType::f64, 2), Param::array(PrimitiveType::i32),
+  exchange_reduce_ = engine::CompiledKernel(*h_.runtime_,
+      h_.profile_.retained_float() ? "placement_exchange_state_f32" : "placement_exchange_state",
+      b.extract_ir(), {Param::array(h_.real_type(), 2), Param::array(PrimitiveType::i32),
                        Param::array(PrimitiveType::f64), Param::scalar(PrimitiveType::i32),
                        Param::array(PrimitiveType::f64), Param::array(PrimitiveType::u64),
                        Param::scalar(PrimitiveType::i32)},
@@ -231,7 +232,7 @@ void Placement::target_exchange(int begin, int end) {
 
 void Placement::build_point_exchange() {
   IRBuilder b;
-  auto *bodies=b.create_ndarray_arg_load({0},PrimitiveType::f64,2,0);
+  auto *bodies=b.create_ndarray_arg_load({0},h_.real_type(),2,0);
   auto *rows=b.create_ndarray_arg_load({1},PrimitiveType::u64,2,0);
   auto *requests=b.create_ndarray_arg_load({2},PrimitiveType::f64,2,0);
   auto *counters=b.create_ndarray_arg_load({3},PrimitiveType::u64,1,0);
@@ -258,8 +259,8 @@ void Placement::build_point_exchange() {
       auto group_guard=b.get_loop_guard(outgoing);
       auto *i=b.get_loop_index(outgoing);
       auto *row=b.create_cast(input(0,i),PrimitiveType::i32);
-      auto *mass=math.checked(b.create_global_load(
-          b.create_external_ptr(bodies,{b.get_int32(kMass),row})),-128,128);
+      auto *mass=math.checked(b.create_cast(b.create_global_load(
+          b.create_external_ptr(bodies,{b.get_int32(kMass),row})),PrimitiveType::f64),-128,128);
       math.invalid(b.create_cmp_le(mass,math.f(0)));
       math.invalid(b.create_cmp_ne(mass,b.create_cast(input(1,i),PrimitiveType::f64)));
       accumulate_exchange(b,math,sum,bodies,row,mass);
@@ -276,8 +277,10 @@ void Placement::build_point_exchange() {
         b.create_global_store(b.create_external_ptr(requests,{b.get_int32(3+k),rank}),state[k]);
     }
   }
-  point_exchange_=engine::CompiledKernel(*h_.runtime_,"placement_point_exchange",b.extract_ir(),
-      {Param::array(PrimitiveType::f64,2),Param::array(PrimitiveType::u64,2),
+  point_exchange_=engine::CompiledKernel(*h_.runtime_,
+      h_.profile_.retained_float() ? "placement_point_exchange_f32" : "placement_point_exchange",
+      b.extract_ir(),
+      {Param::array(h_.real_type(),2),Param::array(PrimitiveType::u64,2),
        Param::array(PrimitiveType::f64,2),Param::array(PrimitiveType::u64),Param::scalar(PrimitiveType::i32)},
       engine::MathMode::Strict);
 }

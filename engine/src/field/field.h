@@ -434,7 +434,8 @@ class Harness {
       detail::NativeSet);
   std::array<engine::CompiledKernel, 4> build_geometry_kernels(
       detail::NativeSet, bool canonical_endpoints = false);
-  engine::CompiledKernel build_geometry_collect_kernel(detail::NativeSet);
+  engine::CompiledKernel build_geometry_collect_kernel(detail::NativeSet,
+                                                       bool placement = false);
   void prepare_empty_execution();
   void prepare_update_execution();
   void prepare_rebase_execution();

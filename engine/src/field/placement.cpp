@@ -115,7 +115,7 @@ void Placement::append_layout(const PreparedCapacity &capacity,
     AdmissionContacts::append_layout(l, out);
 }
 Placement::Placement(Harness &h) : h_(h) {
-  if (!h.prepared_ || !h.activity_ || !h.profile_.wide() ||
+  if (!h.prepared_ || !h.activity_ || !h.profile_.transactional() ||
       h.runtime_->arch() != taichi::Arch::x64 ||
       &h.activity_->runtime_ != h.runtime_ || h.activity_->p_ != h.particles_ ||
       h.activity_->g_ != h.groups_ || std::fegetround() != FE_TONEAREST)
@@ -187,10 +187,10 @@ Placement::~Placement() = default;
 void Placement::build() {
   auto &r = *h_.runtime_;
   using namespace taichi::lang;
-  collect_ = h_.build_geometry_collect_kernel(h_.activity_->particle_activity);
+  collect_ = h_.build_geometry_collect_kernel(h_.activity_->particle_activity, true);
   {
     IRBuilder b;
-    auto *bodies = b.create_ndarray_arg_load({0}, PrimitiveType::f64, 2, 0),
+    auto *bodies = b.create_ndarray_arg_load({0}, h_.real_type(), 2, 0),
          *rows = b.create_ndarray_arg_load({1}, PrimitiveType::i32, 1, 0),
          *keep = b.create_ndarray_arg_load({2}, PrimitiveType::i32, 1, 0),
          *stats = b.create_ndarray_arg_load({3}, PrimitiveType::i64, 1, 0),
@@ -220,7 +220,7 @@ void Placement::build() {
           b.create_if(b.create_cmp_gt(read(keep, {record}), b.get_int32(0))),
           true);
       const auto value = [&](int k) {
-        return read(bodies, {b.get_int32(k), record});
+        return b.create_cast(read(bodies, {b.get_int32(k), record}), PrimitiveType::f64);
       };
       for (int k = 0; k < 3; ++k) {
         auto *x = value(kPosX + k);
@@ -239,8 +239,9 @@ void Placement::build() {
     write(counts, {b.get_int32(PlacementCounters::Occupants)},
           b.create_cast(b.create_local_load(n), PrimitiveType::u64));
     capture_ = engine::CompiledKernel(
-        r, "placement_capture", b.extract_ir(),
-        {Param::array(PrimitiveType::f64, 2), Param::array(PrimitiveType::i32),
+        r, h_.profile_.retained_float() ? "placement_capture_f32" : "placement_capture",
+        b.extract_ir(),
+        {Param::array(h_.real_type(), 2), Param::array(PrimitiveType::i32),
          Param::array(PrimitiveType::i32), Param::array(PrimitiveType::i64),
          Param::array(PrimitiveType::f64, 2), Param::array(PrimitiveType::u64)},
         engine::MathMode::Strict);
@@ -264,9 +265,10 @@ void Placement::build() {
          *prefix =
              b.create_cast(b.create_arg_load({9}, PrimitiveType::i64, false, 0),
                            PrimitiveType::u64);
+    const auto placement_bits = h_.profile_.retained_float() ? 23 : h_.profile_.body_fraction_bits;
     placement::Search search(b, occupants, input, focus, cells, out, counts,
                              number, current, limit, prefix, capacity,
-                             h_.profile_.body_fraction_bits,
+                             placement_bits,
                              bootstrap ? b.create_ndarray_arg_load(
                                  {13}, PrimitiveType::u64, 2, 0) : nullptr,
                              bootstrap ? b.create_arg_load(
@@ -288,7 +290,7 @@ void Placement::build() {
     }
     (bootstrap ? bootstrap_solve_ : solve_) = engine::CompiledKernel(
         r, std::string(bootstrap ? "placement_bootstrap_solve_b" : "placement_solve_b") +
-               std::to_string(h_.profile_.body_fraction_bits),
+               std::to_string(placement_bits),
         b.extract_ir(), parameters,
         engine::MathMode::Strict, engine::Optimization::Local);
   }
@@ -508,7 +510,7 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
   if (!commands || !intrinsics || (!positions && !seed) || !bodies || bodies>count ||
       count>limits[bootstrap ? Budget::BootstrapCommands : Budget::Batch] ||
       bodies>limits[Budget::Particles]) return out;
-  if ((!seed && h_.profile_.body_fraction_bits!=52) || std::fegetround()!=FE_TONEAREST) {
+  if ((!seed && h_.profile_.wide() && h_.profile_.body_fraction_bits!=52) || std::fegetround()!=FE_TONEAREST) {
     out.status=PlacementStatus::Unsupported;
     return out;
   }
@@ -529,7 +531,11 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     if (independent && in.command!=i) return out;
     if (seed) continue;
     for (double value : positions[i])
-      if (!coordinate(value)) { out.status=PlacementStatus::InvalidNumerics; return out; }
+      if (!coordinate(value) ||
+          (h_.profile_.retained_float() && !NumericalProfile::exact_float(value))) {
+        out.status=PlacementStatus::InvalidNumerics;
+        return out;
+      }
     if (independent) continue;
     for (std::size_t j=0; j<i; ++j) {
       if (in.command==intrinsics[j].command) return out;

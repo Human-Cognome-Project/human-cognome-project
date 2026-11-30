@@ -25,8 +25,9 @@ struct RefreshArgs {
       *children, *sources, *ratios, *masks, *plan, *bodies, *starts,
       *validation, *derived, *status, *groups, *delta, *flags, *dest, *visits;
   Stmt *count;
-  explicit RefreshArgs(IRBuilder &b) {
-    const auto d = PrimitiveType::f64, i = PrimitiveType::i32,
+  const bool wide;
+  RefreshArgs(IRBuilder &b, bool wide) : wide(wide) {
+    const auto d = real_type(wide), i = PrimitiveType::i32,
                u = PrimitiveType::u64;
     live = array(b, 0, d, 2);
     selector = array(b, 1, i);
@@ -41,7 +42,7 @@ struct RefreshArgs {
     masks = array(b, 10, u);
     plan = array(b, 11, i, 2);
     bodies = array(b, 12, d, 2);
-    starts = array(b, 13, d, 2);
+    starts = array(b, 13, PrimitiveType::f64, 2);
     validation = array(b, 14, i);
     derived = array(b, 15, d);
     status = array(b, 16, i);
@@ -52,10 +53,11 @@ struct RefreshArgs {
     visits = array(b, 21, PrimitiveType::i64, 2);
     count = b.create_arg_load({22}, i, false, 0);
   }
+  Stmt *real(IRBuilder &b, double value) const { return real_constant(b,wide,value); }
 };
-std::vector<engine::Param> refresh_signature() {
+std::vector<engine::Param> refresh_signature(bool wide) {
   using engine::Param;
-  const auto d = PrimitiveType::f64, i = PrimitiveType::i32,
+  const auto d = real_type(wide), i = PrimitiveType::i32,
              u = PrimitiveType::u64;
   return {Param::array(d, 2), Param::array(i),
           Param::array(d, 2), Param::array(d, 2),
@@ -63,7 +65,7 @@ std::vector<engine::Param> refresh_signature() {
           Param::array(i, 2), Param::array(i),
           Param::array(i, 2), Param::array(u, 2),
           Param::array(u),    Param::array(i, 2),
-          Param::array(d, 2), Param::array(d, 2),
+          Param::array(d, 2), Param::array(PrimitiveType::f64, 2),
           Param::array(i),    Param::array(d),
           Param::array(i),    Param::array(d, 2),
           Param::array(d, 2), Param::array(i, 2),
@@ -72,7 +74,7 @@ std::vector<engine::Param> refresh_signature() {
 }
 void refresh_finite(IRBuilder &b, const RefreshArgs &a, Stmt *v) {
   auto bad = b.get_if_guard(
-      b.create_if(b.create_logical_not(supported_real(b, v))), true);
+      b.create_if(b.create_logical_not(supported_real(b, v, a.wide))), true);
   b.create_atomic_or(b.create_external_ptr(a.status, {b.get_int32(0)}),
                      b.get_int32(1));
 }
@@ -82,8 +84,9 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
   refresh = std::make_unique<Refresh>(*this);
   auto &r = *refresh;
   const bool scoped_rows = h.prepared_->capacity.scoped_rows();
+  const auto real = h.real_type();
   const std::array<DataType, 9> types{
-      PrimitiveType::f64, PrimitiveType::i32, PrimitiveType::f64,
+      real, PrimitiveType::i32, real,
       PrimitiveType::i32, PrimitiveType::i32, PrimitiveType::i32,
       PrimitiveType::u64, PrimitiveType::u64, PrimitiveType::i32};
   const std::array<std::vector<int>, 9> shapes{{{8, H},
@@ -102,7 +105,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
   }
   {
     IRBuilder b;
-    RefreshArgs a(b);
+    RefreshArgs a(b, h.profile_.wide());
     write(b, a.status, {b.get_int32(0)}, b.get_int32(0));
     // One edit-time ordered pass. Unchanged child packets are copied, never
     // solved from bodies to hide their pending native publication lag.
@@ -120,8 +123,8 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
     write(b, a.selected, {node}, b.create_local_load(sel));
     write(b, a.plan, cell(b, PacketChanged, node), b.get_int32(0));
     for (int k = 0; k < 8; ++k) {
-      auto *v = b.create_local_var(PrimitiveType::f64);
-      b.create_local_store(v, b.get_float64(0));
+      auto *v = b.create_local_var(real);
+      b.create_local_store(v, a.real(b,0));
       {
         auto old = b.get_if_guard(b.create_if(exists), true);
         b.create_local_store(v, read(b, a.live, cell(b, k, prior)));
@@ -129,8 +132,8 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
       write(b, a.values, cell(b, k, node), b.create_local_load(v));
     }
     for (int k = 0; k < 4; ++k) {
-      auto *v = b.create_local_var(PrimitiveType::f64);
-      b.create_local_store(v, b.get_float64(0));
+      auto *v = b.create_local_var(real);
+      b.create_local_store(v, a.real(b,0));
       {
         auto old = b.get_if_guard(b.create_if(exists), true);
         b.create_local_store(v, read(b, a.history, cell(b, k, prior)));
@@ -140,14 +143,14 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
     {
       auto repair = b.get_if_guard(
           b.create_if(read(b, a.plan, cell(b, Repair, node))), true);
-      auto *mass = b.create_local_var(PrimitiveType::f64);
-      b.create_local_store(mass, b.get_float64(0));
+      auto *mass = b.create_local_var(real);
+      b.create_local_store(mass, a.real(b,0));
       std::array<AllocaStmt *, 3> anchor{}, sum{};
       for (int k = 0; k < 3; ++k) {
-        anchor[k] = b.create_local_var(PrimitiveType::f64);
-        sum[k] = b.create_local_var(PrimitiveType::f64);
-        b.create_local_store(anchor[k], b.get_float64(0));
-        b.create_local_store(sum[k], b.get_float64(0));
+        anchor[k] = b.create_local_var(real);
+        sum[k] = b.create_local_var(real);
+        b.create_local_store(anchor[k], a.real(b,0));
+        b.create_local_store(sum[k], a.real(b,0));
       }
       auto *branch = b.create_if(read(b, a.cfg, cell(b, ChildCount, node)));
       for (int parent = 0; parent < 2; ++parent) {
@@ -166,7 +169,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
           auto *body = read(b, a.sources, cell(b, 0, source));
           for (int k = 0; k < 4; ++k) {
             const int field = k == 3 ? kMass : kPosX + k;
-            auto *v = b.create_local_var(PrimitiveType::f64);
+            auto *v = b.create_local_var(real);
             auto *state = read(b, a.validation, {body});
             auto *fresh = b.create_if(b.create_cmp_gt(state, b.get_int32(1)));
             {
@@ -174,9 +177,9 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
               Stmt *x =
                   read(b, a.starts,
                        cell(b, field, b.create_sub(state, b.get_int32(2))));
-              if (k < 3)
+              if (a.wide && k < 3)
                 x = publish_position(b, x, h.profile_.body_fraction_bits);
-              b.create_local_store(v, x);
+              b.create_local_store(v, b.create_cast(x,real));
             }
             {
               auto no = b.get_if_guard(fresh, false);
@@ -184,7 +187,9 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
             }
             value[k] = b.create_local_load(v);
           }
-          value[3] = b.create_mul(
+          value[3] = !a.wide
+              ? static_cast<Stmt *>(b.create_cast(read(b, a.ratios, cell(b, 0, source)), real))
+              : b.create_mul(
               value[3],
               b.create_div(b.create_cast(read(b, a.ratios, cell(b, 0, source)),
                                          PrimitiveType::f64),
@@ -204,7 +209,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         } else if (parent) {
           auto *child = read(b, a.children, {ref});
           std::array<AllocaStmt *,4> term{};
-          for (auto &v : term) v = b.create_local_var(PrimitiveType::f64);
+          for (auto &v : term) v = b.create_local_var(real);
           auto *whole = b.create_if(b.create_cmp_ge(child,b.get_int32(0)));
           {
             auto packet_scope = b.get_if_guard(whole,true);
@@ -226,7 +231,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
           refresh_finite(b, a, v);
         {
           auto bad = b.get_if_guard(
-              b.create_if(b.create_cmp_le(value[3], b.get_float64(0))), true);
+              b.create_if(b.create_cmp_le(value[3], a.real(b,0))), true);
           b.create_atomic_or(b.create_external_ptr(a.status, {b.get_int32(0)}),
                              b.get_int32(1));
         }
@@ -254,7 +259,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
             b.create_add(b.create_local_load(anchor[k]),
                          b.create_div(b.create_local_load(sum[k]), next[3]));
         refresh_finite(b, a, trial);
-        next[k] = b.create_bit_cast(
+        next[k] = !a.wide ? static_cast<Stmt *>(trial) : b.create_bit_cast(
             b.create_and(b.create_bit_cast(trial, PrimitiveType::u64),
                          read(b, a.masks, {node})),
             PrimitiveType::f64);
@@ -301,11 +306,11 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         *h.runtime_,
         "live_refresh_candidate_" +
             std::to_string(h.activity_->centroids.cells->id),
-        b.extract_ir(), refresh_signature(), engine::MathMode::Strict);
+        b.extract_ir(), refresh_signature(h.profile_.wide()), engine::MathMode::Strict);
   }
   {
     IRBuilder b;
-    RefreshArgs a(b);
+    RefreshArgs a(b, h.profile_.wide());
     auto *loop = b.create_range_for(b.get_int32(0), b.get_int32(H), false,
                                     h.runtime_->cpu_threads());
     auto scope = b.get_loop_guard(loop);
@@ -334,9 +339,9 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
                      {b.create_add(b.create_mul(sel, b.get_int32(4)),
                                    b.get_int32(k)),
                       node}));
-          write(b, a.groups, cell(b, k + 4, field), b.get_float64(0));
+          write(b, a.groups, cell(b, k + 4, field), a.real(b,0));
           if (k < 3) {
-            write(b, a.delta, cell(b, k, field), b.get_float64(0));
+            write(b, a.delta, cell(b, k, field), a.real(b,0));
             write(b, a.delta, cell(b, k + 3, field),
                   read(b, a.previous, cell(b, k, node)));
           }
@@ -358,9 +363,9 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
     {
       auto no = b.get_if_guard(present, false);
       for (int k = 0; k < 8; ++k)
-        write(b, a.live, cell(b, k, node), b.get_float64(0));
+        write(b, a.live, cell(b, k, node), a.real(b,0));
       for (int k = 0; k < 4; ++k)
-        write(b, a.history, cell(b, k, node), b.get_float64(0));
+        write(b, a.history, cell(b, k, node), a.real(b,0));
       write(b, a.selector, {node}, b.get_int32(0));
       for (int k = 0; k < 2; ++k)
         write(b, a.visits, cell(b, k, node), b.get_int64(0));
@@ -369,7 +374,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         *h.runtime_,
         "live_refresh_commit_" +
             std::to_string(h.activity_->centroids.cells->id),
-        b.extract_ir(), refresh_signature(), engine::MathMode::Strict);
+        b.extract_ir(), refresh_signature(h.profile_.wide()), engine::MathMode::Strict);
   }
   launch_refresh(false);
   launch_refresh(true);
@@ -504,9 +509,10 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
                   spec.contribution_count) ||
           !within(node.child_begin, node.child_count, spec.child_count))
         reject(UpdateStatus::InvalidInput);
-      if (node.calculation != engine::numeric::Real::F64 ||
-          node.storage != engine::numeric::Real::F64 ||
-          node.retained_fraction_bits < 0 || node.retained_fraction_bits > 52)
+      const auto format = a.h.profile_.wide() ? engine::numeric::Real::F64 : engine::numeric::Real::F32;
+      if (node.calculation != format || node.storage != format ||
+          node.retained_fraction_bits < 0 ||
+          node.retained_fraction_bits > engine::numeric::fraction_bits(format))
         reject(UpdateStatus::Unsupported);
       for (std::size_t j = 0; j < i; ++j) {
         charge();

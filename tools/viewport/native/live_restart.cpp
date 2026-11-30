@@ -359,7 +359,7 @@ void save_retained_restart(const std::string &path,const CompletedState &state,
     const auto units=report.prepared.scales.at(body.study_node).units;
     field::FrameAnchor position;
     for (int axis=0; axis<3; ++axis)
-      position[axis]=report.particles64.at((field::kPosX+axis)*report.prepared.capacity+body.slot);
+      position[axis]=report.particle_value((field::kPosX+axis)*report.prepared.capacity+body.slot);
     if (saved.population) {
       const auto &binding=bindings.at(positions.size());
       if (!(origin.occurrence.source==binding.occurrence && *origin.shared==binding.definition &&
@@ -409,8 +409,15 @@ assembly::PreparedStudySubmission retained_restart_submission(
   if (source->study()!=saved.study) throw UsageError("restart belongs to a different study");
   auto state=prepare_retained_restart(saved,source->shared_recipe());
   if (saved.population) {
+    // Files whose coordinates require FP64 retain that backing on restart.
+    const auto exact_float = [](const auto &row) {
+      return std::all_of(row.position.begin(),row.position.end(),field::NumericalProfile::exact_float);
+    };
+    const auto profile = motion==field::PreparedMotion::DirectTarget &&
+        std::all_of(state.positions.begin(),state.positions.end(),exact_float)
+        ? field::NumericalProfile::retained() : field::NumericalProfile::trial();
     auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,
-                                                saved.exposure,motion);
+                                                saved.exposure,motion,profile);
     request.lod_alternative->initial_clones=saved.population->clones;
     request.restart=std::move(state);
     return request;

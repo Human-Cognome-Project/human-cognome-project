@@ -86,9 +86,10 @@ void Harness::prepare_geometry_execution() {
 }
 
 engine::CompiledKernel Harness::build_geometry_collect_kernel(
-    detail::NativeSet particle_selection) {
+    detail::NativeSet particle_selection, bool placement) {
   auto &s = *prepared_;
   const auto f = real_type(), i = PrimitiveType::i32, wide = PrimitiveType::i64;
+  const auto focal_type = placement ? PrimitiveType::f64 : f;
   const auto fa = engine::Param::array(f, 2), fv = engine::Param::array(f),
              ia = engine::Param::array(i, 2), iv = engine::Param::array(i),
              cv = engine::Param::array(wide),
@@ -103,13 +104,13 @@ engine::CompiledKernel Harness::build_geometry_collect_kernel(
     IRBuilder b;
     auto *particles = array(b, 0, f, 2), *groups = array(b, 1, f, 2),
          *source = array(b, 2, i, 2), *rows = array(b, 3, i),
-         *stats = array(b, 4, wide), *focal = array(b, 5, f),
+         *stats = array(b, 4, wide), *focal = array(b, 5, focal_type),
          *old_focus = array(b, 6, f), *selected = array(b, 7, i);
     auto *fcount = b.create_arg_load({8}, i, false, 0),
          *scount = b.create_arg_load({9}, i, false, 0);
     for (int j = 0; j < 16; ++j)
       put(b, stats, j, b.get_int64(0));
-    for (int j = 0; j < 4; ++j) put(b, focal, j, real(b, 0));
+    for (int j = 0; j < 4; ++j) put(b, focal, j, b.create_cast(real(b, 0), focal_type));
     put(b, stats, Sources, b.create_cast(scount, wide));
     put(b, stats, CompactionSlots, b.get_int64(particles_));
     {
@@ -244,7 +245,7 @@ engine::CompiledKernel Harness::build_geometry_collect_kernel(
     auto *denom =
         b.create_add(mass, b.create_sub(real(b, 1), b.create_sgn(mass)));
     finite(b, stats, mass, profile_.wide());
-    put(b, focal, 3, mass);
+    put(b, focal, 3, b.create_cast(mass, focal_type));
     for (int axis = 0; axis < 3; ++axis) {
       auto *value = b.create_select(
           b.create_cmp_gt(mass, real(b, 0)),
@@ -252,11 +253,11 @@ engine::CompiledKernel Harness::build_geometry_collect_kernel(
                        b.create_div(b.create_local_load(sum[axis]), denom)),
           real(b, 0));
       finite(b, stats, value, profile_.wide());
-      put(b, focal, axis, value);
+      put(b, focal, axis, b.create_cast(value, focal_type));
     }
     return engine::CompiledKernel(
-        *runtime_, "geometry_collect_" + suffix, b.extract_ir(),
-        {fa, fa, ia, iv, cv, fv, fv, iv, integer, integer},
+        *runtime_, "geometry_collect_" + suffix + (focal_type != f ? "_placement" : ""), b.extract_ir(),
+        {fa, fa, ia, iv, cv, engine::Param::array(focal_type), fv, iv, integer, integer},
         engine::MathMode::Strict);
   }
 }
