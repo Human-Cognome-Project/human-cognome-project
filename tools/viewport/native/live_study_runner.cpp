@@ -71,6 +71,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   auto source=request.source;
   const auto catalogue=request.bindings.bodies;
   const bool independent=request.capacity.independent_fields();
+  const bool direct_targets=request.capacity.direct_targets();
   const bool catalogue_edits=!independent && request.lod_alternative && !request.lod_alternative->initially_live.empty();
   const bool byte_focus=request.capacity.separate_membership_roots();
   auto limits=request.capacity.limits();
@@ -156,6 +157,10 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     auto exposure = state.report.prepared_exposure;
     if (independent && !exposure) exposure=source->shared_recipe().selections.front().exposure;
     if (exposure) result["exposure"]=*exposure==warm::Exposure::Parts?"parts":"aggregate";
+    if (independent) {
+      result["motion"]=direct_targets ? "direct_target" : "force_velocity";
+      context.source["motion"]=result["motion"];
+    }
     result["completed_tick"]=state.tick;
     result["generation"]=*state.prepared_generation;
     result["owner_metadata_bytes"]=resources->result().live_bytes;
@@ -190,6 +195,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         const auto &demand = state.report.demand;
         result["native_work"]={{"particles",demand.native_particle_entries},
             {"centroids",demand.native_centroid_entries},{"force_requests",demand.force_requests},
+            {"target_rows",demand.target_rows},
             {"force_evaluations",demand.force_evaluations},{"centroid_reduction_edges",demand.centroid_reduction_edges},
             {"contact_evaluations",demand.contact_evaluations},{"last_tick_ms",demand.tick_ms}};
       }
@@ -298,7 +304,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             throw UsageError("saved catalogue pin differs from the open catalogue");
           if (saved.population.has_value()!=independent)
             throw UsageError("saved profile differs from the open catalogue");
-          auto candidate=retained_restart_submission(std::make_shared<const assembly::ActiveAssembly>(source->revise({})),saved,input.path);
+          auto candidate=retained_restart_submission(
+              std::make_shared<const assembly::ActiveAssembly>(source->revise({})),saved,input.path,
+              direct_targets ? field::PreparedMotion::DirectTarget : field::PreparedMotion::ForceVelocity);
           const auto candidate_limits=candidate.capacity.limits();
           auto candidate_source=candidate.source;
           auto candidate_resources=candidate.resources;

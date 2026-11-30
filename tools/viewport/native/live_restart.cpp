@@ -256,11 +256,13 @@ void save_retained_restart(const std::string &path,const CompletedState &state,
 }
 
 assembly::PreparedStudySubmission retained_restart_submission(
-    std::shared_ptr<const assembly::ActiveAssembly> source,const RetainedRestart &saved,field::HostPath path) {
+    std::shared_ptr<const assembly::ActiveAssembly> source,const RetainedRestart &saved,field::HostPath path,
+    field::PreparedMotion motion) {
   verify_retained_restart(saved,source->shared_recipe());
   if (source->study()!=saved.study) throw UsageError("restart belongs to a different study");
   if (saved.population) {
-    auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,saved.exposure);
+    auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,
+                                                saved.exposure,motion);
     request.lod_alternative->initial_clones=saved.population->clones;
     request.restart=saved.state;
     return request;

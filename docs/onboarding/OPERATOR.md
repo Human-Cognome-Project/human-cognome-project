@@ -93,6 +93,19 @@ Enter `open DEFINITION REVISION` using the values from the first catalogue row. 
 
 A position save records the active timestep. Startup `--load FILE` uses that step unless you explicitly pass `--dt X`. Live `load FILE` restores the saved step when the replacement succeeds. Files from the original position-only format use their historical step of `1`. The local clock period and run/pause mode belong to the driver. Use `--paused` or pause before a live load when you want time to examine receiver tick zero.
 
+A retained population opened with `--exposure aggregate` or `--exposure parts`
+publishes each particle's weighted average of its acquired field targets once
+per tick. The receiving weight is its represented mass in that field.
+Coincident targets and distinct fields at the same centre keep their weights.
+A positive `dt` sets the model interval. Derive motion from successive
+completed positions in the same frame and their elapsed model time. The
+direct-target velocity slots contain their initialized zero values.
+Use `--legacy-motion` to compare force and velocity integration
+from the same starting positions. A fresh `--load FILE` uses the receiver's
+motion setting, and loading into an open study keeps that study's setting.
+Population events identify the setting in `motion`. Exported observations
+record it in `source.motion`.
+
 ### Open one letter from a retained catalogue
 
 On a fresh dedicated fixture, supply the retained addresses the publishing

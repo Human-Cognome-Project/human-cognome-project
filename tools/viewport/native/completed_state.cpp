@@ -230,7 +230,8 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
               {"delta",{number(0),number(1),number(2)}},
               {"recipient",{number(3),number(4),number(5)}},
               {"body_mass",number(6)}, {"source_mass",number(7)},
-              {"production_eligible",scalar(8) == 1}, {"extraction_valid",scalar(9) == 1}});
+              {"production_eligible",s.capacity.direct_targets() || scalar(8) == 1},
+              {"extraction_valid",scalar(9) == 1}});
         }
         out.numeric_copy_bytes += v.responses*8*sizeof(double);
         out.requested_readback_bytes += v.readback_bytes;

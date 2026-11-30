@@ -37,7 +37,7 @@ enum Count {
   Publications,
   SourceReads,
   ChildReads,
-  ForceReads,
+  ResponseReads,
   RecipientChecks,
   ConservativeWakes,
   WakeInfluenceReads,
@@ -215,6 +215,45 @@ std::array<Stmt *, 3> contribution(IRBuilder &b,
   for (int k = 0; k < 3; ++k)
     out[k] = b.create_local_load(result[k]);
   return out;
+}
+
+void gather_target(IRBuilder &b, const Args &a, Stmt *body) {
+  std::array<Stmt *, 3> position{};
+  std::array<AllocaStmt *, 3> sum{};
+  auto *weight = b.create_local_var(PrimitiveType::f64);
+  b.create_local_store(weight, b.get_float64(0));
+  for (int axis = 0; axis < 3; ++axis) {
+    position[axis] = read(b, a.bodies, cell(b, kPosX + axis, body));
+    sum[axis] = b.create_local_var(PrimitiveType::f64);
+    b.create_local_store(sum[axis], b.get_float64(0));
+  }
+  {
+    auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
+                                    read(b, a.offsets, cell(b, 1, body)), false,
+                                    1, 0, true);
+    auto rows = b.get_loop_guard(refs);
+    auto *ref = b.get_loop_index(refs);
+    const auto target = packet(b, a, read(b, a.influences, cell(b, 1, ref)));
+    // These local rows carry exact represented mass over exact body mass.
+    // Use the numerator directly and keep every ordered share, even at zero displacement.
+    auto *share = b.create_cast(read(b, a.weights, cell(b, 0, ref)), PrimitiveType::f64);
+    b.create_local_store(weight, b.create_add(b.create_local_load(weight), share));
+    for (int axis = 0; axis < 3; ++axis) {
+      auto *offset = b.create_sub(target[axis], position[axis]);
+      b.create_local_store(sum[axis], b.create_add(b.create_local_load(sum[axis]),
+                                                  b.create_mul(share, offset)));
+    }
+    count(b, a.stats, ResponseReads);
+    count(b, a.activity, ForceRequests);
+  }
+  auto *total = b.create_local_load(weight);
+  auto *divisor = b.create_select(b.create_cmp_gt(total, b.get_float64(0)), total, b.get_float64(1));
+  for (int axis = 0; axis < 3; ++axis) {
+    auto *target = b.create_add(position[axis], b.create_div(b.create_local_load(sum[axis]), divisor));
+    mark_nonfinite(b, a.stats, target, Errors);
+    // The separate publication phase consumes and clears these candidate-only lanes.
+    write(b, a.bodies, cell(b, kForceX + axis, body), target);
+  }
 }
 }  // namespace
 
@@ -665,6 +704,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
   const int threads = h.runtime_->cpu_threads();
   const bool scoped_rows = h.prepared_->capacity.scoped_rows();
   const bool scoped_responses = h.prepared_->capacity.scoped_responses();
+  const bool direct_targets = h.prepared_->capacity.direct_targets();
   {
     IRBuilder b;
     Args a(b);
@@ -704,24 +744,29 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     auto *loop = b.create_struct_for(particle_selection.cells, false, threads);
     auto scope = b.get_loop_guard(loop);
     auto *body = b.get_loop_index(loop);
-    auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
-                                    read(b, a.offsets, cell(b, 1, body)), false,
-                                    1, 0, true);
-    auto ref_scope = b.get_loop_guard(refs);
-    auto *ref = b.get_loop_index(refs);
-    auto *node = read(b, a.influences, cell(b, 1, ref));
-    auto child = packet(b, a, node);
-    // A local row uses its own node as the harmless second packet. This keeps
-    // the reader path uniform and never indexes a negative root parent.
-    auto parent = packet(b, a, read(b, a.influences, cell(b, 2, ref)));
-    auto f = contribution(b, a, body, ref, child, parent, true, scoped_responses);
-    count(b, a.stats, ForceReads);
-    count(b, a.activity, ForceRequests);
-    for (int k = 0; k < 3; ++k)
-      write(b, a.bodies, cell(b, kForceX + k, body),
-            b.create_add(read(b, a.bodies, cell(b, kForceX + k, body)), f[k]));
+    if (direct_targets) {
+      gather_target(b, a, body);
+    } else {
+      auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
+                                      read(b, a.offsets, cell(b, 1, body)), false,
+                                      1, 0, true);
+      auto ref_scope = b.get_loop_guard(refs);
+      auto *ref = b.get_loop_index(refs);
+      auto *node = read(b, a.influences, cell(b, 1, ref));
+      auto child = packet(b, a, node);
+      // A local row uses its own node as the harmless second packet. This keeps
+      // the reader path uniform and never indexes a negative root parent.
+      auto parent = packet(b, a, read(b, a.influences, cell(b, 2, ref)));
+      auto f = contribution(b, a, body, ref, child, parent, true, scoped_responses);
+      count(b, a.stats, ResponseReads);
+      count(b, a.activity, ForceRequests);
+      for (int k = 0; k < 3; ++k)
+        write(b, a.bodies, cell(b, kForceX + k, body),
+              b.create_add(read(b, a.bodies, cell(b, kForceX + k, body)), f[k]));
+    }
     kernels[0] = engine::CompiledKernel(
-        *h.runtime_, "live_hierarchy_force_" + suffix, b.extract_ir(),
+        *h.runtime_, (direct_targets ? "live_hierarchy_target_" : "live_hierarchy_force_") + suffix,
+        b.extract_ir(),
         signature(), engine::MathMode::Strict);
   }
   {
@@ -891,92 +936,97 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     count(b, a.stats, RecipientChecks);
     count(b, a.activity, GeometryChecks);
     count(b, a.activity, AdjacencyVisits);
-    std::array<AllocaStmt *, 3> before{}, after{};
-    for (int k = 0; k < 3; ++k) {
-      before[k] = b.create_local_var(PrimitiveType::f64);
-      after[k] = b.create_local_var(PrimitiveType::f64);
-      b.create_local_store(before[k], b.get_float64(0));
-      b.create_local_store(after[k], b.get_float64(0));
-    }
-    {
-      auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
-                                      read(b, a.offsets, cell(b, 1, body)),
-                                      false, 1, 0, true);
-      auto refs_scope = b.get_loop_guard(refs);
-      auto *ref = b.get_loop_index(refs);
-      count(b, a.stats, WakeInfluenceReads);
-      auto *cn = read(b, a.influences, cell(b, 1, ref)),
-           *pn = read(b, a.influences, cell(b, 2, ref));
-      auto c = packet(b, a, cn), p = packet(b, a, pn);
-      auto f0 = contribution(b, a, body, ref, substitute(b, cn, node, c, old),
-                             substitute(b, pn, node, p, old), false, scoped_responses);
-      auto f1 = contribution(b, a, body, ref, substitute(b, cn, node, c, next),
-                             substitute(b, pn, node, p, next), false, scoped_responses);
+    if (direct_targets) {
+      // A changed complete packet schedules its recipients for the next body phase.
+      particle_selection.activate(b, body);
+    } else {
+      std::array<AllocaStmt *, 3> before{}, after{};
       for (int k = 0; k < 3; ++k) {
-        b.create_local_store(
-            before[k], b.create_add(b.create_local_load(before[k]), f0[k]));
-        b.create_local_store(
-            after[k], b.create_add(b.create_local_load(after[k]), f1[k]));
+        before[k] = b.create_local_var(PrimitiveType::f64);
+        after[k] = b.create_local_var(PrimitiveType::f64);
+        b.create_local_store(before[k], b.get_float64(0));
+        b.create_local_store(after[k], b.get_float64(0));
       }
-    }
-    Stmt *different = b.create_cmp_ne(next[3], old[3]);
-    for (int k = 0; k < 3; ++k)
-      different = b.create_logical_or(
-          different, b.create_cmp_ne(b.create_local_load(before[k]),
-                                     b.create_local_load(after[k])));
-    // Pairwise deletion from a mixed publication set cannot by itself certify
-    // that the cumulative input equals the body's last evaluated input. Retain
-    // the existing kForce baseline and compare a fresh complete combined force,
-    // with canonical contacts. No new force cache or activity registry is
-    // needed.
-    for (int side = 0; side < 2; ++side) {
-      auto *off = side ? a.b_offsets : a.a_offsets,
-           *order = side ? a.b_order : a.a_order;
-      auto *contacts =
-          b.create_range_for(read(b, off, cell(b, 0, body)),
-                             read(b, off, cell(b, 1, body)), false, 1, 0, true);
-      auto contact = b.get_loop_guard(contacts);
-      count(b, a.stats, WakeContactReads);
-      auto *pair = read(b, order, {b.get_loop_index(contacts)});
-      auto *pa = read(b, a.pairs, cell(b, kContactA, pair));
-      auto *pb = read(b, a.pairs, cell(b, kContactB, pair));
-      std::array<Stmt *, 3> delta{};
+      {
+        auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
+                                        read(b, a.offsets, cell(b, 1, body)),
+                                        false, 1, 0, true);
+        auto refs_scope = b.get_loop_guard(refs);
+        auto *ref = b.get_loop_index(refs);
+        count(b, a.stats, WakeInfluenceReads);
+        auto *cn = read(b, a.influences, cell(b, 1, ref)),
+             *pn = read(b, a.influences, cell(b, 2, ref));
+        auto c = packet(b, a, cn), p = packet(b, a, pn);
+        auto f0 = contribution(b, a, body, ref, substitute(b, cn, node, c, old),
+                               substitute(b, pn, node, p, old), false, scoped_responses);
+        auto f1 = contribution(b, a, body, ref, substitute(b, cn, node, c, next),
+                               substitute(b, pn, node, p, next), false, scoped_responses);
+        for (int k = 0; k < 3; ++k) {
+          b.create_local_store(
+              before[k], b.create_add(b.create_local_load(before[k]), f0[k]));
+          b.create_local_store(
+              after[k], b.create_add(b.create_local_load(after[k]), f1[k]));
+        }
+      }
+      Stmt *different = b.create_cmp_ne(next[3], old[3]);
       for (int k = 0; k < 3; ++k)
-        delta[k] = b.create_sub(read(b, a.bodies, cell(b, kPosX + k, pb)),
-                                read(b, a.bodies, cell(b, kPosX + k, pa)));
-      const auto geom =
-          contact_geometry(b, delta, read(b, a.bodies, cell(b, kRadius, pa)),
-                           read(b, a.bodies, cell(b, kRadius, pb)), true);
-      auto *scale =
-          b.create_neg(b.create_mul(b.create_mul(a.stiffness, geom.penetration),
-                                    b.create_mul(geom.live, geom.inverse)));
-      for (int k = 0; k < 3; ++k) {
-        Stmt *force = b.create_mul(scale, delta[k]);
-        if (side)
-          force = b.create_neg(force);
-        b.create_local_store(
-            after[k], b.create_add(b.create_local_load(after[k]), force));
+        different = b.create_logical_or(
+            different, b.create_cmp_ne(b.create_local_load(before[k]),
+                                       b.create_local_load(after[k])));
+      // Pairwise deletion from a mixed publication set cannot by itself certify
+      // that the cumulative input equals the body's last evaluated input. Retain
+      // the existing kForce baseline and compare a fresh complete combined force,
+      // with canonical contacts. No new force cache or activity registry is
+      // needed.
+      for (int side = 0; side < 2; ++side) {
+        auto *off = side ? a.b_offsets : a.a_offsets,
+             *order = side ? a.b_order : a.a_order;
+        auto *contacts =
+            b.create_range_for(read(b, off, cell(b, 0, body)),
+                               read(b, off, cell(b, 1, body)), false, 1, 0, true);
+        auto contact = b.get_loop_guard(contacts);
+        count(b, a.stats, WakeContactReads);
+        auto *pair = read(b, order, {b.get_loop_index(contacts)});
+        auto *pa = read(b, a.pairs, cell(b, kContactA, pair));
+        auto *pb = read(b, a.pairs, cell(b, kContactB, pair));
+        std::array<Stmt *, 3> delta{};
+        for (int k = 0; k < 3; ++k)
+          delta[k] = b.create_sub(read(b, a.bodies, cell(b, kPosX + k, pb)),
+                                  read(b, a.bodies, cell(b, kPosX + k, pa)));
+        const auto geom =
+            contact_geometry(b, delta, read(b, a.bodies, cell(b, kRadius, pa)),
+                             read(b, a.bodies, cell(b, kRadius, pb)), true);
+        auto *scale =
+            b.create_neg(b.create_mul(b.create_mul(a.stiffness, geom.penetration),
+                                      b.create_mul(geom.live, geom.inverse)));
+        for (int k = 0; k < 3; ++k) {
+          Stmt *force = b.create_mul(scale, delta[k]);
+          if (side)
+            force = b.create_neg(force);
+          b.create_local_store(
+              after[k], b.create_add(b.create_local_load(after[k]), force));
+        }
       }
+      Stmt *baseline_changed = b.get_int32(0);
+      for (int k = 0; k < 3; ++k) {
+        auto *current = b.create_local_load(after[k]);
+        mark_nonfinite(b, a.stats, current, Errors);
+        baseline_changed = b.create_logical_or(
+            baseline_changed,
+            b.create_cmp_ne(current,
+                            read(b, a.bodies, cell(b, kForceX + k, body))));
+      }
+      {
+        auto conservative = b.get_if_guard(
+            b.create_if(b.create_logical_and(b.create_logical_not(different),
+                                             baseline_changed)),
+            true);
+        count(b, a.stats, ConservativeWakes);
+      }
+      auto wake = b.get_if_guard(
+          b.create_if(b.create_logical_or(different, baseline_changed)), true);
+      particle_selection.activate(b, body);
     }
-    Stmt *baseline_changed = b.get_int32(0);
-    for (int k = 0; k < 3; ++k) {
-      auto *current = b.create_local_load(after[k]);
-      mark_nonfinite(b, a.stats, current, Errors);
-      baseline_changed = b.create_logical_or(
-          baseline_changed,
-          b.create_cmp_ne(current,
-                          read(b, a.bodies, cell(b, kForceX + k, body))));
-    }
-    {
-      auto conservative = b.get_if_guard(
-          b.create_if(b.create_logical_and(b.create_logical_not(different),
-                                           baseline_changed)),
-          true);
-      count(b, a.stats, ConservativeWakes);
-    }
-    auto wake = b.get_if_guard(
-        b.create_if(b.create_logical_or(different, baseline_changed)), true);
-    particle_selection.activate(b, body);
     kernels[1] = engine::CompiledKernel(
         *h.runtime_, "live_hierarchy_poll_" + suffix, b.extract_ir(),
         signature(), engine::MathMode::Strict);

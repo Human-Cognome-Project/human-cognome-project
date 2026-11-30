@@ -848,10 +848,14 @@ Demand Activity::report(std::uint64_t exposed,
   d.particles_skipped = exposed - c[Evaluated];
   d.particles_moved = c[Moved];
   d.particles_woken = c[Woken];
-  d.force_requests = c[ForceRequests];
-  d.force_evaluations = c[Forces];
-  d.force_zero_response = c[ForceRequests] - c[Forces];
-  d.force_skipped = live_edges - c[ForceRequests];
+  if (prepared_ && prepared_->capacity.direct_targets()) {
+    d.target_rows = c[ForceRequests]; // Same per-body response span in either mode.
+  } else {
+    d.force_requests = c[ForceRequests];
+    d.force_evaluations = c[Forces];
+    d.force_zero_response = c[ForceRequests] - c[Forces];
+    d.force_skipped = live_edges - c[ForceRequests];
+  }
   d.contact_evaluations = c[Contacts];
   d.gate_checks =
       c[Evaluated] + std::uint64_t(c[GeometryChecks]) + c[ForceRequests];

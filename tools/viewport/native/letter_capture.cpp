@@ -115,11 +115,12 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
       auto request = [&] {
         if (saved)
           return viewport::retained_restart_submission(
-              std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),*saved,input.path);
+              std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),*saved,input.path,
+              input.population_motion);
         if (exposure)
           return viewport::retained_population_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
-              input.insertion_slots,exposure);
+              input.insertion_slots,exposure,input.population_motion);
         auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
         return viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);
       }();
