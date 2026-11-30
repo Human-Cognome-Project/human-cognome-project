@@ -64,7 +64,7 @@ Stmt *body(IRBuilder &b, ArgLoadStmt *particles, ArgLoadStmt *starts,
                   read(b, starts,
                        cell(b, f, b.create_sub(state, b.get_int32(2)))),
                   profile.body_fraction_bits)
-            : read(b, starts, cell(b, f, b.create_sub(state, b.get_int32(2)))));
+            : b.create_cast(read(b, starts, cell(b, f, b.create_sub(state, b.get_int32(2)))), type));
   }
   {
     auto guard = b.get_if_guard(branch, false);
@@ -92,6 +92,8 @@ void finite(IRBuilder &b, ArgLoadStmt *status, Stmt *v, bool wide,
 void Harness::prepare_update_execution() {
   auto &s = *prepared_;
   const auto f = real_type(), i = PrimitiveType::i32;
+  const auto input_type = detail::real_type(profile_.transactional());
+  const auto fixture = engine::Param::array(input_type, 2);
   const auto fv = engine::Param::array(f), fa = engine::Param::array(f, 2),
              iv = engine::Param::array(i), ia = engine::Param::array(i, 2),
              integer = engine::Param::scalar(i);
@@ -107,12 +109,12 @@ void Harness::prepare_update_execution() {
     auto *particles = array(b, 0, f, 2), *groups = array(b, 1, f, 2),
          *edges = array(b, 2, i, 2), *shares = array(b, 3, PrimitiveType::f32),
          *out = array(b, 4, f), *v = array(b, 5, i),
-         *starts = array(b, 6, f, 2), *offsets = array(b, 7, i, 2),
+         *starts = array(b, 6, input_type, 2), *offsets = array(b, 7, i, 2),
          *order = array(b, 8, i), *status = array(b, 9, i),
          *selected = array(b, 10, i), *focus = array(b, 11, f),
          *delta = array(b, 13, f, 2);
     auto *ratios =
-        profile_.wide() ? array(b, 14, PrimitiveType::u64, 1) : nullptr;
+        profile_.transactional() ? array(b, 14, PrimitiveType::u64, 1) : nullptr;
     auto *fcount = b.create_arg_load({12}, i, false, 0);
     auto *hierarchy =
         live ? static_cast<Stmt *>(b.create_arg_load({15}, i, false, 0))
@@ -140,7 +142,7 @@ void Harness::prepare_update_execution() {
           b.create_local_store(anchor[axis], real(b, 0));
           b.create_local_store(weighted[axis], real(b, 0));
           auto *existing = b.create_if(
-              profile_.wide() ? static_cast<Stmt *>(b.get_int32(0))
+              profile_.transactional() ? static_cast<Stmt *>(b.get_int32(0))
                               : b.create_cmp_eq(state, b.get_int32(2)));
           {
             auto old = b.get_if_guard(existing, true);
@@ -169,10 +171,10 @@ void Harness::prepare_update_execution() {
           auto *member = read(b, edges, cell(b, kEdgeParticle, edge));
           auto *m = b.create_mul(
               body(b, particles, starts, v, kMass, member, f, profile_),
-              profile_.wide()
-                  ? detail::source_ratio(b, ratios, edge, std::max(edges_, 1))
+              profile_.transactional()
+                  ? detail::source_ratio(b, ratios, edge, std::max(edges_, 1), f)
                   : read(b, shares, {edge}));
-          if (profile_.wide()) {
+          if (profile_.transactional()) {
             auto bad = b.get_if_guard(
                 b.create_if(b.create_cmp_le(m, real(b, 0))), true);
             b.create_atomic_or(b.create_external_ptr(status, {b.get_int32(0)}),
@@ -207,7 +209,7 @@ void Harness::prepare_update_execution() {
           // A fresh reduction already includes old pending member motion.
           write(b, out, {plus(b, row, (8 + axis) * gs)}, result.residue);
           write(b, out, {plus(b, row, (11 + axis) * gs)},
-                profile_.wide()
+                profile_.transactional()
                     ? static_cast<Stmt *>(b.create_select(
                           b.create_cmp_eq(state, b.get_int32(2)),
                           read(b, groups, cell(b, kCenX + axis, row)),
@@ -283,9 +285,9 @@ void Harness::prepare_update_execution() {
     }
     finite(b, status, get(b, out, 14 * gs), profile_.wide());
     auto candidate_parameters = detail::ratio_parameters(
-        {fa, fa, ia, engine::Param::array(PrimitiveType::f32), fv, iv, fa, ia,
+        {fa, fa, ia, engine::Param::array(PrimitiveType::f32), fv, iv, fixture, ia,
          iv, iv, iv, fv, integer, fa},
-        profile_.wide());
+        profile_.transactional());
     if (live)
       candidate_parameters.push_back(integer);
     update_candidate_ = engine::CompiledKernel(
@@ -301,7 +303,7 @@ void Harness::prepare_update_execution() {
          *ps = array(b, 4, i, 2), *pd = array(b, 5, f, 2),
          *flags = array(b, 6, i, 2), *gd = array(b, 7, f, 2),
          *focus = array(b, 8, f), *derived = array(b, 9, f),
-         *v = array(b, 10, i), *starts = array(b, 11, f, 2),
+         *v = array(b, 10, i), *starts = array(b, 11, input_type, 2),
          *dest = array(b, 12, i), *status = array(b, 14, i);
     auto *radial = b.create_arg_load({13}, i, false, 0);
     auto *hierarchy =
@@ -334,10 +336,10 @@ void Harness::prepare_update_execution() {
                     ? detail::publish_position(
                           b, read(b, starts, cell(b, field, command)),
                           profile_.body_fraction_bits)
-                    : read(b, starts, cell(b, field, command)));
+                    : b.create_cast(read(b, starts, cell(b, field, command)), f));
         // Test adapter supplies a validated initial determiner, not survivor
         // state.
-        write(b, determined, {target}, read(b, starts, cell(b, 11, command)));
+        write(b, determined, {target}, b.create_cast(read(b, starts, cell(b, 11, command)), f));
         for (int j = 0; j < 2; ++j)
           write(b, ps, cell(b, j, target), b.get_int32(0));
         for (int j = 0; j < 3; ++j)
@@ -418,7 +420,7 @@ void Harness::prepare_update_execution() {
     for (int j = 0; j < 11; ++j)
       put(b, focus, j, get(b, derived, 14 * gs + 1 + j));
     std::vector<engine::Param> commit_parameters{
-        fa, fa, fv, fv, ia, fa, ia, fa, fv, fv, iv, fa, iv, integer, iv};
+        fa, fa, fv, fv, ia, fa, ia, fa, fv, fv, iv, fixture, iv, integer, iv};
     if (live)
       commit_parameters.push_back(integer);
     update_commit_ = engine::CompiledKernel(
@@ -484,7 +486,7 @@ void Harness::launch_update_candidate(bool hierarchy) {
     ctx.set_arg_ndarray({13}, *activity_->group_delta);
   }
   engine::argument_int(ctx, 12, int(s.candidate_focus_count));
-  if (profile_.wide() && !ctx.prepared)
+  if (profile_.transactional() && !ctx.prepared)
     ctx.set_arg_ndarray({14}, *s.candidate_ratios_array);
   if (s.capacity.limits()[Budget::LiveResponses])
     engine::argument_int(ctx, 15, hierarchy);
@@ -550,7 +552,7 @@ UpdateResult Harness::replace_current_focus(
   };
   if (expected != s.generation)
     return reject(UpdateStatus::Stale);
-  if (!profile_.wide() || !tick_execution_ || !live_hierarchy_installed())
+  if (!profile_.transactional() || !tick_execution_ || !live_hierarchy_installed())
     return reject(UpdateStatus::Unsupported);
   if (count > l[Budget::Focus])
     return exhausted(Budget::Focus, count, l[Budget::Focus]);
@@ -972,7 +974,7 @@ UpdateResult Harness::update_prepared_impl(
     if (particle && mode == PreparedUpdateMode::FixtureCommit) {
       for (int field = 0; field < 12; ++field)
         if (!std::isfinite(s.new_row_values[field * std::size_t(bs) + c]) ||
-            (profile_.wide() &&
+            (profile_.transactional() &&
              !NumericalProfile::supported_real(
                  s.new_row_values[field * std::size_t(bs) + c])))
           return reject(UpdateStatus::InvalidNumerics);
@@ -1119,7 +1121,7 @@ UpdateResult Harness::update_prepared_impl(
     }
     s.candidate_focus[i] = selected.record;
   }
-  if (profile_.wide() &&
+  if (profile_.transactional() &&
       !s.prepare_ratios(true, candidate.edges, answer.structural_visits))
     return reject(UpdateStatus::InvalidInput);
   if (projection) {
@@ -1168,7 +1170,7 @@ UpdateResult Harness::update_prepared_impl(
       if (a == s.live.edges || b == candidate.edges ||
           !same(s.edges[a].first, s.prospective_edges[b].first) ||
           s.edges[a].share != s.prospective_edges[b].share ||
-          (profile_.wide() &&
+          (profile_.transactional() &&
            s.source_counts[a] != s.prospective_source_counts[b])) {
         s.validation[p + row] = 2;
         break;
@@ -1262,7 +1264,7 @@ UpdateResult Harness::update_prepared_impl(
              s.new_row_values.bytes());
     upload(*s.candidate_offsets_array, offsets, 2 * gs * sizeof(int));
     upload(*s.candidate_order_array, order, es * sizeof(int));
-    if (profile_.wide())
+    if (profile_.transactional())
       upload(*s.candidate_ratios_array, s.candidate_ratios.data(),
              s.candidate_ratios.size() * sizeof(std::uint64_t));
     if (refresh && !live_hierarchy_->stage_refresh(answer))
@@ -1398,7 +1400,7 @@ UpdateResult Harness::update_prepared_impl(
     s.source_counts.swap(s.prospective_source_counts);
     s.contacts.swap(s.prospective_contacts);
     s.live = candidate;
-    if (profile_.wide()) {
+    if (profile_.transactional()) {
       std::copy_n(s.candidate_ratios.begin(), 2 * es, s.live_ratios.begin());
       std::fill(s.live_ratios.begin() + 2 * es, s.live_ratios.end(), 0);
       for (int row = 0; row < g; ++row)

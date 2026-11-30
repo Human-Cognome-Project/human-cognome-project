@@ -43,5 +43,6 @@ double retained_population_units(const warm::Node &);
 assembly::PreparedStudySubmission retained_population_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,field::HostPath,
     std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure={},
-    field::PreparedMotion motion=field::PreparedMotion::ForceVelocity);
+    field::PreparedMotion motion=field::PreparedMotion::ForceVelocity,
+    field::NumericalProfile profile=field::NumericalProfile::trial());
 }

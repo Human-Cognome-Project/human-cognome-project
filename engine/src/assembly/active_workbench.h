@@ -26,6 +26,12 @@ struct ActiveReport {
   field::Demand demand;
   field::NumericalProfile numerical_profile{};
   std::vector<double> particles64, groups64, determined64;
+  double particle_value(std::size_t index) const {
+    return numerical_profile.wide() ? particles64.at(index) : particles.at(index);
+  }
+  double group_value(std::size_t index) const {
+    return numerical_profile.wide() ? groups64.at(index) : groups.at(index);
+  }
   // Prepared observations are historical values after either an edit or tick.
   // Legacy reports retain their existing logical-generation contract.
   std::optional<std::uint64_t> prepared_generation{}, prepared_completed_tick{};

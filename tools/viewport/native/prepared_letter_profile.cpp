@@ -607,7 +607,7 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
 assembly::PreparedStudySubmission retained_population_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source, field::HostPath path,
     std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure,
-    field::PreparedMotion motion) {
+    field::PreparedMotion motion, field::NumericalProfile profile) {
   using namespace assembly;
   using field::Budget;
   std::shared_ptr<const ActiveAssembly> parts;
@@ -680,7 +680,6 @@ assembly::PreparedStudySubmission retained_population_submission(
   // work limits only. The backing reservations above are linear in source rows.
   limits[Budget::CascadeWork] = 64*(reserved_rows+1)*(reserved_rows+1);
   limits[Budget::TickWork] = 64*reserved_edges*(reserved_edges+1) + 512*(reserved_rows+1);
-  const auto profile = field::NumericalProfile::trial();
   constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
       limits,false,profile,mode) + 256*1024*1024;

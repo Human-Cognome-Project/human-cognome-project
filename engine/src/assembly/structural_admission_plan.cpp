@@ -146,7 +146,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     if (required > limits[kind])
       throw Refusal{AdmissionPlanStatus::CapacityExhausted,{kind,required,limits[kind]}};
   };
-  need(capacity.profile().wide() && recipe.recipe_version == 2 &&
+  need(capacity.profile().transactional() && recipe.recipe_version == 2 &&
        assembly.inputs_available() && !assembly.local_,AdmissionPlanStatus::Unsupported);
   need(w.equal(b.source.owner,assembly.owner()) && w.equal(b.source.study,assembly.study()) &&
        w.equal(b.source.generation,assembly.generation()) &&

@@ -14,6 +14,13 @@ inline CentroidCoordinate centroid_coordinate(taichi::lang::IRBuilder &b,
                                               taichi::lang::Stmt *mass,
                                               NumericalProfile profile = {}) {
   using namespace taichi::lang;
+  if (profile.retained_float()) {
+    auto *zero = b.get_float32(0);
+    auto *positive = b.create_cmp_gt(mass, zero);
+    auto *denom = b.create_select(positive, mass, b.get_float32(1));
+    auto *next = b.create_select(positive, b.create_add(before, b.create_div(offset, denom)), zero);
+    return {next, zero, next};
+  }
   if (profile.wide()) {
     auto *positive = b.create_cmp_gt(mass, b.get_float64(0));
     auto *denom = b.create_select(positive, mass, b.get_float64(1));

@@ -38,8 +38,14 @@ export function validateSnapshot(value) {
       comparisons.add(c.comparison); fields.add(key);
     }
     requireValue((e.mode === 'installed_hierarchy') === (e.comparisons.length > 0), 'Hierarchy mode disagrees with comparison metadata.');
-    if (e.mode === 'installed_hierarchy')
-      requireValue(value.numerics?.profile === 'trial_f64' && e.prepared_generation !== null, 'Missing hierarchy precision/generation.');
+    if (e.mode === 'installed_hierarchy') {
+      const precision = value.numerics;
+      requireValue(['trial_f64', 'retained_f32'].includes(precision?.profile) &&
+        e.prepared_generation !== null && e.comparisons.every(c =>
+          c.calculation_bits === precision.storage_bits && c.storage_bits === precision.storage_bits &&
+          (precision.profile === 'trial_f64' || c.fraction_bits === 23)),
+        'Missing or inconsistent hierarchy precision/generation.');
+    }
   }
   requireValue((capture.tick === '0') === (capture.phase === 'published_seeded'), 'Tick and capture phase disagree.');
   if (value.intent) {

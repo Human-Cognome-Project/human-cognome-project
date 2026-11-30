@@ -14,9 +14,8 @@ case "$exit_mode" in
     set -- "$@" --paused --dt 0.000001 --exposure aggregate --insertion-slots 2 \
       --letter 02.00.00.00.03 --letter 02.01.00.00.1Y ;;
   population-aggregate|population-parts)
-    set -- "$@" --paused --dt 0.000001 --exposure "${exit_mode#population-}" \
-      --letter 02.00.00.00.03 --letter 02.01.00.00.1Y --letter 02.01.00.00.03
-    if [[ $exit_mode == population-parts ]]; then set -- "$@" --insertion-slots 1; fi ;;
+    set -- "$@" --paused --dt 0.000001 --exposure "${exit_mode#population-}" --insertion-slots 1 \
+      --letter 02.00.00.00.03 --letter 02.01.00.00.1Y --letter 02.01.00.00.03 ;;
   live-insertion)
     set -- "$@" --paused --dt 0.001 --exposure aggregate --insertion-slots 2 \
       --letter 02.00.20.00.1W ;;
@@ -214,6 +213,7 @@ if [[ $exit_mode == population-restart ]]; then
     test "$(json_number saved_tick)" -eq "$1"
     test "$(json_number completed_tick)" -eq 0
     test "$(positions)" = "$2"
+    [[ "$event" == *'"profile":"retained_f32","storage_bits":32'* ]]
     [[ "$event" == *'"focal_fields":[]'* ]]
     live_bodies=$(printf '%s\n' "$2" | wc -l)
     test "$(printf '%s\n' "$event" | tr '{' '\n' | awk '/"velocity":\[0\.0,0\.0,0\.0\]/ { ++n } END { print n+0 }')" -eq "$live_bodies"
@@ -242,6 +242,7 @@ if [[ $exit_mode == population-restart ]]; then
   send open
   receive '"command":"open"'
   receive '"command":"create"'
+  [[ "$event" == *'"body_fraction_bits":22,"field_fraction_bits":23,"profile":"retained_f32","storage_bits":32'* ]]
   send tick 1
   receive '"completed_tick":1,'
   send insert 10 2
@@ -393,24 +394,36 @@ if [[ $exit_mode == population-* ]]; then
   [[ "$event" == *'"status":"ok"'* && "$event" == *'"completed_tick":1,'* &&
      "$event" == *'"contacts":0,'* && "$event" == *'"geometry_work":0,'* &&
      "$event" == *'"contact_evaluations":0,'* ]]
-  if [[ $exposure == parts ]]; then
-    step=population-parts-insertion
-    inserted_parts() {
-      printf '%s\n' "$event" | tr '{' '\n' |
-        sed -nE 's|^"aggregate":"[^"]+/0",.*"id":"[^"]+/0/(0/[01])",.*"position":\[([^]]+)\].*|\1 \2|p'
-    }
-    send insert 0 2
-    receive '"queued":true'
-    test "$(json_number completed_tick)" -eq 1
-    test -z "$(inserted_parts)"
-    send tick 1
-    receive '"tick":2}'
-    [[ "$event" == *'"status":"ok","structure_visits":'* ]]
-    test "$(inserted_parts)" = "$(printf '0/0 0.0,0.0,0.0\n0/1 0.0,0.0,0.0')"
-    send tick 1
-    receive '"completed_tick":3,'
-    inserted_parts | awk '$2=="0.0,0.0,0.0" { exit 1 } END { if (NR!=2) exit 1 }'
-  fi
+  step=population-insertion
+  inserted_positions() {
+    printf '%s\n' "$event" | tr '{' '\n' |
+      sed -nE 's|^"aggregate":"[^"]+/0",.*"position":\[([^]]+)\].*|\1|p'
+  }
+  expected_bodies=1
+  if [[ $exposure == parts ]]; then expected_bodies=2; fi
+  represented='0.10000000149011612,-0.20000000298023224,0.25'
+  before_insertion=$(json_number generation)
+  send insert 0 2 3.4028236e38 0 0
+  receive '"status":"invalid_numerics"'
+  [[ "$event" == *'"queued":false'* ]]
+  test "$(json_number generation)" -eq "$before_insertion"
+  test "$(json_number completed_tick)" -eq 1
+  test -z "$(inserted_positions)"
+  send insert 0 2 0.1 -0.2 0.25
+  receive '"queued":true'
+  test "$(json_number completed_tick)" -eq 1
+  test -z "$(inserted_positions)"
+  send tick 1
+  receive '"tick":2}'
+  [[ "$event" == *'"status":"ok","structure_visits":'* ]]
+  test "$(inserted_positions | wc -l)" -eq "$expected_bodies"
+  test "$(inserted_positions | sort -u)" = "$represented"
+  send tick 1
+  receive '"completed_tick":3,'
+  [[ "$event" == *'"status":"ok"'* ]]
+  test "$(json_number target_rows)" -gt 0
+  inserted_positions | awk -v point="$represented" -v bodies="$expected_bodies" \
+    '$0 == point { exit 1 } END { if (NR!=bodies) exit 1 }'
   step=population-exchange
   opposite=parts
   if [[ $exposure == parts ]]; then opposite=aggregate; fi
@@ -429,9 +442,9 @@ if [[ $exit_mode == population-* ]]; then
   [[ "$event" == *'"status":"ok"'* && "$event" == *'"exposure":"'"$exposure"'"'* ]]
   test "$(json_number completed_tick)" -eq "$before_tick"
   test "$(json_number generation)" -eq "$((before_generation+2))"
-  if [[ $exposure == parts ]]; then test "$(inserted_parts | wc -l)" -eq 2; fi
-  release_catalogue 0
-  printf 'PASS: retained population at %s exposure opened, ticked, exchanged and released\n' "$exposure"
+  test "$(inserted_positions | wc -l)" -eq "$expected_bodies"
+  release_catalogue 1
+  printf 'PASS: retained %s population refused overflow, published a fractional insertion, ticked, exchanged and released\n' "$exposure"
   exit 0
 fi
 if [[ $exit_mode == catalogue* ]]; then

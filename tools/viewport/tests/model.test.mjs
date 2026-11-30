@@ -215,6 +215,11 @@ test('completed native hierarchy metadata preserves backend, mappings and per-no
   bad(v => v.execution.mode = 'flat');
   bad(v => v.execution.prepared_generation = null);
   bad(v => v.numerics.profile = 'legacy_f32');
+  f.numerics = {profile: 'retained_f32', storage_bits: 32, body_fraction_bits: 22, field_fraction_bits: 23};
+  bad(v => v.execution.comparisons[0].fraction_bits = 23);
+  Object.assign(f.execution.comparisons[0], {calculation_bits: 32, storage_bits: 32, fraction_bits: 23});
+  assert.equal(validateSnapshot(f), f);
+  bad(v => v.execution.comparisons[0].fraction_bits = 22);
 });
 
 test('candidate observation separates status, refusal, freshness and occurrence mapping', async () => {

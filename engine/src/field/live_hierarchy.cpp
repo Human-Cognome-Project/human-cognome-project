@@ -70,8 +70,9 @@ struct Args {
       *a_order, *b_offsets, *b_order;
   Stmt *nodes, *gravity, *op, *stiffness;
   ArgLoadStmt *visits, *group_flags;
-  explicit Args(IRBuilder &b) {
-    const auto d = PrimitiveType::f64, i = PrimitiveType::i32,
+  const bool wide;
+  Args(IRBuilder &b, bool wide) : wide(wide) {
+    const auto d = real_type(wide), i = PrimitiveType::i32,
                u = PrimitiveType::u64;
     values = array(b, 0, d, 2);
     selector = array(b, 1, i);
@@ -104,10 +105,11 @@ struct Args {
     visits = array(b, 28, PrimitiveType::i64, 2);
     group_flags = array(b, 29, PrimitiveType::i32, 2);
   }
+  Stmt *real(IRBuilder &b, double value) const { return real_constant(b,wide,value); }
 };
-std::vector<engine::Param> signature() {
+std::vector<engine::Param> signature(bool wide) {
   using engine::Param;
-  const auto d = PrimitiveType::f64, i = PrimitiveType::i32,
+  const auto d = real_type(wide), i = PrimitiveType::i32,
              u = PrimitiveType::u64, l = PrimitiveType::i64;
   return {Param::array(d, 2), Param::array(i),    Param::array(i, 2),
           Param::array(i),    Param::array(i, 2), Param::array(u, 2),
@@ -218,14 +220,15 @@ std::array<Stmt *, 3> contribution(IRBuilder &b,
 }
 
 void gather_target(IRBuilder &b, const Args &a, Stmt *body) {
+  const auto type = real_type(a.wide);
   std::array<Stmt *, 3> position{};
   std::array<AllocaStmt *, 3> sum{};
-  auto *weight = b.create_local_var(PrimitiveType::f64);
-  b.create_local_store(weight, b.get_float64(0));
+  auto *weight = b.create_local_var(type);
+  b.create_local_store(weight, a.real(b,0));
   for (int axis = 0; axis < 3; ++axis) {
     position[axis] = read(b, a.bodies, cell(b, kPosX + axis, body));
-    sum[axis] = b.create_local_var(PrimitiveType::f64);
-    b.create_local_store(sum[axis], b.get_float64(0));
+    sum[axis] = b.create_local_var(type);
+    b.create_local_store(sum[axis], a.real(b,0));
   }
   {
     auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
@@ -236,7 +239,7 @@ void gather_target(IRBuilder &b, const Args &a, Stmt *body) {
     const auto target = packet(b, a, read(b, a.influences, cell(b, 1, ref)));
     // These local rows carry exact represented mass over exact body mass.
     // Use the numerator directly and keep every ordered share, even at zero displacement.
-    auto *share = b.create_cast(read(b, a.weights, cell(b, 0, ref)), PrimitiveType::f64);
+    auto *share = b.create_cast(read(b, a.weights, cell(b, 0, ref)), type);
     b.create_local_store(weight, b.create_add(b.create_local_load(weight), share));
     for (int axis = 0; axis < 3; ++axis) {
       auto *offset = b.create_sub(target[axis], position[axis]);
@@ -247,17 +250,17 @@ void gather_target(IRBuilder &b, const Args &a, Stmt *body) {
     count(b, a.activity, ForceRequests);
   }
   auto *total = b.create_local_load(weight);
-  auto *divisor = b.create_select(b.create_cmp_gt(total, b.get_float64(0)), total, b.get_float64(1));
+  auto *divisor = b.create_select(b.create_cmp_gt(total, a.real(b,0)), total, a.real(b,1));
   for (int axis = 0; axis < 3; ++axis) {
     auto *target = b.create_add(position[axis], b.create_div(b.create_local_load(sum[axis]), divisor));
-    mark_nonfinite(b, a.stats, target, Errors);
+    mark_nonfinite(b, a.stats, target, Errors, a.wide);
     // The separate publication phase consumes and clears these candidate-only lanes.
     write(b, a.bodies, cell(b, kForceX + axis, body), target);
   }
 }
 }  // namespace
 
-void LiveHierarchy::append_layout(const BudgetDemand &l,
+void LiveHierarchy::append_layout(const BudgetDemand &l, NumericalProfile profile,
                                   std::vector<StorageExtent> &out) {
   if (!l[Budget::LiveResponses])
     return;
@@ -273,9 +276,11 @@ void LiveHierarchy::append_layout(const BudgetDemand &l,
       throw std::overflow_error("live hierarchy workspace overflow");
     out.push_back({name, n, bytes, copies, n * bytes * copies});
   };
-  add("live-publication-slots", 8 * h, 8);
+  add("live-publication-slots", 8 * h, profile.bytes(), 1);
+  add("live-publication-inspection", 8 * h, profile.bytes(), 1);
   add("live-publication-selectors", h, 4);
-  add("live-previous-publication", 4 * h, 8);
+  add("live-previous-publication", 4 * h, profile.bytes(), 1);
+  add("live-previous-inspection", 4 * h, profile.bytes(), 1);
   add("live-node-controls", Columns * h, 4);
   add("live-children", physical(l[Budget::CascadeLinks]), 4);
   add("live-source-records", 2 * s, 4);
@@ -297,9 +302,9 @@ void LiveHierarchy::append_layout(const BudgetDemand &l,
   add("live-node-identities", h, sizeof(CascadeNode), 1);
   add("live-source-identities", s, sizeof(CascadeSourceRow), 1);
   add("live-logical-order", h, sizeof(int), 1);
-  add("refresh-slots", 8 * h, sizeof(double), 1);
+  add("refresh-slots", 8 * h, profile.bytes(), 1);
   add("refresh-selectors", h, sizeof(int), 1);
-  add("refresh-history", 4 * h, sizeof(double), 1);
+  add("refresh-history", 4 * h, profile.bytes(), 1);
   add("refresh-node-controls", Columns * h, sizeof(int));
   add("refresh-children", physical(l[Budget::CascadeLinks]), sizeof(int));
   add("refresh-sources", 2 * s, sizeof(int));
@@ -409,8 +414,13 @@ struct LiveHierarchy::Impl {
 #endif
     inspection.nodes.resize(H);
     inspection.order.resize(H);
-    inspection.slots.resize(8 * H);
-    inspection.previous.resize(4 * H);
+    if (h.profile_.wide()) {
+      inspection.slots.resize(8 * H);
+      inspection.previous.resize(4 * H);
+    } else {
+      inspection.slots32.resize(8 * H);
+      inspection.previous32.resize(4 * H);
+    }
     inspection.selectors.resize(H);
     inspection.fields.resize(H);
     inspection.visits.resize(2 * H);
@@ -424,13 +434,14 @@ struct LiveHierarchy::Impl {
     intent_observation = std::make_unique<Ndarray>(
         &h.runtime_->program(), PrimitiveType::f64, std::vector<int>{13, std::max(P, 1)});
     h.runtime_->program().fill_ndarray_fast_u32(intent_observation.get(), 0);
+    const auto real = h.real_type();
     const std::array<DataType, 19> types{
-        PrimitiveType::f64, PrimitiveType::i32, PrimitiveType::i32,
+        real, PrimitiveType::i32, PrimitiveType::i32,
         PrimitiveType::i32, PrimitiveType::i32, PrimitiveType::u64,
-        PrimitiveType::u64, PrimitiveType::f64, PrimitiveType::f64,
+        PrimitiveType::u64, real, real,
         PrimitiveType::i32, PrimitiveType::i32, PrimitiveType::u64,
-        PrimitiveType::i32, PrimitiveType::f64, PrimitiveType::i64,
-        PrimitiveType::i64, PrimitiveType::f64, PrimitiveType::i32,
+        PrimitiveType::i32, real, PrimitiveType::i64,
+        PrimitiveType::i64, real, PrimitiveType::i32,
         PrimitiveType::i32};
     const std::array<std::vector<int>, 19> shapes{
         {{8, H},
@@ -641,7 +652,7 @@ void LiveHierarchy::Impl::prepare_intent_observation() {
 void LiveHierarchy::Impl::prepare_response_observation() {
   IRBuilder b;
   const bool scoped_responses = h.prepared_->capacity.scoped_responses();
-  Args a(b);
+  Args a(b, h.profile_.wide());
   auto *out = array(b, 30, PrimitiveType::f64, 2);
   auto *n = b.create_arg_load({31}, PrimitiveType::i32, false, 0);
   auto *loop = b.create_range_for(b.get_int32(0), n, false, h.runtime_->cpu_threads());
@@ -657,26 +668,27 @@ void LiveHierarchy::Impl::prepare_response_observation() {
         ? b.create_cmp_eq(kind,b.get_int32(int(LiveResponseKind::ScopedInherited))) : nullptr;
     auto child = packet(b, a, node), ancestor = packet(b, a, parent);
     Stmt *valid = b.get_int32(1);
-    for (auto *v : child) valid = b.create_logical_and(valid, supported_real(b, v));
-    for (auto *v : ancestor) valid = b.create_logical_and(valid, supported_real(b, v));
+    for (auto *v : child) valid = b.create_logical_and(valid, supported_real(b, v, a.wide));
+    for (auto *v : ancestor) valid = b.create_logical_and(valid, supported_real(b, v, a.wide));
     for (int k = 0; k < 3; ++k) {
       auto *position = read(b, a.bodies, cell(b, kPosX + k, body));
       auto *left = b.create_select(inherited, ancestor[k], child[k]);
       auto *right = b.create_select(inherited, child[k], position);
       if (scoped) right = b.create_select(scoped,position,right);
       auto *d = b.create_sub(left, right);
-      valid = b.create_logical_and(valid, supported_real(b, position));
-      valid = b.create_logical_and(valid, supported_real(b, d));
+      valid = b.create_logical_and(valid, supported_real(b, position, a.wide));
+      valid = b.create_logical_and(valid, supported_real(b, d, a.wide));
       valid = b.create_logical_and(valid, b.create_logical_not(
-          b.create_logical_and(b.create_cmp_eq(d, b.get_float64(0)),
+          b.create_logical_and(b.create_cmp_eq(d, a.real(b,0)),
                                b.create_cmp_ne(left, right))));
-      write(b, out, cell(b, k, ref), d);
-      write(b, out, cell(b, 3 + k, ref), position);
+      write(b, out, cell(b, k, ref), b.create_cast(d, PrimitiveType::f64));
+      write(b, out, cell(b, 3 + k, ref), b.create_cast(position, PrimitiveType::f64));
     }
     auto *mass = read(b, a.bodies, cell(b, kMass, body));
-    valid = b.create_logical_and(valid, supported_real(b, mass));
-    write(b, out, cell(b, 6, ref), mass);
-    write(b, out, cell(b, 7, ref), b.create_select(inherited, ancestor[3], child[3]));
+    valid = b.create_logical_and(valid, supported_real(b, mass, a.wide));
+    write(b, out, cell(b, 6, ref), b.create_cast(mass, PrimitiveType::f64));
+    write(b, out, cell(b, 7, ref),
+          b.create_cast(b.create_select(inherited, ancestor[3], child[3]), PrimitiveType::f64));
     auto *source_node = b.create_select(inherited, parent, node);
     Stmt *eligible = b.create_logical_and(read(b, a.cfg, cell(b, MultipleBodies, source_node)),
         b.create_logical_or(b.create_cmp_eq(kind, b.get_int32(0)),
@@ -688,7 +700,7 @@ void LiveHierarchy::Impl::prepare_response_observation() {
     write(b, out, cell(b, 8, ref), b.create_select(eligible, b.get_float64(1), b.get_float64(0)));
     write(b, out, cell(b, 9, ref), b.create_select(valid, b.get_float64(1), b.get_float64(0)));
   }
-  auto params = signature();
+  auto params = signature(h.profile_.wide());
   params.push_back(engine::Param::array(PrimitiveType::f64, 2));
   params.push_back(engine::Param::scalar(PrimitiveType::i32));
   response_kernel = engine::CompiledKernel(*h.runtime_,
@@ -707,7 +719,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
   const bool direct_targets = h.prepared_->capacity.direct_targets();
   {
     IRBuilder b;
-    Args a(b);
+    Args a(b, h.profile_.wide());
     auto *reset = b.create_if(b.create_cmp_eq(a.op, b.get_int32(0)));
     {
       auto guard = b.get_if_guard(reset, true);
@@ -723,24 +735,24 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       write(b, a.group_flags, cell(b, Flagged, f), b.get_int32(0));
       write(b, a.group_flags, cell(b, Changed, f), b.get_int32(0));
       for (int k = kAccX; k <= kAccM; ++k)
-        write(b, a.groups, cell(b, k, f), b.get_float64(0));
+        write(b, a.groups, cell(b, k, f), a.real(b,0));
       for (int k = 0; k < 4; ++k) {
         auto *previous = read(b, a.groups, cell(b, k, f));
         write(b, a.old, cell(b, k, node), previous);
         write(b, a.groups, cell(b, k, f), read(b, a.values, cell(b, k, node)));
         if (k < 3) {
           write(b, a.group_delta, cell(b, 3 + k, f), previous);
-          write(b, a.group_delta, cell(b, k, f), b.get_float64(0));
+          write(b, a.group_delta, cell(b, k, f), a.real(b,0));
         }
       }
     }
     kernels[2] = engine::CompiledKernel(
         *h.runtime_, "live_hierarchy_control_" + suffix, b.extract_ir(),
-        signature(), engine::MathMode::Strict);
+        signature(h.profile_.wide()), engine::MathMode::Strict);
   }
   {
     IRBuilder b;
-    Args a(b);
+    Args a(b, h.profile_.wide());
     auto *loop = b.create_struct_for(particle_selection.cells, false, threads);
     auto scope = b.get_loop_guard(loop);
     auto *body = b.get_loop_index(loop);
@@ -767,11 +779,11 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     kernels[0] = engine::CompiledKernel(
         *h.runtime_, (direct_targets ? "live_hierarchy_target_" : "live_hierarchy_force_") + suffix,
         b.extract_ir(),
-        signature(), engine::MathMode::Strict);
+        signature(h.profile_.wide()), engine::MathMode::Strict);
   }
   {
     IRBuilder b;
-    Args a(b);
+    Args a(b, h.profile_.wide());
     auto *loop =
         b.create_struct_for(centroid_selection.cells, false, threads, 1);
     auto scope = b.get_loop_guard(loop);
@@ -787,7 +799,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     write(b, a.group_flags, cell(b, Flagged, field), b.get_int32(1));
     write(b, a.group_flags, cell(b, Changed, field), b.get_int32(0));
     for (int k = kAccX; k <= kAccM; ++k)
-      write(b, a.groups, cell(b, k, field), b.get_float64(0));
+      write(b, a.groups, cell(b, k, field), a.real(b, 0));
     b.create_atomic_add(b.create_external_ptr(a.visits, cell(b, 0, node)),
                         b.get_int64(1));
     count(b, a.stats, Visits);
@@ -802,14 +814,14 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
           b, a.values,
           {b.create_add(b.create_mul(selector, b.get_int32(4)), b.get_int32(k)),
            node});
-    auto *mass = b.create_local_var(PrimitiveType::f64);
-    b.create_local_store(mass, b.get_float64(0));
+    auto *mass = b.create_local_var(h.real_type());
+    b.create_local_store(mass, a.real(b,0));
     std::array<AllocaStmt *, 3> anchor{}, sum{};
     for (int k = 0; k < 3; ++k) {
-      anchor[k] = b.create_local_var(PrimitiveType::f64);
-      sum[k] = b.create_local_var(PrimitiveType::f64);
-      b.create_local_store(anchor[k], b.get_float64(0));
-      b.create_local_store(sum[k], b.get_float64(0));
+      anchor[k] = b.create_local_var(h.real_type());
+      sum[k] = b.create_local_var(h.real_type());
+      b.create_local_store(anchor[k], a.real(b,0));
+      b.create_local_store(sum[k], a.real(b,0));
     }
     auto *branch = b.create_if(read(b, a.cfg, cell(b, ChildCount, node)));
     for (int parent = 0; parent < 2; ++parent) {
@@ -828,7 +840,9 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
         auto *body = read(b, a.sources, cell(b, 0, source));
         for (int k = 0; k < 3; ++k)
           value[k] = read(b, a.bodies, cell(b, kPosX + k, body));
-        value[3] = b.create_mul(
+        value[3] = !a.wide
+            ? static_cast<Stmt *>(b.create_cast(read(b, a.ratios, cell(b, 0, source)), h.real_type()))
+            : b.create_mul(
             read(b, a.bodies, cell(b, kMass, body)),
             b.create_div(b.create_cast(read(b, a.ratios, cell(b, 0, source)),
                                        PrimitiveType::f64),
@@ -863,10 +877,10 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       }
       count(b, a.activity, ReducedEdges);
       for (auto *v : value)
-        mark_nonfinite(b, a.stats, v, Errors);
+        mark_nonfinite(b, a.stats, v, Errors, a.wide);
       {
         auto bad = b.get_if_guard(
-            b.create_if(b.create_cmp_le(value[3], b.get_float64(0))), true);
+            b.create_if(b.create_cmp_le(value[3], a.real(b,0))), true);
         count(b, a.stats, Errors);
       }
       for (int k = 0; k < 3; ++k) {
@@ -893,15 +907,15 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       auto *trial =
           b.create_add(b.create_local_load(anchor[k]),
                        b.create_div(b.create_local_load(sum[k]), next[3]));
-      next[k] = b.create_bit_cast(
+      next[k] = !a.wide ? static_cast<Stmt *>(trial) : b.create_bit_cast(
           b.create_and(b.create_bit_cast(trial, PrimitiveType::u64),
                        read(b, a.masks, {node})),
           PrimitiveType::f64);
-      mark_nonfinite(b, a.stats, trial, Errors);
-      mark_nonfinite(b, a.stats, next[k], Errors);
+      mark_nonfinite(b, a.stats, trial, Errors, a.wide);
+      mark_nonfinite(b, a.stats, next[k], Errors, a.wide);
       changed = b.create_logical_or(changed, b.create_cmp_ne(next[k], old[k]));
     }
-    mark_nonfinite(b, a.stats, next[3], Errors);
+    mark_nonfinite(b, a.stats, next[3], Errors, a.wide);
     auto publish = b.get_if_guard(b.create_if(changed), true);
     write(b, a.group_flags, cell(b, Changed, field), b.get_int32(1));
     auto *slot = b.create_xor(selector, b.get_int32(1));
@@ -1029,7 +1043,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     }
     kernels[1] = engine::CompiledKernel(
         *h.runtime_, "live_hierarchy_poll_" + suffix, b.extract_ir(),
-        signature(), engine::MathMode::Strict);
+        signature(h.profile_.wide()), engine::MathMode::Strict);
   }
   return kernels;
 }
@@ -1121,12 +1135,18 @@ void LiveHierarchy::poll(double gravity, double stiffness) {
 const LiveHierarchyInspection &LiveHierarchy::inspect() {
   auto &a = *impl_;
   a.h.runtime_->synchronize();
-  engine::readback(*a.arrays[0], a.inspection.slots.data(),
-                   a.inspection.slots.size() * 8);
+  const auto read_reals = [&](int index, auto &out) {
+    engine::readback(*a.arrays[index], out.data(), out.size() * sizeof(out[0]));
+  };
+  if (a.h.profile_.wide()) {
+    read_reals(0, a.inspection.slots);
+    read_reals(13, a.inspection.previous);
+  } else {
+    read_reals(0, a.inspection.slots32);
+    read_reals(13, a.inspection.previous32);
+  }
   engine::readback(*a.arrays[1], a.inspection.selectors.data(),
                    a.inspection.selectors.size() * 4);
-  engine::readback(*a.arrays[13], a.inspection.previous.data(),
-                   a.inspection.previous.size() * 8);
   engine::readback(*a.arrays[14], a.inspection.counters.data(),
                    sizeof(a.inspection.counters));
   engine::readback(*a.owned[19], a.inspection.visits.data(),

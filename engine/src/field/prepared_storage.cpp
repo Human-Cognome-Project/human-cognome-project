@@ -41,7 +41,8 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
 
 std::vector<StorageExtent> PreparedStorage::workspace_layout(
     const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode) {
-  const PreparedCapacity validate(l, profile, mode);
+  const PreparedCapacity validate(l, profile, mode, profile.retained_float()
+      ? PreparedMotion::DirectTarget : PreparedMotion::ForceVelocity);
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
              f = l[Budget::Focus], b = validate.command_capacity();
@@ -83,7 +84,7 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   extent("candidate-group-order", e, sizeof(int), 1);
   extent("destination-records", p + g, sizeof(int), 2);
   extent("native-claim-inputs", 3 * physical(b), sizeof(int), 1);
-  extent("new-fixture-rows", 12 * physical(b), profile.bytes(), 2);
+  extent("new-fixture-rows", 12 * physical(b), profile.transactional() ? sizeof(double) : sizeof(float), 2);
   extent("candidate-status", 1, sizeof(int), 2);
   extent("inspection-motion", 3 * physical(p) + 6 * physical(g),
          profile.bytes(), 1);
@@ -115,12 +116,12 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
     extent("geometry-counters", 16, sizeof(std::int64_t), 2);
     extent("geometry-focus", 4, profile.bytes(), 2);
   }
-  if (profile.wide())
+  if (profile.transactional())
     extent("live-source-ratios-and-cohort-flags", 2 * physical(e) + physical(g),
            sizeof(std::uint64_t), 4);
-  CentroidCascade::append_layout(l, result);
-  LiveHierarchy::append_layout(l, result);
-  TickExecution::append_layout(l, result);
+  if (!profile.retained_float()) CentroidCascade::append_layout(l, result);
+  LiveHierarchy::append_layout(l, profile, result);
+  TickExecution::append_layout(l, profile, result);
   Placement::append_layout(validate, result);
   return result;
 }
@@ -186,7 +187,7 @@ std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
   add(result, binding_reserve_bytes(
                   cuda, l[Budget::GeometryWork] != 0,
                   l[Budget::CascadeNodes] != 0, l[Budget::CascadeCoverage] != 0,
-                  profile.wide(), l[Budget::LiveResponses] != 0,
+                  profile.transactional(), l[Budget::LiveResponses] != 0,
                   l[Budget::TickWork] != 0, l[Budget::PlacementWork] != 0));
   return result;
 }
@@ -244,7 +245,7 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   candidate_shares.resize(e);
   if (l[Budget::LiveResponses])
     refresh_origins.resize(e);
-  new_row_values.configure(profile.wide());
+  new_row_values.configure(profile.transactional());
   new_row_values.resize(12 * b);
   inspection_state.resize(2 * (p + g));
   inspection_motion_values.configure(profile.wide());
@@ -263,7 +264,7 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   candidate_edges_array = array(PrimitiveType::i32, 2, int(e));
   candidate_shares_array = array(PrimitiveType::f32, 1, int(e));
   new_rows_array = array(
-      profile.wide() ? PrimitiveType::f64 : PrimitiveType::f32, 12, int(b));
+      profile.transactional() ? PrimitiveType::f64 : PrimitiveType::f32, 12, int(b));
   candidate_status_array = array(PrimitiveType::i32, 1, 1);
   candidate_offsets_array = array(PrimitiveType::i32, 2, int(g));
   candidate_order_array = array(PrimitiveType::i32, 1, int(e));
@@ -305,7 +306,7 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
         candidate_offsets_array.get(), candidate_order_array.get(),
         candidate_focus_array.get()})
     r.program().fill_ndarray_fast_u32(a, 0);
-  if (profile.wide()) {
+  if (profile.transactional()) {
     live_ratios.resize(2 * e + g);
     candidate_ratios.resize(2 * e + g);
     live_ratios_array = array(PrimitiveType::u64, 1, int(2 * e + g));
@@ -341,7 +342,7 @@ bool PreparedStorage::prepare_ratios(bool prospective, std::size_t count,
   const auto &counts = prospective ? prospective_source_counts : source_counts;
   const auto &masses = prospective ? prospective_source_masses : source_masses;
   auto &ratios = prospective ? candidate_ratios : live_ratios;
-  if (!capacity.profile().wide()) return true;
+  if (!capacity.profile().transactional()) return true;
   const auto stride =
       std::max<std::uint64_t>(capacity.limits()[Budget::Participation], 1);
   std::fill(ratios.begin(), ratios.end(), 0);

@@ -2,10 +2,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 namespace field {
-enum class NumericalKind { LegacyF32, TrialF64 };
+enum class NumericalKind { LegacyF32, TrialF64, RetainedF32 };
 struct NumericalProfile {
   NumericalKind kind{NumericalKind::LegacyF32};
   int body_fraction_bits{52}, field_fraction_bits{52};
@@ -15,7 +16,15 @@ struct NumericalProfile {
     return p;
   }
   bool wide() const { return kind == NumericalKind::TrialF64; }
+  // Prepared ticks and their exact source tables are independent of real width.
+  bool transactional() const { return kind != NumericalKind::LegacyF32; }
+  bool retained_float() const { return kind == NumericalKind::RetainedF32; }
+  static NumericalProfile retained() { return {NumericalKind::RetainedF32, 22, 23}; }
   std::size_t bytes() const { return wide() ? sizeof(double) : sizeof(float); }
+  static bool exact_float(double x) {
+    constexpr auto limit = std::numeric_limits<float>::max();
+    return x >= -limit && x <= limit && double(static_cast<float>(x)) == x;
+  }
   static bool supported_real(double x) {
     std::uint64_t bits;
     std::memcpy(&bits, &x, sizeof(bits));
@@ -24,10 +33,11 @@ struct NumericalProfile {
     return bits == 0 || (exponent && exponent != 0x7ff0000000000000ULL);
   }
   void validate() const {
-    if ((kind != NumericalKind::LegacyF32 && kind != NumericalKind::TrialF64) ||
+    if ((kind != NumericalKind::LegacyF32 && kind != NumericalKind::TrialF64 && !retained_float()) ||
         body_fraction_bits < 0 || body_fraction_bits > 52 ||
         field_fraction_bits < 0 || field_fraction_bits > 52 ||
-        (!wide() && (body_fraction_bits != 52 || field_fraction_bits != 52)))
+        (!transactional() && (body_fraction_bits != 52 || field_fraction_bits != 52)) ||
+        (retained_float() && (body_fraction_bits != 22 || field_fraction_bits != 23)))
       throw std::invalid_argument("unsupported numerical profile");
   }
 };

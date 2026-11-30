@@ -902,6 +902,10 @@ field::UpdateResult PreparedLodWorkspace::build_independent_refresh(const Prepar
   for (std::size_t i=0;i<spec.node_count;++i) {
     w.charge(1);
     auto node=spec.nodes[i];
+    if (s.capacity.profile().retained_float()) {
+      node.calculation = node.storage = engine::numeric::Real::F32;
+      node.retained_fraction_bits = s.capacity.profile().field_fraction_bits;
+    }
     auto &cursor=field_cursors_[i];
     if (cursor>limit-total) {
       out.status=field::UpdateStatus::CapacityExhausted;

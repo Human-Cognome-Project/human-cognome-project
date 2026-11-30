@@ -165,7 +165,7 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
   if (authorization != source->owner()) throw warm::Unauthorized("active owner required");
   const auto &recipe = source->shared_recipe();
   if (recipe.recipe_version != 2 || !source->inputs_available() || source->local() ||
-      !request.capacity.profile().wide() || runtime_->arch() != taichi::Arch::x64) {
+      !request.capacity.profile().transactional() || runtime_->arch() != taichi::Arch::x64) {
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return out;
   }

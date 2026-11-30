@@ -28,6 +28,8 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
                                    PreparedMotion motion)
     : limits_(limits), profile_(profile), hierarchy_(hierarchy), motion_(motion) {
   profile_.validate();
+  if (profile.retained_float() && (!independent_fields() || !direct_targets()))
+    throw std::invalid_argument("retained FP32 requires independent direct targets");
   if (scoped_rows() && (!profile_.wide() || !limits_[Budget::LiveResponses]))
     throw std::invalid_argument("scoped bootstrap requires a prepared f64 live hierarchy");
   if (independent_fields() && (!limits_[Budget::LiveResponses] || limits_[Budget::Contacts]))
@@ -36,11 +38,11 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
     throw std::invalid_argument("direct targets require a transactional independent-field tick");
   if (limits[Budget::BootstrapCommands] > (std::uint64_t{1} << 20))
     throw std::invalid_argument("bootstrap commands exceed native reservation");
-  if (profile_.wide() &&
+  if (profile_.transactional() &&
       2 * std::max<std::uint64_t>(limits[Budget::Participation], 1) +
               std::max<std::uint64_t>(limits[Budget::Fields], 1) >
           std::uint64_t(INT32_MAX))
-    throw std::invalid_argument("trial source descriptor exceeds native axis");
+    throw std::invalid_argument("prepared source descriptor exceeds native axis");
   if (limits[Budget::GeometryWork] > std::uint64_t(INT64_MAX))
     throw std::invalid_argument(
         "geometry work exceeds signed native counter range");
@@ -63,23 +65,23 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
       limits[Budget::Focus] > limits[Budget::Fields])
     throw std::invalid_argument("inconsistent prepared logical limits");
   if (limits[Budget::LiveResponses] &&
-      (!profile.wide() || !limits[Budget::CascadeNodes] ||
+      (!profile.transactional() || !limits[Budget::CascadeNodes] ||
        !limits[Budget::CascadeCoverage]))
     throw std::invalid_argument(
-        "live hierarchy requires weighted f64 capacity");
+        "live hierarchy requires prepared weighted capacity");
   if (limits[Budget::TickWork] > std::uint64_t(INT64_MAX))
     throw std::invalid_argument(
         "tick work exceeds signed native counter range");
   if (limits[Budget::TickWork] &&
-      (!profile.wide() || (!independent_fields() && !limits[Budget::GeometryWork])))
+      (!profile.transactional() || (!independent_fields() && !limits[Budget::GeometryWork])))
     throw std::invalid_argument(
-        "contact-safe ticks require f64 geometry capacity");
+        "prepared contact ticks require geometry capacity");
   if (limits[Budget::PlacementWork] > std::uint64_t(INT64_MAX) ||
       limits[Budget::PlacementCells] > (std::uint64_t{1} << 20) ||
       bool(limits[Budget::PlacementWork]) !=
           bool(limits[Budget::PlacementCells]) ||
       (limits[Budget::PlacementWork] &&
-       (!profile.wide() || limits[Budget::Particles] + command_capacity() >
+       (!profile.transactional() || limits[Budget::Particles] + command_capacity() >
                                (std::uint64_t{1} << 30))))
     throw std::invalid_argument("unsupported placement reservation/profile");
   const auto base = numerical_bytes();

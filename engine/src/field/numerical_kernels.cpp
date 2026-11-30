@@ -147,7 +147,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
   {
     IRBuilder b;
     auto *ratios =
-        profile_.wide() ? array_param(b, 12, PrimitiveType::u64, 1) : nullptr;
+        profile_.transactional() ? array_param(b, 12, PrimitiveType::u64, 1) : nullptr;
     auto *edge_i = array_param(b, 0, PrimitiveType::i32, /*total_dim=*/2);
     auto *edge_f = array_param(b, 1, PrimitiveType::f32, /*total_dim=*/2);
     auto *particles = array_param(b, 2, real_type(), /*total_dim=*/2);
@@ -173,11 +173,11 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       auto member_guard = b.get_loop_guard(members);
       auto *k = load(b, order, {b.get_loop_index(members)});
       auto *grp = load(b, edge_i, at(b, kEdgeGroup, k));
-      auto *share = profile_.wide() ? detail::source_ratio(b, ratios, k,
-                                                           std::max(edges_, 1))
+      auto *share = profile_.transactional() ? detail::source_ratio(b, ratios, k,
+                                                           std::max(edges_, 1), real_type())
                                     : load(b, edge_f, at(b, kShare, k));
       count_work(b, counters, detail::ForceRequests);
-      if (profile_.wide()) {
+      if (profile_.transactional()) {
         auto corrupt =
             b.get_if_guard(b.create_if(b.create_cmp_ne(
                                b.create_cast(share, PrimitiveType::f32),
@@ -191,7 +191,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       // intermediates, rather than multiplying infinity by a zero gate.
       auto response = b.get_if_guard(
           b.create_if(b.create_logical_and(
-              profile_.wide()
+              profile_.transactional()
                   ? b.create_cmp_ne(
                         load(b, ratios,
                              {b.create_add(
@@ -240,10 +240,10 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       auto *fx = b.create_mul(scale, dx);
       auto *fy = b.create_mul(scale, dy);
       auto *fz = b.create_mul(scale, dz);
-      if (profile_.wide())
+      if (profile_.transactional())
         for (auto *value :
              std::array<Stmt *, 9>{m1, gm, d2, inv, inv3, scale, fx, fy, fz})
-          detail::mark_nonfinite(b, counters, value, detail::TrialErrors);
+          detail::mark_nonfinite(b, counters, value, detail::TrialErrors, profile_.wide());
       store(b, particles, at(b, kForceX, p),
             b.create_add(load(b, particles, at(b, kForceX, p)), fx));
       store(b, particles, at(b, kForceY, p),
@@ -267,7 +267,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
              engine::Param::array(PrimitiveType::i64),
              engine::Param::array(PrimitiveType::i32, 2),
              engine::Param::array(PrimitiveType::i32)},
-            profile_.wide()),
+            profile_.transactional()),
         engine::MathMode::Strict);
   }
 
@@ -311,11 +311,11 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
             load(b, particles, at(b, kRadius, bp)), profile_.wide());
         auto *live = geometry.live, *inv = geometry.inverse,
              *penetration = geometry.penetration;
-        if (profile_.wide())
+        if (profile_.transactional())
           for (auto *value :
                std::array<Stmt *, 5>{geometry.squared, inv, geometry.distance,
                                      geometry.radii, penetration})
-            detail::mark_nonfinite(b, counters, value, detail::TrialErrors);
+            detail::mark_nonfinite(b, counters, value, detail::TrialErrors, profile_.wide());
         auto *scale = b.create_neg(b.create_mul(
             b.create_mul(stiffness, penetration), b.create_mul(live, inv)));
         for (int axis = 0; axis < 3; ++axis) {
@@ -363,11 +363,11 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
     auto *offsets = array_param(b, 10, PrimitiveType::i32, 2);
     auto *order = array_param(b, 11, PrimitiveType::i32, 1);
     auto *final_speed =
-        profile_.wide() ? array_param(b, 12, real_type(), 1) : nullptr;
+        profile_.transactional() ? array_param(b, 12, real_type(), 1) : nullptr;
     const bool live_capacity =
         prepared_ && prepared_->capacity.limits()[Budget::LiveResponses];
     const bool direct_targets = prepared_ && prepared_->capacity.direct_targets();
-    const bool retain_velocity = profile_.wide() && !direct_targets;
+    const bool retain_velocity = profile_.transactional() && !direct_targets;
     auto *movement_fields =
         live_capacity ? array_param(b, 13, PrimitiveType::i32, 1) : nullptr;
     auto *live_installed =
@@ -416,9 +416,9 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         auto *speed = b.create_sqrt(
             b.create_add(b.create_add(b.create_mul(vx, vx), b.create_mul(vy, vy)),
                          b.create_mul(vz, vz)));
-        if (profile_.wide())
+        if (profile_.transactional())
           for (auto *value : std::array<Stmt *, 5>{fx, fy, fz, reach, speed})
-            detail::mark_nonfinite(b, counters, value, detail::TrialErrors);
+            detail::mark_nonfinite(b, counters, value, detail::TrialErrors, profile_.wide());
         auto *travel = b.create_mul(speed, dt);
 
         // live == 1.0 when reach > 0, exactly 0.0 when reach == 0 (reach is
@@ -472,9 +472,9 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         // reach_ratio == reach_strength / (M/d2) == threshold / field-strength.
         auto *reach_ratio =
             b.create_div(b.create_mul(reach_strength, pd2), safe_total);
-        if (profile_.wide())
+        if (profile_.transactional())
           for (auto *value : std::array<Stmt *, 2>{pd2, reach_ratio})
-            detail::mark_nonfinite(b, counters, value, detail::TrialErrors);
+            detail::mark_nonfinite(b, counters, value, detail::TrialErrors, profile_.wide());
         auto *excess =
             b.create_max(b.create_sub(reach_ratio, real(b, 1.0f)), real(b, 0.0f));
         // D == 1 inside the reach (bulk untouched), D -> 0 far outside
@@ -498,11 +498,11 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       };
       const auto velocity = direct_targets ? std::array<Stmt *, 3>{}
                                            : integrate_velocity();
-      if (!profile_.wide())
+      if (!profile_.transactional())
         for (int axis = 0; axis < 3; ++axis)
           store(b, particles, at(b, kVelX + axis, i), velocity[axis]);
       std::array<Stmt *, 3> retained_velocity{};
-      auto *positive_dt = profile_.wide()
+      auto *positive_dt = profile_.transactional()
                               ? b.create_cmp_gt(dt, real(b, 0)) : nullptr;
       auto *safe_dt = retain_velocity
                           ? b.create_select(positive_dt, dt, real(b, 1)) : nullptr;
@@ -518,17 +518,22 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
           store(b, particles, at(b, kForceX + pair, i), real(b, 0));
         } else {
           trial = b.create_add(old_position[pair], b.create_mul(velocity[pair], dt));
-          if (profile_.wide())
+          if (profile_.transactional())
             detail::mark_nonfinite_motion(b, counters, velocity[pair], detail::TrialErrors);
         }
         attempted = b.create_logical_or(
             attempted, b.create_cmp_ne(trial, old_position[pair]));
-        if (profile_.wide())
-          detail::mark_nonfinite(b, counters, trial, detail::TrialErrors);
+        if (profile_.transactional())
+          detail::mark_nonfinite(b, counters, trial, detail::TrialErrors, profile_.wide());
         auto *next = profile_.wide()
                          ? detail::publish_position(b, trial,
                                                     profile_.body_fraction_bits)
                          : trial;
+        if (profile_.retained_float()) {
+          next = b.create_select(positive_dt, detail::publish_retained_float(b, trial),
+                                 old_position[pair]);
+          detail::mark_nonfinite(b, counters, next, detail::TrialErrors, false);
+        }
         auto *accepted = b.create_sub(next, old_position[pair]);
         store(b, pd, at(b, pair, i), accepted);
         // Direct motion publishes positions and displacement. The legacy
@@ -540,13 +545,13 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
           retained_velocity[pair] = b.create_select(
               positive_dt, b.create_div(accepted, safe_dt), old_velocity[pair]);
           detail::mark_nonfinite(b, counters, retained_velocity[pair],
-                                detail::TrialErrors);
+                                detail::TrialErrors, profile_.wide());
           store(b, particles, at(b, kVelX + pair, i), retained_velocity[pair]);
         }
 
         moved = b.create_logical_or(moved,
                                     b.create_cmp_ne(next, old_position[pair]));
-        if (!profile_.wide())
+        if (!profile_.transactional())
           continued = b.create_logical_or(
               continued, b.create_cmp_ne(velocity[pair], old_velocity[pair]));
         store(b, particles, at(b, pos_field, i), next);
@@ -556,7 +561,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         for (auto *v : retained_velocity)
           speed2 = b.create_add(speed2, b.create_mul(v, v));
         auto *value = b.create_sqrt(speed2);
-        detail::mark_nonfinite(b, counters, value, detail::TrialErrors);
+        detail::mark_nonfinite(b, counters, value, detail::TrialErrors, profile_.wide());
         store(b, final_speed, {i}, value);
       }
       {
@@ -567,12 +572,12 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         // contact/centroid notifications remain pending after consumption.
         auto fixed = b.get_if_guard(
             b.create_if(b.create_logical_not(
-                profile_.wide() ? moved
+                profile_.transactional() ? moved
                                 : b.create_logical_or(continued, moved))),
             true);
         particle_selection.deactivate(b, i);
       }
-      if (profile_.wide()) {
+      if (profile_.transactional()) {
         auto attempted_guard = b.get_if_guard(b.create_if(attempted), true);
         count_work(b, counters, detail::TrialAttempts);
       }
@@ -622,7 +627,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         engine::Param::array(PrimitiveType::i32, 2),
         engine::Param::array(PrimitiveType::i32, 2),
         engine::Param::array(PrimitiveType::i32)};
-    if (profile_.wide())
+    if (profile_.transactional())
       params.push_back(engine::Param::array(real_type()));
     if (live_capacity) {
       params.push_back(engine::Param::array(PrimitiveType::i32));
@@ -640,7 +645,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
   {
     IRBuilder b;
     auto *error_counts =
-        profile_.wide() ? array_param(b, 3, PrimitiveType::i64, 1) : nullptr;
+        profile_.transactional() ? array_param(b, 3, PrimitiveType::i64, 1) : nullptr;
     auto *particles = array_param(b, 0, real_type(), /*total_dim=*/2);
     auto *out = array_param(b, 1, real_type(), /*total_dim=*/1);
     auto *loop = b.create_struct_for(particle_selection.cells, false, threads);
@@ -653,14 +658,14 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       auto *speed = b.create_sqrt(
           b.create_add(b.create_add(b.create_mul(vx, vx), b.create_mul(vy, vy)),
                        b.create_mul(vz, vz)));
-      if (profile_.wide())
-        detail::mark_nonfinite(b, error_counts, speed, detail::TrialErrors);
+      if (profile_.transactional())
+        detail::mark_nonfinite(b, error_counts, speed, detail::TrialErrors, profile_.wide());
       store(b, out, {i}, speed);
     }
     std::vector<engine::Param> params{
         engine::Param::array(real_type(), 2), engine::Param::array(real_type()),
         engine::Param::scalar(PrimitiveType::i32)};
-    if (profile_.wide())
+    if (profile_.transactional())
       params.push_back(engine::Param::array(PrimitiveType::i64));
     kernels[4] = engine::CompiledKernel(
         runtime,
@@ -673,7 +678,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
   {
     IRBuilder b;
     auto *ratios =
-        profile_.wide() ? array_param(b, 12, PrimitiveType::u64, 1) : nullptr;
+        profile_.transactional() ? array_param(b, 12, PrimitiveType::u64, 1) : nullptr;
     auto *edge_i = array_param(b, 0, PrimitiveType::i32, /*total_dim=*/2);
     auto *edge_f = array_param(b, 1, PrimitiveType::f32, /*total_dim=*/2);
     auto *particles = array_param(b, 2, real_type(), /*total_dim=*/2);
@@ -686,7 +691,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
     auto *offsets = array_param(b, 10, PrimitiveType::i32, 2);
     auto *order = array_param(b, 11, PrimitiveType::i32, 1);
     auto *anchor_work =
-        profile_.wide() ? array_param(b, 7, real_type(), 2) : nullptr;
+        profile_.transactional() ? array_param(b, 7, real_type(), 2) : nullptr;
     (void)n;
     (void)g;
     (void)e;
@@ -698,7 +703,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       // Native centroid entries are activated during integration, after clear.
       for (int axis = 0; axis < 3; ++axis)
         store(b, groups, at(b, kAccX + axis, grp), real(b, 0));
-      if (profile_.wide()) {
+      if (profile_.transactional()) {
         store(b, groups, at(b, kAccM, grp), real(b, 0));
         for (int axis = 0; axis < 3; ++axis)
           store(b, anchor_work, at(b, axis, grp), real(b, 0));
@@ -710,14 +715,14 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         auto *end = load(b, offsets, at(b, 1, grp));
         auto initial =
             b.get_if_guard(b.create_if(b.create_logical_and(
-                               profile_.wide() ? b.get_int32(1) : seed,
+                               profile_.transactional() ? b.get_int32(1) : seed,
                                b.create_cmp_lt(begin, end))),
                            true);
         auto *first = load(b, order, {begin});
         auto *anchor = load(b, edge_i, at(b, kEdgeParticle, first));
         for (int axis = 0; axis < 3; ++axis)
-          store(b, profile_.wide() ? anchor_work : groups,
-                at(b, profile_.wide() ? axis : kCenX + axis, grp),
+          store(b, profile_.transactional() ? anchor_work : groups,
+                at(b, profile_.transactional() ? axis : kCenX + axis, grp),
                 load(b, particles, at(b, kPosX + axis, anchor)));
       }
       auto *members = b.create_range_for(load(b, offsets, at(b, 0, grp)),
@@ -726,12 +731,12 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       auto member_guard = b.get_loop_guard(members);
       auto *k = load(b, order, {b.get_loop_index(members)});
       auto *p = load(b, edge_i, at(b, kEdgeParticle, k));
-      auto *share = profile_.wide() ? detail::source_ratio(b, ratios, k,
-                                                           std::max(edges_, 1))
+      auto *share = profile_.transactional() ? detail::source_ratio(b, ratios, k,
+                                                           std::max(edges_, 1), real_type())
                                     : load(b, edge_f, at(b, kShare, k));
       count_work(b, counters, detail::ReducedEdges);
       auto *m = b.create_mul(load(b, particles, at(b, kMass, p)), share);
-      if (profile_.wide()) {
+      if (profile_.transactional()) {
         auto bad =
             b.get_if_guard(b.create_if(b.create_cmp_le(m, real(b, 0))), true);
         count_work(b, counters, detail::TrialErrors);
@@ -739,15 +744,15 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       for (int pair : {0, 1, 2}) {
         auto *pos = b.create_sub(
             load(b, particles, at(b, kPosX + pair, p)),
-            load(b, profile_.wide() ? anchor_work : groups,
-                 at(b, profile_.wide() ? pair : kCenX + pair, grp)));
+            load(b, profile_.transactional() ? anchor_work : groups,
+                 at(b, profile_.transactional() ? pair : kCenX + pair, grp)));
         store(b, groups, at(b, kAccX + pair, grp),
               b.create_add(load(b, groups, at(b, kAccX + pair, grp)),
                            b.create_mul(m, pos)));
       }
       {
         auto initial = b.get_if_guard(
-            b.create_if(profile_.wide() ? b.get_int32(1) : seed), true);
+            b.create_if(profile_.transactional() ? b.get_int32(1) : seed), true);
         store(b, groups, at(b, kAccM, grp),
               b.create_add(load(b, groups, at(b, kAccM, grp)), m));
       }
@@ -765,12 +770,12 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
              engine::Param::scalar(PrimitiveType::i32),
              engine::Param::scalar(PrimitiveType::i32),
              engine::Param::array(
-                 profile_.wide() ? real_type() : PrimitiveType::i32, 2),
+                 profile_.transactional() ? real_type() : PrimitiveType::i32, 2),
              engine::Param::array(PrimitiveType::i64),
              engine::Param::scalar(PrimitiveType::i32),
              engine::Param::array(PrimitiveType::i32, 2),
              engine::Param::array(PrimitiveType::i32)},
-            profile_.wide()),
+            profile_.transactional()),
         engine::MathMode::Strict);
   }
 
@@ -798,12 +803,12 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         // Widen the final origin addition so a distant seed anchor cannot
         // introduce an extra f32 rounding before publishing the f32 centre.
         const auto coordinate = detail::centroid_coordinate(
-            b, profile_.wide() ? load(b, gd, at(b, pair, i)) : before, offset,
+            b, profile_.transactional() ? load(b, gd, at(b, pair, i)) : before, offset,
             m, profile_);
-        if (profile_.wide()) {
+        if (profile_.transactional()) {
           detail::mark_nonfinite(b, counters, coordinate.trial,
-                                 detail::TrialErrors);
-          detail::mark_nonfinite(b, counters, m, detail::TrialErrors);
+                                 detail::TrialErrors, profile_.wide());
+          detail::mark_nonfinite(b, counters, m, detail::TrialErrors, profile_.wide());
         }
         auto *next = coordinate.value;
         auto *pending = coordinate.residue;

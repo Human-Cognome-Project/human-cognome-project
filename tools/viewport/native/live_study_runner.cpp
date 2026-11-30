@@ -184,7 +184,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         Json item{{"comparison",std::to_string(comparison.comparison)},
             {"kind",int(group.kind)},{"object",group.value},{"record",comparison.field.record}};
         if (independent) {
-          const auto value = [&](int col) { return state.report.groups64.at(
+          const auto value = [&](int col) { return state.report.group_value(
               col*state.report.prepared.groups.size()+comparison.field.record); };
           item["mass"] = value(field::kCenM);
           item["position"] = {value(field::kCenX),value(field::kCenY),value(field::kCenZ)};
@@ -204,7 +204,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     for (std::size_t i=0; i<state.body_records.size(); ++i) {
       const auto &claim=state.body_records[i];
       const auto capacity=state.report.prepared.capacity;
-      const auto velocity=[&](int axis) {return state.report.particles64.at((field::kVelX+axis)*capacity+claim.record);};
+      const auto velocity=[&](int axis) {return state.report.particle_value((field::kVelX+axis)*capacity+claim.record);};
       result["live_occurrences"].push_back({{"id",std::string(state.report.prepared.particles[i].occurrence.id)},
         {"context",claim.context},{"incarnation",claim.incarnation},{"address",claim.address},{"record",claim.record},
         {"velocity",{velocity(0),velocity(1),velocity(2)}}});

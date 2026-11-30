@@ -113,7 +113,7 @@ struct TickExecution::Geometry {
     add(GroupEnd, PrimitiveType::i32, 1, 1, c);
     add(Permutation, PrimitiveType::i32, 1, 1, c);
     add(Cursors, PrimitiveType::i32, 2, 2, p);
-    add(Focal, PrimitiveType::f64, 1, 1, 4);
+    add(Focal, h.real_type(), 1, 1, 4);
     kernels = h.build_geometry_kernels(o.selection_.particles());
     IRBuilder b;
     std::vector<Param> params;
@@ -128,7 +128,8 @@ struct TickExecution::Geometry {
                                false, h.runtime_->cpu_threads());
         auto guard = b.get_loop_guard(loop);
         auto *row = b.get_loop_index(loop);
-        auto *zero = a.dtype == PrimitiveType::f64   ? b.get_float64(0)
+        Stmt *zero = a.dtype == PrimitiveType::f32 ? static_cast<Stmt *>(b.get_float32(0))
+                     : a.dtype == PrimitiveType::f64   ? b.get_float64(0)
                      : a.dtype == PrimitiveType::i64 ? b.get_int64(0)
                                                      : b.get_int32(0);
         write(b, out, rank == 1 ? std::vector<Stmt *>{row} : at(b, field, row),
@@ -231,8 +232,16 @@ struct TickExecution::Geometry {
     h.runtime_->synchronize();
     ++q.synchronizations;
     engine::readback(*arrays[Stats], counts.data(), sizeof(counts));
-    engine::readback(*arrays[Focal], focal.data(), sizeof(focal));
-    q.readback_bytes += sizeof(counts) + sizeof(focal);
+    q.readback_bytes += sizeof(counts);
+    if (h.profile_.wide()) {
+      engine::readback(*arrays[Focal], focal.data(), sizeof(focal));
+      q.readback_bytes += sizeof(focal);
+    } else {
+      std::array<float, 4> narrow{};
+      engine::readback(*arrays[Focal], narrow.data(), sizeof(narrow));
+      std::copy(narrow.begin(), narrow.end(), focal.begin());
+      q.readback_bytes += sizeof(narrow);
+    }
     q.present = counts[Present];
     q.awake = counts[Awake];
     q.source_contacts = counts[Sources];
@@ -288,7 +297,7 @@ void TickExecution::finish_admission(const std::array<std::int64_t, 16> &counts)
   installed_->counts = counts;
 }
 
-void TickExecution::append_layout(const BudgetDemand &l,
+void TickExecution::append_layout(const BudgetDemand &l, NumericalProfile profile,
                                   std::vector<StorageExtent> &out) {
   if (!l[Budget::TickWork])
     return;
@@ -307,7 +316,7 @@ void TickExecution::append_layout(const BudgetDemand &l,
   add("tick-candidate-real",
       (kParticleFieldCount + 1 + 3) * p + (kGroupFieldCount + 6) * g + 12 +
           (live ? 12 * n : 0),
-      sizeof(double));
+      profile.bytes());
   add("tick-candidate-flags",
       ParticleStateCount * p + GroupStateCount * g + (live ? n : 0),
       sizeof(int));
@@ -315,7 +324,7 @@ void TickExecution::append_layout(const BudgetDemand &l,
       sizeof(std::int64_t));
   add("tick-private-contact-views", 22 * p + 34 * c, sizeof(int));
   add("tick-private-geometry-counters", 48, sizeof(std::int64_t));
-  add("tick-private-geometry-focus", 8, sizeof(double));
+  add("tick-private-geometry-focus", 8, profile.bytes());
   add("tick-validation", 2, sizeof(std::int64_t));
   add("tick-fixed-owner-control", 1, sizeof(TickExecution));
   add("tick-geometry-control", 3, sizeof(Geometry));
@@ -338,7 +347,7 @@ void TickExecution::add(Surface id,
 }
 
 engine::Runtime &TickExecution::checked_runtime(Harness &h) {
-  if (!h.prepared_ || !h.activity_ || !h.profile_.wide() ||
+  if (!h.prepared_ || !h.activity_ || !h.profile_.transactional() ||
       !h.prepared_->capacity.limits()[Budget::TickWork] ||
       (!h.prepared_->capacity.independent_fields() &&
        !h.prepared_->capacity.limits()[Budget::GeometryWork]) ||
@@ -370,7 +379,7 @@ TickExecution::TickExecution(Harness &h)
   auto &r = *h.runtime_;
   const int p = std::max(h.particles_, 1), g = std::max(h.groups_, 1);
   copies_.reserve(21);
-  const auto f = PrimitiveType::f64, i = PrimitiveType::i32;
+  const auto f = h.real_type(), i = PrimitiveType::i32;
   add(Bodies, h.particle_array_.get(), &h.particle_values_, f, 2,
       kParticleFieldCount, p);
   add(Groups, h.group_array_.get(), &h.group_values_, f, 2, kGroupFieldCount,
@@ -758,13 +767,13 @@ void TickExecution::compile_coverage() {
     std::vector<Param> params;
     int count = 0;
     for (const auto &slot : copies_)
-      if (slot.staged && slot.type == PrimitiveType::f64)
+      if (slot.staged && slot.type == h_.real_type())
         ++count;
     auto *status = array(b, count, wide);
     write(b, status, {b.get_int32(1)}, b.get_int64(0));
     int arg = 0;
     for (const auto &slot : copies_) {
-      if (!slot.staged || slot.type != PrimitiveType::f64)
+      if (!slot.staged || slot.type != h_.real_type())
         continue;
       auto *a = array(b, arg++, slot.type, slot.rank);
       params.push_back(Param::array(slot.type, slot.rank));
@@ -776,7 +785,7 @@ void TickExecution::compile_coverage() {
         const auto cell =
             slot.rank == 1 ? std::vector<Stmt *>{row} : at(b, field, row);
         auto invalid = b.get_if_guard(b.create_if(b.create_logical_not(
-                                          supported_real(b, read(b, a, cell)))),
+                                          supported_real(b, read(b, a, cell), h_.profile_.wide()))),
                                       true);
         increment(b, status, 1);
       }
@@ -821,7 +830,7 @@ void TickExecution::check_numerics() {
   if (!ctx.prepared) {
     int arg = 0;
     for (const auto &slot : copies_)
-      if (slot.staged && slot.type == PrimitiveType::f64)
+      if (slot.staged && slot.type == h_.real_type())
         ctx.set_arg_ndarray({arg++}, *slot.destination);
     ctx.set_arg_ndarray({arg}, *status_);
   }
