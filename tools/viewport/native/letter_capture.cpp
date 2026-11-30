@@ -305,7 +305,7 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     const auto epoch = new_uuid();
     const auto conn = env("HCP_WARM_TEST_CONNINFO");
     Toolbox store(conn, {actor, instance, WriterRole::Manager});
-    if (options.prepared_english_pair && store.schema_version() != 2) {
+    if (options.prepared_english_pair && store.schema_version() < 2) {
       std::cerr << "prepared capture acquisition unavailable: owned warm schema v2 required; migration is explicit\n";
       return 1;
     }

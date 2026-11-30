@@ -137,6 +137,7 @@ enum class ScaleRole {
 struct Node {
   int parent{-1};
   ScaleRole role{ScaleRole::Root};
+  std::optional<double> units{};  // Explicit space units in recipe v3.
 };
 using OccurrencePath = hcp::resources::SharedReservedVector<std::uint32_t>;
 struct OccurrenceId {
@@ -151,7 +152,7 @@ struct Occurrence {
   int node{0};
   Point position, velocity;  // Immutable initial inputs, in node-local units.
 };
-// Recipe v2: structural identity only, including inactive alternatives. No
+// Structural recipes: identity only, including inactive alternatives. No
 // execution slot, world position, velocity or recovery hint can be stored here.
 struct StructuralOccurrence {
   OccurrenceId id;
@@ -167,6 +168,8 @@ enum class Exposure { Aggregate, Parts };
 struct Selection {
   std::uint64_t entry{0};
   Exposure exposure{Exposure::Aggregate};
+  // V1/v2 list the byte alternatives. V3 lists the ordered active occurrences
+  // for Parts exposure, which can include the owning occurrence.
   RecipeTable<OccurrenceId> parts;
 };
 struct Contact {
@@ -182,7 +185,7 @@ struct Bundle {
   RecipeTable<Occurrence> occurrences;
   RecipeTable<Selection> selections;
   RecipeTable<Contact> contacts;
-  // Versioned alternatives: v1 uses occurrences, v2 uses these structural rows.
+  // Versioned alternatives: v1 uses occurrences, v2/v3 use structural rows.
   // Mixing versions is rejected, rather than discarding supplied initial state.
   RecipeTable<StructuralOccurrence> structural_occurrences;
   RecipeTable<FocalField> focal_fields;

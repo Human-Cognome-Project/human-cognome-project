@@ -192,8 +192,9 @@ void validate(const Bundle &b) {
   identity(b.ref.revision);
   identity(b.owner);
   identity(b.creator);
-  need(b.recipe_version == 1 || b.recipe_version == 2,
+  need(b.recipe_version >= 1 && b.recipe_version <= 3,
        "unsupported recipe version");
+  const bool composed = b.recipe_version == 3;
   need(b.recipe_version == 1
            ? b.structural_occurrences.empty() && b.focal_fields.empty()
            : b.occurrences.empty(),
@@ -264,7 +265,7 @@ void validate(const Bundle &b) {
   need(count > 0 && count <= std::size_t(INT32_MAX), "empty/oversized recipe");
   std::map<OccurrenceId, StructuralOccurrence> occurrences;
   auto add = [&](const StructuralOccurrence &o) {
-    need((o.id.path.empty() || o.id.path.size() == 2) &&
+    need((composed || o.id.path.empty() || o.id.path.size() == 2) &&
              occurrences.emplace(o.id, o).second,
          "invalid/duplicate occurrence path");
     const auto it = tools.find(key(o.definition));
@@ -292,8 +293,21 @@ void validate(const Bundle &b) {
          "invalid exposure");
     const OccurrenceId aggregate{s.entry, {}};
     need(occurrences.count(aggregate) && selected.insert(aggregate).second &&
-             !s.parts.empty(),
+             (composed || !s.parts.empty()),
          "missing/overlapping aggregate");
+    if (composed) {
+      if (s.exposure == Exposure::Aggregate) {
+        need(s.parts.empty(), "aggregate exposure has active parts");
+        active.insert(aggregate);
+      } else {
+        need(!s.parts.empty(), "parts exposure has no active occurrences");
+        for (const auto &part : s.parts)
+          need(part.entry == s.entry && occurrences.count(part) &&
+                   active.insert(part).second,
+               "missing, foreign or duplicate active occurrence");
+      }
+      continue;
+    }
     const auto &letter = *tools.at(key(occurrences.at(aggregate).definition));
     RecipeTable<OccurrenceId> expected;
     for (const auto &character : letter.parents) {
@@ -325,8 +339,26 @@ void validate(const Bundle &b) {
       active.insert(s.parts.begin(), s.parts.end());
     }
   }
-  need(selected.size() == occurrences.size(),
-       "stray occurrence outside selections");
+  if (composed) {
+    for (const auto &[id, o] : occurrences) {
+      if (id.path.empty()) {
+        need(selected.count(id), "stray occurrence outside selections");
+        continue;
+      }
+      const OccurrenceId prefix{id.entry, {id.path.begin(), id.path.end() - 1}};
+      const auto parent = occurrences.find(prefix);
+      need(parent != occurrences.end(), "missing construction prefix");
+      const auto &edges = tools.at(key(parent->second.definition))->parents;
+      const auto ordinal = id.path.back();
+      need(ordinal < edges.size() && edges[ordinal].target.object == o.definition,
+           "occurrence does not match the pinned construction edge");
+    }
+  } else {
+    need(selected.size() == occurrences.size(),
+         "stray occurrence outside selections");
+    for (const auto &n : b.nodes)
+      need(!n.units, "explicit space units require recipe v3");
+  }
   if (b.recipe_version == 1) {
     need(b.nodes.size() == (parts_exposed ? 2u : 1u) &&
              b.nodes[0].parent == -1 && b.nodes[0].role == ScaleRole::Root,
@@ -341,23 +373,32 @@ void validate(const Bundle &b) {
     need(!b.nodes.empty() && b.nodes.size() <= std::size_t(INT32_MAX) &&
              b.nodes[0].parent == -1 && b.nodes[0].role == ScaleRole::Root,
          "invalid structural root layout");
-    std::vector<int> primary_depth(b.nodes.size(), 0);
-    for (std::size_t i = 1; i < b.nodes.size(); ++i) {
+    std::vector<int> primary_depth(composed ? 0 : b.nodes.size(), 0);
+    for (std::size_t i = 0; i < b.nodes.size(); ++i) {
       const auto &n = b.nodes[i];
-      need(n.parent >= 0 && std::size_t(n.parent) < i &&
+      need(i == 0 || (n.parent >= 0 && std::size_t(n.parent) < i &&
                (n.role == ScaleRole::PrimaryStep ||
                 n.role == ScaleRole::SecondaryCompression ||
-                n.role == ScaleRole::NamingEquivalent),
+                n.role == ScaleRole::NamingEquivalent)),
            "invalid structural role/parent");
+      if (composed) {
+        need(n.units && std::isfinite(*n.units) && *n.units > 0,
+             "missing or invalid defined space units");
+        if (i && n.role != ScaleRole::PrimaryStep)
+          need(n.units == b.nodes[n.parent].units,
+               "space attachment changed units");
+        continue;
+      }
+      if (!i) continue;
       primary_depth[i] =
           primary_depth[n.parent] + (n.role == ScaleRole::PrimaryStep);
       need(primary_depth[i] <= (parts_exposed ? 1 : 0),
            "unsupported structural primary depth");
     }
     for (const auto &[unused, o] : occurrences)
-      need(o.node >= 0 && std::size_t(o.node) < primary_depth.size() &&
-               primary_depth[o.node] ==
-                   (parts_exposed && o.id.path.empty() ? 1 : 0),
+      need(o.node >= 0 && std::size_t(o.node) < b.nodes.size() &&
+               (composed || primary_depth[o.node] ==
+                   (parts_exposed && o.id.path.empty() ? 1 : 0)),
            "structural binding inconsistent with exposure");
   }
   std::set<std::pair<OccurrenceId, OccurrenceId>> contacts;
@@ -367,7 +408,7 @@ void validate(const Bundle &b) {
     need(contacts.emplace(std::min(c.a, c.b), std::max(c.a, c.b)).second,
          "duplicate contact");
   }
-  if (b.recipe_version == 2 && !b.focal_fields.empty()) {
+  if (b.recipe_version != 1 && !b.focal_fields.empty()) {
     using Field = std::pair<int, ObjectKey>;
     std::set<Field> available, selected_fields;
     for (const auto &id : active) {
@@ -385,6 +426,7 @@ void validate(const Bundle &b) {
             follow(target(g));
           }
       };
+      if (composed) follow(t);
       follow(owner);
     }
     for (const auto &f : b.focal_fields) {
