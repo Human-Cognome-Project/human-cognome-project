@@ -245,6 +245,132 @@ void select_from_catalogue(const std::string &conn, detail::Pg &sql, Toolbox &st
   check(std::stoull(state()[2])+1 == std::stoull(pinned_state[2]),
         "catalogue and both derived selections released their leases");
 }
+void composed_recipe(Toolbox &store, const Bundle &legacy, bool before_migration) {
+  Bundle b;
+  b.recipe_version = 3;
+  b.ref = {new_uuid(),new_uuid()};
+  b.owner = legacy.owner;
+  b.creator = legacy.creator;
+  const auto epoch = legacy.tools.front().epoch;
+  const auto tool = [&](const char *address, std::uint64_t mass) {
+    return Tool{{object(address),new_uuid()},epoch,"composed-fixture",
+                std::nullopt,mass,{},{},b.creator};
+  };
+  constexpr std::uint64_t share = 9007199254740993;
+  auto group = tool("00.00.00.00.Z5",1);
+  auto leaf = tool("00.00.00.00.Z4",share);
+  auto twig = tool("00.00.00.00.Z3",share);
+  auto branch = tool("00.00.00.00.Z2",2*share);
+  auto root = tool("00.00.00.00.Z1",4*share);
+  leaf.member_of = {group.ref};
+  twig.parents = {{leaf.ref,0,std::nullopt,share}};
+  branch.parents = {{twig.ref,0,share,share},{twig.ref,1,std::nullopt,share}};
+  root.parents = {{branch.ref,0,2*share,2*share},{branch.ref,1,2*share,2*share}};
+  b.tools = {leaf,twig,branch,root,group};
+  for (const auto &t : {leaf,twig,branch,root})
+    b.geometry.push_back({t.ref.object,{},{{{},0.125}}});
+
+  b.nodes = {{-1,ScaleRole::Root,3.5},
+             {0,ScaleRole::PrimaryStep,18.75},
+             {1,ScaleRole::SecondaryCompression,18.75},
+             {2,ScaleRole::PrimaryStep,47.25}};
+  const auto entry = std::numeric_limits<std::uint64_t>::max();
+  const OccurrenceId owner{entry,{}}, left{entry,{0}}, right{entry,{1}},
+      first{entry,{0,0}}, second{entry,{0,1}}, deep{entry,{0,1,0}},
+      other{7,{}}, hidden{7,{1}};
+  b.structural_occurrences = {{other,root.ref.object,3},{hidden,branch.ref.object,1},
+      {owner,root.ref.object,3},{left,branch.ref.object,1},{right,branch.ref.object,2},
+      {first,twig.ref.object,2},{second,twig.ref.object,2},{deep,leaf.ref.object,0}};
+  // The exposed root, two repeated branches and their deeper genealogy are
+  // independent of the declared space node. The other entry stays rolled up.
+  b.selections = {{7,Exposure::Aggregate,{}},
+                  {entry,Exposure::Parts,{owner,right,left,first,second,deep}}};
+  b.contacts = {{other,deep},{right,left}};
+  b.focal_fields = {{FieldKind::Membership,group.ref.object},
+                    {FieldKind::ParentValue,twig.ref.object}};
+  validate(b);
+  if (before_migration) {
+    rejects([&] { store.prepare(b); }, "valid v3 recipe requires explicit migration");
+    return;
+  }
+
+  auto invalid = b;
+  invalid.structural_occurrences.back().definition = twig.ref.object;
+  rejects([&] { validate(invalid); }, "same-mass tool cannot replace a pinned path edge");
+  invalid = b;
+  invalid.structural_occurrences[4].id.path = {2};
+  invalid.selections[1].parts[1] = {entry,{2}};
+  rejects([&] { validate(invalid); }, "construction rejects a nonexistent ordinal");
+  invalid = b;
+  invalid.structural_occurrences[6].id.path = {1,1};
+  invalid.selections[1].parts[4] = {entry,{1,1}};
+  rejects([&] { validate(invalid); }, "construction rejects missing ancestry");
+  invalid = b;
+  invalid.selections[1].parts.push_back(hidden);
+  rejects([&] { validate(invalid); }, "selection rejects a different entry's path");
+  invalid = b;
+  invalid.selections[1].parts.push_back(deep);
+  rejects([&] { validate(invalid); }, "selection rejects a repeated active occurrence");
+  invalid = b;
+  invalid.nodes[2].units = 19;
+  rejects([&] { validate(invalid); }, "compression attachment must retain parent units");
+  invalid = b;
+  invalid.nodes[3].units = std::numeric_limits<double>::infinity();
+  rejects([&] { validate(invalid); }, "defined space requires finite units");
+
+  SharedManager manager(store,{object("00")},[](const ObjectKey &) -> std::optional<ColdRecord> {
+    throw Error("composed recipe unexpectedly consulted cold storage");
+  });
+  const auto ticket = manager.publish(b);
+  const auto consumer = new_uuid();
+  const auto acquired = manager.acquire(ticket,consumer).bundle;
+  check(acquired.recipe_version == 3 && acquired.occurrences.empty() &&
+            acquired.selections[0].parts.empty() &&
+            acquired.selections[1].parts == b.selections[1].parts &&
+            acquired.structural_occurrences.size() == b.structural_occurrences.size(),
+        "v3 round-trips mixed ordered exposure and 64-bit occurrence paths");
+  for (std::size_t i = 0; i < b.nodes.size(); ++i)
+    check(acquired.nodes.at(i).units == b.nodes[i].units &&
+              acquired.nodes[i].role == b.nodes[i].role &&
+              acquired.nodes[i].parent == b.nodes[i].parent,
+          "explicit defined-space role, parent and units survive acquisition");
+  for (const auto &expected : b.structural_occurrences) {
+    const auto found = std::find_if(acquired.structural_occurrences.begin(),
+        acquired.structural_occurrences.end(),[&](const auto &o) { return o.id == expected.id; });
+    check(found != acquired.structural_occurrences.end() &&
+              found->definition == expected.definition && found->node == expected.node,
+          "declared path retains its exact definition and node");
+  }
+  for (const auto &expected : b.tools) {
+    const auto found = std::find_if(acquired.tools.begin(),acquired.tools.end(),
+        [&](const auto &t) { return t.ref == expected.ref; });
+    check(found != acquired.tools.end() && !found->notation &&
+              tool_body(*found) == tool_body(expected),
+          "non-text tool retains ordered edges and exact integer shares");
+  }
+  check(acquired.contacts[0].a == other && acquired.contacts[0].b == deep &&
+            acquired.focal_fields[0].object == group.ref.object &&
+            acquired.focal_fields[1].object == twig.ref.object,
+        "contact paths and ordered focus survive acquisition");
+
+  auto selected = acquired;
+  selected.ref = {new_uuid(),new_uuid()};
+  selected.tools.clear();
+  selected.selections[1] = {entry,Exposure::Aggregate,{}};
+  selected.contacts.clear();
+  selected.focal_fields.clear();
+  const auto rolled = manager.publish_selection(ticket,consumer,selected,{root.ref});
+  const auto selection_consumer = new_uuid();
+  const auto reopened = manager.acquire(rolled,selection_consumer).bundle;
+  check(reopened.structural_occurrences.size() == b.structural_occurrences.size() &&
+            reopened.selections[0].entry == other.entry &&
+            reopened.selections[0].exposure == Exposure::Aggregate &&
+            reopened.selections[1].exposure == Exposure::Aggregate &&
+            manager.pinned(ticket,consumer).bundle.selections[1].parts == b.selections[1].parts,
+        "exact warm pins retain inactive expansion through a new rolled-up selection");
+  manager.release(rolled,selection_consumer);
+  manager.release(ticket,consumer);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -275,7 +401,9 @@ int main(int argc, char **argv) {
     const Context context{Uuid(detail::cell(row, 0, 3)),
                           Uuid(detail::cell(row, 0, 2)), WriterRole::Manager};
     Toolbox store(conn, context);
-    check(store.schema_version() == 2, "structural schema discovered");
+    const std::string mode = argc == 2 ? argv[1] : "";
+    check(store.schema_version() == (mode == "composed" ? 3 : 2),
+          "expected structural schema discovered");
     auto lease = sql.query("SELECT consumer FROM warm_toolbox.bundle_lease "
                            "WHERE selection=$1 AND bundle_revision=$2",
                            detail::params(ref));
@@ -288,6 +416,11 @@ int main(int argc, char **argv) {
               legacy.occurrences[0].velocity.x ==
                   std::numeric_limits<double>::denorm_min(),
           "v1 pin and smallest finite starts survive migration exactly");
+    if (mode == "composed" || mode == "reject-composed") {
+      composed_recipe(store,legacy,mode == "reject-composed");
+      std::cout << checks << " composed PostgreSQL checks passed\n";
+      return 0;
+    }
     const auto letter = std::find_if(
         legacy.tools.begin(), legacy.tools.end(), [&](const auto &t) {
           return t.ref.object == legacy.occurrences[0].definition;

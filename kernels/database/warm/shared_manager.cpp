@@ -65,7 +65,8 @@ SharedTicket SharedManager::publish_selection(const SharedTicket &catalogue,
     const Uuid &catalogue_consumer, Bundle recipe, const std::vector<ToolRef> &roots) {
   gate(recipe);
   for (const auto &pin : roots) gate(pin.object);
-  if (recipe.recipe_version != 2 || !recipe.tools.empty() || roots.empty() ||
+  if ((recipe.recipe_version != 2 && recipe.recipe_version != 3) ||
+      !recipe.tools.empty() || roots.empty() ||
       recipe.ref.selection == catalogue.ref().selection)
     throw Error("invalid public catalogue selection");
 
@@ -78,7 +79,8 @@ SharedTicket SharedManager::publish_selection(const SharedTicket &catalogue,
       throw Error("selection requires exact root pins");
 
   const auto source = pinned(catalogue, catalogue_consumer);
-  if (source.bundle.recipe_version != 2) throw Error("structural catalogue required");
+  if (source.bundle.recipe_version != 2 && source.bundle.recipe_version != 3)
+    throw Error("structural catalogue required");
   gate(source.bundle);
   std::map<ObjectKey,const ToolRef *> advertised;
   for (const auto &row : source.bundle.structural_occurrences)

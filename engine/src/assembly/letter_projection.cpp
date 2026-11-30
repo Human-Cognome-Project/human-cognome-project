@@ -265,6 +265,8 @@ std::string occurrence_text(const OccurrenceKey &k) {
 }
 
 LetterProjection project_letters(const warm::Bundle &b,const warm::Uuid &study) {
+  need(b.recipe_version == 1 || b.recipe_version == 2,
+       "letter projection requires recipe v1 or v2");
   warm::validate(b);
   need(b.tools.size() <= UINT32_MAX && b.occurrences.size() <= UINT32_MAX &&
        b.structural_occurrences.size() <= UINT32_MAX,"projection recipe index overflow");

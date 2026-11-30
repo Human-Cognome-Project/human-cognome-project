@@ -98,6 +98,32 @@ if [ -n "${HCP_WARM_LEGACY_READER:-}" ]; then
     "$hcp_v2_container" "/tmp/$hcp_v2_db-legacy-reader" reject-v2 \
     | tee "$hcp_v2_evidence/legacy-reader.txt"
 fi
+
+hcp_v3_migration="$hcp_v2_source/migrations/003-composed-recipes.sql"
+hcp_v2_test reject-composed | tee "$hcp_v2_evidence/composed-before-migration.txt"
+hcp_v3_tables=$(hcp_v2_psql -At -c \
+  "SELECT schemaname||'.'||tablename FROM pg_tables WHERE schemaname='warm_toolbox' AND tablename LIKE '%_v2' ORDER BY tablename")
+mapfile -t hcp_v3_structural_tables <<< "$hcp_v3_tables"
+for hcp_v3_table in "${hcp_v3_structural_tables[@]}"; do
+  hcp_v2_dump_args+=(--table "$hcp_v3_table")
+done
+hcp_v2_fingerprint_legacy > "$hcp_v2_evidence/recipes-before-003.sha256"
+if sed '/^COMMIT;$/i SELECT 1/0;' "$hcp_v3_migration" \
+  | hcp_v2_psql -f - > "$hcp_v2_evidence/composed-migration-rollback.txt" 2>&1; then
+  echo 'Injected composed migration failure unexpectedly succeeded' >&2
+  exit 1
+fi
+grep -q 'division by zero' "$hcp_v2_evidence/composed-migration-rollback.txt"
+test "$(hcp_v2_psql -At -c "SELECT version=2 AND to_regclass('warm_toolbox.bundle_node_units_v3') IS NULL FROM warm_toolbox.recipe_schema")" = t
+hcp_v2_fingerprint_legacy > "$hcp_v2_evidence/recipes-after-003-rollback.sha256"
+cmp "$hcp_v2_evidence/recipes-before-003.sha256" "$hcp_v2_evidence/recipes-after-003-rollback.sha256"
+hcp_v2_psql -f - < "$hcp_v3_migration" > "$hcp_v2_evidence/composed-migration.txt"
+hcp_v2_psql -f - < "$hcp_v3_migration" > "$hcp_v2_evidence/composed-migration-retry.txt"
+hcp_v2_fingerprint_legacy > "$hcp_v2_evidence/recipes-after-003.sha256"
+cmp "$hcp_v2_evidence/recipes-before-003.sha256" "$hcp_v2_evidence/recipes-after-003.sha256"
+docker exec --user postgres --env "HCP_WARM_TEST_CONNINFO=dbname=$hcp_v2_db" \
+  "$hcp_v2_container" "/tmp/$hcp_v2_db-reader" read-v2 | tee "$hcp_v2_evidence/migrated-reader.txt"
+hcp_v2_test composed | tee "$hcp_v2_evidence/composed-readback.txt"
 hcp_v2_fingerprint_cold > "$hcp_v2_evidence/cold-after.sha256"
 cmp "$hcp_v2_evidence/cold-before.sha256" "$hcp_v2_evidence/cold-after.sha256"
-printf 'Migration rollback/retry/readers and complete cold/v1 fingerprints passed.\nRetained fixture: %s\nEvidence: %s\n' "$hcp_v2_db" "$hcp_v2_evidence"
+printf 'Migration rollback, retry, recipe readback and cold and warm fingerprints passed.\nRetained fixture: %s\nEvidence: %s\n' "$hcp_v2_db" "$hcp_v2_evidence"

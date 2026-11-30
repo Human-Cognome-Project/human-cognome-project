@@ -159,9 +159,10 @@ int Toolbox::schema_version() {
     return 1;
   r = pg_->query(
       "SELECT version FROM warm_toolbox.recipe_schema WHERE singleton");
-  need(PQntuples(r.get()) == 1 && cell(r, 0, 0) == "2",
+  need(PQntuples(r.get()) == 1 &&
+           (cell(r, 0, 0) == "2" || cell(r, 0, 0) == "3"),
        "unsupported warm recipe schema");
-  return 2;
+  return std::stoi(cell(r, 0, 0));
 }
 void Toolbox::read_authority(const ObjectKey &o) const {
   key(o);
@@ -244,8 +245,10 @@ Prepared Toolbox::prepare(Bundle request,
   for (auto &t : request.tools)
     if (!candidate.references_.count(t.ref.object)) t.author = context_.actor;
   validate(request);
-  need(request.recipe_version == 1 || schema_version() == 2,
-       "structural recipe requires warm schema migration 002");
+  need(request.recipe_version == 1 || schema_version() >= request.recipe_version,
+       request.recipe_version == 3
+           ? "composed recipe requires warm schema migration 003"
+           : "structural recipe requires warm schema migration 002");
   candidate.bundle_ = std::move(request);
   candidate.bindings_ = used_bindings(candidate.bundle_);
   bool can_prepare = false;
@@ -495,6 +498,12 @@ BundleRef Toolbox::publish(Prepared candidate,
     p.push_back(std::to_string(int(b.nodes[i].role)));
     insert(*pg_, "bundle_node", "selection,bundle_revision,node,parent,role",
            p);
+    if (b.recipe_version == 3) {
+      p = params(b.ref);
+      p.push_back(std::to_string(i));
+      p.push_back(real(*b.nodes[i].units));
+      insert(*pg_, "bundle_node_units_v3", "selection,bundle_revision,node,units", p);
+    }
   }
   for (const auto &o : b.occurrences) {
     p = params(b.ref);
@@ -508,22 +517,24 @@ BundleRef Toolbox::publish(Prepared candidate,
            "vx,vy,vz",
            p);
   }
-  const std::string suffix = b.recipe_version == 2 ? "_v2" : "";
+  const std::string suffix = b.recipe_version == 1 ? "" : "_v2";
   for (const auto &o : b.structural_occurrences) {
     p = params(b.ref);
+    p.push_back(std::to_string(b.recipe_version));
     append(p, o.id);
     append(p, o.definition);
     p.push_back(std::to_string(o.node));
     insert(*pg_, "bundle_occurrence_v2",
-           "selection,bundle_revision,entry,path,scope,address,node", p);
+           "selection,bundle_revision,recipe_version,entry,path,scope,address,node", p);
   }
   for (std::size_t i = 0; i < b.focal_fields.size(); ++i) {
     p = params(b.ref);
+    p.push_back(std::to_string(b.recipe_version));
     p.push_back(std::to_string(i));
     p.push_back(std::to_string(int(b.focal_fields[i].kind)));
     append(p, b.focal_fields[i].object);
     insert(*pg_, "bundle_focus_v2",
-           "selection,bundle_revision,ordinal,kind,scope,address", p);
+           "selection,bundle_revision,recipe_version,ordinal,kind,scope,address", p);
   }
   for (const auto &s : b.selections) {
     p = params(b.ref);
@@ -603,11 +614,13 @@ Acquired Toolbox::read_bundle(const BundleRef &ref) {
   b.owner = Uuid(cell(r, 0, 0));
   b.creator = Uuid(cell(r, 0, 1));
   b.recipe_version = std::stoi(cell(r, 0, 2));
-  need(b.recipe_version == 1 || b.recipe_version == 2,
+  need(b.recipe_version >= 1 && b.recipe_version <= 3,
        "unsupported recipe version");
-  need(b.recipe_version == 1 || schema_version() == 2,
-       "structural recipe requires warm schema migration 002");
-  const std::string suffix = b.recipe_version == 2 ? "_v2" : "";
+  need(b.recipe_version == 1 || schema_version() >= b.recipe_version,
+       b.recipe_version == 3
+           ? "composed recipe requires warm schema migration 003"
+           : "structural recipe requires warm schema migration 002");
+  const std::string suffix = b.recipe_version == 1 ? "" : "_v2";
   if (b.owner != context_.instance) throw Unauthorized("bundle owner");
   r = pg_->query(
       "SELECT scope,array_to_string(address,'.'),revision,x,y,z FROM "
@@ -633,14 +646,19 @@ Acquired Toolbox::read_bundle(const BundleRef &ref) {
       b.geometry.push_back(std::move(g));
     }
   }
-  r = pg_->query(
-      "SELECT parent,role FROM warm_toolbox.bundle_node WHERE "
-      "selection=$1 AND bundle_revision=$2 ORDER BY node",
-      p);
+  const bool composed = b.recipe_version == 3;
+  r = pg_->query(composed
+      ? "SELECT parent,role,units FROM warm_toolbox.bundle_node LEFT JOIN "
+        "warm_toolbox.bundle_node_units_v3 USING(selection,bundle_revision,node) "
+        "WHERE selection=$1 AND bundle_revision=$2 ORDER BY node"
+      : "SELECT parent,role FROM warm_toolbox.bundle_node WHERE "
+        "selection=$1 AND bundle_revision=$2 ORDER BY node", p);
   for (int i = 0; i < PQntuples(r.get()); ++i)
     b.nodes.push_back(
         {PQgetisnull(r.get(), i, 0) ? -1 : std::stoi(cell(r, i, 0)),
-         ScaleRole(std::stoi(cell(r, i, 1)))});
+         ScaleRole(std::stoi(cell(r, i, 1))),
+         composed && !PQgetisnull(r.get(), i, 2)
+             ? std::optional<double>(real_value(cell(r, i, 2))) : std::nullopt});
   if (b.recipe_version == 1) {
     r = pg_->query(
         "SELECT "

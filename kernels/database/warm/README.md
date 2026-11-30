@@ -33,7 +33,7 @@ authority before lookup, not whether a caller secretly derived a shared-key
 placement from private information. See the [design](../../../docs/pre-d-hot-workbench-design.md).
 
 `SharedManager::publish_selection` takes the publishing owner's catalogue
-ticket and an owned lease. The request supplies public v2 structure and
+ticket and an owned lease. The request supplies public structural recipe rows and
 geometry plus the exact pin of each selected root. The manager checks these
 pins against the advertised roots and publishes a new selection using the
 retained definition closure. Reusing the catalogue preserves definition
@@ -61,7 +61,9 @@ no reverse-search indexes. Addresses remain paired Base62 `text[] COLLATE "C"`.
 Never apply this schema to either retained cold database.
 The original `schema.sql` remains v1. V2 requires the explicit, transactional
 [migration 002](migrations/002-structural-recipes.sql); no client automatically
-migrates an existing store. V1 clients/fixtures continue to use the original rows.
+migrates an existing store. V3 composed recipes require
+[migration 003](migrations/003-composed-recipes.sql) after 002. The current
+reader continues to acquire v1 and v2 recipes from their original rows.
 
 - `Administrator::configure` installs a complete trusted root directory in one
   transaction. Shared `00` and `02` must carry the same validated pair epoch;

@@ -55,6 +55,31 @@ No v2-to-legacy adapter inserts zero starts. Operational owner submission and
 engine initialization must consume the structural boundary in the later segments.
 Optional owner-bound restart positions also remain separate future inputs.
 
+## Composed recipes (v3)
+
+The warm slice of [#511](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511)
+adds recipe v3. Each use of a recorded construction edge has its own
+`(entry, path)`. Every non-root path has a declared immediate prefix and
+uses the ordinal of the exact pinned construction edge from that prefix.
+Repeated uses of one definition retain distinct paths, and the Tool pins
+carry all exact ordinal contributions and memberships. The recipe declares
+the occurrence bindings available to the study, including inactive ones.
+
+An aggregate selection exposes its root. A parts selection lists its active
+paths in supplied order and may include a parent alongside its descendants.
+Different entries can expose different levels. Each declared occurrence
+selects a node in the defined space. Nodes supply their parent, scale role
+and finite positive units. Secondary compression and naming-equivalent
+attachments inherit their parent's units. Construction path depth does not
+determine node depth or exposure. Contact endpoints and optional focus use
+the active selection. V3 focus can use memberships of both the exposed
+occurrence and its owning root.
+
+The Warm toolbox and shared manager can publish and acquire these recipes
+from supplied or retained exact definitions. This slice covers stored
+construction and space. Shared projection, live field participation,
+operator LoD exchange and checkpoint reconstruction from v3 follow in #511.
+
 ## Schema and migration contract
 
 The original [schema.sql](schema.sql) is unchanged and still installs v1 in a
@@ -85,17 +110,23 @@ v1 header. New tables retain the schema owner's access boundary with PUBLIC
 privileges revoked; custom application roles require explicit owner grants.
 
 Discovery is read-only: `Toolbox::schema_version()` returns 1 when the migration
-marker is absent, 2 for the supported marker, and rejects unsupported metadata.
-V2 preparation on v1 fails before publication. The reader dispatches by immutable
-header version and rejects unknown versions. Older v1 readers reject a v2 head
-without acquiring a lease and can continue reading their owned v1 pins.
+marker is absent and recognizes markers 2 and 3. Preparation requires the
+schema version needed by the recipe. The reader dispatches by immutable header
+version and rejects unknown versions. Older v1 readers reject a v2 head
+without acquiring a lease and can continue reading their owned v1 pins on schema 2.
 
 Failure/disconnection before COMMIT rolls back the entire DDL and marker.
-After success, rerunning 002 is a checked no-op under the same lock. Unsupported
+Rerunning 002 on schema 2 is a checked no-op under the same lock. Unsupported
 marker versions fail explicitly. Publication remains a single transaction with
 the existing exact-head/source/owner checks; two concurrent v2 writers cannot
 publish different winners for one expected head. Superseded v1/v2 pins remain
 readable under their original ownership rules.
+
+[Migration 003](migrations/003-composed-recipes.sql) follows 002 for v3
+publication. Use the same explicit `psql` command with the 003 migration
+file. It shares the transaction, lock and retry rules. It admits v3 to the
+structural rows and adds a version-qualified units table. V2 keeps its
+original path constraint. Existing recipe rows and lease pins are preserved.
 
 ## Reproduce compatibility checks
 
@@ -122,6 +153,12 @@ geometry, exact construction, v1/v2 pinned coexistence, private-manager prelooku
 rejection, late-failure rollback and competing v2 publishers. Pure projection
 checks also cover inactive alternatives, repeated letters, exact multiscalar
 byte paths, 1:1 role attachments and explicit legacy conversion.
+
+The same helper checks v3 refusal on schema 2, migration 003 rollback and
+retry, and equal v1/v2 data fingerprints. The v3 native control round-trips
+nested and repeated non-text construction with exact shares above `2^53`,
+mixed exposure, explicit units and a new rolled-up selection from the acquired
+catalogue. It checks the original v1/v2 pins with the current reader.
 
 `recipe_reader_probe.cpp` deliberately uses only the original v1 API. Compile it
 against an archived `768e222` warm/codec source tree and its static libraries,
