@@ -120,6 +120,7 @@ void retained_checkpoint_size(const std::filesystem::path &dir, const membership
   viewport::CompletedState state{};
   state.tick = 10;
   auto &report = state.report;
+  report.numerical_profile = field::NumericalProfile::trial();
   report.handle.study = warm::new_uuid();
   report.prepared.scales.resize(recipe.nodes.size());
   report.prepared.scales.at(root.node).units = 64.;
