@@ -195,8 +195,7 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
     const auto &o=detail::ProjectionAccess::row(projection,i);
     work.charge(1);
     if (!alternatives && !o.active) continue;
-    const auto owner = composed ? detail::ProjectionAccess::construction_root(projection,i,work)
-        : o.byte ? detail::ProjectionAccess::byte_owner_index(projection,i,&work) : i;
+    const auto owner = o.byte ? detail::ProjectionAccess::byte_owner_index(projection,i,&work) : i;
     need(owner<projection.occurrence_count(),
          "membership: inconsistent byte ownership");
     const auto &live = get(detail::ProjectionAccess::definition(projection,i,&work));
@@ -226,9 +225,32 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
           GroupKind::Membership,target_index,count};
       out.contributions_.push_back(std::move(contribution));
     };
+    if (composed) {
+      Targets emitted{MembershipKeyLess{&work},
+                      detail::SharedReservationAllocator<warm::ObjectKey>(domain)};
+      const auto level = detail::ProjectionAccess::composition(projection,i).level_node;
+      auto source = i;
+      for (;;) {
+        work.charge(1);
+        const auto &binding = detail::ProjectionAccess::composition(projection,source);
+        const auto &ancestor = detail::ProjectionAccess::row(projection,source);
+        // A represented share carries the groups of the active wholes it
+        // replaces at this level, as well as the owning root's groups.
+        if (source == i || !binding.parent || (ancestor.active && binding.level_node == level))
+          for (const auto &group : follow(detail::ProjectionAccess::definition(projection,source,&work)))
+            if (emitted.find(group) == emitted.end()) {
+              emitted.insert(catalogue_object(group,domain,work));
+              append(group);
+            }
+        if (!binding.parent) break;
+        need(*binding.parent < source,"membership: invalid construction parent index");
+        source = *binding.parent;
+      }
+      continue;
+    }
     const auto &inherited = follow(detail::ProjectionAccess::definition(projection,owner,&work));
     for (const auto &group : inherited) append(group);
-    if ((composed && i != owner) || (basis == MembershipBasis::ExposedAndOwning && o.byte))
+    if (basis == MembershipBasis::ExposedAndOwning && o.byte)
       for (const auto &group : follow(live.ref))
         if (inherited.find(group) == inherited.end()) append(group);
   }

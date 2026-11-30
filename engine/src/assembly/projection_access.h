@@ -76,14 +76,5 @@ struct ProjectionAccess {
   static const ProjectionComposition &composition(const LetterProjection &p, std::size_t index) {
     return p.composition_.at(index);
   }
-  static std::size_t construction_root(const LetterProjection &p, std::size_t index,
-                                       PreparationWork &work) {
-    while (const auto parent = composition(p,index).parent) {
-      work.charge(1);
-      if (*parent >= index) throw warm::Error("invalid construction parent index");
-      index = *parent;
-    }
-    return index;
-  }
 };
 }

@@ -194,9 +194,15 @@ void composed_inputs() {
   const auto owner = warm::new_uuid();
   auto recipe = composed_fixture::folded(warm::new_uuid(),owner,warm::new_uuid());
   const auto before = ActiveAssembly::assemble(recipe,owner,false);
-  composed_fixture::expand(recipe);
-  recipe.ref.revision = warm::new_uuid();
-  const auto expanded = ActiveAssembly::assemble(recipe,owner,false,{},before.study());
+  const auto unique_group = recipe.tools[9].ref, shared_group = recipe.tools[10].ref;
+  const auto project = [&](unsigned leaves) {
+    composed_fixture::expand(recipe,unique_group,leaves);
+    recipe.ref.revision = warm::new_uuid();
+    return ActiveAssembly::assemble(recipe,owner,false,{},before.study());
+  };
+  for (const unsigned leaves : {0u,1u,2u,0u})
+    composed_fixture::verify_intermediate(project(leaves),unique_group,shared_group,leaves);
+  const auto expanded = project(2);
   composed_fixture::verify(before,expanded.revise({}),recipe.tools[0].ref,
                            recipe.tools[7].ref,recipe.tools[8].ref);
   CHECK_TRUE(before.exposure(composed_fixture::expanded_entry)==warm::Exposure::Aggregate,

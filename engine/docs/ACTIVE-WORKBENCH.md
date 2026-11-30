@@ -14,14 +14,16 @@ crossing. Internal genealogy can coexist at one level.
 Each exposed descendant replaces its share of the nearest exposed ancestor at
 the same level. The ancestor retains the rest of its mass and each remaining
 ordered parent share. A fully represented ancestor can remain in the selection
-as an identity with zero residual mass. Membership rows use the represented
-mass and deduplicate the occurrence's own groups and those of its owning root.
+as an identity with zero residual mass. Each represented share carries the
+groups of its exposed occurrence, its active construction ancestors at the
+same level, and its owning root. The projection counts each share once for
+each group, including when the exposed occurrence and an ancestor share it.
 Raw construction links retain their full exact shares. Separate conceptual
 levels describe separate representations of the same underlying mass.
 
 The [acquired control](../tests/composed_projection_fixture.h) publishes two
-identical non-text objects to Warm, expands one through a six-ordinal path,
-and projects the resulting selection while the other stays folded. The v3
+identical non-text objects to Warm. It follows one through a six-ordinal path,
+partial and full expansion, and refolding while the other stays folded. The v3
 projection is a logical handoff for the native admission work in
 [#511](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511).
 
