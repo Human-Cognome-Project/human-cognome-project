@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cfenv>
 #include <cmath>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include "engine/transfer.h"
@@ -505,6 +506,7 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
   const auto &limits=s.capacity.limits();
   const bool independent=s.capacity.independent_fields();
   const bool seed=bootstrap && !positions && independent;
+  const bool fp32=h_.profile_.retained_float();
   PlacementResult out;
   out.status=PlacementStatus::InvalidInput;
   if (!commands || !intrinsics || (!positions && !seed) || !bodies || bodies>count ||
@@ -532,7 +534,8 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     if (seed) continue;
     for (double value : positions[i])
       if (!coordinate(value) ||
-          (h_.profile_.retained_float() && !NumericalProfile::exact_float(value))) {
+          (fp32 && (std::abs(value)>std::numeric_limits<float>::max() ||
+                    (bootstrap && !NumericalProfile::exact_float(value))))) {
         out.status=PlacementStatus::InvalidNumerics;
         return out;
       }
@@ -552,9 +555,11 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     const auto &in=intrinsics[i];
     rows[kMass*stride+in.command]=in.mass;
     rows[kRadius*stride+in.command]=in.radius;
-    for (int axis=0; axis<3; ++axis)
-      rows[(kPosX+axis)*stride+in.command] =
-          seed ? double(spread()-1)/std::minstd_rand::max()-0.5 : positions[i][axis];
+    for (int axis=0; axis<3; ++axis) {
+      const double value = seed ? double(spread()-1)/std::minstd_rand::max()-0.5
+                                : positions[i][axis];
+      rows[(kPosX+axis)*stride+in.command] = fp32 && !bootstrap ? static_cast<float>(value) : value;
+    }
   }
   try {
     engine::upload(*s.new_rows_array,s.new_row_values.data(),s.new_row_values.bytes());
