@@ -157,7 +157,10 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     auto exposure = state.report.prepared_exposure;
     if (independent && !exposure) exposure=source->shared_recipe().selections.front().exposure;
     if (exposure) result["exposure"]=*exposure==warm::Exposure::Parts?"parts":"aggregate";
-    if (independent) result["motion"]=direct_targets ? "direct_target" : "force_velocity";
+    if (independent) {
+      result["motion"]=direct_targets ? "direct_target" : "force_velocity";
+      context.source["motion"]=result["motion"];
+    }
     result["completed_tick"]=state.tick;
     result["generation"]=*state.prepared_generation;
     result["owner_metadata_bytes"]=resources->result().live_bytes;

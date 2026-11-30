@@ -367,6 +367,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
     const bool live_capacity =
         prepared_ && prepared_->capacity.limits()[Budget::LiveResponses];
     const bool direct_targets = prepared_ && prepared_->capacity.direct_targets();
+    const bool retain_velocity = profile_.wide() && !direct_targets;
     auto *movement_fields =
         live_capacity ? array_param(b, 13, PrimitiveType::i32, 1) : nullptr;
     auto *live_installed =
@@ -378,10 +379,11 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       auto *i = b.get_loop_index(loop);
 
       count_work(b, counters, detail::Evaluated);
-      std::array<Stmt *, 3> old_position, old_velocity;
+      std::array<Stmt *, 3> old_position, old_velocity{};
       for (int axis = 0; axis < 3; ++axis) {
         old_position[axis] = load(b, particles, at(b, kPosX + axis, i));
-        old_velocity[axis] = load(b, particles, at(b, kVelX + axis, i));
+        if (!direct_targets)
+          old_velocity[axis] = load(b, particles, at(b, kVelX + axis, i));
       }
 
       const auto integrate_velocity = [&] {
@@ -502,7 +504,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       std::array<Stmt *, 3> retained_velocity{};
       auto *positive_dt = profile_.wide()
                               ? b.create_cmp_gt(dt, real(b, 0)) : nullptr;
-      auto *safe_dt = profile_.wide()
+      auto *safe_dt = retain_velocity
                           ? b.create_select(positive_dt, dt, real(b, 1)) : nullptr;
 
       Stmt *moved = b.get_int32(0), *continued = b.get_int32(0),
@@ -529,7 +531,9 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
                          : trial;
         auto *accepted = b.create_sub(next, old_position[pair]);
         store(b, pd, at(b, pair, i), accepted);
-        if (profile_.wide()) {
+        // Direct motion publishes positions and displacement. The legacy
+        // velocity and speed lanes retain their initialized values.
+        if (retain_velocity) {
           // One publication precision governs position and retained motion.
           // A zero-duration visit preserves incoming motion; no division by
           // zero or artificial velocity reset is introduced by observation.
@@ -547,7 +551,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
               continued, b.create_cmp_ne(velocity[pair], old_velocity[pair]));
         store(b, particles, at(b, pos_field, i), next);
       }
-      if (profile_.wide()) {
+      if (retain_velocity) {
         auto *speed2 = real(b, 0);
         for (auto *v : retained_velocity)
           speed2 = b.create_add(speed2, b.create_mul(v, v));

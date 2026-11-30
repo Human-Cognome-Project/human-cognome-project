@@ -97,11 +97,14 @@ A retained population opened with `--exposure aggregate` or `--exposure parts`
 publishes each particle's weighted average of its acquired field targets once
 per tick. The receiving weight is its represented mass in that field.
 Coincident targets and distinct fields at the same centre keep their weights.
-A positive `dt` sets the model interval and the reported displacement per
-unit time. Use `--legacy-motion` to compare force and velocity integration
+A positive `dt` sets the model interval. Derive motion from successive
+completed positions in the same frame and their elapsed model time. The
+direct-target velocity slots contain their initialized zero values.
+Use `--legacy-motion` to compare force and velocity integration
 from the same starting positions. A fresh `--load FILE` uses the receiver's
 motion setting, and loading into an open study keeps that study's setting.
-Population observations identify the setting in `motion`.
+Population events identify the setting in `motion`. Exported observations
+record it in `source.motion`.
 
 ### Open one letter from a retained catalogue
 

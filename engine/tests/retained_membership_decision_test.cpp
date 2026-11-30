@@ -2,6 +2,7 @@
 #include "assembly/prepared_occurrence_edit.h"
 #include "assembly/prepared_submission.h"
 #include "prepared_letter_profile.h"
+#include "capture_options.h"
 #include "snapshot.h"
 #include "hierarchy_entry_trace.h"
 #include "field/cascade_source.h"
@@ -277,7 +278,7 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
   std::map<std::string,EntryCounts> counts;
   for (const auto &row : state.response_trace.at("rows")) {
     check(row.at("kind") == "local" && row.at("child") == row.at("parent") &&
-              row.at("denominator") == "2",
+              row.at("denominator") == "2" && row.at("production_eligible") == true,
           "independent field response must read its own source packet and coverage");
     const auto &comparison = packet_comparisons.at(row.at("child").get<int>());
     const auto entry = native_entries.at(row.at("body").at("record").get<int>());
@@ -320,19 +321,57 @@ void independent_fields(ActiveSession &session, field::HostPath path, warm::Expo
   const auto moved = viewport::observe(session,owner,*result.handle);
   check(moved.report.demand.target_rows==std::uint64_t(rows) && !moved.report.demand.force_requests,
         "the first target tick did not read the complete field ledger");
-  for (const auto &[record,entry] : native_entries)
-    for (int axis=0; axis<3; ++axis)
-      check(std::abs(moved.report.particles64[(field::kPosX+axis)*capacity+record]-
-                     target_moments.at(entry)[axis]/receiving_mass.at(entry)) < 1e-15,
-            "direct target omitted an exact receiving share or used an incorrect field centre");
+  const auto check_targets = [&](const auto &step, const auto &moments) {
+    for (const auto &[record,entry] : native_entries)
+      for (int axis=0; axis<3; ++axis)
+        check(std::abs(step.report.particles64[(field::kPosX+axis)*capacity+record]-
+                       moments.at(entry)[axis]/receiving_mass.at(entry)) < 1e-15,
+              "direct target omitted an exact receiving share or used an incorrect field centre");
+  };
+  check_targets(moved,target_moments);
   std::cout << "independent_field_admission,parts=" << is_parts << ",bodies=3,fields=" << fields << ",rows="
             << rows << ",geometry_work=" << tick.geometry_work << " PASS\n";
   if (is_parts) {
+    auto replay = make_request(limits);
+    replay.source = std::make_shared<const ActiveAssembly>(source->restart());
+    replay.bindings.source.study = replay.source->study();
+    replay.bindings.source.generation = replay.source->generation();
+    for (auto &body : replay.bindings.bodies)
+      body.occurrence.study = replay.source->study();
+    const auto replayed = session.submit_prepared(std::move(replay),owner);
+    check(replayed.handle.has_value(),"direct-target replay did not open");
+    const auto observe = [&](const ExecutionHandle &handle) { return viewport::observe(session,owner,handle); };
+    check(session.tick_prepared(*replayed.handle,owner,parameters).status==field::TickStatus::Ok,
+          "direct-target replay did not establish the moving state");
+    const auto moving = observe(*replayed.handle);
+    check(moving.report.particles64==moved.report.particles64 &&
+          moving.report.groups64==moved.report.groups64,
+          "timestep comparison did not start from the same moving state");
+
+    std::map<std::uint64_t,field::FrameAnchor> next_moments;
+    const auto stride = moved.report.prepared.groups.size();
+    for (const auto &node : moved.comparisons)
+      for (const auto &[entry,weight] : counts.at(std::to_string(node.comparison)))
+        for (int axis=0; axis<3; ++axis)
+          next_moments[entry][axis] += weight*moved.report.groups64[(field::kCenX+axis)*stride+node.field.record];
+    const auto ordinary = session.tick_prepared(*result.handle,owner,parameters);
+    parameters.dt = viewport::parse_live_dt("1e-160");
+    const auto tiny = session.tick_prepared(*replayed.handle,owner,parameters);
+    const auto ordinary_state = observe(*result.handle);
+    const auto tiny_state = observe(*replayed.handle);
+    check(ordinary.status==field::TickStatus::Ok && tiny.status==field::TickStatus::Ok &&
+          ordinary.completed_ticks==2 && tiny.completed_ticks==2 &&
+          ordinary_state.report.particles64!=moved.report.particles64 &&
+          ordinary_state.report.particles64==tiny_state.report.particles64,
+          "positive timesteps published different XYZ or refused the target");
+    check_targets(tiny_state,next_moments);
+
     parameters.dt = 0;
     const auto held = session.tick_prepared(*result.handle,owner,parameters);
-    check(held.status==field::TickStatus::Ok && held.completed_ticks==2 &&
-          viewport::observe(session,owner,*result.handle).report.particles64==moved.report.particles64,
+    check(held.status==field::TickStatus::Ok && held.completed_ticks==3 &&
+          observe(*result.handle).report.particles64==ordinary_state.report.particles64,
           "zero-duration target tick changed a body position or retained motion");
+    std::cout << "direct_target_timestep,ordinary=1,tiny=1e-160,matched_xyz=1,zero_hold=1 PASS\n";
     return;
   }
 

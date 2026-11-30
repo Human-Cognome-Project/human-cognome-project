@@ -30,9 +30,15 @@ extraction validity. `packets` maps actual live packet slots to comparison IDs;
 Packet slots can have holes after refresh. Body record slots are not canonical
 identities; resolve the full claim and this generation before interpreting them.
 
-`production_eligible` retains the existing MultipleBodies/complement predicate.
-It does not classify semantic structural versus confounding contributions. Local
-and inherited are native displacement/path kinds. Nonfinite operands serialize as
+`production_eligible` reports eligibility under the active motion rule. Force
+integration uses the MultipleBodies/complement predicate. In a retained
+population with `source.motion: "direct_target"`, every local receiving row
+is eligible. To reproduce the target from the completed packet cut, use the
+exact numerator as represented mass and include singleton and zero-displacement
+rows in the denominator. Keep separate fields at equal centres and preserve
+ordered shares that belong to one field.
+
+Local and inherited describe native displacement paths. Nonfinite operands serialize as
 null with the native extraction flag retained; finite extraction does not certify
 positive mass, inverse-power arithmetic or a valid combined target. Exact coincidence
 is retained. Contact is absent from this existing response surface.
