@@ -251,7 +251,7 @@ if [[ $exit_mode == population-restart ]]; then
   receive '"completed_tick":3,'
   send save "$out/aggregate.restart.json"
   receive '"status":"ok"'
-  [[ "$(cat "$out/aggregate.restart.json")" == *'"version":4'* ]]
+  test "$(head -c 7 "$out/aggregate.restart.json")" = 'HCPCHK5'
   aggregate_positions=$(positions)
   test "$(json_number saved_tick)" -eq 3
   send lod parts
@@ -260,6 +260,11 @@ if [[ $exit_mode == population-restart ]]; then
   receive '"completed_tick":4,'
   send save "$out/parts.restart.json"
   receive '"status":"ok"'
+  test "$(head -c 7 "$out/parts.restart.json")" = 'HCPCHK5'
+  templates=("$out"/hcp-template-*.json)
+  recovery=("$out"/hcp-template-*.recovery)
+  test "${#templates[@]}" -eq 1 && test -f "${templates[0]}"
+  test "${#recovery[@]}" -eq 1 && test -f "${recovery[0]}"
   parts_positions=$(positions)
   test "$(json_number saved_tick)" -eq 4
   test "$(printf '%s\n' "$parts_positions" | wc -l)" -eq 5
@@ -269,21 +274,27 @@ if [[ $exit_mode == population-restart ]]; then
   receive '"completed_tick":5,'
   running_positions=$(positions)
   running_generation=$(json_number generation)
-  sed 's/"template_entry":2/"template_entry":1/' "$out/aggregate.restart.json" > "$out/stale.restart.json"
+  head -c -1 "$out/aggregate.restart.json" > "$out/stale.restart.json"
   send load "$out/stale.restart.json"
   receive '"status":"invalid_input"'
-  [[ "$event" == *'saved catalogue structure or occurrence bindings differ'* ]]
+  [[ "$event" == *'truncated packed checkpoint'* ]]
   test "$(positions)" = "$running_positions"
   test "$(json_number generation)" -eq "$running_generation"
   test "$(json_number completed_tick)" -eq 5
-  sed -E 's/("positions":\[\[)[^,]+/\1 1e100/' "$out/parts.restart.json" > "$out/invalid.restart.json"
+  cp "$out/parts.restart.json" "$out/invalid.restart.json"
+  printf '\001' >> "$out/invalid.restart.json"
   send load "$out/invalid.restart.json"
-  receive '"status":"invalid_numerics"'
+  receive '"status":"invalid_input"'
+  [[ "$event" == *'packed checkpoint has trailing data'* ]]
   test "$(positions)" = "$running_positions"
   test "$(json_number generation)" -eq "$running_generation"
   test "$(json_number completed_tick)" -eq 5
 
   step=population-restart-live-retry
+  send load "$out/parts.restart.json"
+  receive '"status":"ok"'
+  check_loaded 4 "$parts_positions"
+  template_repeat
   send load "$out/aggregate.restart.json"
   receive '"status":"ok"'
   check_loaded 3 "$aggregate_positions"
@@ -316,16 +327,18 @@ if [[ $exit_mode == population-restart ]]; then
     WHERE c.selection='$catalogue_selection' AND r.selection<>c.selection")
   test -n "$HCP_RETAINED_WARM_CONTEXT"
   retained_tools=$(warm_sql 'SELECT count(*) FROM warm_toolbox.tool_revision')
+  mkdir "$out/warm-only"
+  cp "${templates[0]}" "$out/"{aggregate,parts,stale}.restart.json "$out/warm-only/"
   warm_receiver=(env -u HCP_CORE_TEST_CONNINFO -u HCP_LING_TEST_CONNINFO "${restart_receiver[@]}" --paused --threads 2 --direct)
   refused=0
-  "${warm_receiver[@]}" --retained --load "$out/stale.restart.json" </dev/null >"$out/warm-refused.stdout" 2>"$out/warm-refused.stderr" || refused=$?
+  "${warm_receiver[@]}" --retained --load "$out/warm-only/stale.restart.json" </dev/null >"$out/warm-refused.stdout" 2>"$out/warm-refused.stderr" || refused=$?
   test "$refused" -eq 1
   test ! -s "$out/warm-refused.stdout"
-  [[ "$(cat "$out/warm-refused.stderr")" == *'saved catalogue structure or occurrence bindings differ'* ]]
+  [[ "$(cat "$out/warm-refused.stderr")" == *'truncated packed checkpoint'* ]]
   test "$(state)" = '2|2|0'
 
   step=population-restart-warm-aggregate
-  start_study "$out/warm-aggregate.stderr" "${warm_receiver[@]}" --load "$out/aggregate.restart.json"
+  start_study "$out/warm-aggregate.stderr" "${warm_receiver[@]}" --load "$out/warm-only/aggregate.restart.json"
   receive '"command":"catalogue_available"'
   test "$event" = "$catalogue_offer"
   receive '"command":"create"'
@@ -336,7 +349,7 @@ if [[ $exit_mode == population-restart ]]; then
   release_catalogue 0
 
   step=population-restart-warm-parts
-  start_study "$out/warm-parts.stderr" "${warm_receiver[@]}" --load "$out/parts.restart.json"
+  start_study "$out/warm-parts.stderr" "${warm_receiver[@]}" --load "$out/warm-only/parts.restart.json"
   receive '"command":"catalogue_available"'
   test "$event" = "$catalogue_offer"
   receive '"command":"create"'

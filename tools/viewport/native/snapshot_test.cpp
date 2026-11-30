@@ -3,9 +3,13 @@
 #include "live_restart.h"
 
 #include <unistd.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 
 #include <atomic>
 #include <algorithm>
+#include <cmath>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -127,7 +131,7 @@ void retained_checkpoint_size(const std::filesystem::path &dir, const membership
 
   constexpr double longer = -0.12345678901234568;
   constexpr double shorter = -0.1234567890123456;
-  constexpr std::uint64_t first_clone = 10000000;
+  constexpr std::uint64_t first_clone = 9007199254740993;
   constexpr std::uint64_t reserve = 1 << 18;
   check(viewport::Json(longer).dump().size()==viewport::Json(shorter).dump().size()+1,
         "boundary witness changes one emitted digit");
@@ -154,7 +158,9 @@ void retained_checkpoint_size(const std::filesystem::path &dir, const membership
   };
 
   const auto file = (dir / "restart.json").string();
-  const auto save = [&] { viewport::save_retained_restart(file,state,recipe,recipe.ref,0.1,reserve); };
+  const auto save = [&] {
+    viewport::save_retained_restart(file,state,recipe,recipe.ref,0.1,reserve,viewport::PopulationCheckpoint::V4);
+  };
   // Reuse the historical inline writer's shape for one V3 fixture.
   populate(0,0);
   recipe.focal_fields.push_back({warm::FieldKind::ParentValue,tool->parents.front().target.object});
@@ -199,13 +205,79 @@ void retained_checkpoint_size(const std::filesystem::path &dir, const membership
   }
   check(size_refused,"one more emitted V4 byte is refused");
   check(slurp(file)==checkpoint,"oversized V4 save preserves the prior checkpoint bytes");
-  const auto saved=viewport::read_retained_restart(file);
-  const auto pose=viewport::prepare_retained_restart(saved,recipe);
-  check(saved.compact && saved.tick==10 && pose.positions.size()==3+added &&
-        pose.positions.front().position==field::FrameAnchor{shorter,longer,longer} &&
-        pose.positions.back().occurrence.entry==first_clone+1+added &&
-        pose.positions.back().definition==tool->ref,
-        "the preserved V4 checkpoint resolves its original XYZ and clone bindings");
+  {
+    const auto saved=viewport::read_retained_restart(file);
+    const auto pose=viewport::prepare_retained_restart(saved,recipe);
+    check(saved.compact && !saved.packed && saved.tick==10 && pose.positions.size()==3+added &&
+          pose.positions.front().position==field::FrameAnchor{shorter,longer,longer} &&
+          pose.positions.back().occurrence.entry==first_clone+1+added &&
+          pose.positions.back().definition==tool->ref,
+          "the preserved V4 checkpoint resolves its original XYZ and clone bindings");
+  }
+
+  const auto packed = (dir / "restart.packed").string();
+  const auto save_packed = [&] { viewport::save_retained_restart(packed,state,recipe,recipe.ref,0.1,reserve); };
+  constexpr std::size_t large_clones = 210000;
+  populate(large_clones,0);
+  report.particles64.front() = -0.0;
+  report.particles64[report.prepared.capacity] = std::numeric_limits<double>::denorm_min();
+  save_packed();
+  check(std::filesystem::file_size(packed)>maximum_bytes,"packed restart crosses the former whole-file limit");
+  {
+    auto saved = viewport::read_retained_restart(packed);
+    const auto pose = viewport::prepare_retained_restart(saved,recipe);
+    check(saved.packed && saved.packed->wide && saved.revisions.is_null() &&
+          pose.positions.size()==large_clones+1 &&
+          std::signbit(pose.positions.front().position[0]) &&
+          pose.positions.front().position[1]==std::numeric_limits<double>::denorm_min() &&
+          pose.positions.back().occurrence.entry==first_clone+large_clones-1,
+          "packed FP64 restores sign, small values and wide clone bindings");
+    viewport::read_retained_recovery(saved);
+    check(!saved.letters.empty() && saved.revisions.size()==recipe.tools.size(),
+          "packed fresh recovery decodes the shared exact pins");
+  }
+  const auto before = slurp(packed);
+  const auto child = ::fork();
+  check(child>=0,"start bounded partial-write witness");
+  if (child==0) {
+    const rlimit maximum{4096,4096};
+    std::signal(SIGXFSZ,SIG_IGN);
+    if (::setrlimit(RLIMIT_FSIZE,&maximum)!=0) ::_exit(2);
+    ++state.tick;
+    try { save_packed(); } catch (const viewport::UsageError &) { ::_exit(0); }
+    ::_exit(1);
+  }
+  int child_status{};
+  check(::waitpid(child,&child_status,0)==child && WIFEXITED(child_status) && WEXITSTATUS(child_status)==0 &&
+        slurp(packed)==before,"partial packed write preserves the previous checkpoint bytes");
+  check(viewport::read_retained_restart(packed).tick==11,"the preserved packed file reloads");
+
+  populate(1,0);
+  report.particles.assign(report.particles64.begin(),report.particles64.end());
+  report.particles64.clear();
+  report.particles.front()=-0.0f;
+  report.particles[report.prepared.capacity]=std::numeric_limits<float>::denorm_min();
+  report.numerical_profile=field::NumericalProfile::retained();
+  const auto fp32=(dir / "narrow.packed").string();
+  viewport::save_retained_restart(fp32,state,recipe,recipe.ref,0.1,reserve);
+  const auto saved = viewport::read_retained_restart(fp32);
+  const auto pose = viewport::prepare_retained_restart(saved,recipe);
+  check(saved.packed && !saved.packed->wide && pose.positions.size()==2 &&
+        std::signbit(pose.positions.front().position[0]) &&
+        pose.positions.front().position[1]==std::numeric_limits<float>::denorm_min() &&
+        pose.positions.back().occurrence.entry==first_clone,
+        "packed FP32 preserves its published bits and unsigned entry");
+  const auto damaged=(dir / "damaged.packed").string();
+  auto bytes=slurp(fp32);
+  bytes.back()^=1;
+  std::ofstream(damaged,std::ios::binary).write(bytes.data(),std::streamsize(bytes.size()));
+  bool corrupt=false;
+  try {
+    (void)viewport::read_retained_restart(damaged);
+  } catch (const viewport::UsageError &error) {
+    corrupt=std::string_view(error.what())=="packed checkpoint payload checksum differs";
+  }
+  check(corrupt,"packed reader refuses a changed coordinate bit");
 }
 }
 int main() {
