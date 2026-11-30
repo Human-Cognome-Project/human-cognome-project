@@ -16,6 +16,7 @@ struct LiveStudyInput {
   std::chrono::milliseconds period{250};
   bool running{false};
   std::uint64_t insertion_slots{};
+  field::PreparedMotion population_motion{field::PreparedMotion::DirectTarget};
 };
 
 void write_live_event(const LiveStudyInput &, const Json &);

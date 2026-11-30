@@ -56,6 +56,7 @@ struct Demand {
       particles_moved{0}, particles_woken{0};
   std::uint64_t force_requests{0}, force_evaluations{0}, force_zero_response{0},
       force_skipped{0}, contact_evaluations{0};
+  std::uint64_t target_rows{0};
   std::uint64_t gate_checks{0}, gate_rejected{0}, geometry_rejected{0};
   std::uint64_t touch_adjacency_visits{0}, force_mask_visits{0},
       centroid_mask_visits{0};

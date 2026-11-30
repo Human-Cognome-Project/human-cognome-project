@@ -602,7 +602,8 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
 
 assembly::PreparedStudySubmission retained_population_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source, field::HostPath path,
-    std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure) {
+    std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure,
+    field::PreparedMotion motion) {
   using namespace assembly;
   using field::Budget;
   std::shared_ptr<const ActiveAssembly> parts;
@@ -681,7 +682,7 @@ assembly::PreparedStudySubmission retained_population_submission(
       limits,false,profile,mode) + 256*1024*1024;
   const auto metadata_bytes = 2*1024*1024 + 2048*(reserved_rows+recipe.tools.size());
   PreparedStudySubmission request{std::move(source),std::move(primary.binding),
-      field::PreparedCapacity(limits,profile,mode),
+      field::PreparedCapacity(limits,profile,mode,motion),
       std::make_shared<detail::ReservationDomain>(
           detail::ReservationBudget{metadata_bytes,metadata_bytes})};
   request.path = path;

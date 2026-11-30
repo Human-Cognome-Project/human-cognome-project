@@ -24,13 +24,16 @@ DenseShape shape(const char *name,
 }  // namespace
 PreparedCapacity::PreparedCapacity(BudgetDemand limits,
                                    NumericalProfile profile,
-                                   PreparedHierarchyMode hierarchy)
-    : limits_(limits), profile_(profile), hierarchy_(hierarchy) {
+                                   PreparedHierarchyMode hierarchy,
+                                   PreparedMotion motion)
+    : limits_(limits), profile_(profile), hierarchy_(hierarchy), motion_(motion) {
   profile_.validate();
   if (scoped_rows() && (!profile_.wide() || !limits_[Budget::LiveResponses]))
     throw std::invalid_argument("scoped bootstrap requires a prepared f64 live hierarchy");
   if (independent_fields() && (!limits_[Budget::LiveResponses] || limits_[Budget::Contacts]))
     throw std::invalid_argument("independent fields require a live hierarchy without contact rows");
+  if (direct_targets() && (!independent_fields() || !limits_[Budget::TickWork]))
+    throw std::invalid_argument("direct targets require a transactional independent-field tick");
   if (limits[Budget::BootstrapCommands] > (std::uint64_t{1} << 20))
     throw std::invalid_argument("bootstrap commands exceed native reservation");
   if (profile_.wide() &&

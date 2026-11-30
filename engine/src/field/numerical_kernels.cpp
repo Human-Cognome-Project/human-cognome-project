@@ -347,8 +347,8 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         engine::MathMode::Strict);
   }
 
-  // Integrate: force over total mass, then the brake, then the radial
-  // velocity dampening.
+  // Publish one body position from either the acquired target or the
+  // force/velocity integration.
   {
     IRBuilder b;
     auto *particles = array_param(b, 0, real_type(), /*total_dim=*/2);
@@ -366,6 +366,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         profile_.wide() ? array_param(b, 12, real_type(), 1) : nullptr;
     const bool live_capacity =
         prepared_ && prepared_->capacity.limits()[Budget::LiveResponses];
+    const bool direct_targets = prepared_ && prepared_->capacity.direct_targets();
     auto *movement_fields =
         live_capacity ? array_param(b, 13, PrimitiveType::i32, 1) : nullptr;
     auto *live_installed =
@@ -383,118 +384,121 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
         old_velocity[axis] = load(b, particles, at(b, kVelX + axis, i));
       }
 
-      auto *mass = load(b, particles, at(b, kMass, i));
+      const auto integrate_velocity = [&] {
+        auto *mass = load(b, particles, at(b, kMass, i));
 
-      auto *fx = load(b, particles, at(b, kForceX, i));
-      auto *fy = load(b, particles, at(b, kForceY, i));
-      auto *fz = load(b, particles, at(b, kForceZ, i));
+        auto *fx = load(b, particles, at(b, kForceX, i));
+        auto *fy = load(b, particles, at(b, kForceY, i));
+        auto *fz = load(b, particles, at(b, kForceZ, i));
 
-      // The whole mass absorbs the force the share raised.
-      auto *mass_live = b.create_sgn(mass);
-      auto *safe_mass =
-          b.create_add(mass, b.create_sub(real(b, 1.0f), mass_live));
-      auto *step_over_mass =
-          b.create_div(b.create_mul(dt, mass_live), safe_mass);
-      auto *vx =
-          b.create_add(old_velocity[0], b.create_mul(fx, step_over_mass));
-      auto *vy =
-          b.create_add(old_velocity[1], b.create_mul(fy, step_over_mass));
-      auto *vz =
-          b.create_add(old_velocity[2], b.create_mul(fz, step_over_mass));
+        // The whole mass absorbs the force the share raised.
+        auto *mass_live = b.create_sgn(mass);
+        auto *safe_mass =
+            b.create_add(mass, b.create_sub(real(b, 1.0f), mass_live));
+        auto *step_over_mass =
+            b.create_div(b.create_mul(dt, mass_live), safe_mass);
+        auto *vx =
+            b.create_add(old_velocity[0], b.create_mul(fx, step_over_mass));
+        auto *vy =
+            b.create_add(old_velocity[1], b.create_mul(fy, step_over_mass));
+        auto *vz =
+            b.create_add(old_velocity[2], b.create_mul(fz, step_over_mass));
 
-      // The brake. Distance to the resultant force pulling this particle --
-      // the one accumulation the model defines -- against the distance this
-      // step would travel.
-      auto *reach = b.create_sqrt(
-          b.create_add(b.create_add(b.create_mul(fx, fx), b.create_mul(fy, fy)),
-                       b.create_mul(fz, fz)));
+        // The brake. Distance to the resultant force pulling this particle --
+        // the one accumulation the model defines -- against the distance this
+        // step would travel.
+        auto *reach = b.create_sqrt(
+            b.create_add(b.create_add(b.create_mul(fx, fx), b.create_mul(fy, fy)),
+                         b.create_mul(fz, fz)));
 
-      auto *speed = b.create_sqrt(
-          b.create_add(b.create_add(b.create_mul(vx, vx), b.create_mul(vy, vy)),
-                       b.create_mul(vz, vz)));
-      if (profile_.wide())
-        for (auto *value : std::array<Stmt *, 5>{fx, fy, fz, reach, speed})
-          detail::mark_nonfinite(b, counters, value, detail::TrialErrors);
-      auto *travel = b.create_mul(speed, dt);
+        auto *speed = b.create_sqrt(
+            b.create_add(b.create_add(b.create_mul(vx, vx), b.create_mul(vy, vy)),
+                         b.create_mul(vz, vz)));
+        if (profile_.wide())
+          for (auto *value : std::array<Stmt *, 5>{fx, fy, fz, reach, speed})
+            detail::mark_nonfinite(b, counters, value, detail::TrialErrors);
+        auto *travel = b.create_mul(speed, dt);
 
-      // live == 1.0 when reach > 0, exactly 0.0 when reach == 0 (reach is
-      // always >= 0) -- the same exact gate the force kernel uses for its
-      // d==0 case. safe == reach where reach>0, == 1 where reach==0, so the
-      // division is always finite; multiplying the exponent by live sends
-      // the brake to exactly exp(0) == 1 when there is no pull to measure
-      // against, rather than attenuating carried momentum or dividing by
-      // zero.
-      auto *live = b.create_sgn(reach);
-      auto *safe = b.create_add(reach, b.create_sub(real(b, 1.0f), live));
-      auto *ratio = b.create_div(travel, safe);
-      auto *ratio2 = b.create_mul(ratio, ratio);
-      // Negligible while the step is a real margin short of the reach,
-      // aggressive as it closes on or crosses it.
-      auto *brake = b.create_exp(
-          b.create_neg(b.create_mul(b.create_mul(ratio2, ratio2), live)));
+        // live == 1.0 when reach > 0, exactly 0.0 when reach == 0 (reach is
+        // always >= 0) -- the same exact gate the force kernel uses for its
+        // d==0 case. safe == reach where reach>0, == 1 where reach==0, so the
+        // division is always finite; multiplying the exponent by live sends
+        // the brake to exactly exp(0) == 1 when there is no pull to measure
+        // against, rather than attenuating carried momentum or dividing by
+        // zero.
+        auto *live = b.create_sgn(reach);
+        auto *safe = b.create_add(reach, b.create_sub(real(b, 1.0f), live));
+        auto *ratio = b.create_div(travel, safe);
+        auto *ratio2 = b.create_mul(ratio, ratio);
+        // Negligible while the step is a real margin short of the reach,
+        // aggressive as it closes on or crosses it.
+        auto *brake = b.create_exp(
+            b.create_neg(b.create_mul(b.create_mul(ratio2, ratio2), live)));
 
-      vx = b.create_mul(vx, brake);
-      vy = b.create_mul(vy, brake);
-      vz = b.create_mul(vz, brake);
+        vx = b.create_mul(vx, brake);
+        vy = b.create_mul(vy, brake);
+        vz = b.create_mul(vz, brake);
 
-      // Radial velocity dampening: a first-cut draft, to be calibrated and
-      // reviewed. It bounds outward runaway (a math artifact) while leaving
-      // the settled bulk untouched -- the inverse of the (now suspended)
-      // universal pull's job. The reach is where the total-mass field
-      // strength M/d^2 falls to reach_strength; inside the reach the
-      // dampening is inert.
-      auto *px =
-          b.create_sub(old_position[0], load(b, origin, {b.get_int32(0)}));
-      auto *py =
-          b.create_sub(old_position[1], load(b, origin, {b.get_int32(1)}));
-      auto *pz =
-          b.create_sub(old_position[2], load(b, origin, {b.get_int32(2)}));
-      auto *pd2 =
-          b.create_add(b.create_add(b.create_mul(px, px), b.create_mul(py, py)),
-                       b.create_mul(pz, pz));
-      // The same exact d==0 gate used elsewhere: no radial direction, no
-      // dampening, at the origin.
-      auto *plive = b.create_sgn(pd2);
-      auto *psafe = b.create_add(pd2, b.create_sub(real(b, 1.0f), plive));
-      auto *pinv = b.create_rsqrt(psafe);
-      auto *rux = b.create_mul(px, pinv);
-      auto *ruy = b.create_mul(py, pinv);
-      auto *ruz = b.create_mul(pz, pinv);
+        // Radial velocity dampening: a first-cut draft, to be calibrated and
+        // reviewed. It bounds outward runaway (a math artifact) while leaving
+        // the settled bulk untouched -- the inverse of the (now suspended)
+        // universal pull's job. The reach is where the total-mass field
+        // strength M/d^2 falls to reach_strength; inside the reach the
+        // dampening is inert.
+        auto *px =
+            b.create_sub(old_position[0], load(b, origin, {b.get_int32(0)}));
+        auto *py =
+            b.create_sub(old_position[1], load(b, origin, {b.get_int32(1)}));
+        auto *pz =
+            b.create_sub(old_position[2], load(b, origin, {b.get_int32(2)}));
+        auto *pd2 =
+            b.create_add(b.create_add(b.create_mul(px, px), b.create_mul(py, py)),
+                         b.create_mul(pz, pz));
+        // The same exact d==0 gate used elsewhere: no radial direction, no
+        // dampening, at the origin.
+        auto *plive = b.create_sgn(pd2);
+        auto *psafe = b.create_add(pd2, b.create_sub(real(b, 1.0f), plive));
+        auto *pinv = b.create_rsqrt(psafe);
+        auto *rux = b.create_mul(px, pinv);
+        auto *ruy = b.create_mul(py, pinv);
+        auto *ruz = b.create_mul(pz, pinv);
 
-      auto *m_universal = load(b, universal, {b.get_int32(0)});
-      auto *total_live = b.create_sgn(m_universal);
-      auto *safe_total =
-          b.create_add(m_universal, b.create_sub(real(b, 1.0f), total_live));
-      // reach_ratio == reach_strength / (M/d2) == threshold / field-strength.
-      auto *reach_ratio =
-          b.create_div(b.create_mul(reach_strength, pd2), safe_total);
-      if (profile_.wide())
-        for (auto *value : std::array<Stmt *, 2>{pd2, reach_ratio})
-          detail::mark_nonfinite(b, counters, value, detail::TrialErrors);
-      auto *excess =
-          b.create_max(b.create_sub(reach_ratio, real(b, 1.0f)), real(b, 0.0f));
-      // D == 1 inside the reach (bulk untouched), D -> 0 far outside
-      // (escape velocity bled off).
-      auto *dampen = b.create_exp(b.create_neg(excess));
+        auto *m_universal = load(b, universal, {b.get_int32(0)});
+        auto *total_live = b.create_sgn(m_universal);
+        auto *safe_total =
+            b.create_add(m_universal, b.create_sub(real(b, 1.0f), total_live));
+        // reach_ratio == reach_strength / (M/d2) == threshold / field-strength.
+        auto *reach_ratio =
+            b.create_div(b.create_mul(reach_strength, pd2), safe_total);
+        if (profile_.wide())
+          for (auto *value : std::array<Stmt *, 2>{pd2, reach_ratio})
+            detail::mark_nonfinite(b, counters, value, detail::TrialErrors);
+        auto *excess =
+            b.create_max(b.create_sub(reach_ratio, real(b, 1.0f)), real(b, 0.0f));
+        // D == 1 inside the reach (bulk untouched), D -> 0 far outside
+        // (escape velocity bled off).
+        auto *dampen = b.create_exp(b.create_neg(excess));
 
-      auto *vr = b.create_add(
-          b.create_add(b.create_mul(vx, rux), b.create_mul(vy, ruy)),
-          b.create_mul(vz, ruz));
-      // Only the outward radial component is dampened -- inward motion is
-      // untouched.
-      auto *outward = b.create_max(vr, real(b, 0.0f));
-      auto *factor = b.create_mul(
-          b.create_mul(outward, b.create_sub(real(b, 1.0f), dampen)), plive);
+        auto *vr = b.create_add(
+            b.create_add(b.create_mul(vx, rux), b.create_mul(vy, ruy)),
+            b.create_mul(vz, ruz));
+        // Only the outward radial component is dampened -- inward motion is
+        // untouched.
+        auto *outward = b.create_max(vr, real(b, 0.0f));
+        auto *factor = b.create_mul(
+            b.create_mul(outward, b.create_sub(real(b, 1.0f), dampen)), plive);
 
-      vx = b.create_sub(vx, b.create_mul(factor, rux));
-      vy = b.create_sub(vy, b.create_mul(factor, ruy));
-      vz = b.create_sub(vz, b.create_mul(factor, ruz));
+        vx = b.create_sub(vx, b.create_mul(factor, rux));
+        vy = b.create_sub(vy, b.create_mul(factor, ruy));
+        vz = b.create_sub(vz, b.create_mul(factor, ruz));
 
-      if (!profile_.wide()) {
-        store(b, particles, at(b, kVelX, i), vx);
-        store(b, particles, at(b, kVelY, i), vy);
-        store(b, particles, at(b, kVelZ, i), vz);
-      }
+        return std::array<Stmt *, 3>{vx, vy, vz};
+      };
+      const auto velocity = direct_targets ? std::array<Stmt *, 3>{}
+                                           : integrate_velocity();
+      if (!profile_.wide())
+        for (int axis = 0; axis < 3; ++axis)
+          store(b, particles, at(b, kVelX + axis, i), velocity[axis]);
       std::array<Stmt *, 3> retained_velocity{};
       auto *positive_dt = profile_.wide()
                               ? b.create_cmp_gt(dt, real(b, 0)) : nullptr;
@@ -505,14 +509,20 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
            *attempted = b.get_int32(0);
       for (int pair : {0, 1, 2}) {
         const int pos_field = kPosX + pair;
-        Stmt *v = pair == 0 ? vx : (pair == 1 ? vy : vz);
-        auto *trial = b.create_add(old_position[pair], b.create_mul(v, dt));
+        Stmt *trial;
+        if (direct_targets) {
+          auto *target = load(b, particles, at(b, kForceX + pair, i));
+          trial = b.create_select(positive_dt, target, old_position[pair]);
+          store(b, particles, at(b, kForceX + pair, i), real(b, 0));
+        } else {
+          trial = b.create_add(old_position[pair], b.create_mul(velocity[pair], dt));
+          if (profile_.wide())
+            detail::mark_nonfinite_motion(b, counters, velocity[pair], detail::TrialErrors);
+        }
         attempted = b.create_logical_or(
             attempted, b.create_cmp_ne(trial, old_position[pair]));
-        if (profile_.wide()) {
+        if (profile_.wide())
           detail::mark_nonfinite(b, counters, trial, detail::TrialErrors);
-          detail::mark_nonfinite_motion(b, counters, v, detail::TrialErrors);
-        }
         auto *next = profile_.wide()
                          ? detail::publish_position(b, trial,
                                                     profile_.body_fraction_bits)
@@ -534,7 +544,7 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
                                     b.create_cmp_ne(next, old_position[pair]));
         if (!profile_.wide())
           continued = b.create_logical_or(
-              continued, b.create_cmp_ne(v, old_velocity[pair]));
+              continued, b.create_cmp_ne(velocity[pair], old_velocity[pair]));
         store(b, particles, at(b, pos_field, i), next);
       }
       if (profile_.wide()) {

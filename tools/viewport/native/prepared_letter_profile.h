@@ -41,5 +41,6 @@ assembly::PreparedStudySubmission editable_retained_catalogue_submission(
     std::shared_ptr<const assembly::ActiveAssembly>,std::uint64_t initial_entry,field::HostPath);
 assembly::PreparedStudySubmission retained_population_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,field::HostPath,
-    std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure={});
+    std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure={},
+    field::PreparedMotion motion=field::PreparedMotion::ForceVelocity);
 }

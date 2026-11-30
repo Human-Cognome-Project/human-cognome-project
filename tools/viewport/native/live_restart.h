@@ -27,5 +27,6 @@ void save_retained_restart(const std::string &path, const CompletedState &,
                            const warm::Bundle &, const warm::BundleRef &catalogue, double dt,
                            std::optional<std::uint64_t> insertion_slots={});
 assembly::PreparedStudySubmission retained_restart_submission(
-    std::shared_ptr<const assembly::ActiveAssembly>, const RetainedRestart &, field::HostPath);
+    std::shared_ptr<const assembly::ActiveAssembly>, const RetainedRestart &, field::HostPath,
+    field::PreparedMotion);
 }

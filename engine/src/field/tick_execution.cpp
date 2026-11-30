@@ -863,12 +863,14 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
 }
 void TickExecution::run_physics(const Parameters64 &p) {
   const bool contacts = !h_.prepared_->capacity.independent_fields();
+  const bool targets = h_.prepared_->capacity.direct_targets();
   const auto &old = h_.previous_parameters_;
-  const bool changed = p.gravity != old.gravity || p.dt != old.dt ||
-                       (contacts && p.contact_stiffness != old.contact_stiffness) ||
-                       p.reach_strength != old.reach_strength;
+  const bool changed = targets ? (p.dt == 0) != (old.dt == 0)
+      : p.gravity != old.gravity || p.dt != old.dt ||
+        (contacts && p.contact_stiffness != old.contact_stiffness) ||
+        p.reach_strength != old.reach_strength;
   h_.activity_->begin(h_, h_.mode_ == TickMode::AllLoaded,
-                      h_.invalidated_ || changed, p.reach_strength != 0, this);
+                      h_.invalidated_ || changed, !targets && p.reach_strength != 0, this);
   h_.launch_clear(false, this);
   if (h_.live_hierarchy_installed()) {
     run_hierarchy(2, p);
@@ -942,6 +944,10 @@ TickResult TickExecution::tick(std::uint64_t expected,
     return q;
   if (expected != s.generation) {
     q.status = TickStatus::Stale;
+    return q;
+  }
+  if (s.capacity.direct_targets() && !h_.live_hierarchy_installed()) {
+    q.status = TickStatus::Unsupported;
     return q;
   }
   try {
@@ -1038,7 +1044,7 @@ TickResult TickExecution::tick(std::uint64_t expected,
       engine::readback(*values_[HierarchyCounters], tree_counts.data(),
                        sizeof(tree_counts));
       q.readback_bytes += sizeof(tree_counts);
-      if (h_.live_hierarchy_installed())
+      if (h_.live_hierarchy_installed() && !s.capacity.direct_targets())
         report.force_skipped =
             h_.live_hierarchy_->response_count() - report.force_requests;
     }

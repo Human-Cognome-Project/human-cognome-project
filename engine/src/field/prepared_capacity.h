@@ -68,16 +68,19 @@ enum class PreparedHierarchyMode {
   ExpressedTree, ScopedNibbleBootstrap, ScopedEndpointBootstrap, ScopedCatalogue,
   CrossLanguageCatalogue, IndependentFields
 };
+enum class PreparedMotion { ForceVelocity, DirectTarget };
 
 // Checked logical limits and current numerical layout arithmetic only. Does
 // not allocate backing, bind kernels, or certify scratch for a future batch.
 class PreparedCapacity {
  public:
   explicit PreparedCapacity(BudgetDemand limits, NumericalProfile profile = {},
-      PreparedHierarchyMode hierarchy = PreparedHierarchyMode::ExpressedTree);
+      PreparedHierarchyMode hierarchy = PreparedHierarchyMode::ExpressedTree,
+      PreparedMotion motion = PreparedMotion::ForceVelocity);
   const NumericalProfile &profile() const { return profile_; }
   PreparedHierarchyMode hierarchy_mode() const { return hierarchy_; }
   bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }
+  bool direct_targets() const { return motion_ == PreparedMotion::DirectTarget; }
   bool scoped_rows() const {
     return hierarchy_ != PreparedHierarchyMode::ExpressedTree && !independent_fields();
   }
@@ -104,5 +107,6 @@ class PreparedCapacity {
   BudgetDemand limits_;
   NumericalProfile profile_;
   PreparedHierarchyMode hierarchy_;
+  PreparedMotion motion_;
 };
 }  // namespace field
