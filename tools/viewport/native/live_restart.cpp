@@ -10,6 +10,7 @@
 namespace viewport {
 namespace {
 constexpr auto schema = "hcp.retained.cpu-position-restart";
+constexpr std::size_t maximum_bytes = 8 * 1024 * 1024;
 
 Json revisions(const warm::Bundle &recipe) {
   auto pins=Json::object();
@@ -97,8 +98,8 @@ RetainedRestart read_retained_restart(const std::string &path) {
     std::ifstream input(path,std::ios::binary | std::ios::ate);
     if (!input) throw UsageError("restart file is unavailable");
     const auto size=input.tellg();
-    constexpr std::streamoff maximum_bytes=8*1024*1024;
-    if (size<=0 || size>maximum_bytes) throw UsageError("restart file has an unsupported size");
+    if (size<=0 || size>std::streamoff(maximum_bytes))
+      throw UsageError("restart file has an unsupported size");
     std::string data(std::size_t(size),'\0');
     input.seekg(0);
     if (!input.read(data.data(),size)) throw UsageError("restart file could not be read");
@@ -246,7 +247,9 @@ void save_retained_restart(const std::string &path,const CompletedState &state,
         {"revisions",std::move(pins)},{"frame",report.frame_anchor},{"positions",std::move(positions)}};
     if (insertion_slots)
       file["population"]={{"insertion_slots",*insertion_slots},{"clones",std::move(clones)}};
-    write_atomic(path,file);
+    write_atomic(path,file,maximum_bytes);
+  } catch (const std::length_error &) {
+    throw UsageError("restart file exceeds the " + std::to_string(maximum_bytes) + " byte limit");
   } catch (const std::exception &) {
     throw UsageError("restart file could not be saved");
   }

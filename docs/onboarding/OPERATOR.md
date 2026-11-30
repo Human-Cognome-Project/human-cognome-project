@@ -150,7 +150,8 @@ catalogue and recipe pins, live declared occurrences, exposure, selected focus,
 reference frame and completed binary64 positions. Retained population saves
 include live-inserted roots, their original declared templates, and the
 insertion reserve. The population can be saved at either exposure with empty
-focus.
+focus. Restart files have an 8 MiB limit. A save above that limit reports an
+error and preserves the previous checkpoint at that path.
 
 Quit the producer. Configure a second fresh warm v2 database with the same
 read-only retained sources and start the receiver.
