@@ -1,4 +1,6 @@
 #include "snapshot.h"
+#include "capture_options.h"
+#include "live_restart.h"
 
 #include <unistd.h>
 
@@ -99,6 +101,62 @@ void pin_snapshot_equivalence() {
         "complete detached snapshot and pins survive source and native owner teardown");
   for (const auto &scale : detached.prepared.scales)
     check(!scale.node.layout,"detached provenance has no native layout lifetime dependency");
+}
+
+std::string slurp(const std::string &path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+void retained_checkpoint_size(const std::filesystem::path &dir, const membership_fixture::Fixture &fixture) {
+  constexpr std::size_t maximum_bytes = 8 * 1024 * 1024;
+  const auto request = fixture.request(fixture.english, 1, warm::Exposure::Parts);
+  const auto recipe_request = assembly::StructuralLetterRequest{request.entry, request.letter, request.exposure};
+  auto recipe = assembly::normalize_structural_letters(fixture.base, {recipe_request});
+  const auto &root = recipe.structural_occurrences.at(0);
+  const auto tool = std::find_if(recipe.tools.begin(), recipe.tools.end(),
+      [&](const auto &candidate) { return candidate.ref.object == root.definition; });
+  check(tool != recipe.tools.end(), "restart fixture has a pinned definition");
+  auto &notation = tool->notation.emplace();
+
+  viewport::CompletedState state{};
+  state.tick = 10;
+  auto &report = state.report;
+  report.handle.study = warm::new_uuid();
+  const assembly::OccurrenceKey key{report.handle.study, root.id};
+  report.origins.push_back({key, tool->ref, std::nullopt});
+  report.prepared.capacity = 1;
+  report.prepared.scales.resize(recipe.nodes.size());
+  report.prepared.scales.at(root.node).units = 64.;
+  auto &body = report.prepared.particles.emplace_back().occurrence;
+  body.id = assembly::occurrence_text(key);
+  body.slot = 0;
+  body.study_node = root.node;
+  report.particles64.resize(field::kParticleFieldCount);
+
+  const auto file = (dir / "restart.json").string();
+  const auto save = [&] { viewport::save_retained_restart(file, state, recipe, recipe.ref, 0.1, 0); };
+  save();
+  notation.resize(maximum_bytes - std::filesystem::file_size(file), 'x');
+  save();
+  check(std::filesystem::file_size(file) == maximum_bytes, "restart save accepts the exact byte limit");
+  const auto checkpoint = slurp(file);
+
+  notation.push_back('x');
+  state.tick = 11;
+  bool size_refused = false;
+  try {
+    save();
+  } catch (const viewport::UsageError &error) {
+    size_refused = std::string_view(error.what()) == "restart file exceeds the 8388608 byte limit";
+  }
+  check(size_refused, "one byte over the limit reports the oversized restart");
+  check(slurp(file) == checkpoint, "oversized save preserves the prior checkpoint bytes");
+  notation.pop_back();
+  const auto saved = viewport::read_retained_restart(file);
+  viewport::verify_retained_restart(saved, recipe);
+  check(saved.population && saved.tick == 10 && saved.state.positions.size() == 1,
+        "both reload routes can read the preserved population checkpoint");
 }
 }
 int main() {
@@ -268,7 +326,6 @@ int main() {
     fs::create_directories(dir);
     const auto latest = (dir / "latest.json").string();
     auto entries = [&] { std::vector<std::string> n; for (const auto &e : fs::directory_iterator(dir)) n.push_back(e.path().filename()); return n; };
-    auto slurp = [](const std::string &p) { std::ifstream in(p, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
     auto make_doc = [](int generation) {
       Json v{{"generation", generation}, {"cells", Json::array()}};
       for (int i = 0; i < 4000; ++i) v["cells"].push_back({{"g", generation}, {"i", i}, {"text", "é\"\n\\"}});
@@ -306,6 +363,7 @@ int main() {
     rejects([&] { viewport::write_atomic(latest, doc_a); }, "failed rename reported");
     check(entries() == std::vector<std::string>({"latest.json"}), "failed write removes its temporary");
     rejects([&] { viewport::write_atomic((dir / "missing" / "latest.json").string(), doc_a); }, "missing directory reported");
+    retained_checkpoint_size(dir, f);
     fs::remove_all(dir);
     std::cout << checks << " viewport snapshot checks passed\n";
     return 0;

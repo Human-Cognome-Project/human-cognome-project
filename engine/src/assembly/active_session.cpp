@@ -27,8 +27,10 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
       b.source.recipe.revision != recipe.ref.revision ||
       (b.focus.empty() && !request.capacity.independent_fields()))
     return false;
+  if (!request.restart && request.lod_alternative && !request.lod_alternative->initial_clones.empty())
+    return false;
   if (request.capacity.independent_fields() &&
-      (request.restart ||
+      ((request.restart && !request.lod_alternative) ||
        (request.editable_occurrences && std::adjacent_find(recipe.selections.begin(),recipe.selections.end(),
            [](const auto &a,const auto &b) { return a.exposure!=b.exposure; })!=recipe.selections.end()))) {
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;

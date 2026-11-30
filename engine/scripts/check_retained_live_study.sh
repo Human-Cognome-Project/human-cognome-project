@@ -8,6 +8,11 @@ exit_mode=${HCP_RETAINED_LIVE_EXIT:-quit}
 root_prefixes=()
 case "$exit_mode" in
   quit|idle-stop|output-disconnect|batch-stop|offer-stop) ;;
+  population-restart)
+    : "${HCP_RETAINED_RESTART_CONNINFO:?}"
+    restart_receiver=("$@")
+    set -- "$@" --paused --dt 0.000001 --exposure aggregate --insertion-slots 2 \
+      --letter 02.00.00.00.03 --letter 02.01.00.00.1Y ;;
   population-aggregate|population-parts)
     set -- "$@" --paused --dt 0.000001 --exposure "${exit_mode#population-}" \
       --letter 02.00.00.00.03 --letter 02.01.00.00.1Y --letter 02.01.00.00.03
@@ -198,6 +203,97 @@ if [[ $exit_mode == live-insertion ]]; then
     awk 'NF != 2 || $1 == $2 { exit 1 }'
   release_catalogue 0
   printf 'PASS: retained insertion at completed ticks 2 and 4, with motion first at tick 5\n'
+  exit 0
+fi
+if [[ $exit_mode == population-restart ]]; then
+  positions() {
+    printf '%s\n' "$event" | tr '{' '\n' | sed -nE \
+      's/^"aggregate":"([^"]+)".*"definition":"([^"]+)","exact_mass":"([0-9]+)","exposure":"([^"]+)","id":"([^"]+)"[^}]*"position":(\[[^]]+\]).*/\1|\2|\3|\4|\5|\6/p'
+  }
+  check_loaded() {
+    test "$(json_number saved_tick)" -eq "$1"
+    test "$(json_number completed_tick)" -eq 0
+    test "$(positions)" = "$2"
+    [[ "$event" == *'"focal_fields":[]'* ]]
+    live_bodies=$(printf '%s\n' "$2" | wc -l)
+    test "$(printf '%s\n' "$event" | tr '{' '\n' | awk '/"velocity":\[0\.0,0\.0,0\.0\]/ { ++n } END { print n+0 }')" -eq "$live_bodies"
+  }
+  template_repeat() {
+    send insert 10 2
+    receive '"status":"no_change"'
+    [[ "$event" == *'"queued":false'* ]]
+  }
+  subsequent_insertion() {
+    local expected=$1
+    send insert 11 2
+    receive '"queued":true'
+    test "$(json_number completed_tick)" -eq 0
+    send tick 1
+    receive '"tick":1}'
+    [[ "$event" == *'"status":"ok","structure_visits":'* ]]
+    positions | awk -F'|' -v expected="$expected" '$1 ~ /\/11$/ { if ($6!="[0.0,0.0,0.0]") exit 1; ++n } END { if (n!=expected) exit 1 }'
+    send tick 1
+    receive '"completed_tick":2,'
+    positions | awk -F'|' -v expected="$expected" '$1 ~ /\/11$/ { if ($6=="[0.0,0.0,0.0]") exit 1; ++n } END { if (n!=expected) exit 1 }'
+  }
+  step=population-restart-save
+  receive '"command":"catalogue_available"'
+  catalogue_offer=$event
+  send open
+  receive '"command":"open"'
+  receive '"command":"create"'
+  send tick 1
+  receive '"completed_tick":1,'
+  send insert 10 2
+  receive '"queued":true'
+  send tick 2
+  receive '"completed_tick":3,'
+  send save "$out/aggregate.restart.json"
+  receive '"status":"ok"'
+  aggregate_positions=$(positions)
+  test "$(json_number saved_tick)" -eq 3
+  send lod parts
+  receive '"status":"ok"'
+  send tick 1
+  receive '"completed_tick":4,'
+  send save "$out/parts.restart.json"
+  receive '"status":"ok"'
+  parts_positions=$(positions)
+  test "$(json_number saved_tick)" -eq 4
+  test "$(printf '%s\n' "$parts_positions" | wc -l)" -eq 5
+
+  step=population-restart-refusal
+  send tick 1
+  receive '"completed_tick":5,'
+  running_positions=$(positions)
+  running_generation=$(json_number generation)
+  sed '/"position": \[/ { n; s/.*/        1e100,/; }' "$out/parts.restart.json" > "$out/invalid.restart.json"
+  send load "$out/invalid.restart.json"
+  receive '"status":"invalid_numerics"'
+  test "$(positions)" = "$running_positions"
+  test "$(json_number generation)" -eq "$running_generation"
+  test "$(json_number completed_tick)" -eq 5
+
+  step=population-restart-live-retry
+  send load "$out/aggregate.restart.json"
+  receive '"status":"ok"'
+  check_loaded 3 "$aggregate_positions"
+  template_repeat
+  subsequent_insertion 1
+  release_catalogue 1
+
+  step=population-restart-startup
+  export HCP_WARM_TEST_CONNINFO=$HCP_RETAINED_RESTART_CONNINFO
+  test "$(state)" = '0|0|0'
+  start_study "$out/receiver.stderr" "${restart_receiver[@]}" --paused --load "$out/parts.restart.json" --threads 2 --direct
+  receive '"command":"catalogue_available"'
+  test "$event" = "$catalogue_offer"
+  receive '"command":"create"'
+  check_loaded 4 "$parts_positions"
+  template_repeat
+  subsequent_insertion 2
+  release_catalogue 0
+  printf 'PASS: retained population restored aggregate and parts positions and clone templates with empty focus\n'
   exit 0
 fi
 if [[ $exit_mode == population-* ]]; then

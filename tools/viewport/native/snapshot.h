@@ -82,5 +82,7 @@ Json capture(assembly::ActiveSession &session, const warm::Uuid &owner,
 void write(const std::string &path, const Json &snapshot);
 // Readers of a watched path never see a partial file: the content is written to a
 // hidden, uniquely named temporary in the same directory, closed, then renamed over the target.
-void write_atomic(const std::string &path, const Json &snapshot);
+// A byte limit includes the trailing newline and is checked before opening the temporary.
+void write_atomic(const std::string &path, const Json &snapshot,
+                  std::optional<std::size_t> maximum_bytes = std::nullopt);
 }  // namespace viewport

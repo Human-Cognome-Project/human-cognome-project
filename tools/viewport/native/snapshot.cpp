@@ -204,21 +204,30 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
 Json capture(assembly::ActiveSession &session, const warm::Uuid &owner, const CaptureContext &c) {
   return snapshot(observe(session, owner, c.handle), c);
 }
-void write(const std::string &path, const Json &value) {
+namespace {
+void write_json(const std::filesystem::path &path, const Json &value,
+                std::optional<std::size_t> maximum_bytes) {
   const auto text = value.dump(2);  // Finite numbers, UTF-8 validation and proper escaping.
+  if (maximum_bytes && text.size() >= *maximum_bytes)
+    throw std::length_error("JSON file exceeds its byte limit");
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out.exceptions(std::ios::failbit | std::ios::badbit);
   out << text << '\n';
   out.close();
 }
-void write_atomic(const std::string &path, const Json &value) {
+}  // namespace
+void write(const std::string &path, const Json &value) {
+  write_json(path, value, std::nullopt);
+}
+void write_atomic(const std::string &path, const Json &value,
+                  std::optional<std::size_t> maximum_bytes) {
   const std::filesystem::path target(path);
   // Unique per writer and call, in the target's directory so the rename stays atomic.
   static std::atomic<unsigned long> counter{0};
   const auto temp = target.parent_path() / ("." + target.filename().string() + "." +
     std::to_string(getpid()) + "." + std::to_string(counter++) + ".tmp");
   try {
-    write(temp.string(), value);
+    write_json(temp, value, maximum_bytes);
     std::filesystem::rename(temp, target);  // Atomic replacement within one directory.
   } catch (...) {
     std::error_code ignored;

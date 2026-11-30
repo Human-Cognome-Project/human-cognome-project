@@ -113,16 +113,19 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
           saved ? saved->study : Uuid{},
           exposure ? assembly::MembershipBasis::ExposedAndOwning : assembly::MembershipBasis::OwningLetter);
       auto request = [&] {
+        if (saved)
+          return viewport::retained_restart_submission(
+              std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),*saved,input.path);
         if (exposure)
           return viewport::retained_population_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
               input.insertion_slots,exposure);
         auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
-        if (saved) return viewport::retained_restart_submission(std::move(aggregate),*saved,input.path);
         return viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);
       }();
       auto live_input=input;
       if (saved && !live_input.dt) live_input.dt=saved->dt;
+      if (saved && saved->population) live_input.insertion_slots=saved->population->insertion_slots;
       viewport::Json metadata{{"kind","retained_cold_to_warm_to_active"},
            {"profile",exposure ? "retained-population" : "retained-catalogue"},
            {"catalogue_selection",catalogue.ref().selection.str()},{"catalogue_revision",catalogue.ref().revision.str()},
@@ -501,7 +504,8 @@ int viewport::run_retained_live_study(const LiveStudyInput &input,const std::vec
   const auto saved=read_retained_restart(*load_file);
   if ((!letters.empty() && letters!=saved.letters) || (focus_byte && focus_byte!=saved.focus_byte))
     throw UsageError("requested catalogue differs from the restart file");
-  return run_capture(options,&input,saved.letters,saved.focus_byte,saved);
+  return run_capture(options,&input,saved.letters,saved.focus_byte,saved,
+                     saved.population ? std::optional{saved.exposure} : std::nullopt);
 }
 
 int viewport_letter_capture(int argc, char **argv) {

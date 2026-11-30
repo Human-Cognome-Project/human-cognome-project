@@ -84,7 +84,8 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
       try {
         owner->lod_=reserve_unique<PreparedLodWorkspace>(domain,[&](auto *p){
           ::new(static_cast<void*>(p))PreparedLodWorkspace(*owner,*alternative->source,
-              std::move(other.plan),editable_occurrences,fixed_character,alternative->initially_live,work);
+              std::move(other.plan),editable_occurrences,fixed_character,alternative->initially_live,
+              alternative->initial_clones,work);
         });
         if (owner->lod_->catalogue_edits_) {
           owner->lod_->sides_[0].plan = std::move(owner->plan_);
@@ -260,6 +261,14 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
   report.prepared_generation = generation_;
   report.prepared_completed_tick = h_.prepared_storage().completed_ticks;
   if(lod_)report.prepared_exposure=lod_->exposure();
+  if (lod_ && lod_->independent_) {
+    const auto &declared=lod_->sides_[0].plan->occurrences();
+    for (auto slot : lod_->live_) {
+      const auto entry=lod_->catalogue_[slot].occurrence.entry;
+      const auto source=declared[lod_->templates_[slot]].occurrence.entry;
+      if (entry!=source) report.prepared_clones.push_back({entry,source});
+    }
+  }
   report.owner = rows.source.owner();
   report.instance = rows.source.instance();
   report.origins = rows.source.origins();

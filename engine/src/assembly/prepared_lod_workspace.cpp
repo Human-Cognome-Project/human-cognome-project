@@ -34,7 +34,8 @@ AdmissionOccurrenceCommand copy(const AdmissionOccurrenceCommand &s,
 }
 PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAssembly &alternative,
     ReservedUnique<StructuralAdmissionPlan> plan,bool editable,bool fixed_character,
-    const std::vector<std::uint64_t> &initially_live,PreparationWork &w)
+    const std::vector<std::uint64_t> &initially_live,const std::vector<PreparedRootClone> &initial_clones,
+    PreparationWork &w)
     :sides_{{Side(o.domain_.get()),Side(o.domain_.get())}},
      catalogue_(ReservationAllocator<AdmissionOccurrenceCommand>(o.domain_.get())),
      next_catalogue_(ReservationAllocator<AdmissionOccurrenceCommand>(o.domain_.get())),
@@ -74,6 +75,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
      catalogue_edits_(independent_ || !initially_live.empty()),bootstrapping_(catalogue_edits_),
      fixed_presence_(!editable) {
   need(!catalogue_edits_ || editable || independent_);
+  need(initial_clones.empty() || (independent_ && editable));
   need(o.source_->projection_.recipe_.get()==alternative.projection_.recipe_.get() &&
        o.source_->study()==alternative.study() && o.source_->owner()==alternative.owner() &&
        !o.source_->local() && !alternative.local());
@@ -248,6 +250,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
     const auto root_limit=std::min(std::uint64_t(INT_MAX),limits[field::Budget::Potential])/address_stride_;
     const auto root_slots=independent_ ? root_limit : slots;
     need(a.occurrences().size()<=root_slots && root_slots<=root_limit && root_slots<=slots);
+    need(initial_clones.size()<=root_slots-a.occurrences().size());
     if (independent_) {
       reserve(starts_,address_stride_-1,w);
       reserve(current_field_addresses_,fields,w);reserve(current_field_records_,fields,w);
@@ -269,21 +272,42 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
       reserve(scope_branches_,limits[field::Budget::CascadeNodes],w);
       reserve(live_templates_,slots,w);
     }
+    const auto &declared_rows=a.occurrences();
+    const auto find_declared=[&](std::uint64_t entry) {
+      return std::lower_bound(declared_rows.begin(),declared_rows.end(),entry,[&](const auto &row,auto key) {
+        w.charge(1);return row.occurrence.entry<key;
+      });
+    };
+    const auto is_declared=[&](const auto &row,std::uint64_t entry) {
+      return row!=declared_rows.end() && row->occurrence.entry==entry;
+    };
     for (std::size_t i=0; i<root_slots; ++i) {
       w.charge(1);
-      const bool declared = i<a.occurrences().size();
-      const auto root = declared ? i : 0;
-      catalogue_.push_back(buffer(a.occurrences()[root]));
+      const bool declared=i<declared_rows.size();
+      const bool clone=!declared && i-declared_rows.size()<initial_clones.size();
+      auto root=declared ? i : 0;
+      if (clone) {
+        const auto k=i-declared_rows.size();
+        const auto &saved=initial_clones[k];
+        const auto original=find_declared(saved.template_entry);
+        need((!k || initial_clones[k-1].entry<saved.entry) &&
+             is_declared(original,saved.template_entry) &&
+             !is_declared(find_declared(saved.entry),saved.entry));
+        root=std::size_t(original-declared_rows.begin());
+      }
+      catalogue_.push_back(buffer(declared_rows[root]));
+      if (clone) catalogue_.back().occurrence.entry=initial_clones[i-declared_rows.size()].entry;
       templates_.push_back(root);
-      known_.push_back(declared);
-      if (declared && contains(initially_live,catalogue_.back().occurrence.entry,w)) live_.push_back(i);
+      known_.push_back(declared || clone);
+      if (clone || (declared && contains(initially_live,catalogue_.back().occurrence.entry,w)))
+        live_.push_back(i);
     }
     for (std::size_t i=0; i<slots; ++i) {
       w.charge(1);
       rows_.push_back(buffer(a.occurrences().front()));
       candidate_rows_.push_back(buffer(a.occurrences().front()));
     }
-    need(live_.size()==initially_live.size());
+    need(live_.size()==initially_live.size()+initial_clones.size());
     return;
   }
   for(std::size_t i=0;!fixed_presence_ && i<slots;++i) {

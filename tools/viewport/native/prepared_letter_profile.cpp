@@ -608,8 +608,13 @@ assembly::PreparedStudySubmission retained_population_submission(
   std::shared_ptr<const ActiveAssembly> parts;
   std::optional<RetainedPopulationPlan> alternate;
   if (initial_exposure) {
-    parts=source;
-    source=std::make_shared<const ActiveAssembly>(parts->expose_all(warm::Exposure::Aggregate));
+    const auto first=source->shared_recipe().selections.front().entry;
+    if (source->exposure(first)==warm::Exposure::Parts) {
+      parts=source;
+      source=std::make_shared<const ActiveAssembly>(parts->expose_all(warm::Exposure::Aggregate));
+    } else {
+      parts=std::make_shared<const ActiveAssembly>(source->expose_all(warm::Exposure::Parts));
+    }
     alternate=retained_population_plan(*parts,true);
   }
   auto primary=retained_population_plan(*source,insertion_slots!=0);
@@ -621,7 +626,9 @@ assembly::PreparedStudySubmission retained_population_submission(
   auto batch=primary.max_insert_commands;
   std::vector<std::uint64_t> live_roots;
   if (alternate) {
-    commands=std::max(commands,alternate->bootstrap_commands());
+    // A restart can bootstrap with every insertion slot already occupied.
+    commands=std::max(commands+insertion_slots*primary.max_insert_commands,
+        alternate->bootstrap_commands()+insertion_slots*alternate->max_insert_commands);
     reserved_particles+=alternate->binding.bodies.size()+insertion_slots*alternate->max_insert_bodies;
     const auto parts_edges=alternate->edges+insertion_slots*alternate->max_insert_rows;
     const auto exchange_edges=reserved_edges+parts_edges;

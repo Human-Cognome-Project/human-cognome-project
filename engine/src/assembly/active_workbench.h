@@ -4,13 +4,11 @@
 #include <optional>
 
 #include "assembly/active_assembly.h"
+#include "assembly/prepared_occurrence_edit.h"
 #include "assembly/study.h"
 
 namespace viewport { struct ActiveSessionAccess; }
 namespace assembly {
-struct PreparedOccurrenceEdit;
-struct PreparedOccurrenceEditResult;
-struct PreparedLodEdit;
 namespace detail { class PreparedStudyOwner; }
 struct PreparedStudySubmission;
 struct PreparedSubmissionResult;
@@ -32,6 +30,7 @@ struct ActiveReport {
   // Legacy reports retain their existing logical-generation contract.
   std::optional<std::uint64_t> prepared_generation{}, prepared_completed_tick{};
   std::optional<warm::Exposure> prepared_exposure{};
+  std::vector<PreparedRootClone> prepared_clones{};
 };
 // Owns all native bindings. Destruction drains work, destroys studies/kernels
 // while their Program is alive, then finalizes it. Logical assemblies/pins are

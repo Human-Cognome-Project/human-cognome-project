@@ -82,7 +82,7 @@ set_tests_properties(semantic_scoped_nibble_no_unroll semantic_unicode_exchange_
   semantic_unicode_exchange_direct PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 900)
 add_executable(viewport_snapshot_test snapshot_test.cpp)
-target_link_libraries(viewport_snapshot_test PRIVATE viewport_snapshot)
+target_link_libraries(viewport_snapshot_test PRIVATE viewport_live_study_commands)
 target_include_directories(viewport_snapshot_test PRIVATE ../../../engine/tests)
 add_test(NAME viewport_snapshot_test COMMAND viewport_snapshot_test)
 set_tests_properties(viewport_snapshot_test PROPERTIES

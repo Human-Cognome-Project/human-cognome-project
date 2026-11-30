@@ -147,8 +147,11 @@ tracks wider catalogue qualification.
 
 Enter `save FILE` after a completed command. The file records the exact public
 catalogue and recipe pins, live declared occurrences, exposure, selected focus,
-reference frame and completed positions. Restart files cover the retained
-catalogue's declared roots and its binary64 reference-local positions.
+reference frame and completed binary64 positions. Retained population saves
+include live-inserted roots, their original declared templates, and the
+insertion reserve. The population can be saved at either exposure with empty
+focus. Restart files have an 8 MiB limit. A save above that limit reports an
+error and preserves the previous checkpoint at that path.
 
 Quit the producer. Configure a second fresh warm v2 database with the same
 read-only retained sources and start the receiver.
@@ -165,7 +168,7 @@ trajectory can differ from the producer’s. To inspect receiver tick zero inter
 start with `--paused`, then enter `tick 1` to advance one step.
 
 `load FILE` on an open study stages a replacement from the same study and exact
-recipe. The saved letter order and byte focus must match the pinned catalogue.
+recipe. The saved letter order and focus must match the pinned catalogue.
 A selector mismatch, stale pin or invalid position preserves the current tick
 and positions. The `observation` from a completed event is the input for
 the browser’s **Open snapshot** action.

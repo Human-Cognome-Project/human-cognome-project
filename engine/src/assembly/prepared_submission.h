@@ -1,4 +1,5 @@
 #pragma once
+#include "assembly/prepared_occurrence_edit.h"
 #include "assembly/structural_admission_plan.h"
 
 namespace assembly {
@@ -9,6 +10,7 @@ struct PreparedLodAlternative {
   // Both exposure bindings still describe the complete editable catalogue.
   std::vector<std::uint64_t> initially_live{};
   warm::Exposure initial_exposure{warm::Exposure::Aggregate};
+  std::vector<PreparedRootClone> initial_clones{};
 };
 struct PreparedRestartPosition {
   warm::OccurrenceId occurrence;
