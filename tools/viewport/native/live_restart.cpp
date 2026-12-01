@@ -711,7 +711,8 @@ assembly::PreparedStudySubmission retained_restart_submission(
         : std::all_of(state.positions.begin(),state.positions.end(),exact_float);
     const auto profile = motion==field::PreparedMotion::DirectTarget && fp32
         ? field::NumericalProfile::retained() : field::NumericalProfile::trial();
-    auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,
+    const auto spare_hint=std::max<std::uint64_t>(saved.population->insertion_slots,saved.population->clones.size());
+    auto request=retained_population_submission(std::move(source),path,spare_hint,
         composed ? std::nullopt : std::optional{exposure},motion,profile);
     if (saved.packed && !std::equal(saved.packed->space.begin(),saved.packed->space.end(),
           request.bindings.layout.begin(),request.bindings.layout.end(),[](const auto &a,const auto &b) {

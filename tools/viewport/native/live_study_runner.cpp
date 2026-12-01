@@ -260,6 +260,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       {"batch",limits[field::Budget::Batch]},{"scratch_bytes",limits[field::Budget::ScratchBytes]}}}};
   if (independent) {
     const auto &publication = submitted.publication;
+    created["capacities"]["potential_addresses"]=limits[field::Budget::Potential];
     created["native_startup_ms"] = startup_ms;
     created["admission"]={{"requested_roots",source->shared_recipe().selections.size()},
         {"admitted_bodies",publication.claims.particles_after},{"fields",publication.claims.fields_after},

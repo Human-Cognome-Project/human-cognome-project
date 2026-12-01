@@ -26,7 +26,7 @@ void help() {
       "Use save FILE and load FILE for composed V5 checkpoints. A fresh receiver uses --load FILE with the same composed_recipe pin.\n"
       "Retained populations publish direct targets by default. Use --legacy-motion to integrate forces.\n"
       "Use lod aggregate or lod parts to exchange their exposure at the current completed tick.\n"
-      "With --exposure, --insertion-slots N reserves space for insert ENTRY TEMPLATE [X Y Z].\n"
+      "With --exposure, --insertion-slots N requests extra initial backing for insert ENTRY TEMPLATE [X Y Z].\n"
       "Every exposed body of the new root enters at the supplied point, which defaults to the origin.\n"
       "With --letter, --focus-byte ADDRESS selects a shared direct byte of the declared roots.\n"
       "In that catalogue, bare add ENTRY uses a declared or remembered template. New entries require a selector.\n";
@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
     std::optional<std::string> focus_byte;
     std::optional<std::string> load_file;
     std::optional<warm::Exposure> exposure;
-    std::uint64_t insertion_slots=0;
+    std::optional<std::uint64_t> insertion_slots;
     std::optional<double> dt;
     std::optional<std::chrono::milliseconds> period;
     bool paused=false, legacy_motion=false;
@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
       }
       else if (arg == "--focus-byte" && i+1<argc && !focus_byte) focus_byte=argv[++i];
       else if (arg == "--insertion-slots" && i+1<argc && !insertion_slots)
-        insertion_slots=viewport::parse_count("--insertion-slots",argv[++i],1,1<<20);
+        insertion_slots=viewport::parse_count("--insertion-slots",argv[++i],0,UINT64_MAX);
       else if (arg == "--load" && i+1<argc && !load_file) load_file=argv[++i];
       else if (arg == "--response-work-limit" && i+1<argc)
         responses=viewport::ResponseRequest{viewport::parse_count("--response-work-limit",argv[++i],0,UINT64_MAX)};
@@ -96,7 +96,7 @@ int main(int argc, char **argv) {
     viewport::LiveCommandInput input(command_file,preset==Preset::Retained);
     viewport::LiveStudyInput run{input,std::cout,settings,path,responses};
     run.dt=dt;
-    run.insertion_slots=insertion_slots;
+    run.insertion_slots=insertion_slots.value_or(0);
     if (legacy_motion) run.population_motion=field::PreparedMotion::ForceVelocity;
     if (period) run.period=*period;
     run.running=!paused && (period || (command_file.empty() && isatty(STDIN_FILENO)));

@@ -633,10 +633,16 @@ void independent_exchange(ActiveSession &session, field::HostPath path) {
   auto extra=insert;
   extra.occurrence.source.entry=11;
   extra.expected_generation=*observe().prepared_generation;
-  const auto full=session.edit_prepared(handle,owner,extra);
-  check(!full.queued && full.publication.status==field::UpdateStatus::CapacityExhausted &&
-        full.publication.failure.budget==Budget::Potential,
-        "paired exposure reserve admitted more roots than it could address");
+  check(session.edit_prepared(handle,owner,extra).queued,
+        "startup hint prevented admission into prepared backing");
+  const auto second_copy=session.tick_prepared(handle,owner,parameters);
+  check(second_copy.status==field::TickStatus::Ok && second_copy.insertion &&
+        second_copy.insertion->status==field::UpdateStatus::Ok && observe().body_records.size()==5,
+        "admission beyond the startup hint did not publish");
+  remove.occurrence.source.entry=11;
+  remove.expected_generation=*observe().prepared_generation;
+  check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Ok &&
+        observe().body_records.size()==4,"added copy could not be removed");
 
   struct RootState { std::size_t bodies{}; double mass{}; std::array<double,6> moment{}; };
   const auto roots=[&](const viewport::CompletedState &sample) {
@@ -773,22 +779,24 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
     insert.expected_generation=*after.prepared_generation;
     insert.clone_from=remove.occurrence;
     insert.insertion_point=field::FrameAnchor{};
-    check(session.edit_prepared(handle,owner,insert).publication.status==field::UpdateStatus::Unsupported,
-          "zero-slot population enabled insertion");
     remove.occurrence.source.entry=2;
     remove.expected_generation=*after.prepared_generation;
     check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Unsupported,
           "last live root removal was allowed");
+    check(session.edit_prepared(handle,owner,insert).queued,
+          "zero initial reserve prevented admission into prepared backing");
     field::Parameters64 parameters;
     parameters.dt=1e-6;
     const auto tick=session.tick_prepared(handle,owner,parameters);
     const auto advanced=observe();
-    check(tick.status==field::TickStatus::Ok && !tick.insertion && advanced.tick==after.tick+1 &&
-          advanced.prepared_generation==after.prepared_generation &&
+    check(tick.status==field::TickStatus::Ok && tick.insertion &&
+          tick.insertion->status==field::UpdateStatus::Ok && advanced.tick==after.tick+1 &&
+          *advanced.prepared_generation==*after.prepared_generation+1 &&
           advanced.report.numerical_profile.retained_float() &&
-          advanced.body_records.size()==1 && id(advanced,0)==second &&
+          advanced.body_records.size()==2 && id(advanced,0)==second &&
+          id(advanced,1)==occurrence_text(insert.occurrence) &&
           field::detail::same_handle(advanced.body_records.front(),initial.body_records.back()),
-          "zero-slot population did not tick with the survivor after refused edits");
+          "zero-hint population did not admit the new copy and tick with the survivor");
   }
   std::cout << "independent_removal,fixed_refusal=1,zero_slots=1,last_root_refusal=1,next_tick=1 PASS\n";
 }

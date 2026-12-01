@@ -274,7 +274,9 @@ occurrences to edit. Give each added copy its own unused entry. The copy
 participates in the fields defined by its existing relationships.
 
 In the **full multilingual population**, `insert ENTRY TEMPLATE [X Y Z]`
-queues one new occurrence from a declared template within `--insertion-slots`.
+queues one new occurrence from a declared template using prepared native
+backing. `--insertion-slots N` requests extra initial backing. The prepared
+study reports its potential address span and working capacities separately.
 The default point is the origin. Wait for `queued: true`, run `tick 1`, and
 check `insertions[].status` and the new entry in the completed result before
 issuing the next insert. Presence edits while an insert is pending return
@@ -287,11 +289,10 @@ A local replay of the historical aggregate save inserted another copy from
 template `465` at entry `10000`. Both added copies kept their distinct IDs
 through the next ordinary tick. [Local replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/520)
 
-Use `remove ENTRY` with a live root ID at either uniform exposure. Omit
-`--insertion-slots` to start with zero spare clone slots. The edit completes at the
-current tick boundary and withdraws all exposed bodies of that root. The result shows the surviving
-claims and positions, `participation` rows with exact counts, and updated
-`live_fields` masses.
+Use `remove ENTRY` with a live root ID at either uniform exposure. The edit
+completes at the current tick boundary and withdraws all exposed bodies of
+that root. The result shows the surviving claims and positions,
+`participation` rows with exact counts, and updated `live_fields` masses.
 Run `tick 1` to advance the survivors with those fields. A missing or
 already removed ID returns `invalid_input` with the study intact. The last
 live root must remain. The catalogue continues to offer the declared
@@ -318,7 +319,8 @@ a catalogue that offers those templates.
 
 Enter `save FILE` after a completed command. A retained population save uses
 packed V5 at either exposure. The instance file records the study, saved tick,
-timestep, frame, exposure, insertion reserve, and live clone-to-template pairs.
+timestep, frame, exposure, initial insertion hint, and live clone-to-template
+pairs. The receiver budgets for the saved clones when it prepares the study.
 XYZ is stored as little-endian IEEE 754 binary32 or binary64 at the active
 width, in increasing unsigned-entry and then lexicographic part-path order.
 Each clone pair contains two unsigned 64-bit entries. The pinned recipe

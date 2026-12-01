@@ -636,6 +636,10 @@ assembly::PreparedStudySubmission retained_population_submission(
     field::PreparedMotion motion, field::NumericalProfile profile) {
   using namespace assembly;
   using field::Budget;
+  constexpr std::uint64_t address_axis = 1u<<30;
+  constexpr std::uint64_t ordinary_address_span = 1u<<22;
+  if (insertion_slots>address_axis)
+    throw field::CapacityError({Budget::Potential,insertion_slots,address_axis});
   const bool composed = source->shared_recipe().recipe_version == 3;
   if (composed && (initial_exposure || insertion_slots || !source->shared_recipe().contacts.empty()))
     throw warm::Error("composed admission requires a contact-free declared selection");
@@ -672,6 +676,7 @@ assembly::PreparedStudySubmission retained_population_submission(
     // ledger lives after retirement, while the batch also removes old rows.
     batch=reserved_particles+exchange_edges+primary.fields.size();
     potential=(recipe.selections.size()+insertion_slots)*(1+alternate->max_insert_bodies);
+    potential=std::max(potential,ordinary_address_span);
     live_roots.reserve(recipe.selections.size());
     for (const auto &selection : recipe.selections) live_roots.push_back(selection.entry);
   }
@@ -730,6 +735,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   if (commands>max_commands)
     throw field::CapacityError({Budget::BootstrapCommands,commands,max_commands});
   if (batch>max_commands) throw field::CapacityError({Budget::Batch,batch,max_commands});
+  if (potential>address_axis) throw field::CapacityError({Budget::Potential,potential,address_axis});
   // Refresh keeps both hierarchy descriptors alongside the native ledger.
   const auto reference_headers=insertion_slots || alternate || composed
       ? std::max(2*(reserved_particles+groups),reserved_particles+3*groups)
@@ -772,8 +778,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   if (alternate) {
     request.lod_alternative=PreparedLodAlternative{std::move(parts),std::move(alternate->binding),
                                                   std::move(live_roots),*initial_exposure};
-    request.lod_alternative->independent_edits=insertion_slots
-        ? IndependentLodEdits::InsertAndRemove : IndependentLodEdits::RemoveOnly;
+    request.lod_alternative->independent_edits=IndependentLodEdits::InsertAndRemove;
   }
   return request;
 }

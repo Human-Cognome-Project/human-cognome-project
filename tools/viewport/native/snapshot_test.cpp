@@ -253,7 +253,7 @@ void retained_checkpoint_size(const std::filesystem::path &dir, const membership
   }
 
   const auto packed = (dir / "restart.packed").string();
-  const auto save_packed = [&] { viewport::save_retained_restart(packed,state,recipe,recipe.ref,0.1,reserve); };
+  const auto save_packed = [&] { viewport::save_retained_restart(packed,state,recipe,recipe.ref,0.1,0); };
   constexpr std::size_t large_clones = 210000;
   populate(large_clones,0);
   report.particles64.front() = -0.0;
@@ -264,6 +264,7 @@ void retained_checkpoint_size(const std::filesystem::path &dir, const membership
     auto saved = viewport::read_retained_restart(packed);
     const auto pose = viewport::prepare_retained_restart(saved,recipe);
     check(saved.packed && saved.packed->wide && saved.revisions.is_null() &&
+          saved.population->insertion_slots==0 && saved.population->clones.size()==large_clones &&
           pose.positions.size()==large_clones+1 &&
           std::signbit(pose.positions.front().position[0]) &&
           pose.positions.front().position[1]==std::numeric_limits<double>::denorm_min() &&

@@ -4,7 +4,7 @@ constexpr std::string_view packed_magic = "HCPCHK5\n";
 constexpr std::string_view recovery_magic = "HCPREC1\n";
 constexpr std::size_t header_limit = 4096, section_limit = 128 * 1024;
 constexpr std::size_t position_block = 4096, recovery_block = 256;
-constexpr std::uint64_t maximum_clones = 1u << 20, maximum_positions = 1u << 30;
+constexpr std::uint64_t maximum_positions = 1u << 30;
 
 std::string hex_digest(llvm::SHA256 &hash) {
   constexpr auto digits = "0123456789abcdef";
@@ -398,9 +398,9 @@ RetainedRestart read_packed_checkpoint(std::istream &input, const std::filesyste
   if (precision != "fp32" && precision != "fp64") throw UsageError("unsupported checkpoint precision");
   const bool wide = precision == "fp64";
   const auto width = wide ? sizeof(double) : sizeof(float);
-  const auto slots = unsigned_count(header.at("insertion_slots"), maximum_clones);
-  const auto clones = unsigned_count(header.at("clones"), slots);
   const auto count = unsigned_count(header.at("rows"), maximum_positions);
+  const auto slots = unsigned_count(header.at("insertion_slots"), maximum_positions);
+  const auto clones = unsigned_count(header.at("clones"), count);
   const auto space_count = unsigned_count(header.at("space_rows"), maximum_positions);
   if (composed != header.contains("parts_rows") ||
       (composed && (exposure!="explicit" || slots || clones ||
@@ -489,7 +489,7 @@ CheckpointSave write_packed_checkpoint(const std::filesystem::path &path, const 
   static_assert(std::numeric_limits<float>::is_iec559 && std::numeric_limits<double>::is_iec559);
   const auto &population = *saved.population;
   const auto &packed = *saved.packed;
-  if (population.insertion_slots > maximum_clones || population.clones.size() > population.insertion_slots ||
+  if (population.insertion_slots > maximum_positions || population.clones.size() > xyz.size() ||
       xyz.size() > maximum_positions || packed.space.size() > maximum_positions ||
       !std::isnormal(dt) || dt <= 0)
     throw UsageError("invalid packed checkpoint dimensions or timestep");

@@ -248,7 +248,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const PreparedL
       address_stride_ = std::max(address_stride_,group.incoming_count+1);
     }
     const auto root_limit=std::min(std::uint64_t(INT_MAX),limits[field::Budget::Potential])/address_stride_;
-    const auto root_slots=independent_ ? root_limit : slots;
+    const auto root_slots=independent_ ? std::min(root_limit,std::uint64_t(slots)) : slots;
     need(a.occurrences().size()<=root_slots && root_slots<=root_limit && root_slots<=slots);
     need(initial_clones.size()<=root_slots-a.occurrences().size());
     if (independent_) {
@@ -376,10 +376,12 @@ field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,c
     }
     if (selected_==catalogue_.size()) {
       out.status=field::UpdateStatus::CapacityExhausted;
-      out.failure=independent_
-          ? field::BudgetFailure{field::Budget::Potential,(catalogue_.size()+1)*address_stride_,
-                                  o.h_.prepared_storage().capacity.limits()[field::Budget::Potential]}
-          : field::BudgetFailure{field::Budget::Particles,live_.size()+1,catalogue_.size()};
+      const auto &limits=o.h_.prepared_storage().capacity.limits();
+      const auto roots=catalogue_.size()+1;
+      const auto addresses=roots*address_stride_;
+      out.failure=independent_ && addresses>limits[field::Budget::Potential]
+          ? field::BudgetFailure{field::Budget::Potential,addresses,limits[field::Budget::Potential]}
+          : field::BudgetFailure{field::Budget::Particles,roots,catalogue_.size()};
       return out;
     }
   }
