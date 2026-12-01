@@ -229,6 +229,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             {"ordinal",binding.parent->ordinal},{"exact_share",std::to_string(binding.parent->share)}};
         result["source_occurrences"].push_back(std::move(entry));
       }
+    }
+    if (independent) {
       result["participation"]=Json::array();
       for (const auto &row : state.report.prepared.participation)
         result["participation"].push_back({{"occurrence",row.occurrence},{"field_record",row.group},
@@ -518,8 +520,10 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           if (!edit.clone_from) throw UsageError("template is not in the declared source catalogue");
         }
         edit.expected_generation=*observe().prepared_generation;
-        edit.preparation_work=10000000; edit.placement_work=100000000;
-        edit.placement_cells=65536; edit.hierarchy_work=1000000;
+        if (!independent) {
+          edit.preparation_work=10000000; edit.placement_work=100000000;
+          edit.placement_cells=65536; edit.hierarchy_work=1000000;
+        }
         const auto result=session.edit_prepared(handle,source->owner(),edit);
         const auto code=result.publication.status;
         if (code != field::UpdateStatus::Ok && code != field::UpdateStatus::NoChange) rejected=true;

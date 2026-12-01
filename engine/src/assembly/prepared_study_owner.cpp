@@ -306,7 +306,7 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
     mapping.particles.push_back({std::move(occurrence),body.exact_mass,{},{},0,0});
   }
   const auto &s = h_.prepared_storage();
-  if (report.recipe_version == 3) {
+  if (report.recipe_version == 3 || s.capacity.independent_fields()) {
     std::vector<std::string> ids(mapping.capacity);
     for (const auto &body : mapping.particles)
       ids.at(body.occurrence.slot) = std::string(body.occurrence.id);

@@ -277,15 +277,24 @@ In the **full multilingual population**, `insert ENTRY TEMPLATE [X Y Z]`
 queues one new occurrence from a declared template within `--insertion-slots`.
 The default point is the origin. Wait for `queued: true`, run `tick 1`, and
 check `insertions[].status` and the new entry in the completed result before
-issuing the next insert. A second request while an insert is pending returns
-`unsupported`. `add ENTRY` and `remove ENTRY` also return `unsupported` on
-this path. The full catalogue insertion tests used French `í` template `465`.
+issuing the next insert. Presence edits while an insert is pending return
+`unsupported`. Use `insert` for this path. The full catalogue insertion
+tests used French `í` template `465`.
 The new occurrence's aggregate body or two parts were committed on tick N and
 first used the updated fields on N+1. [Aggregate replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/498#issuecomment-7258138192) · [Parts replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/503#issuecomment-7262939453)
 
 A local replay of the historical aggregate save inserted another copy from
 template `465` at entry `10000`. Both added copies kept their distinct IDs
 through the next ordinary tick. [Local replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/520)
+
+Use `remove ENTRY` with a live root ID at either uniform exposure. The edit
+completes at the current tick boundary and withdraws all exposed bodies of
+that root. The result shows the surviving claims and positions,
+`participation` rows with exact counts, and updated `live_fields` masses.
+Run `tick 1` to advance the survivors with those fields. A missing or
+already removed ID returns `invalid_input` with the study intact. The last
+live root must remain. The catalogue continues to offer the declared
+template after an occurrence is removed.
 
 In the **smaller editable CPU study**, `add ENTRY TEMPLATE` introduces a
 distinct copy and `remove ENTRY` withdraws that live occurrence by its own
@@ -296,13 +305,12 @@ pin, then removed that copy at parts exposure while the other native claims
 survived. [Editable fixture](../../engine/docs/LIVE-EDITABLE-STUDY.md#run-one-study-and-edit-it) · [Retained parts control](../../engine/scripts/check_retained_live_study.sh)
 
 For a selection of available templates, the Analyst can sequence one
-insertion and successful tick at a time while capacity remains. On the
-smaller editable path it can sequence single-entry removals by the requested
-live IDs. The startup query qualifies the alphabet selection at open. Live
+insertion and successful tick at a time while capacity remains. On both
+editable paths it can sequence single-entry removals by the requested live
+IDs. The startup query qualifies the alphabet selection at open. Live
 addition of a full language selection, punctuation, and repeated copies across
 such a selection still need an operator replay. Punctuation entries require
-a catalogue that offers those templates. Removing any selection from the full
-population requires support for removing one live occurrence on that path.
+a catalogue that offers those templates.
 [Release scope and review](https://github.com/Human-Cognome-Project/human-cognome-project/pull/520#issuecomment-7312533240)
 
 ### Save and reload a retained CPU study
@@ -317,7 +325,10 @@ supplies the underlying definitions and their ordered construction.
 The instance records its defined space with node parents, scale roles and
 units. Uniform catalogue saves use a compact exposure marker when it
 matches all completed rows. An explicit selection stores each positioned
-entry, path and space node. Composed saves also record the declared paths
+entry, path and space node. For the ordinary population this preserves
+removed declared roots across restart, with one complete exposure for every
+surviving root. Removed clones are absent from the live clone pairs.
+Composed saves also record the declared paths
 selected as parts, including zero-residual parents. The pinned recipe and
 this selection reconstruct the same exposed branches on reload.
 

@@ -34,6 +34,7 @@ class PreparedLodWorkspace {
   field::UpdateResult build_catalogue(const PreparedStudyOwner &, PreparationWork &);
   field::UpdateResult build_independent_refresh(const PreparedStudyOwner &, std::size_t edge_begin,
                                                 PreparationWork &);
+  bool retires(const engine::RecordHandle &, PreparationWork &) const;
   void publish(PreparedStudyOwner &);
   field::LiveRefreshSpec hierarchy() const;
   const auto &field_sources() const { return sides_[side_].plan->fields(); }

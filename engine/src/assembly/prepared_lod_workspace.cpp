@@ -82,7 +82,6 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
   const auto &a=*o.plan_; const auto &b=*plan;
   need(!a.occurrences().empty() && a.focus().size()==(independent_ ? 0 : 1) &&
        b.focus().size()==a.focus().size());
-  if (independent_) need(initially_live.size()==a.occurrences().size());
   if (fixed_presence_ || catalogue_edits_) {
     need(o.source_->shared_recipe().contacts.empty());
     reserve(fixed_groups_,a.occurrences().size(),w);
@@ -333,9 +332,9 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
 field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,const PreparedOccurrenceEdit &r,PreparationWork &w) {
   field::UpdateResult out;out.generation=o.generation_;
   if(r.expected_generation!=o.generation_) {out.status=field::UpdateStatus::Stale;return out;}
-  if(fixed_presence_){out.status=field::UpdateStatus::Unsupported;return out;}
+  if(fixed_presence_ && (!independent_ || r.present)){out.status=field::UpdateStatus::Unsupported;return out;}
   if(!w.equal(r.occurrence.study,o.source_->study()) || !r.occurrence.source.path.empty())return out;
-  if (independent_ && side_ && (!r.clone_from || r.definition_pin)) return out;
+  if (independent_ && side_ && r.present && (!r.clone_from || r.definition_pin)) return out;
   const auto &declared=sides_[0].plan->occurrences(); auto immutable=declared.size();
   for(std::size_t i=0;i<declared.size();++i){w.charge(1);if(declared[i].occurrence.entry==r.occurrence.source.entry)immutable=i;}
   selected_=catalogue_.size();
@@ -356,19 +355,35 @@ field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,c
   new_identity_=selected_==catalogue_.size();
   if(new_identity_) {
     if(!r.present || source_template_==declared.size())return out;
-    if (independent_) selected_=live_.size();
-    else for(std::size_t i=0;i<catalogue_.size();++i){w.charge(1);if(!contains(live_,i,w)){selected_=i;break;}}
+    if (independent_) {
+      w.elements(catalogue_.size(),sizeof(std::size_t));
+      offsets_.assign(catalogue_.size(),SIZE_MAX);
+      for (const auto slot : live_) {
+        w.charge(1);
+        offsets_[slot]=0;
+      }
+      for (auto i=declared.size();i<catalogue_.size();++i) {
+        w.charge(1);
+        if (offsets_[i]==SIZE_MAX) { selected_=i;break; }
+      }
+    } else for (std::size_t i=0;i<catalogue_.size();++i) {
+      w.charge(1);
+      if (!contains(live_,i,w)) { selected_=i;break; }
+    }
     if (selected_==catalogue_.size()) {
       out.status=field::UpdateStatus::CapacityExhausted;
       out.failure=independent_
-          ? field::BudgetFailure{field::Budget::Potential,(live_.size()+1)*address_stride_,
+          ? field::BudgetFailure{field::Budget::Potential,(catalogue_.size()+1)*address_stride_,
                                   o.h_.prepared_storage().capacity.limits()[field::Budget::Potential]}
           : field::BudgetFailure{field::Budget::Particles,live_.size()+1,catalogue_.size()};
       return out;
     }
   }
   const bool active=contains(live_,selected_,w);
-  if(active==r.present){out.status=field::UpdateStatus::NoChange;return out;}
+  if(active==r.present){
+    if(!independent_ || r.present) out.status=field::UpdateStatus::NoChange;
+    return out;
+  }
   if(!r.present && live_.size()==1){out.status=field::UpdateStatus::Unsupported;return out;}
   changing_=false;adding_=r.present;target_=side_;
   if(new_identity_) {
@@ -377,7 +392,7 @@ field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,c
     incoming_source_=row;incoming_source_.occurrence.entry=r.occurrence.source.entry;
   }
   out=catalogue_edits_ ? build_catalogue(o,w) : build(o,w);
-  if (independent_ && out.status==field::UpdateStatus::Ok) {
+  if (independent_ && r.present && out.status==field::UpdateStatus::Ok) {
     w.elements(intrinsics_.size(),sizeof(field::FrameAnchor));
     starts_.assign(intrinsics_.size(),*r.insertion_point);
   }
@@ -573,9 +588,13 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   });
 
   w.elements(plan.fields().size(),sizeof(int));
-  // All declared roots are present in the independent catalogue. A clone
-  // can only add participants to the fields already derived on this side.
-  field_indices_.assign(plan.fields().size(),independent_ ? -2 : -1);
+  // With every declaration present, all fields in the side's plan are live.
+  const bool complete = independent_ &&
+      std::count_if(next_.begin(),next_.end(),[&](auto slot) {
+        w.charge(1);
+        return slot<fixed_groups_.size();
+      })==std::ptrdiff_t(fixed_groups_.size());
+  field_indices_.assign(plan.fields().size(),complete ? -2 : -1);
   std::size_t retired_begin = 0;
   for (const auto slot : next_) {
     w.charge(1);
@@ -621,7 +640,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
         live_templates_.push_back({index,fresh ? UpdateRef::pending(int(intrinsics_.back().command))
                                                 : UpdateRef::existing(next_bodies_.back())});
       }
-      if (!independent_) visit_edges(index,[&](const auto &edge) {
+      if (!complete) visit_edges(index,[&](const auto &edge) {
         field_indices_[edge.field]=-2;
         return true;
       });
@@ -671,16 +690,10 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
       if (!insert(command)) return out;
     }
   }
-  const auto retired = [&](const engine::RecordHandle &claim) {
-    if (independent_) return changing_;
-    return std::any_of(outgoing_.begin(),outgoing_.end(),[&](const auto &old) {
-      w.charge(1);return field::detail::same_handle(claim,old);
-    });
-  };
   std::size_t removed = 0;
   for (std::size_t row=0; row<s.live.edges; ++row) {
     w.charge(1);
-    if (!retired(s.edges[row].first)) continue;
+    if (!retires(s.edges[row].first,w)) continue;
     UpdateCommand command;
     command.operation = UpdateOp::RemoveParticipation;
     command.row = row;command.generation = s.generation;
@@ -690,7 +703,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   for (std::size_t row=0; row<s.live.contacts; ++row) {
     w.charge(1);
     const auto &contact = s.contacts[row];
-    if (!retired(contact.first) && !retired(contact.second)) continue;
+    if (!retires(contact.first,w) && !retires(contact.second,w)) continue;
     UpdateCommand command;
     command.operation = UpdateOp::RemoveContact;
     command.row = row;command.generation = s.generation;
@@ -846,7 +859,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
     if (node.field_command<0) for (std::size_t j=0; j<s.live.edges; ++j) {
       w.charge(1);
       const auto &edge = s.edges[j];
-      if (field::detail::same_handle(edge.second,node.field) && !retired(edge.first) &&
+      if (field::detail::same_handle(edge.second,node.field) && !retires(edge.first,w) &&
           !append({UpdateRef::existing(edge.first),{s.generation,j,edge.ordinal},-1})) return out;
     }
     for (std::size_t j=0; j<commands_.size(); ++j) {
@@ -865,6 +878,13 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   out.status = field::UpdateStatus::Ok;
   return out;
 }
+bool PreparedLodWorkspace::retires(const engine::RecordHandle &claim,PreparationWork &w) const {
+  if (independent_ && changing_) return true;
+  return std::any_of(outgoing_.begin(),outgoing_.end(),[&](const auto &old) {
+    w.charge(1);return field::detail::same_handle(claim,old);
+  });
+}
+
 field::UpdateResult PreparedLodWorkspace::build_independent_refresh(const PreparedStudyOwner &o,
     std::size_t edge_begin,PreparationWork &w) {
   using field::UpdateRef;
@@ -874,13 +894,13 @@ field::UpdateResult PreparedLodWorkspace::build_independent_refresh(const Prepar
   const auto spec=side.plan->hierarchy();
   field::UpdateResult out;
   out.generation=s.generation;
-  need(spec.node_count==next_fields_.size() && !spec.child_count);
-  // On an insertion the old ledger remains in order. On exchange the
-  // entire replacement uses the newly appended, exact participation rows.
+  need(spec.node_count==side.plan->fields().size() && !spec.child_count);
+  // Surviving participation rows keep their order across an edit.
   const auto visit = [&](const auto &emit) {
     if (!changing_) for (std::size_t i=0;i<s.live.edges;++i) {
       w.charge(1);
       const auto &edge=s.edges[i];
+      if (retires(edge.first,w)) continue;
       emit(current_field_records_[edge.second.record],field::LiveRefreshContribution{
           UpdateRef::existing(edge.first),{s.generation,i,edge.ordinal},-1});
     }
@@ -899,8 +919,9 @@ field::UpdateResult PreparedLodWorkspace::build_independent_refresh(const Prepar
     ++field_cursors_[field];
   });
   std::size_t total=0;
-  for (std::size_t i=0;i<spec.node_count;++i) {
+  for (std::size_t pos=0;pos<next_field_ordinals_.size();++pos) {
     w.charge(1);
+    const auto i=next_field_ordinals_[pos];
     auto node=spec.nodes[i];
     if (s.capacity.profile().retained_float()) {
       node.calculation = node.storage = engine::numeric::Real::F32;
@@ -913,8 +934,8 @@ field::UpdateResult PreparedLodWorkspace::build_independent_refresh(const Prepar
       return out;
     }
     need(cursor);
-    node.field=next_fields_[i];
-    node.field_command=field_commands_[i];
+    node.field=next_fields_[pos];
+    node.field_command=field_commands_[pos];
     node.comparison=std::uint64_t(side.field_addresses[i])+1;
     node.cohort_begin=total;
     node.cohort_count=cursor;

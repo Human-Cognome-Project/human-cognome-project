@@ -230,9 +230,11 @@ class PackedBindings {
     }
   }
 
-  std::vector<PackedOccurrence> uniform(warm::Exposure exposure) const {
+  std::vector<PackedOccurrence> uniform(warm::Exposure exposure,
+                                        const std::vector<std::uint64_t> *entries = nullptr) const {
     std::vector<PackedOccurrence> selected;
     for (const auto &[entry, original] : live_) {
+      if (entries && !std::binary_search(entries->begin(),entries->end(),entry)) continue;
       const auto start = selected.size();
       for (auto row = rows_.lower_bound({original,{}});
            row != rows_.end() && row->first.entry == original; ++row) {
@@ -646,8 +648,6 @@ assembly::PreparedStudySubmission retained_restart_submission(
   const bool composed=saved.composed();
   if (composed!=(source->shared_recipe().recipe_version==3))
     throw UsageError("checkpoint recipe version differs from the prepared study");
-  if (!composed && saved.packed && !saved.packed->active.empty())
-    throw UsageError("explicit checkpoint exposure requires a study-directed assembly receiver");
   auto state=prepare_retained_restart(saved,source->shared_recipe());
   if (composed) {
     auto selections=source->shared_recipe().selections;
@@ -681,6 +681,28 @@ assembly::PreparedStudySubmission retained_restart_submission(
       throw UsageError("saved positions differ from the composed disclosure");
   }
   if (saved.population) {
+    auto exposure=saved.exposure;
+    const bool subset=!composed && saved.packed && !saved.packed->active.empty();
+    std::vector<std::uint64_t> declared;
+    if (subset) {
+      const auto &active=saved.packed->active;
+      exposure=active.front().id.path.empty() ? warm::Exposure::Aggregate : warm::Exposure::Parts;
+      for (const auto &row : active)
+        if (declared.empty() || declared.back()!=row.id.entry) declared.push_back(row.id.entry);
+      const PackedBindings bindings(saved,source->shared_recipe());
+      if (active!=bindings.uniform(exposure,&declared))
+        throw UsageError("checkpoint population requires one complete exposure for every live root");
+      for (const auto &clone : saved.population->clones)
+        if (!std::binary_search(declared.begin(),declared.end(),clone.entry))
+          throw UsageError("checkpoint clone is missing from the live population");
+      const auto &clones=saved.population->clones;
+      declared.erase(std::remove_if(declared.begin(),declared.end(),[&](auto entry) {
+        const auto clone=std::lower_bound(clones.begin(),clones.end(),entry,[](const auto &row,auto id) {
+          return row.entry<id;
+        });
+        return clone!=clones.end() && clone->entry==entry;
+      }),declared.end());
+    }
     // Files whose coordinates require FP64 retain that backing on restart.
     const auto exact_float = [](const auto &row) {
       return std::all_of(row.position.begin(),row.position.end(),field::NumericalProfile::exact_float);
@@ -690,13 +712,16 @@ assembly::PreparedStudySubmission retained_restart_submission(
     const auto profile = motion==field::PreparedMotion::DirectTarget && fp32
         ? field::NumericalProfile::retained() : field::NumericalProfile::trial();
     auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,
-        composed ? std::nullopt : std::optional{saved.exposure},motion,profile);
+        composed ? std::nullopt : std::optional{exposure},motion,profile);
     if (saved.packed && !std::equal(saved.packed->space.begin(),saved.packed->space.end(),
           request.bindings.layout.begin(),request.bindings.layout.end(),[](const auto &a,const auto &b) {
             return a.node.parent == b.node.parent && a.node.role == b.node.role && a.units == b.units;
           }))
       throw UsageError("checkpoint space differs from the prepared catalogue space");
-    if (!composed) request.lod_alternative->initial_clones=saved.population->clones;
+    if (!composed) {
+      request.lod_alternative->initial_clones=saved.population->clones;
+      if (subset) request.lod_alternative->initially_live=std::move(declared);
+    }
     request.restart=std::move(state);
     return request;
   }

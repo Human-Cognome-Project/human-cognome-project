@@ -638,8 +638,6 @@ int viewport::run_retained_live_study(const LiveStudyInput &input,const std::vec
     return run_capture(options,&input,letters,focus_byte,std::move(saved),{});
   }
   if (saved.packed) {
-    if (!saved.packed->active.empty())
-      throw UsageError("explicit checkpoint exposure requires a study-directed assembly receiver");
     const auto context=configured_warm_context();
     if (context && context->publications) {
       if (focus_byte) throw UsageError("requested catalogue differs from the restart file");

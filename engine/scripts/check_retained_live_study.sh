@@ -209,6 +209,9 @@ if [[ $exit_mode == population-restart ]]; then
     printf '%s\n' "$event" | tr '{' '\n' | sed -nE \
       's/^"aggregate":"([^"]+)".*"definition":"([^"]+)","exact_mass":"([0-9]+)","exposure":"([^"]+)","id":"([^"]+)"[^}]*"position":(\[[^]]+\]).*/\1|\2|\3|\4|\5|\6/p'
   }
+  root_count() {
+    positions | cut -d '|' -f 1 | sort -u | wc -l
+  }
   check_loaded() {
     test "$(json_number saved_tick)" -eq "$1"
     test "$(json_number completed_tick)" -eq 0
@@ -300,6 +303,45 @@ if [[ $exit_mode == population-restart ]]; then
   check_loaded 3 "$aggregate_positions"
   template_repeat
   subsequent_insertion 1
+
+  step=population-remove
+  test "$(root_count)" -eq 4
+  surviving_positions=$(positions | awk -F'|' '$1 !~ /\/11$/')
+  send remove 11
+  receive '"status":"ok"'
+  test "$(positions)" = "$surviving_positions"
+  test "$(root_count)" -eq 3
+  removal_generation=$(json_number generation)
+  for missing in 11 99; do
+    send remove "$missing"
+    receive '"status":"invalid_input"'
+    test "$(positions)" = "$surviving_positions"
+    test "$(json_number generation)" -eq "$removal_generation"
+    test "$(json_number completed_tick)" -eq 2
+  done
+
+  surviving_positions=$(positions | awk -F'|' '$1 !~ /\/1$/')
+  send remove 1
+  receive '"status":"ok"'
+  test "$(positions)" = "$surviving_positions"
+  send tick 1
+  receive '"completed_tick":3,'
+  send save "$out/removed-aggregate.restart.json"
+  receive '"status":"ok"'
+  removed_aggregate_positions=$(positions)
+  test "$(root_count)" -eq 2
+  send lod parts
+  receive '"status":"ok"'
+  surviving_positions=$(positions | awk -F'|' '$1 !~ /\/2$/')
+  send remove 2
+  receive '"status":"ok"'
+  test "$(positions)" = "$surviving_positions"
+  test "$(root_count)" -eq 1
+  send tick 1
+  receive '"completed_tick":4,'
+  send save "$out/removed-parts.restart.json"
+  receive '"status":"ok"'
+  removed_parts_positions=$(positions)
   release_catalogue 1
 
   step=population-restart-startup
@@ -328,7 +370,7 @@ if [[ $exit_mode == population-restart ]]; then
   test -n "$HCP_RETAINED_WARM_CONTEXT"
   retained_tools=$(warm_sql 'SELECT count(*) FROM warm_toolbox.tool_revision')
   mkdir "$out/warm-only"
-  cp "${templates[0]}" "$out/"{aggregate,parts,stale}.restart.json "$out/warm-only/"
+  cp "${templates[0]}" "$out/"{aggregate,parts,stale,removed-aggregate,removed-parts}.restart.json "$out/warm-only/"
   warm_receiver=(env -u HCP_CORE_TEST_CONNINFO -u HCP_LING_TEST_CONNINFO "${restart_receiver[@]}" --paused --threads 2 --direct)
   refused=0
   "${warm_receiver[@]}" --retained --load "$out/warm-only/stale.restart.json" </dev/null >"$out/warm-refused.stdout" 2>"$out/warm-refused.stderr" || refused=$?
@@ -358,8 +400,28 @@ if [[ $exit_mode == population-restart ]]; then
   test "$(state)" = '2|2|1'
   template_repeat
   release_catalogue 0
+
+  step=population-remove-warm-aggregate
+  start_study "$out/warm-removed-aggregate.stderr" "${warm_receiver[@]}" --load "$out/warm-only/removed-aggregate.restart.json"
+  receive '"command":"catalogue_available"'
+  test "$event" = "$catalogue_offer"
+  receive '"command":"create"'
+  check_loaded 3 "$removed_aggregate_positions"
+  test "$(root_count)" -eq 2
+  subsequent_insertion 1
+  release_catalogue 0
+
+  step=population-remove-warm-parts
+  start_study "$out/warm-removed-parts.stderr" "${warm_receiver[@]}" --load "$out/warm-only/removed-parts.restart.json"
+  receive '"command":"catalogue_available"'
+  test "$event" = "$catalogue_offer"
+  receive '"command":"create"'
+  check_loaded 4 "$removed_parts_positions"
+  test "$(root_count)" -eq 1
+  subsequent_insertion 2
+  release_catalogue 0
   test "$(warm_sql 'SELECT count(*) FROM warm_toolbox.tool_revision')" = "$retained_tools"
-  printf 'PASS: configured warm startup reused both exact publications without cold credentials\n'
+  printf 'PASS: Warm-only startup restored aggregate and parts populations, including removed roots and released clone slots\n'
   exit 0
 fi
 if [[ $exit_mode == population-* ]]; then
