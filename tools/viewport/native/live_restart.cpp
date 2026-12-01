@@ -488,6 +488,12 @@ CheckpointSave save_retained_restart(const std::string &path,const CompletedStat
       catalogue.selection!=recipe.ref.selection || catalogue.revision!=recipe.ref.revision ||
       insertion_slots.value_or(0)))
     throw UsageError("composed checkpoint requires its live selection and exact warm publication");
+  if (composed) {
+    try { live->require_complete_composed_cover(); }
+    catch (const warm::Error &) {
+      throw UsageError("checkpoint disclosure does not cover the pinned composition");
+    }
+  }
   const bool packed=(insertion_slots || composed) && format==PopulationCheckpoint::Packed;
   const bool wide=report.numerical_profile.wide();
   RetainedRestart saved;
@@ -658,6 +664,7 @@ assembly::PreparedStudySubmission retained_restart_submission(
     }
     try {
       source=std::make_shared<const assembly::ActiveAssembly>(source->select_composed(std::move(selections)));
+      source->require_complete_composed_cover();
     } catch (const warm::Error &) {
       throw UsageError("checkpoint disclosure does not cover the pinned composition");
     }

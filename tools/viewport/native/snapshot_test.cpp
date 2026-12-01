@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "membership_fixture.h"
+#include "composed_projection_fixture.h"
 #include "origin_reference.h"
 
 #ifdef HCP_TEST_CHECKPOINT_IO_FAULTS
@@ -649,6 +650,23 @@ int main() {
     rejects([&] { viewport::write_atomic((dir / "missing" / "latest.json").string(), doc_a); }, "missing directory reported");
     retained_checkpoint_size(dir, f);
     mixed_checkpoint_selection(dir, f);
+    const auto composed_owner=warm::new_uuid();
+    auto incomplete=composed_fixture::single_level_cover(warm::new_uuid(),composed_owner,warm::new_uuid());
+    incomplete.selections.front().parts={{7,{0}}};
+    const auto incomplete_source=assembly::ActiveAssembly::assemble(std::move(incomplete),composed_owner,false);
+    viewport::CompletedState incomplete_state;
+    incomplete_state.report.handle.study=incomplete_source.study();
+    incomplete_state.report.prepared.particles.resize(1);
+    const auto missing_cover=(dir/"missing-cover.v5").string();
+    bool refused_cover=false;
+    try {
+      const auto &recipe=incomplete_source.shared_recipe();
+      viewport::save_retained_restart(missing_cover,incomplete_state,recipe,recipe.ref,0.1,0,
+          viewport::PopulationCheckpoint::Packed,&incomplete_source);
+    } catch (const viewport::UsageError &error) {
+      refused_cover=std::string_view(error.what())=="checkpoint disclosure does not cover the pinned composition";
+    }
+    check(refused_cover && !fs::exists(missing_cover),"composed save refuses an uncovered source before publication");
     fs::remove_all(dir);
     std::cout << checks << " viewport snapshot checks passed\n";
     return 0;

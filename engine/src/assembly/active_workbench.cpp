@@ -118,16 +118,26 @@ ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection
   auto view=shared_recipe();
   view.selections=std::move(selections);
   auto active=project_recipe(view,study());
+  // The projected occurrences and counts are live study state. Definition and
+  // declaration lookups continue to use the exact acquired publication.
+  active.recipe_=projection_.recipe_;
+  ActiveAssembly out(std::move(active),owner_,requires_local_,{},membership_basis_);
+  out.focal_fields_=focal_fields_;
+  out.focus_override_=focus_override_;
+  return out;
+}
+void ActiveAssembly::require_complete_composed_cover() const {
+  require(shared_recipe().recipe_version==3);
   // The owning level must cover the whole construction. Additional levels
   // can express a subset of that same mass.
   std::uint64_t remaining=0;
   int owning_level=-1;
-  for (std::size_t i=0;i<active.occurrence_count();++i) {
-    const auto &row=detail::ProjectionAccess::row(active,i);
-    const auto &binding=detail::ProjectionAccess::composition(active,i);
+  for (std::size_t i=0;i<projection_.occurrence_count();++i) {
+    const auto &row=detail::ProjectionAccess::row(projection_,i);
+    const auto &binding=detail::ProjectionAccess::composition(projection_,i);
     if (row.source.path.empty()) {
       require(!remaining);
-      remaining=*detail::ProjectionAccess::tool(active,i).mass;
+      remaining=*detail::ProjectionAccess::tool(projection_,i).mass;
       owning_level=binding.level_node;
     }
     if (binding.level_node==owning_level) {
@@ -136,13 +146,6 @@ ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection
     }
   }
   require(!remaining);
-  // The projected occurrences and counts are live study state. Definition and
-  // declaration lookups continue to use the exact acquired publication.
-  active.recipe_=projection_.recipe_;
-  ActiveAssembly out(std::move(active),owner_,requires_local_,{},membership_basis_);
-  out.focal_fields_=focal_fields_;
-  out.focus_override_=focus_override_;
-  return out;
 }
 MembershipFields ActiveAssembly::composed_membership_inventory() const {
   require(shared_recipe().recipe_version==3);
