@@ -76,6 +76,8 @@ Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entr
     parcels.push_back({parent,binding.level_node,body_at(before,row->source),
                        body_at(after,row->source),mass});
   }
+  require_mapping(!parcels.empty() && parcels.front().parent<0);
+  const auto root_level=parcels.front().level;
   Transfers transfers(std::less<>{},ReservationAllocator<Transfer>(domain));
   auto old_levels=table<std::size_t>(domain,work,level_count);
   auto new_levels=table<unsigned char>(domain,work,level_count);
@@ -103,12 +105,17 @@ Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entr
         work.charge(1);
         donor=old_levels[parcels[parent].level];
       }
-      if (donor==before.size()) continue;
+      if (donor==before.size())
+        throw warm::Error("composed disclosure has no donor for a represented share");
       work.charge(sizeof(Transfer));
       auto &weight=transfers[{slice.after,donor}];
       require_mapping(count<=UINT64_MAX-weight);
       weight+=count;
     }
+    // Finer levels may show additional detail. Every parcel must still
+    // have a representative at the owning construction's conceptual level.
+    if (!new_levels[root_level])
+      throw warm::Error("composed disclosure leaves part of the entry uncovered");
   }
   return transfers;
 }
@@ -297,6 +304,17 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
           });
       auto command=plan.commands()[row.command];
       const auto first=transfers.lower_bound({i,0}),last=transfers.lower_bound({i+1,0});
+      if (row.occurrence.entry==request.entry) {
+        auto remaining=*command.exact_mass;
+        for (auto donor=first;donor!=last;++donor) {
+          work.charge(1);
+          if (donor->second>remaining)
+            throw warm::Error("composed disclosure exceeds the receiving mass");
+          remaining-=donor->second;
+        }
+        if (remaining)
+          throw warm::Error("composed disclosure has incomplete receiving mass");
+      }
       if (at!=occurrences_.end() && work.equal(at->occurrence,row.occurrence)) {
         const auto j=std::size_t(at-occurrences_.begin());
         const auto claim=bodies_[j];
@@ -315,12 +333,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
         next_bodies.push_back({});
         body_refs.push_back(UpdateRef::pending(int(commands.size())));
       }
-      require_mapping(row.occurrence.entry==request.entry);
-      if (first==last) {
-        out.preparation=work.result();
-        out.publication.status=UpdateStatus::Unsupported;
-        return out;
-      }
+      require_mapping(row.occurrence.entry==request.entry && first!=last);
       const auto begin=anchors.size();
       for (auto at=first;at!=last;++at) {
         work.charge(1);

@@ -241,7 +241,11 @@ in the snapshot carries the binding ID of its root or primary node.
 Use `expand ENTRY PATH [PATH ...]` to select declared paths for one entry.
 Use `.` for the root and slash-separated construction ordinals such as
 `0/1` for its descendants. Include required parents at preceding conceptual
-levels. Use `refold ENTRY` to return that entry to aggregate exposure.
+levels and cover the entry's full construction at its owning level. For two
+same-level children, `. 0` keeps the second child's mass in the root, and
+`0 1` is a complete child-only cover. An incomplete selection is refused
+at the current completed tick. Use `refold ENTRY` to return that entry to
+aggregate exposure.
 These commands publish on the current handle at its completed tick. Other
 entries keep their current exposure and native particle claims. Disclosure
 and refolding transfer position and motion from the bodies that represented

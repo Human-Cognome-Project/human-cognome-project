@@ -381,6 +381,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     const auto &group=groups[i];
     if (group.outgoing_begin!=old_end || group.incoming_begin!=new_end ||
         !group.outgoing_count || !group.incoming_count ||
+        (branch_anchor && group.incoming_count!=1) ||
         group.outgoing_count>row_limit || group.outgoing_count>outgoing_count-old_end ||
         group.incoming_count>bodies-new_end) return out;
     if (group.outgoing_count>row_limit-page_rows) {
@@ -406,7 +407,8 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   std::uint64_t total_mass=0;
   for (std::size_t i=0;i<group_count;++i) {
     const auto &group=groups[i];
-    std::uint64_t old_mass=0,new_mass=0;
+    std::uint64_t old_mass=0;
+    auto new_mass=branch_anchor ? *commands[group.incoming_begin].exact_mass : std::uint64_t{0};
     for (auto j=group.outgoing_begin;j<group.outgoing_begin+group.outgoing_count;++j) {
       const auto &claim=outgoing[j];
       const auto row=claim.record;
@@ -419,7 +421,9 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
       keep_values_[row]=marker;
       const auto mass=s.source_masses[row];
       if (branch_anchor) {
-        if (!transfer_counts[j] || transfer_counts[j]>mass) return out;
+        const auto share=transfer_counts[j];
+        if (!share || share>mass || share>new_mass-old_mass) return out;
+        old_mass+=share;
       } else {
         if (!mass || mass>exact_double_limit-total_mass) {
           out.status=PlacementStatus::Unsupported;
@@ -434,7 +438,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
       if (mass>exact_double_limit-new_mass) return out;
       new_mass+=mass;
     }
-    if (!branch_anchor && old_mass!=new_mass) return out;
+    if (old_mass!=new_mass) return out;
   }
   std::size_t retired=0;
   for (std::size_t i=0;!branch_anchor && i<count;++i) if (commands[i].operation==UpdateOp::RetireParticle) {

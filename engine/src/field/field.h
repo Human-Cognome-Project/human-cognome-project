@@ -454,7 +454,7 @@ class Harness {
                                       const engine::RecordHandle *, std::size_t,
                                       std::uint64_t work = UINT64_MAX);
   enum class PreparedUpdateMode {
-    FixtureCommit, GeneratedPreflight, GeneratedCommit,
+    FixtureCommit, GeneratedPreflight, GeneratedCommit, ComposedCommit,
     BootstrapProjection, BootstrapPreflight, BootstrapCommit
   };
   // Private admission boundary. Initial admission requires an explicit selection

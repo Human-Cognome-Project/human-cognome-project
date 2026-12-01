@@ -738,14 +738,12 @@ UpdateResult Harness::stage_current_admission(
   }
   // This mode is never exposed on update/refresh: the immediately preceding
   // successful native producer is its only source of initialized rows.
+  auto mode=commit ? PreparedUpdateMode::GeneratedCommit : PreparedUpdateMode::GeneratedPreflight;
+  if (bootstrap)
+    mode=commit ? PreparedUpdateMode::BootstrapCommit : PreparedUpdateMode::BootstrapPreflight;
+  if (branch_anchor) mode=PreparedUpdateMode::ComposedCommit;
   out = update_prepared_impl(expected, commands, count, &hierarchy,
-                             hierarchy_work, nullptr,
-                             bootstrap
-                                 ? (commit ? PreparedUpdateMode::BootstrapCommit
-                                           : PreparedUpdateMode::BootstrapPreflight)
-                                 : (commit ? PreparedUpdateMode::GeneratedCommit
-                                           : PreparedUpdateMode::GeneratedPreflight),
-                             focus, focus_count);
+                             hierarchy_work, nullptr, mode, focus, focus_count);
   out.upload_bytes += placed.upload_bytes;
   out.readback_bytes += placed.readback_bytes;
   out.synchronizations += placed.synchronizations;
@@ -774,7 +772,8 @@ UpdateResult Harness::update_prepared_impl(
                          mode == PreparedUpdateMode::BootstrapPreflight ||
                          mode == PreparedUpdateMode::BootstrapCommit;
   const bool replace_focus = bootstrap || (independent && focus);
-  const bool generated_commit = mode == PreparedUpdateMode::GeneratedCommit ||
+  const bool composed_commit = mode == PreparedUpdateMode::ComposedCommit;
+  const bool generated_commit = composed_commit || mode == PreparedUpdateMode::GeneratedCommit ||
                                 mode == PreparedUpdateMode::BootstrapCommit;
   answer.generation = s.generation;
   // New starts have a single call lifetime, including rejected batches.
@@ -878,7 +877,7 @@ UpdateResult Harness::update_prepared_impl(
   detail::PreparedCounts candidate = s.live;
   if (replace_focus)
     candidate.focus = focus_count;
-  std::size_t pclaims = 0, gclaims = 0, reweighted = 0;
+  std::size_t pclaims = 0, gclaims = 0;
   for (std::size_t c = 0; c < count; ++c) {
     const auto &cmd = s.commands[c];
     if ((cmd.exact_mass &&
@@ -895,7 +894,7 @@ UpdateResult Harness::update_prepared_impl(
         ++candidate.particles;
         break;
       case UpdateOp::ReweightParticle: {
-        if (!generated_commit || bootstrap || !independent || !refresh || !cmd.exact_mass)
+        if (!composed_commit || !independent || !refresh || !cmd.exact_mass)
           return reject(UpdateStatus::Unsupported);
         const auto h=cmd.first.handle;
         if (cmd.first.command>=0 || !h.context || h.record<0 || h.record>=p ||
@@ -904,7 +903,6 @@ UpdateResult Harness::update_prepared_impl(
         s.validation[h.record]=int(c)+2;
         s.validation[n+h.record]=3;
         s.prospective_source_masses[h.record]=*cmd.exact_mass;
-        ++reweighted;
         break;
       }
       case UpdateOp::DefineField:
@@ -1157,8 +1155,10 @@ UpdateResult Harness::update_prepared_impl(
     *projection = {candidate, pclaims, gclaims};
     return reject(UpdateStatus::Ok);
   }
+  // A composed selection may add or remove zero-residual genealogy while
+  // retaining the same native ledger. Publish that selection at a new generation.
   bool changed =
-      pclaims || gclaims || reweighted || candidate.particles != s.live.particles ||
+      composed_commit || pclaims || gclaims || candidate.particles != s.live.particles ||
       candidate.fields != s.live.fields || candidate.edges != s.live.edges ||
       candidate.contacts != s.live.contacts;
   for (std::size_t row = 0; row < std::min(candidate.edges, s.live.edges);

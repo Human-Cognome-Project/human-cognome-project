@@ -11,6 +11,7 @@ case "$mode" in
   composed-native) seed=--seed-composed-admission ;;
   composed-exchange) seed=--seed-composed-exchange ;;
   composed-branches) seed=--seed-composed-branches ;;
+  composed-cover) seed=--seed-composed-cover ;;
   composed-sparse) seed=--seed-composed-sparse ;;
   *) exit 2 ;;
 esac
@@ -33,6 +34,20 @@ expand 7 . 0 1 0/0
 expand 7 . 0 1 0/0 0/1
 tick 1
 expand 7 . 0 1
+tick 1
+quit
+EOF
+    ;;
+  composed-cover)
+    cat > "$evidence/commands.txt" <<'EOF'
+open
+tick 1
+expand 7 . 0 1
+expand 7 0
+expand 7 0 1
+expand 7 . 0
+expand 7 0 1
+refold 7
 tick 1
 quit
 EOF
@@ -64,9 +79,9 @@ status=0
 if [[ "$mode" = composed-native ]]; then
   test "$status" = 0
   "$@" "$package/viewport_retained_capture_check" --composed-admission "$evidence/events.jsonl"
-elif [[ "$mode" = composed-exchange ]]; then
-  # The missing prior-level parent deliberately refuses. The reader verifies
-  # the refusal and subsequent successful exchanges in this same study.
+elif [[ "$mode" = composed-exchange || "$mode" = composed-cover ]]; then
+  # The reader verifies the deliberate refusal and the successful retry in
+  # the same study.
   test "$status" = 1
 else
   test "$status" = 0

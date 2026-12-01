@@ -110,6 +110,7 @@ void composed_projection(Toolbox &store, const Uuid &owner, const Uuid &actor, c
 void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &actor,
                                const Uuid &epoch, std::string_view mode) {
   auto recipe = mode=="--seed-composed-branches" ? composed_fixture::separated(owner,actor,epoch) :
+      mode=="--seed-composed-cover" ? composed_fixture::single_level_cover(owner,actor,epoch) :
       mode=="--seed-composed-sparse" ? composed_fixture::sparse(owner,actor,epoch) :
       composed_fixture::folded(owner,actor,epoch);
   const auto root=recipe.tools[0].ref;
@@ -158,7 +159,8 @@ int main(int argc, char **argv) {
     admin.configure(directory);
     const auto mode=argc==2 ? std::string_view(argv[1]) : std::string_view{};
     if (mode=="--seed-composed-admission" || mode=="--seed-composed-exchange" ||
-        mode=="--seed-composed-branches" || mode=="--seed-composed-sparse") {
+        mode=="--seed-composed-branches" || mode=="--seed-composed-sparse" ||
+        mode=="--seed-composed-cover") {
       Toolbox store(conn,context);
       publish_composed_admission(store,instance,actor,epoch,mode);
       return 0;

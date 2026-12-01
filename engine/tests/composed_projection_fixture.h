@@ -94,6 +94,16 @@ inline warm::Bundle separated(warm::Uuid owner, warm::Uuid actor, const warm::Uu
   return b;
 }
 
+inline warm::Bundle single_level_cover(warm::Uuid owner,warm::Uuid actor,const warm::Uuid &epoch) {
+  auto b=separated(std::move(owner),std::move(actor),epoch);
+  b.nodes.resize(1);
+  b.structural_occurrences.resize(3);
+  for (auto &row : b.structural_occurrences) row.node=0;
+  b.tools[0].member_of={b.tools[5].ref};
+  b.focal_fields.clear();
+  return b;
+}
+
 inline warm::Bundle sparse(warm::Uuid owner,warm::Uuid actor,const warm::Uuid &epoch) {
   using namespace warm;
   Bundle b;
