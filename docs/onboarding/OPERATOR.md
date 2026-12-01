@@ -169,7 +169,7 @@ tracks wider catalogue qualification.
 The full FP32 catalogue and V5 restart runs used these exact public Warm
 publications. Both are structural recipe v2. The catalogue declares 2,133
 letter roots and the selected recipe has 3,103 definition pins. The saved
-study also carries a French `í` clone at entry `9999` from declaration
+study also carries a French `í` clone at entry `9007199254740993` from declaration
 `465`. [FP32 run](https://github.com/Human-Cognome-Project/human-cognome-project/pull/509) · [V5 review](https://github.com/Human-Cognome-Project/human-cognome-project/pull/512#issuecomment-7288576952)
 
 | Publication | Selection | Revision |
@@ -180,14 +180,24 @@ study also carries a French `í` clone at entry `9999` from declaration
 For a fresh open, build with Warm integration and configure read-only Core and
 Linguistics connections for the reviewed 2026-10-13 retained snapshots. Point
 `HCP_WARM_TEST_CONNINFO` to a fresh, dedicated Warm database initialized
-with schema v2. Use an unset `HCP_RETAINED_WARM_CONTEXT` or one with just the
-publishing manager's `instance`. The query enumerates the snapshot's direct
-alphabet members in address order. The recorded `letters.txt` has 2,133 lines
-and SHA-256 `d7899e5626611fb99729983d9bbd54a37164ab97be76aecf7ed50e96ed1e80bb`.
+with schema v2. Run the commands from the repository root in Bash with `jq`
+and `uuidgen` available. This example allocates the publishing manager's UUID
+once for the new store and keeps it in the local run directory for the receiver.
+Keep that directory outside version control. The query enumerates the snapshot's
+direct alphabet members in address order. The recorded `letters.txt` has 2,133
+lines and SHA-256 `d7899e5626611fb99729983d9bbd54a37164ab97be76aecf7ed50e96ed1e80bb`.
 [Warm setup](../../engine/docs/RETAINED-POSITIVE-CAPTURE.md#explicit-producer-preset)
 
 ```bash
-psql -XAtq -v ON_ERROR_STOP=1 --dbname="$HCP_LING_TEST_CONNINFO" > letters.txt <<'SQL'
+mkdir multilingual-run
+(
+  umask 077
+  uuidgen > multilingual-run/manager-instance
+)
+HCP_RETAINED_WARM_CONTEXT=$(jq -cn --arg instance "$(cat multilingual-run/manager-instance)" '{instance:$instance}')
+export HCP_RETAINED_WARM_CONTEXT
+
+psql -XAtq -v ON_ERROR_STOP=1 --dbname="$HCP_LING_TEST_CONNINFO" > multilingual-run/letters.txt <<'SQL'
 SELECT array_to_string(m.token_id, '.') COLLATE "C" AS address
 FROM public.member_of AS m
 WHERE cardinality(m.group_token_id) = 5
@@ -199,12 +209,12 @@ WHERE cardinality(m.group_token_id) = 5
 ORDER BY address;
 SQL
 letter_args=()
-while IFS= read -r address; do letter_args+=(--letter "$address"); done < letters.txt
-printf '%s\n' open 'tick 1' observe 'save multilingual.v5' quit > multilingual.commands
+while IFS= read -r address; do letter_args+=(--letter "$address"); done < multilingual-run/letters.txt
+printf '%s\n' open 'tick 1' observe 'save multilingual-run/study.v5' quit > multilingual-run/producer.commands
 source engine/build/engine-env.sh
 engine/build/viewport/viewport_live_study --retained --paused --threads 2 --direct \
   --dt 0.000001 --exposure aggregate --insertion-slots 2 "${letter_args[@]}" \
-  --commands multilingual.commands > multilingual.jsonl
+  --commands multilingual-run/producer.commands > multilingual-run/producer.jsonl
 ```
 
 Read the successful `tick` record for `completed_tick: 1` and
@@ -214,26 +224,33 @@ branch at entry `1` in the completed observation.
 ```bash
 jq -c 'select(.command == "observe" and .status == "ok") | .observation.particles[]
   | select(.exposure == "aggregate" and (.aggregate | endswith("/1")))
-  | {id, definition, exact_mass, position}' multilingual.jsonl
+  | {id, definition, exact_mass, position}' multilingual-run/producer.jsonl
 ```
 
-To open the saved study from its existing Warm publications, keep the V5 file
-and its `hcp-template-DIGEST.json` together. Use the trusted manager's context
-for that file as described in [exact Warm recovery](#reuse-an-exact-warm-checkpoint-recipe).
-The fresh open above publishes new pins. Use the pins in its own manifest if
-you are opening `multilingual.v5` from that run.
+For a new receiver shell, set `HCP_WARM_TEST_CONNINFO` to the same Warm store.
+Keep `study.v5` and its `hcp-template-DIGEST.json` together. Load the retained
+manager UUID and the two exact pins from this run's manifest. The historical
+pins in the table apply to the historical save and its original manager.
+[Exact Warm recovery](#reuse-an-exact-warm-checkpoint-recipe)
 
 ```bash
+HCP_RETAINED_WARM_CONTEXT=$(jq -cse --arg instance "$(cat multilingual-run/manager-instance)" '
+  if length == 1 then .[0] | {instance:$instance,catalogue,recipe}
+  else error("expected one template manifest for this run") end
+' multilingual-run/hcp-template-*.json)
+export HCP_RETAINED_WARM_CONTEXT
 source engine/build/engine-env.sh
-printf '%s\n' observe 'tick 1' quit > receiver.commands
+printf '%s\n' observe 'tick 1' quit > multilingual-run/receiver.commands
 env -u HCP_CORE_TEST_CONNINFO -u HCP_LING_TEST_CONNINFO \
   engine/build/viewport/viewport_live_study --retained --paused --threads 2 --direct \
-  --load multilingual.v5 --commands receiver.commands > receiver.jsonl
+  --load multilingual-run/study.v5 --commands multilingual-run/receiver.commands \
+  > multilingual-run/receiver.jsonl
 ```
 
 The receiver's `create` reports `saved_tick` and `completed_tick: 0`. Its
-first `tick 1` advances from the restored positions. Use `load multilingual.v5`
-inside an open study with the same pins to restore in that session.
+first `tick 1` advances from the restored positions. Use
+`load multilingual-run/study.v5` inside an open study with the same pins to
+restore in that session.
 
 The multilingual runs exercised uniform `lod aggregate` and `lod parts`, live
 insertion, ordinary FP32 ticks at both exposures, and V5 position recovery
@@ -246,6 +263,47 @@ and 28 exact participation rows in the expanded state. The catalogue still
 needs a full v3 Warm publication carrying its pinned construction, occurrence
 paths and declared space before those composed operations can be exercised on
 it. [Multilingual evidence](https://github.com/Human-Cognome-Project/human-cognome-project/pull/504#issuecomment-7264842037) · [Composed restart evidence](https://github.com/Human-Cognome-Project/human-cognome-project/pull/519#issuecomment-7311220779) · [Remaining catalogue connection](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-assignment)
+
+#### Edit a running study as Analyst
+
+The driver is the agent acting as Analyst. Patrick gives it an experiment in
+ordinary language. The Analyst uses the catalogue offer to identify pinned
+root templates and `observe` to identify live root entries. A request for
+English letters, punctuation, or several copies of each describes which
+occurrences to edit. Give each added copy its own unused entry. The copy
+participates in the fields defined by its existing relationships.
+
+In the **full multilingual population**, `insert ENTRY TEMPLATE [X Y Z]`
+queues one new occurrence from a declared template within `--insertion-slots`.
+The default point is the origin. Wait for `queued: true`, run `tick 1`, and
+check `insertions[].status` and the new entry in the completed result before
+issuing the next insert. A second request while an insert is pending returns
+`unsupported`. `add ENTRY` and `remove ENTRY` also return `unsupported` on
+this path. The full catalogue insertion tests used French `í` template `465`.
+The new occurrence's aggregate body or two parts were committed on tick N and
+first used the updated fields on N+1. [Aggregate replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/498#issuecomment-7258138192) · [Parts replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/503#issuecomment-7262939453)
+
+A local replay of the historical aggregate save inserted another copy from
+template `465` at entry `10000`. Both added copies kept their distinct IDs
+through the next ordinary tick. [Local replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/520)
+
+In the **smaller editable CPU study**, `add ENTRY TEMPLATE` introduces a
+distinct copy and `remove ENTRY` withdraws that live occurrence by its own
+entry, keeping the template available. The English-pair control added and
+removed entry `20` and continued ticking with the original entries. A
+separate retained control used `add ENTRY DEFINITION REVISION` with an exact
+pin, then removed that copy at parts exposure while the other native claims
+survived. [Editable fixture](../../engine/docs/LIVE-EDITABLE-STUDY.md#run-one-study-and-edit-it) · [Retained parts control](../../engine/scripts/check_retained_live_study.sh)
+
+For a selection of available templates, the Analyst can sequence one
+insertion and successful tick at a time while capacity remains. On the
+smaller editable path it can sequence single-entry removals by the requested
+live IDs. The startup query qualifies the alphabet selection at open. Live
+addition of a full language selection, punctuation, and repeated copies across
+such a selection still need an operator replay. Punctuation entries require
+a catalogue that offers those templates. Removing any selection from the full
+population requires support for removing one live occurrence on that path.
+[Release scope and review](https://github.com/Human-Cognome-Project/human-cognome-project/pull/520#issuecomment-7312533240)
 
 ### Save and reload a retained CPU study
 
