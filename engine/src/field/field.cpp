@@ -97,6 +97,8 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
     : runtime_(&runtime),
       profile_(capacity ? capacity->profile() : NumericalProfile{}),
       particles_(particle_count),
+      particle_components_(capacity && capacity->direct_targets() ? kPositionComponents
+                                                                  : kParticleFieldCount),
       groups_(group_count),
       edges_(edge_count),
       contacts_(contact_count),
@@ -135,14 +137,18 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
   for (auto *values : {&particle_values_, &group_values_, &universal_values_,
                        &determined_values_, &empty_determined_values_})
     values->configure(profile_.wide());
-  empty_determined_values_.assign(particles_ ? 0 : 1, 0);
-  particle_values_.assign(storage_size(kParticleFieldCount, particles_), 0.0f);
+  const bool point = capacity && capacity->direct_targets();
+  if (!point) {
+    empty_determined_values_.assign(particles_ ? 0 : 1, 0);
+    determined_values_.assign(particles_, 0.0f);
+    universal_values_.assign(1, 0.0f);
+  }
+  particle_values_.assign(storage_size(particle_components_, particles_), 0.0f);
   group_values_.assign(storage_size(kGroupFieldCount, groups_), 0.0f);
   edge_float_data.assign(storage_size(kEdgeFloatFieldCount, edges_), 0.0f);
   edge_int_data.assign(storage_size(kEdgeIntFieldCount, edges_), 0);
-  contact_int_data.assign(storage_size(kContactIntFieldCount, contacts_), 0);
-  determined_values_.assign(particles_, 0.0f);
-  universal_values_.assign(1, 0.0f);
+  if (!point)
+    contact_int_data.assign(storage_size(kContactIntFieldCount, contacts_), 0);
 
   // Each dense array below is 2-axis {num_fields, num_items} rather than a
   // single flat {num_fields * num_items} axis: a 1-D Ndarray shape is a
@@ -155,7 +161,7 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
   if (path_ == HostPath::BulkCopy) {
     particle_array_ = std::make_unique<Ndarray>(
         &program, real_type(),
-        std::vector<int>{kParticleFieldCount, std::max(particles_, 1)});
+        std::vector<int>{particle_components_, std::max(particles_, 1)});
     group_array_ = std::make_unique<Ndarray>(
         &program, real_type(),
         std::vector<int>{kGroupFieldCount, std::max(groups_, 1)});
@@ -165,15 +171,16 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
     edge_int_array_ = std::make_unique<Ndarray>(
         &program, PrimitiveType::i32,
         std::vector<int>{kEdgeIntFieldCount, std::max(edges_, 1)});
-    contact_int_array_ = std::make_unique<Ndarray>(
-        &program, PrimitiveType::i32,
-        std::vector<int>{kContactIntFieldCount, std::max(contacts_, 1)});
-    determined_array_ = std::make_unique<Ndarray>(
-        &program, real_type(), std::vector<int>{std::max(particles_, 1)});
-    // The universal mass: one cell, the total mass of the construct with each
-    // particle counted exactly once, computed during publication.
-    universal_array_ =
-        std::make_unique<Ndarray>(&program, real_type(), std::vector<int>{1});
+    if (!point) {
+      contact_int_array_ = std::make_unique<Ndarray>(
+          &program, PrimitiveType::i32,
+          std::vector<int>{kContactIntFieldCount, std::max(contacts_, 1)});
+      determined_array_ = std::make_unique<Ndarray>(
+          &program, real_type(), std::vector<int>{std::max(particles_, 1)});
+      // Total mass of the construct, computed during publication.
+      universal_array_ =
+          std::make_unique<Ndarray>(&program, real_type(), std::vector<int>{1});
+    }
   }
   activity_ = std::make_unique<detail::Activity>(
       runtime, particles_, groups_, edges_, contacts_, prepared_.get());
@@ -183,15 +190,17 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
   // include its id to avoid reusing another study's tree-bound machine code.
   const auto compilation_start = Clock::now();
 
-  auto kernels = build_numerical_kernels(activity_->particle_activity,
-                                         activity_->centroids);
-  clear_ = std::move(kernels[0]);
-  force_ = std::move(kernels[1]);
-  contact_ = std::move(kernels[2]);
-  integrate_ = std::move(kernels[3]);
-  determine_ = std::move(kernels[4]);
-  centroid_ = std::move(kernels[5]);
-  finalize_ = std::move(kernels[6]);
+  if (!point) {
+    auto kernels = build_numerical_kernels(activity_->particle_activity,
+                                           activity_->centroids);
+    clear_ = std::move(kernels[0]);
+    force_ = std::move(kernels[1]);
+    contact_ = std::move(kernels[2]);
+    integrate_ = std::move(kernels[3]);
+    determine_ = std::move(kernels[4]);
+    centroid_ = std::move(kernels[5]);
+    finalize_ = std::move(kernels[6]);
+  }
   timings_.compilation_ms =
       activity_->compilation_ms + elapsed(compilation_start);
   if (prepared_)
@@ -479,7 +488,7 @@ void Harness::download() {
                      particle_values_.bytes());
     engine::readback(*group_array_, group_values_.data(),
                      group_values_.bytes());
-    if (particles_ > 0) {
+    if (determined_array_ && particles_ > 0) {
       engine::readback(*determined_array_, determined_values_.data(),
                        determined_values_.bytes());
     }
@@ -840,12 +849,14 @@ void Harness::prepare_empty_execution() {
          {particle_array_.get(), group_array_.get(), edge_float_array_.get(),
           edge_int_array_.get(), contact_int_array_.get(),
           determined_array_.get(), universal_array_.get()})
-      runtime_->program().fill_ndarray_fast_u32(array, 0);
+      if (array) runtime_->program().fill_ndarray_fast_u32(array, 0);
   }
   activity_->reset();
-  launch_clear(true);
-  launch_centroid({}, true);
-  launch_determine();
+  if (!s.capacity.direct_targets()) {
+    launch_clear(true);
+    launch_centroid({}, true);
+    launch_determine();
+  }
   activity_->clear();
 
   IRBuilder b;
@@ -888,8 +899,8 @@ void Harness::prepare_empty_execution() {
   ready_ = true;
   uploaded_ = true;
   invalidated_ = false;
-  tick_values({});  // Actual empty dispatch for every numerical family, with
-                    // stable bindings.
+  if (!s.capacity.direct_targets())
+    tick_values({});
   inspect_prepared();
   s.completed_ticks = 0;  // Setup warming is not a published model tick.
   if (s.capacity.limits()[Budget::GeometryWork]) {
@@ -898,7 +909,7 @@ void Harness::prepare_empty_execution() {
       throw std::runtime_error("geometry preparation did not finish empty");
     s.geometry_valid = false;
   }
-  if (s.capacity.limits()[Budget::CascadeNodes] && !profile_.retained_float())
+  if (s.capacity.limits()[Budget::CascadeNodes] && !s.capacity.direct_targets())
     centroid_cascade_ = std::make_unique<detail::CentroidCascade>(*this);
   if (s.capacity.limits()[Budget::TickWork]) {
     tick_execution_.reset(new detail::TickExecution(*this));
@@ -963,7 +974,7 @@ void Harness::prepare_empty_execution() {
   s.manifest.push_back({"unused-binding-reserve", reserve - s.binding_bytes, 1,
                         1, reserve - s.binding_bytes});
   if (s.inspection_counts != std::array<std::int64_t, 4>{} ||
-      universal_values_[0] != 0)
+      (!s.capacity.direct_targets() && universal_values_[0] != 0))
     throw std::runtime_error("prepared execution did not finish empty");
 }
 
@@ -985,17 +996,19 @@ void Harness::inspect_prepared() {
                      s.inspection_flags.size() * sizeof(int));
     engine::readback(*s.inspection_counts_array, s.inspection_counts.data(),
                      sizeof(s.inspection_counts));
-    engine::readback(*activity_->particle_flags, s.inspection_state.data(),
-                     2 * std::size_t(std::max(particles_, 1)) * sizeof(int));
+    const auto motion_rows = s.capacity.direct_targets() ? 0 : std::max(particles_, 1);
+    if (motion_rows) {
+      engine::readback(*activity_->particle_flags, s.inspection_state.data(),
+                       2 * std::size_t(motion_rows) * sizeof(int));
+      engine::readback(*activity_->particle_delta, s.inspection_motion_values.data(),
+                       3 * std::size_t(motion_rows) * profile_.bytes());
+    }
     engine::readback(*activity_->group_flags,
-                     s.inspection_state.data() + 2 * std::max(particles_, 1),
+                     s.inspection_state.data() + 2 * motion_rows,
                      2 * std::size_t(std::max(groups_, 1)) * sizeof(int));
     engine::readback(
-        *activity_->particle_delta, s.inspection_motion_values.data(),
-        3 * std::size_t(std::max(particles_, 1)) * profile_.bytes());
-    engine::readback(
         *activity_->group_delta,
-        s.inspection_motion_values.data_at(3 * std::max(particles_, 1)),
+        s.inspection_motion_values.data_at(3 * std::size_t(motion_rows)),
         6 * std::size_t(std::max(groups_, 1)) * profile_.bytes());
     engine::readback(*activity_->focus,
                      profile_.wide()
@@ -1003,7 +1016,7 @@ void Harness::inspect_prepared() {
                          : s.inspection_focus.data(),
                      11 * profile_.bytes());
     download();
-    if (path_ == HostPath::BulkCopy)
+    if (universal_array_)
       engine::readback(*universal_array_, universal_values_.data(),
                        profile_.bytes());
     s.inspected_generation = s.generation;
@@ -1186,6 +1199,8 @@ const LiveHierarchyInspection &Harness::inspect_live_hierarchy() {
 const LiveIntentInspection &Harness::inspect_live_intent(double gravity, std::uint64_t work) {
   if (!ready_ || !live_hierarchy_installed())
     throw std::logic_error("no ready live hierarchy");
+  if (prepared_->capacity.direct_targets())
+    throw std::logic_error("force intent is unavailable for direct targets");
   live_hierarchy_->validate();
   try {
     return live_hierarchy_->inspect_intent(gravity, work);

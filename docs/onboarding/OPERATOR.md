@@ -123,8 +123,9 @@ engine/build/viewport/viewport_live_study --retained \
 ```
 
 Use the definition and revision from the first row of `catalogue_available`
-in `open DEFINITION REVISION`. Only that root starts live. Use the second
-row's pin in `add 2 DEFINITION REVISION`, then run `tick 1`, `lod parts`,
+in `open DEFINITION REVISION`. Only that root starts live, in aggregate
+exposure. Use the second row's pin in `add 2 DEFINITION REVISION` to queue it
+at the origin. Then run `tick 1`, `lod parts`,
 `lod aggregate`, `remove 2`, and `tick 1`. `list` still includes the
 removed definition. The catalogue and study pins are released when their
 owner is finished with them.
@@ -137,7 +138,7 @@ declared or remembered template is refused.
 
 English A and B share nibble `4` through their bytes `41` and `42`. Use
 `--letter 02.00.00.00.04` as the second address to replay the pair. In parts
-exposure, the response trace shows both scoped contributions under the same
+exposure, the response trace shows both exact contributions to the same
 nibble field. Each contributes through its own byte path. Run `tick 1` in
 parts exposure to observe the shared field before rolling up.
 

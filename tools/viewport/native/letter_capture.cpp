@@ -103,23 +103,28 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
   const auto selection = selected.ref;
   const auto roots = selected.selections.size();
   const bool composed = selected.recipe_version == 3;
+  const bool point_selection = chosen && selected.focal_fields.empty();
+  const auto initial_exposure = point_selection ? std::optional{Exposure::Aggregate} : exposure;
   int code = 0;
   std::exception_ptr failure;
   try {
     if (!input.commands.stopped()) {
       auto logical = assembly::ActiveAssembly::assemble(std::move(selected),owner,false,{},
           saved ? saved->study : Uuid{},
-          exposure ? assembly::MembershipBasis::ExposedAndOwning : assembly::MembershipBasis::OwningLetter);
+          initial_exposure ? assembly::MembershipBasis::ExposedAndOwning : assembly::MembershipBasis::OwningLetter);
       auto request = [&] {
         if (saved)
           return viewport::retained_restart_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),*saved,input.path,
               field::PreparedMotion::DirectTarget);
-        if (exposure || composed)
+        if (initial_exposure || composed) {
+          const std::vector<std::uint64_t> live = point_selection ? std::vector{*chosen}
+                                                                : std::vector<std::uint64_t>{};
           return viewport::retained_population_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
-              input.insertion_slots,exposure,field::PreparedMotion::DirectTarget,
-              field::NumericalProfile::retained());
+              input.insertion_slots,initial_exposure,field::PreparedMotion::DirectTarget,
+              field::NumericalProfile::retained(),{},point_selection ? &live : nullptr);
+        }
         auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
         return viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);
       }();
@@ -128,10 +133,10 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
       if (saved && saved->population) live_input.insertion_slots=saved->population->insertion_slots;
       viewport::Json metadata{{"kind",(composed || warm_offer)
                ? "retained_warm_to_active" : "retained_cold_to_warm_to_active"},
-           {"profile",composed ? "retained-composed" : exposure ? "retained-population" : "retained-catalogue"},
+           {"profile",composed ? "retained-composed" : initial_exposure ? "retained-population" : "retained-catalogue"},
            {"catalogue_selection",catalogue.selection.str()},{"catalogue_revision",catalogue.revision.str()},
            {"selection",selection.selection.str()},{"revision",selection.revision.str()}};
-      if (exposure || composed) {
+      if (initial_exposure || composed) {
         metadata["acquisition_and_staging_ms"] = ms(acquisition_started)-selection_wait_ms;
         metadata["requested_roots"] = roots;
       }
@@ -143,7 +148,7 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
           {},{},saved ? std::optional(saved->tick) : std::nullopt);
     }
   } catch (const field::CapacityError &e) {
-    if (!exposure && !composed) failure=std::current_exception();
+    if (!initial_exposure && !composed) failure=std::current_exception();
     else {
       viewport::write_live_event(input,{{"command","create"},{"status","capacity_exhausted"},
           {"requested_roots",roots},{"failure",{{"budget",field::budget_name(e.failure.budget)},
@@ -344,12 +349,14 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     SharedManager manager(store, {object("00"), object("02")}, [&](const ObjectKey &o) {
       return address_text(o.address).substr(0, 2) == "00" ? core.read(o.address) : ling.read(o.address);
     });
+    const bool point_catalogue = exposure || (!letters.empty() && !focus_byte &&
+                                                 (!saved || saved->population));
     std::map<ObjectKey, Tool> tools;
     std::function<ToolRef(ObjectKey)> follow = [&](ObjectKey key) -> ToolRef {
       if (tools.count(key)) return tools.at(key).ref;
       const auto record = manager.read(key);
       if (!record) {
-        if (exposure) throw viewport::PreparedLetterProfileError(
+        if (point_catalogue) throw viewport::PreparedLetterProfileError(
             "required retained endpoint absent at "+address_text(key.address));
         throw Error("required retained letter endpoint absent");
       }
@@ -362,7 +369,7 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
         if (!tools.at(ref.object).mass) throw Error("missing parent contribution");
         t.parents.push_back({ref, p.ordinal, p.stored_mass, *tools.at(ref.object).mass});
       }
-      if (exposure || address_text(key.address).substr(0, 2) == "02")
+      if (point_catalogue || address_text(key.address).substr(0, 2) == "02")
         for (const auto &m : record->member_of) t.member_of.push_back(follow({{}, m}));
       tools.at(key) = t;
       return t.ref;
@@ -388,7 +395,7 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
         definitions.geometry.push_back({key, {}, {{{}, !options.prepared_english_pair && key == dutch.object ? 0.25 : 0.125}}});
     }
     auto recipe = [&] {
-      if (exposure) {
+      if (point_catalogue) {
         std::vector<StructuralLetterRequest> requests;
         // Both alternatives use the same parts-capable recipe. The prepared
         // owner selects its initial exposure independently of that layout.

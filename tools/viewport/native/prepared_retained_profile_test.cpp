@@ -110,6 +110,11 @@ void point_targets() {
     check(before.body_records.size()==3 && x(before,0)==2 && x(before,2)==2 &&
           before.body_records[0].record!=before.body_records[2].record,
           "co-located points lost separate claims");
+    const auto &report=before.report;
+    const auto body_scalars=profile.wide() ? report.particles64.size() : report.particles.size();
+    check(body_scalars==std::size_t(field::kPositionComponents)*report.prepared.capacity &&
+          report.determined.empty() && report.determined64.empty(),
+          "ordinary body observation must carry three position lanes");
     std::uint64_t local_weight=0, remote_weight=0;
     const std::string_view recipient=before.report.prepared.particles[0].occurrence.id;
     for (const auto &row : before.report.prepared.participation) {

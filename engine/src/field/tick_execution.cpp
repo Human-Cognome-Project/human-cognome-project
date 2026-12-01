@@ -308,6 +308,7 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
              c = std::max<std::uint64_t>(l[Budget::Contacts], 1),
              n = std::max<std::uint64_t>(l[Budget::CascadeNodes], 1);
   const bool live = l[Budget::LiveResponses] != 0;
+  const bool point = capacity.direct_targets();
   const auto add = [&](const char *name, std::uint64_t count,
                        std::size_t bytes) {
     if (count > SIZE_MAX / bytes)
@@ -316,11 +317,12 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
         {name, std::size_t(count), bytes, 1, std::size_t(count) * bytes});
   };
   add("tick-candidate-real",
-      (kParticleFieldCount + 1 + 3) * p + (kGroupFieldCount + 6) * g + 12 +
+      (point ? kPositionComponents * p : (kParticleFieldCount + 1 + 3) * p + 1) +
+          (kGroupFieldCount + 6) * g + 11 +
           (live ? 12 * n : 0),
       profile.bytes());
   add("tick-candidate-flags",
-      ParticleStateCount * p + GroupStateCount * g + (live ? n : 0),
+      (point ? 0 : ParticleStateCount * p) + GroupStateCount * g + (live ? n : 0),
       sizeof(int));
   add("tick-candidate-counters", TrialCounterCount + (live ? 10 + 2 * n : 0),
       sizeof(std::int64_t));
@@ -332,9 +334,9 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
   }
   add("tick-validation", 2, sizeof(std::int64_t));
   add("tick-fixed-owner-control", 1, sizeof(TickExecution));
-  add("tick-copy-binding-descriptors", 21, sizeof(CopySlot));
+  add("tick-copy-binding-descriptors", point ? 11 : 21, sizeof(CopySlot));
   add("tick-native-array-control", (live ? 52 : 47) -
-      (capacity.direct_targets() ? 2*GeometryArrayCount + 10 : 0),
+      (point ? 2*GeometryArrayCount + 14 : 0),
       sizeof(Ndarray) + 4 * sizeof(int));
 }
 
@@ -383,25 +385,27 @@ TickExecution::TickExecution(Harness &h)
                  h.groups_) {
   auto &r = *h.runtime_;
   const int p = std::max(h.particles_, 1), g = std::max(h.groups_, 1);
-  copies_.reserve(21);
+  const bool point = h.prepared_->capacity.direct_targets();
+  copies_.reserve(point ? 11 : 21);
   const auto f = h.real_type(), i = PrimitiveType::i32;
   add(Bodies, h.particle_array_.get(), &h.particle_values_, f, 2,
-      kParticleFieldCount, p);
+      h.particle_components(), p);
   add(Groups, h.group_array_.get(), &h.group_values_, f, 2, kGroupFieldCount,
       g);
-  add(Universal, h.universal_array_.get(), &h.universal_values_, f, 1, 1, 1);
-  add(Speed, h.determined_array_.get(),
-      h.particles_ ? &h.determined_values_ : &h.empty_determined_values_, f, 1,
-      1, p);
-  add(ParticleFlags, h.activity_->particle_flags.get(), nullptr, i, 2, 2, p);
-  add(ParticleDelta, h.activity_->particle_delta.get(), nullptr, f, 2, 3, p);
+  if (!point) {
+    add(Universal, h.universal_array_.get(), &h.universal_values_, f, 1, 1, 1);
+    add(Speed, h.determined_array_.get(),
+        h.particles_ ? &h.determined_values_ : &h.empty_determined_values_, f, 1, 1, p);
+    add(ParticleFlags, h.activity_->particle_flags.get(), nullptr, i, 2, 2, p);
+    add(ParticleDelta, h.activity_->particle_delta.get(), nullptr, f, 2, 3, p);
+  }
   add(GroupFlags, h.activity_->group_flags.get(), nullptr, i, 2, 2, g);
   add(GroupDelta, h.activity_->group_delta.get(), nullptr, f, 2, 6, g);
   add(Counters, h.activity_->counters.get(), nullptr, PrimitiveType::i64, 1, 1,
       TrialCounterCount);
   add(Focus, h.activity_->focus.get(), nullptr, f, 1, 1, 11);
-  numerical_ =
-      h.build_numerical_kernels(selection_.particles(), selection_.centroids());
+  if (!point)
+    numerical_ = h.build_numerical_kernels(selection_.particles(), selection_.centroids());
   activity_ = h.activity_->build_kernels(selection_.particles(),
                                          selection_.centroids());
   if (h.live_hierarchy_) {
@@ -458,8 +462,8 @@ TickExecution::TickExecution(Harness &h)
     split_contacts();
   }
   run_physics({});
-  h.launch_determine(this);  // Trial ticks publish speed during integration;
-                             // provision this shared enabled binding as well.
+  if (!point)
+    h.launch_determine(this);
   if (h.live_hierarchy_)
     for (int phase = 0; phase < 3; ++phase)
       run_hierarchy(phase, {});
@@ -543,6 +547,12 @@ void TickExecution::redirect(TickKernel kind, LaunchContextBuilder &ctx) {
       bind(4, Counters);
       break;
     case TickKernel::Begin:
+      if (h_.prepared_->capacity.direct_targets()) {
+        bind(0, Groups);
+        bind(1, Counters);
+        bind(2, Focus);
+        break;
+      }
       bind(0, Bodies);
       bind(1, Groups);
       bind(2, ParticleFlags);
@@ -855,11 +865,10 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   auto &k = hierarchy_[phase];
   auto call = k.invocation(true);
   auto &ctx = call.get();
+  const bool point = h_.prepared_->capacity.direct_targets();
   if (!ctx.prepared) {
-    for (int input = 0; input < 24; ++input)
+    for (int input = 0; input < (point ? 19 : 24); ++input)
       tree.bind_input(ctx, input, input);
-    tree.bind_input(ctx, 28, 28);
-    tree.bind_input(ctx, 29, 29);
     for (const auto &entry :
          std::array<std::array<int, 2>, 10>{{{{0, Packets}},
                                              {{1, Selectors}},
@@ -869,8 +878,8 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
                                              {{14, HierarchyCounters}},
                                              {{15, Counters}},
                                              {{16, GroupDelta}},
-                                             {{28, Visits}},
-                                             {{29, GroupFlags}}}})
+                                             {{point ? 21 : 28, Visits}},
+                                             {{point ? 22 : 29, GroupFlags}}}})
       ctx.set_arg_ndarray({entry[0]}, *values_[entry[1]]);
     if (current_) {
       ctx.set_arg_ndarray({19}, *current_->arrays[Pairs]);
@@ -880,10 +889,12 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
       ctx.set_arg_ndarray({23}, *contact_csr_[3]);
     }
   }
-  engine::argument_int(ctx, 24, tree.node_count());
-  engine::argument_float(ctx, 25, p.gravity);
-  engine::argument_int(ctx, 26, phase == 2 ? 0 : -1);
-  engine::argument_float(ctx, 27, p.contact_stiffness);
+  engine::argument_int(ctx, point ? 19 : 24, tree.node_count());
+  engine::argument_int(ctx, point ? 20 : 26, phase == 2 ? 0 : point && phase == 0 ? p.dt > 0 : -1);
+  if (!point) {
+    engine::argument_float(ctx,25,p.gravity);
+    engine::argument_float(ctx,27,p.contact_stiffness);
+  }
   k.launch(ctx);
 }
 void TickExecution::run_physics(const Parameters64 &p) {
@@ -896,6 +907,12 @@ void TickExecution::run_physics(const Parameters64 &p) {
         p.reach_strength != old.reach_strength;
   h_.activity_->begin(h_, h_.mode_ == TickMode::AllLoaded,
                       h_.invalidated_ || changed, !targets && p.reach_strength != 0, this);
+  if (targets) {
+    run_hierarchy(2, p);
+    run_hierarchy(0, p);
+    run_hierarchy(1, p);
+    return;
+  }
   h_.launch_clear(false, this);
   if (h_.live_hierarchy_installed()) {
     run_hierarchy(2, p);

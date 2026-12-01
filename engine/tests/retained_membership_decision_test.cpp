@@ -655,13 +655,14 @@ void independent_exchange(ActiveSession &session, field::HostPath path, field::P
       });
       check(origin!=sample.report.origins.end(),"published exchange body has no origin");
       const auto record=body.occurrence.slot;
-      const auto mass=particles[field::kMass*capacity+record];
+      const bool point=motion==field::PreparedMotion::DirectTarget;
+      const auto mass=point ? double(body.exact_mass) : particles[field::kMass*capacity+record];
       auto &root=by_root[origin->occurrence.source.entry];
       ++root.bodies;
       root.mass+=mass;
       for (int axis=0;axis<3;++axis) {
         root.moment[axis]+=mass*particles[(field::kPosX+axis)*capacity+record];
-        root.moment[3+axis]+=mass*particles[(field::kVelX+axis)*capacity+record];
+        if (!point) root.moment[3+axis]+=mass*particles[(field::kVelX+axis)*capacity+record];
       }
     }
     return by_root;

@@ -87,8 +87,8 @@ int main(int argc, char **argv) {
     if (focus_byte && letters.empty() && !load_file) throw std::invalid_argument("--focus-byte requires a retained letter catalogue");
     if (exposure && (preset!=Preset::Retained || letters.empty() || focus_byte || load_file))
       throw std::invalid_argument("--exposure requires --retained and --letter, without --focus-byte or --load");
-    if (insertion_slots && !exposure)
-      throw std::invalid_argument("--insertion-slots requires --exposure");
+    if (insertion_slots && !exposure && (letters.empty() || focus_byte))
+      throw std::invalid_argument("--insertion-slots requires an ordinary retained catalogue");
     viewport::ignore_live_sigpipe();
     viewport::LiveCommandInput input(command_file,preset==Preset::Retained);
     viewport::LiveStudyInput run{input,std::cout,settings,path,responses};

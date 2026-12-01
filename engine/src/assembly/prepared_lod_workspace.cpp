@@ -338,7 +338,6 @@ field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,c
     out.status=field::UpdateStatus::Unsupported;return out;
   }
   if(!w.equal(r.occurrence.study,o.source_->study()) || !r.occurrence.source.path.empty())return out;
-  if (independent_ && side_ && r.present && (!r.clone_from || r.definition_pin)) return out;
   const auto &declared=sides_[0].plan->occurrences(); auto immutable=declared.size();
   for(std::size_t i=0;i<declared.size();++i){w.charge(1);if(declared[i].occurrence.entry==r.occurrence.source.entry)immutable=i;}
   selected_=catalogue_.size();

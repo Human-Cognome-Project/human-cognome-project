@@ -92,6 +92,7 @@ enum ParticleField {
   kForceZ,
   kParticleFieldCount
 };
+inline constexpr int kPositionComponents = 3;
 
 enum GroupField {
   // Read by the force pass: the centroid as of the end of the previous tick.
@@ -181,6 +182,7 @@ class Harness {
   int particle_count() const {
     return particles_;
   }
+  int particle_components() const { return particle_components_; }
   int group_count() const {
     return groups_;
   }
@@ -514,6 +516,7 @@ class Harness {
   engine::Runtime *runtime_;
   NumericalProfile profile_;
   int particles_;
+  int particle_components_;
   int groups_;
   int edges_;
   int contacts_;

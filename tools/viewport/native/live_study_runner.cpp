@@ -515,7 +515,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         assembly::PreparedOccurrenceEdit edit{{source->study(),{entry,{}}},command == "add"};
         if (!revision.empty()) {
           edit.definition_pin=catalogue_pin(catalogue,extra,revision);
-        } else if (command == "add" && (!extra.empty() || !catalogue_edits)) {
+        } else if (command == "add" && (!extra.empty() || (!catalogue_edits && !independent))) {
           bool declared_entry=false;
           for (const auto &item : catalogue) declared_entry |= item.occurrence.source.entry == entry;
           const auto template_entry=extra.empty() ? (declared_entry ? entry : 2)
@@ -525,6 +525,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
               edit.clone_from=item.occurrence;
           if (!edit.clone_from) throw UsageError("template is not in the declared source catalogue");
         }
+        if (independent && edit.present) edit.insertion_point=field::FrameAnchor{};
         edit.expected_generation=*observe().prepared_generation;
         if (!independent) {
           edit.preparation_work=10000000; edit.placement_work=100000000;
@@ -540,6 +541,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           claims["fields"]={{"before",c.fields_before},{"peak",c.fields_peak},{"after",c.fields_after}};
         }
         emit({{"command",command},{"entry",entry},{"status",status(code)},
+          {"queued",result.queued},
           {"native_claims",std::move(claims)},
           {"preparation_status",int(result.preparation.status)},
           {"preparation_work",result.preparation.charged}});

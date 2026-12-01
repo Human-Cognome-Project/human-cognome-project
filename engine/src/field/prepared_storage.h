@@ -97,6 +97,7 @@ class PreparedStorage {
   std::vector<int> refresh_origins;
   std::vector<float> candidate_shares;
   RealBuffer new_row_values, inspection_motion_values;
+  std::size_t staged_points{};
   std::vector<float> &new_rows{new_row_values.legacy()};
   // Trial-only flat descriptor: E raw counts, E denominators, G structural
   // has-other-occurrence flags. Committed/prospective host and native copies.

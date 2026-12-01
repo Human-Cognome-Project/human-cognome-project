@@ -541,7 +541,8 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     return out;
   }
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
-  const auto required=s.new_row_values.size()+std::uint64_t(bodies)*(8+(independent ? 0 : 4*std::uint64_t(bodies)));
+  const auto required=(point ? kPositionComponents*bodies : s.new_row_values.size())+
+      std::uint64_t(bodies)*(8+(independent ? 0 : 4*std::uint64_t(bodies)));
   if (work>limits[Budget::PlacementWork] || required>work) {
     out.status=PlacementStatus::CapacityExhausted;
     out.failure={Budget::PlacementWork,work>limits[Budget::PlacementWork] ? work : required,
@@ -572,24 +573,30 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
       if ((in.radius>0 || intrinsics[j].radius>0) && positions[i]==positions[j]) return out;
     }
   }
-  auto &rows=s.new_row_values.doubles();
-  std::fill(rows.begin(),rows.end(),0.);
+  auto &rows=s.new_row_values;
+  if (!point)
+    std::fill(rows.doubles().begin(),rows.doubles().end(),0.);
   const auto stride=s.capacity.command_capacity();
   std::minstd_rand spread;
   for (std::size_t i=0; i<bodies; ++i) {
     const auto &in=intrinsics[i];
-    rows[kMass*stride+in.command]=in.mass;
-    if (!point) rows[kRadius*stride+in.command]=in.radius;
+    if (!point) {
+      rows[kMass*stride+in.command]=in.mass;
+      rows[kRadius*stride+in.command]=in.radius;
+    }
     for (int axis=0; axis<3; ++axis) {
       const double value = seed ? double(spread()-1)/std::minstd_rand::max()-0.5
                                 : positions[i][axis];
-      rows[(kPosX+axis)*stride+in.command] = fp32 && !bootstrap ? static_cast<float>(value) : value;
+      const auto index=point ? kPositionComponents*i+axis : (kPosX+axis)*stride+in.command;
+      rows[index] = value;
     }
   }
   try {
-    engine::upload(*s.new_rows_array,s.new_row_values.data(),s.new_row_values.bytes());
+    const auto bytes=point ? kPositionComponents*bodies*rows.element_bytes() : rows.bytes();
+    engine::upload(*s.new_rows_array,rows.data(),bytes);
     h_.runtime_->synchronize();
-    out.upload_bytes=s.new_row_values.bytes();
+    out.upload_bytes=bytes;
+    if (point) s.staged_points=bodies;
     out.synchronizations=1;
   } catch (...) {
     h_.ready_=false;

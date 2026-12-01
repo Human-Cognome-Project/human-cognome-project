@@ -103,30 +103,30 @@ std::array<DenseShape, 22> PreparedCapacity::numerical_shapes() const {
   const auto p = limits_[Budget::Particles], g = limits_[Budget::Fields],
              e = limits_[Budget::Participation], c = limits_[Budget::Contacts];
   return {
-      {shape("particles", kParticleFieldCount, p, profile_.bytes()),
+      {shape("particles", direct_targets() ? kPositionComponents : kParticleFieldCount, p, profile_.bytes()),
        shape("groups", kGroupFieldCount, g, profile_.bytes()),
        shape("edge-floats", kEdgeFloatFieldCount, e),
        shape("edge-integers", kEdgeIntFieldCount, e, sizeof(int)),
-       shape("contacts", kContactIntFieldCount, c, sizeof(int)),
-       shape("determiners", 1, p, profile_.bytes()),
-       shape("particle-flags", detail::ParticleStateCount, p, sizeof(int)),
-       shape("particle-delta", 3, p, profile_.bytes()),
+       shape("contacts", direct_targets() ? 0 : kContactIntFieldCount, c, sizeof(int)),
+       shape("determiners", direct_targets() ? 0 : 1, p, profile_.bytes()),
+       shape("particle-flags", direct_targets() ? 0 : detail::ParticleStateCount, p, sizeof(int)),
+       shape("particle-delta", direct_targets() ? 0 : 3, p, profile_.bytes()),
        shape("group-flags", detail::GroupStateCount, g, sizeof(int)),
        shape("group-delta", 6, g, profile_.bytes()),
        shape("particle-offsets", 2, p, sizeof(int)),
        shape("group-offsets", 2, g, sizeof(int)),
-       shape("contact-a-offsets", 2, p, sizeof(int)),
-       shape("contact-b-offsets", 2, p, sizeof(int)),
+       shape("contact-a-offsets", direct_targets() ? 0 : 2, p, sizeof(int)),
+       shape("contact-b-offsets", direct_targets() ? 0 : 2, p, sizeof(int)),
        shape("particle-edge-order", 1, e, sizeof(int)),
        shape("group-edge-order", 1, e, sizeof(int)),
-       shape("contact-a-order", 1, c, sizeof(int)),
-       shape("contact-b-order", 1, c, sizeof(int)),
+       shape("contact-a-order", direct_targets() ? 0 : 1, c, sizeof(int)),
+       shape("contact-b-order", direct_targets() ? 0 : 1, c, sizeof(int)),
        shape("focus", 11, 1, profile_.bytes()),
        shape("selected-focus", 1, limits_[Budget::Focus], sizeof(int)),
        shape("counters", 1,
              profile_.wide() ? detail::TrialCounterCount : detail::CounterCount,
              sizeof(std::int64_t)),
-       shape("universal-mass", 1, 1, profile_.bytes())}};
+       shape("universal-mass", direct_targets() ? 0 : 1, 1, profile_.bytes())}};
 }
 std::size_t PreparedCapacity::numerical_bytes() const {
   std::size_t total = 0;

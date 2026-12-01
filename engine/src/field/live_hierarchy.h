@@ -91,7 +91,7 @@ struct PreparedCounts;
 struct NativeSet;
 class LiveHierarchy {
  public:
-  static void append_layout(const BudgetDemand &, NumericalProfile, std::vector<StorageExtent> &);
+  static void append_layout(const PreparedCapacity &, std::vector<StorageExtent> &);
   explicit LiveHierarchy(Harness &);
   ~LiveHierarchy();
   bool installed() const;

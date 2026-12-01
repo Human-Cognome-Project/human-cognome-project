@@ -54,6 +54,7 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
     const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion) {
   const PreparedCapacity validate(l, profile, mode, profile.retained_float()
       ? PreparedMotion::DirectTarget : motion);
+  const bool point = validate.direct_targets();
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
              f = l[Budget::Focus], b = validate.command_capacity();
@@ -93,7 +94,8 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   extent("resolved-references", b, sizeof(engine::RecordHandle), 1);
   // Sentinels belong to each of the eight separate logical CSR arrays.
   extent("prospective-csr",
-         6 * physical(p) + 2 * physical(g) + 2 * physical(e) + 2 * physical(c),
+         (point ? 2 : 6) * physical(p) + 2 * physical(g) + 2 * physical(e) +
+             (point ? 0 : 2 * physical(c)),
          sizeof(int), 1);
   extent("csr-counts", std::max(p, g), sizeof(int), 1);
   extent("csr-cursors", std::max(p, g), sizeof(int), 1);
@@ -107,16 +109,19 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   extent("candidate-group-order", e, sizeof(int), 1);
   extent("destination-records", p + g, sizeof(int), 2);
   extent("native-claim-inputs", 3 * physical(b), sizeof(int), 1);
-  extent("new-fixture-rows", 12 * physical(b), profile.transactional() ? sizeof(double) : sizeof(float), 2);
+  if (point)
+    extent("admission-positions", kPositionComponents * physical(p), profile.bytes(), 2);
+  else
+    extent("new-fixture-rows", 12 * physical(b), profile.transactional() ? sizeof(double) : sizeof(float), 2);
   extent("candidate-status", 1, sizeof(int), 2);
-  extent("inspection-motion", 3 * physical(p) + 6 * physical(g),
+  extent("inspection-motion", (point ? 0 : 3 * physical(p)) + 6 * physical(g),
          profile.bytes(), 1);
-  extent("inspection-state", 2 * (physical(p) + physical(g)), sizeof(int), 1);
+  extent("inspection-state", 2 * ((point ? 0 : physical(p)) + physical(g)), sizeof(int), 1);
   extent("inspection-focus", 11, profile.bytes(), 1);
   extent("inspection-flags", p + g, sizeof(int), 2);
   extent("inspection-counts", 4, sizeof(std::int64_t), 2);
   extent("activity-reset-zeros",
-         (profile.wide() ? 2 : 1) * std::max(3 * physical(p), 6 * physical(g)),
+         (profile.wide() ? 2 : 1) * std::max(point ? 0 : 3 * physical(p), 6 * physical(g)),
          sizeof(int), 1);
   extent("selected-focus-host", f, sizeof(int),
          2);  // slots and sorted selection, no backend blob copy
@@ -143,8 +148,8 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   if (profile.transactional())
     extent("live-source-ratios-and-cohort-flags", 2 * physical(e) + physical(g),
            sizeof(std::uint64_t), 4);
-  if (!profile.retained_float()) CentroidCascade::append_layout(l, result);
-  LiveHierarchy::append_layout(l, profile, result);
+  if (!point) CentroidCascade::append_layout(l, result);
+  LiveHierarchy::append_layout(validate, result);
   TickExecution::append_layout(validate, result);
   Placement::append_layout(validate, result);
   return result;
@@ -227,6 +232,7 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
              int(c.command_capacity())) {
   const auto &l = capacity.limits();
   const auto profile = capacity.profile();
+  const bool point = capacity.direct_targets();
   const auto p = physical(l[Budget::Particles]),
              g = physical(l[Budget::Fields]),
              e = physical(l[Budget::Participation]),
@@ -255,7 +261,7 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   results.resize(b);
   retired.resize(b);
   resolved.resize(b);
-  prospective_csr.resize(6 * p + 2 * g + 2 * e + 2 * k);
+  prospective_csr.resize((point ? 2 : 6) * p + 2 * g + 2 * e + (point ? 0 : 2 * k));
   counts.resize(std::max(p, g));
   cursors.resize(std::max(p, g));
   validation.resize(physical(2 * l[Budget::Particles] + l[Budget::Fields] +
@@ -269,11 +275,11 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   candidate_shares.resize(e);
   if (l[Budget::LiveResponses])
     refresh_origins.resize(e);
-  new_row_values.configure(profile.transactional());
-  new_row_values.resize(12 * b);
-  inspection_state.resize(2 * (p + g));
+  new_row_values.configure(point ? profile.wide() : profile.transactional());
+  new_row_values.resize(point ? kPositionComponents * p : 12 * b);
+  inspection_state.resize(2 * ((point ? 0 : p) + g));
   inspection_motion_values.configure(profile.wide());
-  inspection_motion_values.resize(3 * p + 6 * g);
+  inspection_motion_values.resize((point ? 0 : 3 * p) + 6 * g);
   using namespace taichi::lang;
   const auto array = [&](DataType type, int rows, int n) {
     return std::make_unique<Ndarray>(
@@ -287,8 +293,9 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   destinations_array = array(PrimitiveType::i32, 1, int(destinations.size()));
   candidate_edges_array = array(PrimitiveType::i32, 2, int(e));
   candidate_shares_array = array(PrimitiveType::f32, 1, int(e));
-  new_rows_array = array(
-      profile.transactional() ? PrimitiveType::f64 : PrimitiveType::f32, 12, int(b));
+  new_rows_array = array(new_row_values.wide() ? PrimitiveType::f64 : PrimitiveType::f32,
+                         point ? int(p) : 12,
+                         point ? kPositionComponents : int(b));
   candidate_status_array = array(PrimitiveType::i32, 1, 1);
   candidate_offsets_array = array(PrimitiveType::i32, 2, int(g));
   candidate_order_array = array(PrimitiveType::i32, 1, int(e));

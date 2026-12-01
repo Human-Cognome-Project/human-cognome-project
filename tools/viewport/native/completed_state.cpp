@@ -150,13 +150,11 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
         sizeof(float);
   }
   const auto primary_bytes = h.timings().download_bytes - primary_before;
-  const auto P = std::size_t(std::max(h.particle_capacity(), 1));
-  const auto G = std::size_t(std::max(h.field_capacity(), 1));
   out.requested_readback_bytes =
       primary_bytes + s.inspection_flags.size() * sizeof(int) +
-      sizeof(s.inspection_counts) + 2 * (P + G) * sizeof(int) +
-      (3 * P + 6 * G + 11 + (primary_bytes ? 1 : 0)) *
-          r.numerical_profile.bytes();
+      sizeof(s.inspection_counts) + s.inspection_state.size()*sizeof(int) +
+      s.inspection_motion_values.bytes() +
+      (11 + (primary_bytes && !r.direct_targets ? 1 : 0))*r.numerical_profile.bytes();
   // Copy packet-slot associations before the next synchronized operation ends
   // the borrowed hierarchy inspection. Slots are sparse after refresh.
   std::map<int,std::uint64_t> packets;
@@ -246,7 +244,7 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
                   {"work_limit", std::to_string(request->work_limit)},
                   {"work_required", "0"}, {"work_used", "0"},
                   {"readback_bytes", "0"}, {"rows", Json::array()}};
-    if (binding.installed) {
+    if (binding.installed && !r.direct_targets) {
       const auto &v = h.inspect_live_intent(request->gravity, request->work_limit);
       out.intent["work_required"] = std::to_string(v.work_required);
       out.intent["work_used"] = std::to_string(v.work_used);

@@ -235,9 +235,10 @@ void Placement::build_point_exchange() {
   IRBuilder b;
   const bool point=h_.prepared_->capacity.direct_targets();
   const int components=point ? 3 : 6;
+  const auto output_type=point ? h_.real_type() : PrimitiveType::f64;
   auto *bodies=b.create_ndarray_arg_load({0},h_.real_type(),2,0);
   auto *rows=b.create_ndarray_arg_load({1},PrimitiveType::u64,2,0);
-  auto *requests=b.create_ndarray_arg_load({2},PrimitiveType::f64,2,0);
+  auto *requests=b.create_ndarray_arg_load({2},output_type,2,0);
   auto *counters=b.create_ndarray_arg_load({3},PrimitiveType::u64,1,0);
   auto *group_count=b.create_arg_load({4},PrimitiveType::i32,false,0);
   auto *branch_anchor=b.create_arg_load({5},PrimitiveType::i32,false,0);
@@ -293,8 +294,11 @@ void Placement::build_point_exchange() {
         for (int k=0;k<components;++k) {
           auto *value=copy ? b.create_cast(b.create_global_load(
               b.create_external_ptr(bodies,{b.get_int32(kPosX+k),row})),PrimitiveType::f64) : state[k];
-          const auto column=point ? kPosX+k : 3+k;
-          b.create_global_store(b.create_external_ptr(requests,{b.get_int32(column),rank}),value);
+          if (point)
+            b.create_global_store(b.create_external_ptr(requests,{rank,b.get_int32(k)}),
+                                  b.create_cast(value,output_type));
+          else
+            b.create_global_store(b.create_external_ptr(requests,{b.get_int32(3+k),rank}),value);
         }
       }
     }
@@ -304,7 +308,7 @@ void Placement::build_point_exchange() {
             : "placement_point_exchange",
       b.extract_ir(),
       {Param::array(h_.real_type(),2),Param::array(PrimitiveType::u64,2),
-       Param::array(PrimitiveType::f64,2),Param::array(PrimitiveType::u64),
+       Param::array(output_type,2),Param::array(PrimitiveType::u64),
        Param::scalar(PrimitiveType::i32),Param::scalar(PrimitiveType::i32)},
       engine::MathMode::Strict);
 }
@@ -314,7 +318,7 @@ void Placement::reduce_point_exchange(int groups, bool branch_anchor) {
   auto &c=call.get();
   if (!c.prepared) {
     h_.bind(c,0,h_.particle_array_.get(),h_.particle_values_,
-            {kParticleFieldCount,std::max(h_.particles_,1)});
+            {h_.particle_components(),std::max(h_.particles_,1)});
     c.set_arg_ndarray({1},*point_exchange_rows_);
     const auto &s=*h_.prepared_;
     c.set_arg_ndarray({2},s.capacity.direct_targets() ? *s.new_rows_array : *requests_);
@@ -407,7 +411,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
   std::uint64_t sort_width=0;
   for (auto width=std::min(outgoing_count,row_limit); width>1; width>>=1) ++sort_width;
-  const auto required=s.new_row_values.size()+request_values_.size()+
+  const auto required=(point ? kPositionComponents*bodies : s.new_row_values.size())+request_values_.size()+
       page_count*point_exchange_values_.size()+keep_values_.size()+
       8*count+(64+4*sort_width)*outgoing_count+64*(bodies+group_count);
   if (work>limits[Budget::PlacementWork] || required>work)
@@ -464,14 +468,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   const auto stride=s.capacity.command_capacity();
   try {
     h_.validate_prepared_bindings();
-    if (point) {
-      auto &rows=s.new_row_values.doubles();
-      std::fill(rows.begin(),rows.end(),0);
-      for (std::size_t i=0;i<bodies;++i)
-        rows[kMass*stride+i]=inputs[i].mass;
-      engine::upload(*s.new_rows_array,rows.data(),s.new_row_values.bytes());
-      out.upload_bytes=s.new_row_values.bytes();
-    } else {
+    if (!point) {
       std::fill(request_values_.begin(),request_values_.end(),0);
       for (std::size_t i=0;i<bodies;++i) {
         request_values_[i]=inputs[i].mass;
@@ -526,6 +523,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
       begin=end;
     }
     out.placements=bodies;
+    if (point) s.staged_points=bodies;
     out.status=PlacementStatus::Ok;
     return out;
   } catch (...) {

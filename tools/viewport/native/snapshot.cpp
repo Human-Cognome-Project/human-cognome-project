@@ -83,7 +83,8 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
                r.determined64.empty()),
        "viewport: mixed numeric report containers");
   need((wide ? r.particles64.size() : r.particles.size()) ==
-               std::size_t(field::kParticleFieldCount) *
+               std::size_t(r.direct_targets ? field::kPositionComponents :
+                                              field::kParticleFieldCount) *
                    std::max(N, std::size_t(1)) &&
            (wide ? r.groups64.size() : r.groups.size()) ==
                std::size_t(field::kGroupFieldCount) *
