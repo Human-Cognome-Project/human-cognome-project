@@ -1,4 +1,5 @@
 #include "prepared_letter_profile.h"
+#include "composed_projection_fixture.h"
 #include "retained_membership_fixture.h"
 #include "snapshot.h"
 #include "field/cascade_source.h"
@@ -16,6 +17,57 @@ template<class F> void rejects(F f) {
   bool refused = false;
   try { f(); } catch (const viewport::PreparedLetterProfileError &) { refused = true; }
   check(refused,"unsupported membership input accepted");
+}
+void composed_budget() {
+  using namespace assembly;
+  using field::Budget;
+  const auto owner=warm::new_uuid();
+  auto source=std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(composed_fixture::separated(warm::new_uuid(),owner,warm::new_uuid()),
+                              owner,false));
+  const auto submission=[&] {
+    return viewport::retained_population_submission(source,field::HostPath::CpuDirect,0,{},
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+  };
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  ActiveSession session(settings);
+  auto low=submission();
+  auto limits=low.capacity.limits();
+  limits[Budget::Participation]=1;
+  low.capacity=field::PreparedCapacity(limits,low.capacity.profile(),low.capacity.hierarchy_mode(),
+                                      field::PreparedMotion::DirectTarget);
+  const auto refused=session.submit_prepared(std::move(low),owner);
+  check(!refused.handle && refused.failure.budget==Budget::Participation &&
+        refused.failure.required>refused.failure.capacity && refused.failure.capacity==1,
+        "composed submission must report a true participation shortfall");
+  const auto result=session.submit_prepared(submission(),owner);
+  check(result.handle.has_value(),"composed retry failed");
+  const auto &handle=*result.handle;
+  const auto before=viewport::observe(session,owner,handle);
+  PreparedComposedEdit edit;
+  edit.entry=7;
+  edit.expected_generation=*before.prepared_generation;
+  edit.paths={{},{0},{1},{0,0}};
+  edit.placement_work=1;
+  const auto exhausted=session.exchange_composed(handle,owner,edit).publication;
+  const auto after=viewport::observe(session,owner,handle);
+  check(exhausted.status==field::UpdateStatus::CapacityExhausted &&
+        exhausted.failure.budget==Budget::PlacementWork && exhausted.failure.capacity==1 &&
+        exhausted.failure.required>1 && !exhausted.claims.sampled &&
+        after.tick==before.tick && after.prepared_generation==before.prepared_generation &&
+        after.body_records.size()==before.body_records.size(),
+        "constrained composed exchange changed the published generation");
+  for (std::size_t i=0;i<before.body_records.size();++i)
+    check(field::detail::same_handle(before.body_records[i],after.body_records[i]),
+          "constrained composed exchange changed an existing claim");
+  edit.placement_work=UINT64_MAX;
+  const auto retried=session.exchange_composed(handle,owner,edit).publication;
+  check(retried.status==field::UpdateStatus::Ok &&
+        retried.generation==edit.expected_generation+1 && retried.claims.particles_peak==4,
+        "composed exchange retry failed");
+  std::cout << "PASS: composed admission and exchange refused genuine capacity shortfalls and retried\n";
 }
 void run(int workers, field::HostPath path) {
   using namespace assembly;
@@ -117,6 +169,10 @@ void run(int workers, field::HostPath path) {
 }
 int main(int argc, char **argv) {
   try {
+    if (argc==2 && std::string_view(argv[1])=="--composed-budget") {
+      composed_budget();
+      return 0;
+    }
     if (argc != 3) throw std::runtime_error("workers path required");
     run(std::stoi(argv[1]),std::string(argv[2]) == "direct" ? field::HostPath::CpuDirect : field::HostPath::BulkCopy);
     return 0;

@@ -675,14 +675,63 @@ assembly::PreparedStudySubmission retained_population_submission(
     live_roots.reserve(recipe.selections.size());
     for (const auto &selection : recipe.selections) live_roots.push_back(selection.entry);
   }
-  const auto groups=primary.fields.size();
-  const auto reserved_rows=reserved_particles+groups+reserved_edges;
   constexpr std::uint64_t max_commands = 1<<20;
+  std::uint64_t groups=primary.fields.size();
+  if (composed) {
+    // Claims overlap until publication. A surviving occurrence or field
+    // keeps its claim, so peak occupancy fits the union of declarations.
+    std::map<warm::ObjectKey,const warm::Tool *> tools;
+    for (const auto &tool : recipe.tools)
+      tools.emplace(tool.ref.object,&tool);
+    using Field=std::tuple<GroupKind,warm::ObjectKey,int>;
+    struct Entry {
+      std::uint64_t bodies{}, edges{};
+      std::set<Field> fields;
+    };
+    std::map<std::uint64_t,Entry> entries;
+    std::set<Field> fields;
+    std::map<warm::OccurrenceId,int> levels;
+    reserved_edges=0;
+    const auto add=[&](Entry &entry,GroupKind kind,const warm::ObjectKey &object,int level) {
+      if (++reserved_edges>max_commands)
+        throw field::CapacityError({Budget::Participation,reserved_edges,max_commands});
+      ++entry.edges;
+      fields.emplace(kind,object,level);
+      entry.fields.emplace(kind,object,level);
+    };
+    for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
+      const auto row=source->projected_occurrence(i);
+      const auto level=row.composition->level_node;
+      const auto &tool=*tools.at(row.definition.object);
+      auto &entry=entries[row.key.source.entry];
+      ++entry.bodies;
+      levels.emplace(row.key.source,level);
+      add(entry,GroupKind::SiblingDefinition,row.definition.object,level);
+      for (const auto &parent : tool.parents)
+        add(entry,GroupKind::ParentValue,parent.target.object,level);
+    }
+    const auto members=source->composed_membership_inventory();
+    for (std::size_t i=0;i<members.contribution_count();++i) {
+      const auto member=members.contribution(i);
+      const auto &id=member.occurrence.source;
+      add(entries.at(id.entry),member.kind,member.target.object,levels.at(id));
+    }
+    reserved_particles=potential=recipe.structural_occurrences.size();
+    groups=fields.size();
+    commands=reserved_particles+groups+reserved_edges;
+    // A batch can remove and insert the edited entry's ledgers. All other
+    // entries retain their claims and participation.
+    for (const auto &[entry,extent] : entries) {
+      (void)entry;
+      batch=std::max(batch,extent.bodies+extent.fields.size()+2*extent.edges);
+    }
+  }
+  const auto reserved_rows=reserved_particles+groups+reserved_edges;
   if (commands>max_commands)
     throw field::CapacityError({Budget::BootstrapCommands,commands,max_commands});
   if (batch>max_commands) throw field::CapacityError({Budget::Batch,batch,max_commands});
   // Refresh keeps both hierarchy descriptors alongside the native ledger.
-  const auto reference_headers=insertion_slots || alternate
+  const auto reference_headers=insertion_slots || alternate || composed
       ? std::max(2*(reserved_particles+groups),reserved_particles+3*groups)
       : 2*(reserved_particles+groups);
   const auto references=reference_headers+8*reserved_edges;
@@ -701,7 +750,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   limits[Budget::BootstrapCommands] = commands;
   limits[Budget::Batch] = batch;
   limits[Budget::PlacementWork] = 64*(reserved_rows+reserved_particles);
-  if (alternate) {
+  if (alternate || composed) {
     std::uint64_t sort_width=0;
     for (auto width=reserved_particles; width>1; width>>=1) ++sort_width;
     limits[Budget::PlacementWork]+=32*batch+(192+4*sort_width)*reserved_particles+8;

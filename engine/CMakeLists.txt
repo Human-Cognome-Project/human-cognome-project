@@ -66,7 +66,7 @@ target_compile_options(structural_admission_plan_test PRIVATE -Wall -Wextra -Wer
 add_test(NAME structural_admission_plan_test COMMAND structural_admission_plan_test)
 
 add_library(prepared_study_owner STATIC src/assembly/prepared_study_owner.cpp src/assembly/prepared_lod_workspace.cpp
-    src/assembly/prepared_occurrence_workspace.cpp)
+    src/assembly/prepared_occurrence_workspace.cpp src/assembly/prepared_composed_exchange.cpp)
 target_link_libraries(prepared_study_owner PUBLIC structural_admission_plan)
 target_compile_options(prepared_study_owner PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(active_workbench PUBLIC prepared_study_owner)

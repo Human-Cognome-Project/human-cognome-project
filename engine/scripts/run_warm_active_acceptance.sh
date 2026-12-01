@@ -11,7 +11,7 @@ hcp_active_live_exit=${6:-quit}
 hcp_active_program=warm_active_integration
 hcp_active_program_path="$hcp_active_build/$hcp_active_program"
 case "$hcp_active_mode" in
-  legacy|composed|composed-native) ;;
+  legacy|composed|composed-native|composed-exchange|composed-branches|composed-sparse|composed-cover) ;;
   prepared-membership-refusal|prepared-retained-positive)
     hcp_active_program=viewport_letter_capture
     hcp_active_program_path="$hcp_active_build/viewport/$hcp_active_program" ;;
@@ -30,7 +30,7 @@ mkdir -p "$hcp_active_evidence/package/libs" "$hcp_active_evidence/package/runti
 cp "$hcp_active_program_path" "$hcp_active_evidence/package/"
 ldd "$hcp_active_evidence/package/$hcp_active_program" > "$hcp_active_evidence/libraries.txt"
 git -C "$hcp_active_repo" rev-parse HEAD > "$hcp_active_evidence/source-pin.txt"
-if test "$hcp_active_mode" = composed-native; then
+if [[ "$hcp_active_mode" = composed-* ]]; then
   cp "$hcp_active_repo/engine/scripts/check_composed_admission.sh" "$hcp_active_evidence/package/"
   cp "$hcp_active_build/viewport/"{viewport_live_study,viewport_retained_capture_check} "$hcp_active_evidence/package/"
   ldd "$hcp_active_evidence/package/viewport_live_study" >> "$hcp_active_evidence/libraries.txt"
@@ -102,7 +102,7 @@ for warm_database in "${warm_databases[@]}"; do
     docker exec -i --user postgres "$hcp_active_container" psql -X -q -v ON_ERROR_STOP=1 \
       --dbname "$warm_database" -f - < "$hcp_active_repo/kernels/database/warm/migrations/002-structural-recipes.sql"
   fi
-  if [[ "$hcp_active_mode" = composed || "$hcp_active_mode" = composed-native ]]; then
+  if [[ "$hcp_active_mode" = composed || "$hcp_active_mode" = composed-* ]]; then
     docker exec -i --user postgres "$hcp_active_container" psql -X -q -v ON_ERROR_STOP=1 \
       --dbname "$warm_database" -f - < "$hcp_active_repo/kernels/database/warm/migrations/003-composed-recipes.sql"
   fi
@@ -114,9 +114,9 @@ hcp_active_command=("/tmp/$hcp_active_db/libs/$hcp_active_loader_name"
 # container shell and PostgreSQL utilities must use their own runtime libraries.
 if test "$hcp_active_mode" = composed; then
   hcp_active_command+=(--composed)
-elif test "$hcp_active_mode" = composed-native; then
+elif [[ "$hcp_active_mode" = composed-* ]]; then
   hcp_active_command=(bash "/tmp/$hcp_active_db/check_composed_admission.sh"
-    "/tmp/$hcp_active_db-probe" "/tmp/$hcp_active_db"
+    "/tmp/$hcp_active_db-probe" "/tmp/$hcp_active_db" "$hcp_active_mode"
     "/tmp/$hcp_active_db/libs/$hcp_active_loader_name" --library-path "/tmp/$hcp_active_db/libs")
 elif test "$hcp_active_mode" = prepared-membership-refusal; then
   hcp_active_command=(bash "/tmp/$hcp_active_db/check_retained_prepared_capture.sh"
@@ -150,5 +150,11 @@ test "$hcp_active_result" = 0
 if test "$hcp_active_mode" = composed-native; then
   node "$hcp_active_repo/tools/viewport/tests/check-composed-admission.mjs" \
     "$hcp_active_evidence/retained-probe/events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"
+elif test "$hcp_active_mode" = composed-exchange; then
+  node "$hcp_active_repo/tools/viewport/tests/check-composed-exchange.mjs" \
+    "$hcp_active_evidence/retained-probe/events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"
+elif [[ "$hcp_active_mode" = composed-* ]]; then
+  node "$hcp_active_repo/tools/viewport/tests/check-composed-corrections.mjs" \
+    "$hcp_active_mode" "$hcp_active_evidence/retained-probe/events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"
 fi
 printf 'Retained warm fixture: %s\nEvidence: %s\n' "$hcp_active_db" "$hcp_active_evidence"

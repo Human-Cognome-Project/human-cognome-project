@@ -143,6 +143,8 @@ PreparedStudyOwner::PreparedStudyOwner(field::Harness &h,
       bodies_(ReservationAllocator<engine::RecordHandle>(domain.get())),
       fields_(ReservationAllocator<engine::RecordHandle>(domain.get())),
       scales_(ReservationAllocator<ScaleBinding>(domain.get())),
+      composed_layout_(ReservationAllocator<AdmissionLayout>(domain.get())),
+      composed_focus_(ReservationAllocator<FieldKey>(domain.get())),
       occurrences_(ReservationAllocator<AdmissionOccurrenceCommand>(domain.get())),
       field_sources_(ReservationAllocator<AdmissionFieldCommand>(domain.get())),
       context_(h.prepared_storage().particles.context()), generation_(h.prepared_storage().generation),
@@ -175,6 +177,13 @@ void PreparedStudyOwner::reserve_metadata(const warm::Uuid &session,
   fields_.resize(plan_->fields().size());
   work.elements(bindings.layout.size(),sizeof(ScaleBinding));
   scales_.reserve(bindings.layout.size());
+  if (source_->shared_recipe().recipe_version == 3) {
+    work.elements(bindings.layout.size(),sizeof(AdmissionLayout));
+    composed_layout_.assign(bindings.layout.begin(),bindings.layout.end());
+    work.elements(bindings.focus.size(),sizeof(FieldKey));
+    for (const auto &field : bindings.focus) work.copy_key(field.object);
+    composed_focus_.assign(bindings.focus.begin(),bindings.focus.end());
+  }
   for (const auto &layout : bindings.layout) {
     work.charge(1);
     scales_.push_back({{nullptr,layout.node.parent,layout.node.role},layout.units});

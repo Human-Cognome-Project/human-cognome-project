@@ -236,7 +236,8 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
         const auto &ancestor = detail::ProjectionAccess::row(projection,source);
         // A represented share carries the groups of the active wholes it
         // replaces at this level, as well as the owning root's groups.
-        if (source == i || !binding.parent || (ancestor.active && binding.level_node == level))
+        if (source == i || !binding.parent ||
+            ((alternatives || ancestor.active) && binding.level_node == level))
           for (const auto &group : follow(detail::ProjectionAccess::definition(projection,source,&work)))
             if (emitted.find(group) == emitted.end()) {
               emitted.insert(catalogue_object(group,domain,work));

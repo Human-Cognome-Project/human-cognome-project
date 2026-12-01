@@ -60,6 +60,71 @@ inline warm::Bundle folded(warm::Uuid owner, warm::Uuid actor, const warm::Uuid 
   return b;
 }
 
+inline warm::Bundle separated(warm::Uuid owner, warm::Uuid actor, const warm::Uuid &epoch) {
+  using namespace warm;
+  Bundle b;
+  b.ref={new_uuid(),new_uuid()};
+  b.owner=std::move(owner);
+  b.creator=std::move(actor);
+  b.recipe_version=3;
+  b.nodes={{-1,ScaleRole::Root,1.},{0,ScaleRole::PrimaryStep,2.}};
+  const std::array<std::uint64_t,7> masses{4,2,2,1,1,4,3};
+  for (std::size_t i=0;i<masses.size();++i) {
+    const auto object=letter_fixture::object(letter_fixture::floor_address(3000+i));
+    b.tools.push_back({{object,new_uuid()},epoch,"composed-branch-fixture",
+                       std::nullopt,masses[i],{},{},b.creator});
+    if (i<5) b.geometry.push_back({object,{},{{{},0.125}}});
+  }
+  const auto link=[&](int parent,int first,int second) {
+    b.tools[parent].parents={{b.tools[first].ref,0,{},masses[first]},
+                            {b.tools[second].ref,1,{},masses[second]}};
+  };
+  link(0,1,2);
+  link(1,3,4);
+  b.tools[1].member_of={b.tools[5].ref};
+  b.tools[2].member_of={b.tools[5].ref,b.tools[6].ref};
+  b.tools[3].member_of={b.tools[6].ref};
+  b.focal_fields={{FieldKind::Membership,b.tools[5].ref.object}};
+  b.structural_occurrences={{{7,{}},b.tools[0].ref.object,0},
+                            {{7,{0}},b.tools[1].ref.object,1},
+                            {{7,{1}},b.tools[2].ref.object,1},
+                            {{7,{0,0}},b.tools[3].ref.object,1},
+                            {{7,{0,1}},b.tools[4].ref.object,1}};
+  b.selections={{7,Exposure::Parts,{{7,{}},{7,{0}},{7,{1}}}}};
+  return b;
+}
+
+inline warm::Bundle single_level_cover(warm::Uuid owner,warm::Uuid actor,const warm::Uuid &epoch) {
+  auto b=separated(std::move(owner),std::move(actor),epoch);
+  b.nodes.resize(1);
+  b.structural_occurrences.resize(3);
+  for (auto &row : b.structural_occurrences) row.node=0;
+  b.tools[0].member_of={b.tools[5].ref};
+  b.focal_fields.clear();
+  return b;
+}
+
+inline warm::Bundle sparse(warm::Uuid owner,warm::Uuid actor,const warm::Uuid &epoch) {
+  using namespace warm;
+  Bundle b;
+  b.ref={new_uuid(),new_uuid()};
+  b.owner=std::move(owner);
+  b.creator=std::move(actor);
+  b.recipe_version=3;
+  b.nodes={{-1,ScaleRole::Root,1.}};
+  for (unsigned i=0;i<1024;++i) {
+    const auto value=letter_fixture::object(letter_fixture::floor_address(2*i+1));
+    const auto group=letter_fixture::object(letter_fixture::floor_address(2*i+2));
+    ToolRef group_pin{group,new_uuid()};
+    b.tools.push_back({group_pin,epoch,"composed-sparse-fixture",{},1,{},{},b.creator});
+    b.tools.push_back({{value,new_uuid()},epoch,"composed-sparse-fixture",{},1,{},{group_pin},b.creator});
+    b.geometry.push_back({value,{},{{{},0.125}}});
+    b.structural_occurrences.push_back({{i,{}},value,0});
+    b.selections.push_back({i,Exposure::Aggregate,{}});
+  }
+  return b;
+}
+
 inline void expand(warm::Bundle &b, const warm::ToolRef &focal, unsigned exposed_children) {
   auto &selection = b.selections.at(1);
   selection.exposure = warm::Exposure::Parts;

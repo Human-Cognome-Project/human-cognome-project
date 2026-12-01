@@ -306,6 +306,16 @@ PreparedOccurrenceEditResult ActiveSession::lod_prepared(const ExecutionHandle &
   auto *owner=prepared_owner(h,authorization);require(owner!=nullptr);
   return owner->lod(authorization,h,request);
 }
+PreparedOccurrenceEditResult ActiveSession::exchange_composed(const ExecutionHandle &h,
+    const warm::Uuid &authorization,const PreparedComposedEdit &request) {
+  auto *owner=prepared_owner(h,authorization); require(owner!=nullptr);
+  return owner->exchange_composed(authorization,h,request);
+}
+const ActiveAssembly &ActiveSession::prepared_source(const ExecutionHandle &h,
+    const warm::Uuid &authorization) const {
+  auto *owner=prepared_owner(h,authorization); require(owner!=nullptr);
+  return owner->source(authorization,h);
+}
 detail::PreparedStudyOwner *ActiveSession::prepared_owner(const ExecutionHandle &h,
     const warm::Uuid &authorization) const {
   auto &e = get(h);
