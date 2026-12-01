@@ -49,6 +49,9 @@ struct OccurrenceKey {
 bool operator==(const OccurrenceKey &a, const OccurrenceKey &b);
 std::string occurrence_text(const OccurrenceKey &key);
 std::string occurrence_text(const warm::Uuid &study, const warm::OccurrenceId &source);
+std::string occurrence_text(const OccurrenceKey &key, int recipe_version);
+std::string occurrence_text(const warm::Uuid &study, const warm::OccurrenceId &source,
+                            int recipe_version);
 struct FieldKey {
   GroupKind kind;
   warm::ObjectKey object;
@@ -57,6 +60,19 @@ struct ByteProvenance {
   OccurrenceKey owner;
   warm::ToolRef character;
   std::uint32_t character_ordinal{0}, byte_ordinal{0};
+};
+struct ConstructionParent {
+  OccurrenceKey occurrence;
+  std::uint32_t ordinal;
+  std::uint64_t share;
+};
+struct ComposedBinding {
+  std::optional<ConstructionParent> parent;
+  int level_node;  // Space node that introduces the conceptual level.
+  double units;
+  // Active mass inclusive of folded detail, exclusive of represented
+  // descendants at this conceptual level.
+  std::uint64_t represented_mass;
 };
 struct ProjectedOccurrence {
   OccurrenceKey key;
@@ -67,12 +83,13 @@ struct ProjectedOccurrence {
   std::optional<ByteProvenance> byte;
   // Only a single-scalar aggregate has complete-character equivalence.
   std::optional<warm::ToolRef> complete_character;
+  std::optional<ComposedBinding> composition{};
 };
 struct ParentContribution {
   OccurrenceKey occurrence;
   FieldKey field;
   std::uint32_t ordinal{0};
-  std::uint64_t count{0};
+  std::uint64_t count{0};  // V3 excludes detail represented by a descendant at this level.
 };
 
 namespace detail {
@@ -103,6 +120,11 @@ struct ProjectionOccurrence {
   bool active{};
   std::optional<ProjectionByteProvenance> byte;
   std::optional<warm::ToolRef> complete_character;
+};
+struct ProjectionComposition {
+  std::optional<std::uint32_t> parent;
+  int level_node;
+  std::uint64_t represented_mass;
 };
 }
 
@@ -154,7 +176,7 @@ class LetterProjection {
   LetterProjection(const LetterProjection &, const std::shared_ptr<detail::ReservationDomain> &, OwnerSpare);
   LetterProjection(const LetterProjection &, const std::shared_ptr<detail::ReservationDomain> &,
                    std::shared_ptr<const warm::Bundle>);
-  friend LetterProjection project_letters(const warm::Bundle &, const warm::Uuid &);
+  friend LetterProjection project_recipe(const warm::Bundle &, const warm::Uuid &);
   friend class detail::ExchangeOwner;
   friend class ActiveAssembly;
   friend class detail::PreparedLodWorkspace;
@@ -176,6 +198,7 @@ class LetterProjection {
   std::shared_ptr<const warm::Bundle> recipe_;
   detail::SharedReservedVector<warm::Exposure> exposures_;
   detail::SharedReservedVector<detail::ProjectionOccurrence> occurrences_;
+  detail::SharedReservedVector<detail::ProjectionComposition> composition_;
   detail::SharedReservedVector<detail::ProjectionParentContribution> parents_;
   // Inactive rows retain independent source paths and correlated selectors.
   detail::SharedReservedVector<detail::ProjectionParentContribution> spare_parents_;
@@ -187,5 +210,7 @@ class LetterProjection {
 // Validate a versioned normalized recipe, including exact source-form
 // UTF-8, and project it into a NEW study. No mutable cross-study identity.
 LetterProjection project_letters(const warm::Bundle &recipe, const warm::Uuid &study = {});
+// Logical projection of acquired recipes, including supplied v3 composition.
+LetterProjection project_recipe(const warm::Bundle &recipe, const warm::Uuid &study = {});
 
 }  // namespace assembly

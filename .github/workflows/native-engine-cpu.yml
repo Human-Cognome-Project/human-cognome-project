@@ -348,6 +348,8 @@ jobs:
           done
           bash engine/scripts/run_warm_active_acceptance.sh engine/build \
             "$hcp_active_container" hcp_core hcp_linguistics
+          bash engine/scripts/run_warm_active_acceptance.sh engine/build \
+            "$hcp_active_container" hcp_core hcp_linguistics composed
           # This is the actual opt-in producer's retained-source negative case.
           # Passing verifies its precise membership refusal, never a native tick.
           bash engine/scripts/run_warm_active_acceptance.sh engine/build \

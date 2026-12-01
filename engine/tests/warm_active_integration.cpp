@@ -3,6 +3,7 @@
 #include <map>
 
 #include "active_workbench_checks.h"
+#include "composed_projection_fixture.h"
 #include "shared_manager.h"
 
 namespace {
@@ -69,6 +70,43 @@ void compare(const Bundle &a, const Bundle &b) {
         "full occurrence paths, geometry, explicit units, exposure and initial "
         "values exact");
 }
+void composed_projection(Toolbox &store, const Uuid &owner, const Uuid &actor, const Uuid &epoch) {
+  auto fixture = composed_fixture::folded(owner,actor,epoch);
+  const auto root = fixture.tools[0].ref;
+  const auto owning_group = fixture.tools[7].ref;
+  const auto leaf_group = fixture.tools[8].ref;
+  const auto unique_group = fixture.tools[9].ref;
+  const auto shared_group = fixture.tools[10].ref;
+  SharedManager manager(store,{object("00")},[](const ObjectKey &) -> std::optional<ColdRecord> {
+    throw Error("composed projection unexpectedly requested cold input");
+  });
+  const auto ticket = manager.publish(std::move(fixture));
+  const auto consumer = new_uuid();
+  const auto before = assembly::ActiveAssembly::assemble(manager.acquire(ticket,consumer).bundle,actor,false);
+  std::vector<SharedTicket> stages{ticket};
+  for (const unsigned leaves : {0u,1u,2u,0u}) {
+    auto request = manager.pinned(stages.back(),consumer).bundle;
+    request.ref = {new_uuid(),new_uuid()};
+    request.tools.clear();
+    composed_fixture::expand(request,unique_group,leaves);
+    const auto selected = manager.publish_selection(stages.back(),consumer,std::move(request),{root});
+    const auto after = assembly::ActiveAssembly::assemble(
+        manager.acquire(selected,consumer).bundle,actor,false,{},before.study());
+    composed_fixture::verify_intermediate(after,unique_group,shared_group,leaves);
+    if (leaves==2) composed_fixture::verify(before,after,root,owning_group,leaf_group);
+    const auto &pins = after.shared_recipe().tools;
+    const auto &original = before.shared_recipe().tools;
+    check(std::equal(pins.begin(),pins.end(),original.begin(),original.end(),
+                     [](const auto &a, const auto &b) { return a.ref==b.ref; }),
+          "each exposure stage reuses the original exact Warm tool pins");
+    stages.push_back(selected);
+  }
+  check(manager.pinned(ticket,consumer).bundle.selections[1].exposure==warm::Exposure::Aggregate &&
+            manager.activity().source_calls==0,
+        "warm expansion reuses the acquired tool closure and leaves both original roots folded");
+  for (const auto &stage : stages) manager.release(stage,consumer);
+  std::cout << "PASS: exact intermediate and shared memberships through partial expansion, full expansion and refolding\n";
+}
 }  // namespace
 int main(int argc, char **argv) {
   try {
@@ -93,6 +131,11 @@ int main(int argc, char **argv) {
          {actor}}};
     Administrator admin(conn);
     admin.configure(directory);
+    if (argc == 2 && std::string(argv[1]) == "--composed") {
+      Toolbox store(conn,context);
+      composed_projection(store,instance,actor,epoch);
+      return harness::report("warm_composed_projection");
+    }
     ColdReader core(env("HCP_CORE_TEST_CONNINFO")),
         ling(env("HCP_LING_TEST_CONNINFO"));
     check(core.read_only() && ling.read_only(),

@@ -1,5 +1,32 @@
 # Bounded active workbench — Stage D
 
+## Shared composed projection
+
+`ActiveAssembly::assemble` projects acquired v3 recipes with the same study
+ownership and occurrence index used for the retained letter recipes. Its
+`projected_occurrence` view carries the exact definition pin and construction
+prefix, the incoming ordinal and integer share, and the supplied space binding.
+The root and each primary step introduce a conceptual level. Secondary
+compression and naming-equivalent nodes inherit the level of their attachment.
+Exposing a path across levels requires the construction parent at each
+crossing. Internal genealogy can coexist at one level.
+
+Each exposed descendant replaces its share of the nearest exposed ancestor at
+the same level. The ancestor retains the rest of its mass and each remaining
+ordered parent share. A fully represented ancestor can remain in the selection
+as an identity with zero residual mass. Each represented share carries the
+groups of its exposed occurrence, its active construction ancestors at the
+same level, and its owning root. The projection counts each share once for
+each group, including when the exposed occurrence and an ancestor share it.
+Raw construction links retain their full exact shares. Separate conceptual
+levels describe separate representations of the same underlying mass.
+
+The [acquired control](../tests/composed_projection_fixture.h) publishes two
+identical non-text objects to Warm. It follows one through a six-ordinal path,
+partial and full expansion, and refolding while the other stays folded. The v3
+projection is a logical handoff for the native admission work in
+[#511](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511).
+
 ## Logical header and standalone target — 2026-11-23
 
 Contributor implementation under [#343](https://github.com/Human-Cognome-Project/human-cognome-project/issues/343),

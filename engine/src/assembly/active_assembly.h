@@ -76,6 +76,14 @@ class ActiveAssembly {
   const warm::Bundle &shared_recipe() const { return projection_.recipe(); }
   const MembershipFields &memberships() const { return memberships_; }
   const std::optional<LocalInput> &local() const { return local_; }
+  std::size_t projected_occurrence_count() const { return projection_.occurrence_count(); }
+  ProjectedOccurrence projected_occurrence(std::size_t index) const {
+    return projection_.occurrence(index);
+  }
+  std::size_t projected_parent_count() const { return projection_.parent_count(); }
+  ParentContribution projected_parent(std::size_t index) const {
+    return projection_.parent(index);
+  }
   std::vector<Origin> origins() const;
   StudyInput bind(const std::vector<StudyNode> &nodes) const;
   // Coordinate-free v2 handoff for native prepared admission. No live slots,

@@ -73,5 +73,8 @@ struct ProjectionAccess {
     const auto &value=row(p,index);
     return value.byte ? value.byte->owner_index : p.occurrence_count();
   }
+  static const ProjectionComposition &composition(const LetterProjection &p, std::size_t index) {
+    return p.composition_.at(index);
+  }
 };
 }
