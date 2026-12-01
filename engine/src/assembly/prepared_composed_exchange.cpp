@@ -76,8 +76,6 @@ Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entr
     parcels.push_back({parent,binding.level_node,body_at(before,row->source),
                        body_at(after,row->source),mass});
   }
-  require_mapping(!parcels.empty() && parcels.front().parent<0);
-  const auto root_level=parcels.front().level;
   Transfers transfers(std::less<>{},ReservationAllocator<Transfer>(domain));
   auto old_levels=table<std::size_t>(domain,work,level_count);
   auto new_levels=table<unsigned char>(domain,work,level_count);
@@ -112,10 +110,6 @@ Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entr
       require_mapping(count<=UINT64_MAX-weight);
       weight+=count;
     }
-    // Finer levels may show additional detail. Every parcel must still
-    // have a representative at the owning construction's conceptual level.
-    if (!new_levels[root_level])
-      throw warm::Error("composed disclosure leaves part of the entry uncovered");
   }
   return transfers;
 }

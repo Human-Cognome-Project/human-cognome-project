@@ -11,7 +11,7 @@ hcp_active_live_exit=${6:-quit}
 hcp_active_program=warm_active_integration
 hcp_active_program_path="$hcp_active_build/$hcp_active_program"
 case "$hcp_active_mode" in
-  legacy|composed|composed-native|composed-exchange|composed-branches|composed-sparse|composed-cover) ;;
+  legacy|composed|composed-native|composed-exchange|composed-branches|composed-sparse|composed-cover|composed-restart) ;;
   prepared-membership-refusal|prepared-retained-positive)
     hcp_active_program=viewport_letter_capture
     hcp_active_program_path="$hcp_active_build/viewport/$hcp_active_program" ;;
@@ -153,6 +153,9 @@ if test "$hcp_active_mode" = composed-native; then
 elif test "$hcp_active_mode" = composed-exchange; then
   node "$hcp_active_repo/tools/viewport/tests/check-composed-exchange.mjs" \
     "$hcp_active_evidence/retained-probe/events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"
+elif test "$hcp_active_mode" = composed-restart; then
+  node "$hcp_active_repo/tools/viewport/tests/check-composed-restart.mjs" \
+    "$hcp_active_evidence/retained-probe" | tee -a "$hcp_active_evidence/native-checks.txt"
 elif [[ "$hcp_active_mode" = composed-* ]]; then
   node "$hcp_active_repo/tools/viewport/tests/check-composed-corrections.mjs" \
     "$hcp_active_mode" "$hcp_active_evidence/retained-probe/events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"

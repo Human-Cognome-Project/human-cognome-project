@@ -23,6 +23,7 @@ void help() {
       "With --exposure aggregate|parts, use bare open to start all requested letters with independent fields.\n"
       "For an acquired v3 recipe, set HCP_RETAINED_WARM_CONTEXT with instance and composed_recipe pins and use bare open.\n"
       "Use expand ENTRY PATH [PATH ...] and refold ENTRY on that live study. A dot selects the root path.\n"
+      "Use save FILE and load FILE for composed V5 checkpoints. A fresh receiver uses --load FILE with the same composed_recipe pin.\n"
       "Retained populations publish direct targets by default. Use --legacy-motion to integrate forces.\n"
       "Use lod aggregate or lod parts to exchange their exposure at the current completed tick.\n"
       "With --exposure, --insertion-slots N reserves space for insert ENTRY TEMPLATE [X Y Z].\n"

@@ -31,13 +31,13 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
   if (!request.restart && request.lod_alternative && !request.lod_alternative->initial_clones.empty())
     return false;
   if (request.capacity.independent_fields() &&
-      ((request.restart && !request.lod_alternative) ||
+      ((request.restart && !request.lod_alternative && !composed) ||
        (request.editable_occurrences && std::adjacent_find(recipe.selections.begin(),recipe.selections.end(),
            [](const auto &a,const auto &b) { return a.exposure!=b.exposure; })!=recipe.selections.end()))) {
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return false;
   }
-  if (composed && (!request.capacity.independent_fields() || request.restart ||
+  if (composed && (!request.capacity.independent_fields() ||
       request.lod_alternative || request.editable_occurrences)) {
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return false;

@@ -113,9 +113,29 @@ ActiveAssembly ActiveAssembly::expose_all(warm::Exposure target) const {
 }
 ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection> selections) const {
   require(!local_ && inputs_available() && shared_recipe().recipe_version==3);
+  require(std::equal(selections.begin(),selections.end(),shared_recipe().selections.begin(),
+      shared_recipe().selections.end(),[](const auto &a,const auto &b) { return a.entry==b.entry; }));
   auto view=shared_recipe();
   view.selections=std::move(selections);
   auto active=project_recipe(view,study());
+  // The owning level must cover the whole construction. Additional levels
+  // can express a subset of that same mass.
+  std::uint64_t remaining=0;
+  int owning_level=-1;
+  for (std::size_t i=0;i<active.occurrence_count();++i) {
+    const auto &row=detail::ProjectionAccess::row(active,i);
+    const auto &binding=detail::ProjectionAccess::composition(active,i);
+    if (row.source.path.empty()) {
+      require(!remaining);
+      remaining=*detail::ProjectionAccess::tool(active,i).mass;
+      owning_level=binding.level_node;
+    }
+    if (binding.level_node==owning_level) {
+      require(binding.represented_mass<=remaining);
+      remaining-=binding.represented_mass;
+    }
+  }
+  require(!remaining);
   // The projected occurrences and counts are live study state. Definition and
   // declaration lookups continue to use the exact acquired publication.
   active.recipe_=projection_.recipe_;

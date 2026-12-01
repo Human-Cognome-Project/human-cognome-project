@@ -213,7 +213,7 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
 
   if (composed)
     return run_selected_catalogue(input,manager,std::move(acquired.bundle),pin,
-        catalogue.ref(),owner,nullptr,{}, {},acquisition_started,selection_wait_ms);
+        catalogue.ref(),owner,saved ? &*saved : nullptr,{}, {},acquisition_started,selection_wait_ms);
   auto recipe = std::move(acquired.bundle);
   recipe.ref = saved ? saved->recipe : BundleRef{new_uuid(),new_uuid()};
   recipe.tools.clear();
@@ -304,12 +304,15 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     const auto actor = new_uuid(), owner = new_uuid();
     const auto context = live ? configured_warm_context() : std::nullopt;
     if (context && context->composed) {
-      if (saved || !letters.empty() || focus_byte || exposure || live->insertion_slots)
-        throw viewport::UsageError("composed admission uses the configured recipe's declared selection");
+      if (!letters.empty() || focus_byte || exposure || live->insertion_slots)
+        throw viewport::UsageError("composed admission uses the configured warm publication");
+      if (saved && (!saved->composed() || saved->recipe.selection!=context->composed->selection ||
+                    saved->recipe.revision!=context->composed->revision))
+        throw viewport::UsageError("checkpoint publication differs from the configured warm authority");
       Toolbox store(env("HCP_WARM_TEST_CONNINFO"),{actor,context->instance,WriterRole::Reader});
       SharedManager manager(store,{object("00"),object("02")},{},{*context->composed});
       return run_catalogue(*live,manager,manager.configured_ticket(*context->composed),owner,
-          {},{},started_acquisition,true);
+          saved,{},started_acquisition,true);
     }
     if (context && context->publications) {
       if (!saved || !saved->compact)
@@ -628,6 +631,12 @@ int viewport::run_retained_live_study(const LiveStudyInput &input,const std::vec
   options.retained_memberships = true;
   if (!load_file) return run_capture(options,&input,letters,focus_byte,{},exposure);
   auto saved=read_retained_restart(*load_file);
+  if (saved.composed()) {
+    const auto context=configured_warm_context();
+    if (!context || !context->composed)
+      throw UsageError("composed restart requires a configured warm publication");
+    return run_capture(options,&input,letters,focus_byte,std::move(saved),{});
+  }
   if (saved.packed) {
     if (!saved.packed->active.empty())
       throw UsageError("explicit checkpoint exposure requires a study-directed assembly receiver");

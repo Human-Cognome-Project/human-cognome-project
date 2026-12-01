@@ -9,7 +9,7 @@ shift 3
 mkdir -p "$evidence"
 case "$mode" in
   composed-native) seed=--seed-composed-admission ;;
-  composed-exchange) seed=--seed-composed-exchange ;;
+  composed-exchange|composed-restart) seed=--seed-composed-exchange ;;
   composed-branches) seed=--seed-composed-branches ;;
   composed-cover) seed=--seed-composed-cover ;;
   composed-sparse) seed=--seed-composed-sparse ;;
@@ -52,6 +52,20 @@ tick 1
 quit
 EOF
     ;;
+  composed-restart)
+    entry=18446744073709551615
+    cat > "$evidence/commands.txt" <<EOF
+open
+tick 1
+save $evidence/folded.v5
+expand $entry . 0 0/0 0/0/0 0/0/0/0 0/0/0/0/0 0/0/0/0/0/0 0/0/0/0/0/1 1
+tick 1
+save $evidence/expanded.v5
+expand 7 .
+save $evidence/root-parts.v5
+quit
+EOF
+    ;;
   composed-exchange)
   entry=18446744073709551615
   parent_paths='. 0 0/0 0/0/0 0/0/0/0 0/0/0/0/0 1'
@@ -85,6 +99,26 @@ elif [[ "$mode" = composed-exchange || "$mode" = composed-cover ]]; then
   test "$status" = 1
 else
   test "$status" = 0
+fi
+if [[ "$mode" = composed-restart ]]; then
+  receiver="$evidence/warm-only"
+  mkdir "$receiver"
+  manifest=("$evidence"/hcp-template-*.json)
+  test "${#manifest[@]}" -eq 1
+  cp "${manifest[0]}" "$evidence/"{folded,expanded,root-parts}.v5 "$receiver/"
+  head -c -1 "$receiver/expanded.v5" > "$receiver/truncated.v5"
+  cat > "$receiver/commands.txt" <<EOF
+tick 1
+load $receiver/truncated.v5
+load $receiver/folded.v5
+load $receiver/root-parts.v5
+tick 1
+quit
+EOF
+  status=0
+  "$@" "$package/viewport_live_study" --retained --paused --threads 2 --direct \
+    --load "$receiver/expanded.v5" --commands "$receiver/commands.txt" > "$receiver/events.jsonl" || status=$?
+  test "$status" = 1
 fi
 psql -X -At -v ON_ERROR_STOP=1 --dbname="$HCP_WARM_TEST_CONNINFO" -c \
   'SELECT (SELECT count(*) FROM warm_toolbox.bundle_revision),

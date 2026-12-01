@@ -65,6 +65,8 @@ class ActiveAssembly {
   // Caller-side immutable view of the same declared recipe/study. No native
   // state changes; the prepared owner separately validates/commits exposure.
   ActiveAssembly expose_all(warm::Exposure) const;
+  // Reproject an explicit v3 selection against the same pinned declarations.
+  ActiveAssembly select_composed(warm::RecipeTable<warm::Selection>) const;
   warm::Exposure exposure(std::uint64_t entry) const { return projection_.exposure(entry); }
   bool inputs_available() const {
     return !requires_local_ || local_.has_value();
@@ -99,7 +101,6 @@ class ActiveAssembly {
   friend struct testing::ActiveAssemblyAccess;
   ActiveAssembly(LetterProjection projection, warm::Uuid owner, bool required,
                  std::optional<LocalInput> local, MembershipBasis);
-  ActiveAssembly select_composed(warm::RecipeTable<warm::Selection>) const;
   LetterProjection projection_;
   MembershipFields memberships_;
   warm::Uuid owner_, generation_;

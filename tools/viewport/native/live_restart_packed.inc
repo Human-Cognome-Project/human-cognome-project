@@ -66,12 +66,16 @@ std::string digest_value(const Json &value) {
 
 Json template_manifest(const RetainedRestart &saved, const warm::Bundle &recipe,
                        const Json &pins) {
-  if (recipe.recipe_version != 2 || !recipe.focal_fields.empty())
+  const bool composed=recipe.recipe_version==3;
+  if (composed != saved.composed() ||
+      (composed ? !recipe.contacts.empty() :
+          recipe.recipe_version!=2 || !recipe.focal_fields.empty()))
     throw UsageError("packed checkpoint requires a structural population recipe");
   return {{"schema","hcp.retained.shared-template"},{"version",1},
       {"catalogue",pin(saved.catalogue)},{"recipe",pin(saved.recipe)},
       {"position_order",position_order},
-      {"rollup",{{"recipe_version",2},{"memberships","exposed-and-owning"},
+      {"rollup",{{"recipe_version",recipe.recipe_version},
+                 {"memberships",composed ? "represented-composition" : "exposed-and-owning"},
                  {"space","instance-defined-v1"}}},
       {"structure_cbor_sha256",hash_json(structure(recipe))},
       {"ordered_selectors_sha256",hash_json(selector_keys(object_selectors(recipe)))},
@@ -79,9 +83,17 @@ Json template_manifest(const RetainedRestart &saved, const warm::Bundle &recipe,
 }
 
 std::string packed_binding_digest(const std::vector<assembly::PreparedRestartPosition> &rows,
-                                  const std::vector<PackedOccurrence> &selection) {
+                                  const std::vector<PackedOccurrence> &selection,
+                                  const std::optional<std::vector<PackedOccurrence>> &disclosed) {
   llvm::SHA256 hash;
-  hash_bytes(hash, "hcp.retained.packed-bindings.v2\n");
+  if (disclosed) {
+    hash_bytes(hash,"hcp.retained.composed-packed-bindings.v1\n");
+    for (const auto &row : *disclosed)
+      hash.update(llvm::ArrayRef<std::uint8_t>(Json::to_cbor({row.id.entry,row.id.path,row.node})));
+    hash_bytes(hash,"\npositions\n");
+  } else {
+    hash_bytes(hash,"hcp.retained.packed-bindings.v2\n");
+  }
   for (std::size_t i = 0; i < rows.size(); ++i) {
     const auto &b = rows[i];
     hash.update(llvm::ArrayRef<std::uint8_t>(Json::to_cbor(
@@ -363,6 +375,10 @@ RetainedRestart read_packed_checkpoint(std::istream &input, const std::filesyste
   if (manifest.at("schema") != "hcp.retained.shared-template" || manifest.at("version") != 1 ||
       manifest.at("position_order") != position_order || manifest.dump() + "\n" != text)
     throw UsageError("unsupported shared checkpoint template");
+  const auto recipe_version=manifest.at("rollup").at("recipe_version");
+  if (recipe_version!=2 && recipe_version!=3)
+    throw UsageError("unsupported checkpoint recipe version");
+  const bool composed=recipe_version==3;
   RetainedRestart out;
   out.study = uuid(header.at("study"));
   out.catalogue = pin(manifest.at("catalogue"));
@@ -386,10 +402,16 @@ RetainedRestart read_packed_checkpoint(std::istream &input, const std::filesyste
   const auto clones = unsigned_count(header.at("clones"), slots);
   const auto count = unsigned_count(header.at("rows"), maximum_positions);
   const auto space_count = unsigned_count(header.at("space_rows"), maximum_positions);
+  if (composed != header.contains("parts_rows") ||
+      (composed && (exposure!="explicit" || slots || clones ||
+          out.catalogue.selection!=out.recipe.selection || out.catalogue.revision!=out.recipe.revision)))
+    throw UsageError("invalid composed checkpoint framing");
+  const auto parts_count=composed ? unsigned_count(header.at("parts_rows"),maximum_positions) : 0;
   if (!count) throw UsageError("restart positions are missing");
   out.population.emplace(RetainedPopulationRestart{slots,{}});
   out.compact.emplace(CompactRestartPositions{digest_value(header.at("bindings_sha256")),{}});
-  out.packed.emplace(PackedRestartTemplate{std::move(manifest),checkpoint_object(path, template_digest, true),wide,{},{},{}});
+  out.packed.emplace(PackedRestartTemplate{std::move(manifest),checkpoint_object(path, template_digest, true),
+      wide,{},{},{},{}});
   llvm::SHA256 hash;
   auto &space = out.packed->space;
   auto &active = out.packed->active;
@@ -408,8 +430,8 @@ RetainedRestart read_packed_checkpoint(std::istream &input, const std::filesyste
     space.push_back({{nullptr,int(parent)-1,assembly::ScaleRole(role)},units});
   }
   validate_packed_space(space);
-  if (exposure == "explicit") {
-    for (std::uint64_t i=0; i<count; ++i) {
+  const auto read_selection=[&](std::uint64_t rows,std::vector<PackedOccurrence> &selection) {
+    for (std::uint64_t i=0; i<rows; ++i) {
       const auto header = read_section(16);
       std::string_view bytes(header);
       PackedOccurrence selected;
@@ -422,11 +444,13 @@ RetainedRestart read_packed_checkpoint(std::istream &input, const std::filesyste
       bytes = path;
       for (std::uint64_t ordinal=0; ordinal<depth; ++ordinal)
         selected.id.path.push_back(std::uint32_t(take_le(bytes,4)));
-      if (!active.empty() && !(active.back().id < selected.id))
+      if (!selection.empty() && !(selection.back().id < selected.id))
         throw UsageError("packed checkpoint occurrences are not in canonical order");
-      active.push_back(std::move(selected));
+      selection.push_back(std::move(selected));
     }
-  }
+  };
+  if (exposure=="explicit") read_selection(count,active);
+  if (composed) read_selection(parts_count,out.packed->disclosed.emplace());
   auto &clone_rows = out.population->clones;
   auto &xyz = out.compact->xyz;
   for (bool positions : {false, true}) {
@@ -469,6 +493,9 @@ CheckpointSave write_packed_checkpoint(const std::filesystem::path &path, const 
       xyz.size() > maximum_positions || packed.space.size() > maximum_positions ||
       !std::isnormal(dt) || dt <= 0)
     throw UsageError("invalid packed checkpoint dimensions or timestep");
+  if (packed.disclosed && (packed.disclosed->size()>maximum_positions ||
+      packed.active.size()!=xyz.size() || population.insertion_slots || !population.clones.empty()))
+    throw UsageError("invalid composed checkpoint dimensions");
   if (std::any_of(saved.state.frame.begin(), saved.state.frame.end(), [](double x) {return !std::isfinite(x);}))
     throw UsageError("invalid packed checkpoint frame");
   const auto manifest = template_manifest(saved, recipe, saved.revisions).dump() + "\n";
@@ -491,15 +518,19 @@ CheckpointSave write_packed_checkpoint(const std::filesystem::path &path, const 
       append_le(block,std::uint64_t(binding.node.role),1);
       append_le(block,checkpoint_bits<std::uint64_t>(binding.units),8);
     }
-    for (const auto &selected : packed.active) {
-      if (selected.id.path.size() > (section_limit-16)/4)
-        throw UsageError("packed checkpoint occurrence path exceeds the section limit");
-      if (block.size() + 16 + 4*selected.id.path.size() > section_limit) flush();
-      append_le(block,selected.id.entry,8);
-      append_le(block,selected.node,4);
-      append_le(block,selected.id.path.size(),4);
-      for (auto ordinal : selected.id.path) append_le(block,ordinal,4);
-    }
+    const auto append_selection=[&](const auto &selection) {
+      for (const auto &selected : selection) {
+        if (selected.id.path.size() > (section_limit-16)/4)
+          throw UsageError("packed checkpoint occurrence path exceeds the section limit");
+        if (block.size() + 16 + 4*selected.id.path.size() > section_limit) flush();
+        append_le(block,selected.id.entry,8);
+        append_le(block,selected.node,4);
+        append_le(block,selected.id.path.size(),4);
+        for (auto ordinal : selected.id.path) append_le(block,ordinal,4);
+      }
+    };
+    append_selection(packed.active);
+    if (packed.disclosed) append_selection(*packed.disclosed);
     flush();
     for (std::size_t i = 0; i < population.clones.size(); ++i) {
       const auto &clone = population.clones[i];
@@ -515,13 +546,15 @@ CheckpointSave write_packed_checkpoint(const std::filesystem::path &path, const 
     if (!block.empty()) out(block);
   };
   return publish_checkpoint_file(path, [&](const auto &out) {
-    encode_record(packed_magic, {{"schema",schema},{"version",5},{"template_sha256",digest},
+    Json header={{"schema",schema},{"version",5},{"template_sha256",digest},
         {"study",saved.study.str()},{"frame",saved.state.frame},{"saved_tick",tick},{"dt",dt},
         {"exposure",!packed.active.empty() ? "explicit" :
             saved.exposure == warm::Exposure::Parts ? "parts" : "aggregate"},
         {"position_order",position_order},{"insertion_slots",population.insertion_slots},
         {"space_rows",packed.space.size()},{"clones",population.clones.size()},
         {"rows",xyz.size()},{"precision",packed.wide ? "fp64" : "fp32"},
-        {"bindings_sha256",bindings_digest}}, payload, out);
+        {"bindings_sha256",bindings_digest}};
+    if (packed.disclosed) header["parts_rows"]=packed.disclosed->size();
+    encode_record(packed_magic,std::move(header),payload,out);
   }, false);
 }

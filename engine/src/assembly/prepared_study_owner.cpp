@@ -359,39 +359,53 @@ field::UpdateResult PreparedStudyOwner::bootstrap(const warm::Uuid &owner,
     return result;
   }
   if (!empty(h_) || s.completed_ticks != initial_ticks_) return result;
+  ReservedVector<field::FrameAnchor> positions{ReservationAllocator<field::FrameAnchor>(domain_.get())};
+  const auto bind_positions=[&](std::size_t count,const auto &source_row) {
+    if (restart->frame!=h_.frame_anchor() || restart->positions.size()!=count)
+      return field::UpdateStatus::InvalidInput;
+    try {
+      positions.reserve(count);
+      for (std::size_t i=0;i<count;++i) {
+        const auto &hint=restart->positions[i];
+        const auto &row=source_row(i);
+        if (!(hint.occurrence==row.occurrence && hint.definition==row.definition && hint.units==row.units))
+          return field::UpdateStatus::Stale;
+        positions.push_back(hint.position);
+      }
+    } catch (const ReservationStop &) {
+      return field::UpdateStatus::CapacityExhausted;
+    }
+    return field::UpdateStatus::Ok;
+  };
   if (lod_ && lod_->catalogue_edits_) {
     PreparedOccurrenceEditResult candidate;
     candidate.publication.status = field::UpdateStatus::Ok;
     candidate.publication.generation = generation_;
     if (!restart) return commit_lod(candidate,placement_work,cells,hierarchy_work).publication;
-    if (restart->frame != h_.frame_anchor() || restart->positions.size() != lod_->intrinsics_.size())
-      return result;
-    ReservedVector<field::FrameAnchor> positions{ReservationAllocator<field::FrameAnchor>(domain_.get())};
-    try {
-      positions.reserve(restart->positions.size());
-      for (std::size_t i=0; i<restart->positions.size(); ++i) {
-        const auto &hint=restart->positions[i];
-        const auto &row=lod_->candidate_rows_[lod_->incoming_positions_[i]];
-        if (!(hint.occurrence==row.occurrence && hint.definition==row.definition && hint.units==row.units)) {
-          result.status=field::UpdateStatus::Stale;
-          return result;
-        }
-        positions.push_back(hint.position);
-      }
-    } catch (const ReservationStop &) {
-      result.status=field::UpdateStatus::CapacityExhausted;
-      return result;
-    }
+    result.status=bind_positions(lod_->intrinsics_.size(),[&](auto i) -> const auto & {
+      return lod_->candidate_rows_[lod_->incoming_positions_[i]];
+    });
+    if (result.status!=field::UpdateStatus::Ok) return result;
     return commit_lod(candidate,placement_work,cells,hierarchy_work,positions.data()).publication;
   }
-  if (restart) { result.status=field::UpdateStatus::Unsupported; return result; }
+  if (restart) {
+    if (source_->shared_recipe().recipe_version!=3) {
+      result.status=field::UpdateStatus::Unsupported;
+      return result;
+    }
+    result.status=bind_positions(plan_->occurrences().size(),[&](auto i) -> const auto & {
+      return plan_->occurrences()[i];
+    });
+    if (result.status!=field::UpdateStatus::Ok) return result;
+  }
   const auto &commands = plan_->commands();
   const auto &intrinsics = plan_->intrinsics();
   const auto &focus = plan_->focus();
   try {
     result = h_.stage_current_admission(generation_,commands.data(),commands.size(),
         intrinsics.data(),intrinsics.size(),plan_->hierarchy(),placement_work,cells,hierarchy_work,
-        true,true,focus.data(),focus.size());
+        true,true,focus.data(),focus.size(),nullptr,0,nullptr,0,
+        restart ? positions.data() : nullptr);
     if (result.status != field::UpdateStatus::Ok) {
       if (!h_.ready()) phase_ = PreparedOwnerPhase::Failed;
       return result;
