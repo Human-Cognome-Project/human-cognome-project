@@ -287,9 +287,9 @@ A local replay of the historical aggregate save inserted another copy from
 template `465` at entry `10000`. Both added copies kept their distinct IDs
 through the next ordinary tick. [Local replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/520)
 
-Use `remove ENTRY` with a live root ID at either uniform exposure, including
-with `--insertion-slots 0`. The edit completes at the current tick boundary
-and withdraws all exposed bodies of that root. The result shows the surviving
+Use `remove ENTRY` with a live root ID at either uniform exposure. Omit
+`--insertion-slots` to start with zero spare clone slots. The edit completes at the
+current tick boundary and withdraws all exposed bodies of that root. The result shows the surviving
 claims and positions, `participation` rows with exact counts, and updated
 `live_fields` masses.
 Run `tick 1` to advance the survivors with those fields. A missing or
