@@ -36,6 +36,7 @@ struct ProjectionAccess {
     return edge->target;
   }
   static const auto &rows(const LetterProjection &p) { return p.occurrences_; }
+  static const auto &active_parents(const LetterProjection &p) { return p.parents_; }
   static const ProjectionOccurrence &row(const LetterProjection &p, std::size_t index) {
     if (index >= p.occurrences_.size()) throw warm::Error("projection occurrence index out of range");
     return p.occurrences_[index];

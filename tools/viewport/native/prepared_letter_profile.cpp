@@ -5,6 +5,7 @@
 #include <climits>
 #include <map>
 #include <set>
+#include <tuple>
 
 namespace viewport {
 namespace {
@@ -539,13 +540,13 @@ assembly::PreparedStudySubmission editable_retained_catalogue_submission(
 }
 
 double retained_population_units(const warm::Node &node) {
-  return node.parent < 0 ? 1. : 64.;
+  return node.units.value_or(node.parent < 0 ? 1. : 64.);
 }
 
 namespace {
 struct RetainedPopulationPlan {
   assembly::detail::AdmissionBindings binding;
-  std::set<std::pair<assembly::GroupKind,warm::ObjectKey>> fields;
+  std::set<std::tuple<assembly::GroupKind,warm::ObjectKey,int>> fields;
   std::uint64_t edges{}, max_insert_bodies{}, max_insert_rows{}, max_insert_commands{};
   std::uint64_t bootstrap_commands() const { return binding.bodies.size()+fields.size()+edges; }
 };
@@ -555,6 +556,7 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
   using namespace assembly;
   using field::Budget;
   const auto &recipe=source.shared_recipe();
+  const bool composed = recipe.recipe_version == 3;
   RetainedPopulationPlan plan;
   auto &binding=plan.binding;
   binding.source = {source.owner(),source.study(),source.generation(),recipe.ref};
@@ -565,27 +567,51 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
   std::map<warm::ObjectKey,std::size_t> definitions;
   for (std::size_t i=0; i<recipe.tools.size(); ++i)
     definitions.emplace(recipe.tools[i].ref.object,i);
+  const auto body = [&](const warm::OccurrenceId &id, const warm::ToolRef &definition,
+                        int node, std::uint64_t mass) {
+    if (binding.bodies.size()>=INT_MAX)
+      throw field::CapacityError({Budget::Particles,binding.bodies.size()+1,INT_MAX});
+    binding.bodies.push_back({{source.study(),id},definition,node,3,int(binding.bodies.size()),
+        double(mass),{definitions.at(definition.object)+1,1,true}});
+  };
+  std::map<warm::OccurrenceId,int> levels;
+  if (composed) {
+    for (const auto &f : recipe.focal_fields)
+      binding.focus.push_back({static_cast<GroupKind>(f.kind),f.object});
+    for (std::size_t i=0;i<source.projected_occurrence_count();++i) {
+      const auto row=source.projected_occurrence(i);
+      const auto &binding=*row.composition;
+      if (!row.active || !binding.represented_mass) continue;
+      body(row.key.source,row.definition,row.node,binding.represented_mass);
+      levels.emplace(row.key.source,binding.level_node);
+      plan.fields.emplace(GroupKind::SiblingDefinition,row.definition.object,binding.level_node);
+    }
+    for (std::size_t i=0;i<source.projected_parent_count();++i) {
+      const auto row=source.projected_parent(i);
+      plan.fields.emplace(row.field.kind,row.field.object,levels.at(row.occurrence.source));
+    }
+    plan.edges=binding.bodies.size()+source.projected_parent_count();
+  }
   const auto &memberships=source.memberships();
-  plan.edges=memberships.contribution_count();
+  plan.edges+=memberships.contribution_count();
   struct InsertionSize { std::uint64_t bodies{}, rows{}; };
   std::map<std::uint64_t,InsertionSize> insertions;
   for (std::size_t i=0; i<memberships.contribution_count(); ++i) {
     const auto member = memberships.contribution(i);
-    plan.fields.emplace(member.kind,member.target.object);
+    plan.fields.emplace(member.kind,member.target.object,
+        composed ? levels.at(member.occurrence.source) : -1);
     if (size_insertion) ++insertions[member.occurrence.source.entry].rows;
   }
+  if (composed) return plan;
   for (const auto &row : recipe.structural_occurrences) {
     const bool aggregate = source.exposure(row.id.entry)==warm::Exposure::Aggregate;
     if (row.id.path.empty()!=aggregate) continue;
     const auto i = definitions.at(row.definition);
     const auto &definition = recipe.tools[i];
-    if (binding.bodies.size()>=INT_MAX)
-      throw field::CapacityError({Budget::Particles,binding.bodies.size()+1,INT_MAX});
-    binding.bodies.push_back({{source.study(),row.id},definition.ref,row.node,3,
-        int(binding.bodies.size()),double(definition.mass.value()),{i+1,1,true}});
-    plan.fields.emplace(GroupKind::SiblingDefinition,row.definition);
+    body(row.id,definition.ref,row.node,*definition.mass);
+    plan.fields.emplace(GroupKind::SiblingDefinition,row.definition,-1);
     for (const auto &parent : definition.parents)
-      plan.fields.emplace(GroupKind::ParentValue,parent.target.object);
+      plan.fields.emplace(GroupKind::ParentValue,parent.target.object,-1);
     plan.edges+=1+definition.parents.size();
     if (size_insertion) {
       auto &insertion=insertions[row.id.entry];
@@ -610,6 +636,9 @@ assembly::PreparedStudySubmission retained_population_submission(
     field::PreparedMotion motion, field::NumericalProfile profile) {
   using namespace assembly;
   using field::Budget;
+  const bool composed = source->shared_recipe().recipe_version == 3;
+  if (composed && (initial_exposure || insertion_slots || !source->shared_recipe().contacts.empty()))
+    throw warm::Error("composed admission requires a contact-free declared selection");
   std::shared_ptr<const ActiveAssembly> parts;
   std::optional<RetainedPopulationPlan> alternate;
   if (initial_exposure) {
@@ -664,6 +693,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   limits[Budget::Potential] = potential;
   limits[Budget::Particles] = reserved_particles;
   limits[Budget::Fields] = limits[Budget::CascadeNodes] = groups;
+  if (composed && !primary.binding.focus.empty()) limits[Budget::Focus] = groups;
   limits[Budget::Participation] = limits[Budget::CascadeCoverage] =
       limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = reserved_edges;
   limits[Budget::References] = references;

@@ -122,6 +122,25 @@ test('nested compression/naming inherit levels', () => {
   f.particles[4].binding = 3; assert.doesNotThrow(() => validateSnapshot(f));
   f.bindings[3].level = 3; assert.throws(() => validateSnapshot(f), /Conceptual/);
 });
+test('focal identity preserves sibling level nodes at the same depth', () => {
+  const f = fixture();
+  f.bindings.push({id: 2, parent: 0, role: 'primary_step', units: 64, level: 1},
+    {id: 3, parent: 2, role: 'secondary_compression', units: 64, level: 1});
+  f.frame.target_kind = 'captured_focal_centroid';
+  const group = {kind: 'membership', value: 'a', mass: 2, position: [0, 0, 0]};
+  f.frame.focal_fields = [{...group, level_node: 1}, {...group, level_node: 2}];
+  assert.deepEqual(parseSnapshot(JSON.stringify(f)).frame.focal_fields, f.frame.focal_fields);
+  f.frame.focal_fields[1].level_node = 1;
+  assert.throws(() => validateSnapshot(f), /Duplicate focal field/);
+  for (const level_node of [3, 4]) {
+    f.frame.focal_fields[1].level_node = level_node;
+    assert.throws(() => validateSnapshot(f), /root or primary binding/);
+  }
+  f.frame.focal_fields = [group];
+  assert.doesNotThrow(() => validateSnapshot(f));
+  f.frame.focal_fields.push({...group});
+  assert.throws(() => validateSnapshot(f), /Duplicate focal field/);
+});
 test('malformed, unsupported and mixed identities are rejected', () => {
   const mutations = [f => f.version = 2, f => f.capture.tick = 3, f => f.capture.tick = '18446744073709551616',
     f => f.capture.phase = 'post_tick', f => f.particles[0].radius = -1, f => f.particles[0].position[0] = Infinity,

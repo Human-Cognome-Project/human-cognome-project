@@ -21,6 +21,7 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
                                 PreparedSubmissionResult &out) {
   const auto &source = request.source;
   const auto &b = request.bindings;
+  const bool composed = recipe.recipe_version == 3;
   if (b.source.owner != source->owner() || b.source.study != source->study() ||
       b.source.generation != source->generation() ||
       b.source.recipe.selection != recipe.ref.selection ||
@@ -36,18 +37,27 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return false;
   }
-  // The supported letter subset declares root plus an optional primary step.
-  // No caller-owned native pointer crosses this setup boundary.
-  if (b.layout.size() != recipe.nodes.size() || b.layout.empty() || b.layout.size() > 2) {
+  if (composed && (!request.capacity.independent_fields() || request.restart ||
+      request.lod_alternative || request.editable_occurrences)) {
+    out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
+    return false;
+  }
+  // Native pointers belong to the session. V2 retains its letter layout.
+  if (b.layout.size() != recipe.nodes.size() || b.layout.empty() ||
+      (!composed && b.layout.size() > 2)) {
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return false;
   }
   for (std::size_t i=0; i<b.layout.size(); ++i) {
     const auto &v = b.layout[i];
-    if (v.node.layout || v.node.parent != (i ? 0 : -1) ||
-        v.node.role != (i ? ScaleRole::PrimaryStep : ScaleRole::Root) ||
-        v.node.parent != recipe.nodes[i].parent || int(v.node.role) != int(recipe.nodes[i].role) ||
-        v.units != (i ? 64. : 1.)) {
+    const auto &declared = recipe.nodes[i];
+    const bool valid_space = composed ? declared.units == v.units &&
+        field::NumericalProfile::supported_real(v.units) && v.units > 0
+        : v.node.parent == (i ? 0 : -1) &&
+          v.node.role == (i ? ScaleRole::PrimaryStep : ScaleRole::Root) &&
+          v.units == (i ? 64. : 1.);
+    if (v.node.layout || v.node.parent != declared.parent ||
+        int(v.node.role) != int(declared.role) || !valid_space) {
       out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
       return false;
     }
@@ -73,13 +83,16 @@ std::unique_ptr<taichi::lang::SNode> make_prepared_source_layout(
     detail::AdmissionBindings &b) {
   using namespace taichi::lang;
   auto root = std::make_unique<SNode>(0,SNodeType::root);
-  auto *parent = root.get();
-  b.layout[0].node.layout = parent;
-  if (b.layout.size() == 2) {
-    parent = &parent->dense(Axis(0),1);
-    b.layout[1].node.layout = parent;
+  std::vector<SNode *> nodes{root.get()};
+  nodes.reserve(b.layout.size());
+  b.layout.front().node.layout = root.get();
+  for (std::size_t i=1;i<b.layout.size();++i) {
+    auto *node = &nodes.at(b.layout[i].node.parent)->dense(Axis(0),1);
+    nodes.push_back(node);
+    b.layout[i].node.layout = node;
   }
-  parent->insert_children(SNodeType::place).dt = PrimitiveType::i32;
+  for (auto *node : nodes)
+    if (node->ch.empty()) node->insert_children(SNodeType::place).dt = PrimitiveType::i32;
   return root;
 }
 }  // namespace
@@ -164,7 +177,8 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
   if (!source || !request.resources) return out;
   if (authorization != source->owner()) throw warm::Unauthorized("active owner required");
   const auto &recipe = source->shared_recipe();
-  if (recipe.recipe_version != 2 || !source->inputs_available() || source->local() ||
+  if ((recipe.recipe_version != 2 && recipe.recipe_version != 3) ||
+      !source->inputs_available() || source->local() ||
       !request.capacity.profile().transactional() || runtime_->arch() != taichi::Arch::x64) {
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return out;

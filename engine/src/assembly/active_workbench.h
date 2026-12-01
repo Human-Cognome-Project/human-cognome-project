@@ -37,6 +37,7 @@ struct ActiveReport {
   std::optional<std::uint64_t> prepared_generation{}, prepared_completed_tick{};
   std::optional<warm::Exposure> prepared_exposure{};
   std::vector<PreparedRootClone> prepared_clones{};
+  int recipe_version{1};
 };
 // Owns all native bindings. Destruction drains work, destroys studies/kernels
 // while their Program is alive, then finalizes it. Logical assemblies/pins are

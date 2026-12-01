@@ -101,6 +101,7 @@
             "properties": {
               "kind": {"enum": ["sibling_definition", "parent_value", "membership"]},
               "value": {"type": "string", "minLength": 1},
+              "level_node": {"type": "integer", "minimum": 0},
               "position": {"$ref": "#/$defs/point"},
               "mass": {"type": "number", "exclusiveMinimum": 0}
             }

@@ -55,6 +55,7 @@ std::string occurrence_text(const warm::Uuid &study, const warm::OccurrenceId &s
 struct FieldKey {
   GroupKind kind;
   warm::ObjectKey object;
+  int level_node{-1};  // V3 qualifies fields by conceptual level.
 };
 struct ByteProvenance {
   OccurrenceKey owner;

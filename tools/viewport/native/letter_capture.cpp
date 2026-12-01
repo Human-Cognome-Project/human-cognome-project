@@ -39,6 +39,7 @@ warm::ObjectKey object(const std::string &s) {
 struct WarmContext {
   warm::Uuid instance;
   std::optional<std::pair<warm::BundleRef,warm::BundleRef>> publications;
+  std::optional<warm::BundleRef> composed;
 };
 std::optional<WarmContext> configured_warm_context() {
   const auto *setting = std::getenv("HCP_RETAINED_WARM_CONTEXT");
@@ -53,12 +54,16 @@ std::optional<WarmContext> configured_warm_context() {
     const auto ref = [&](const viewport::Json &value) -> warm::BundleRef {
       return {uuid(value.at("selection")),uuid(value.at("revision"))};
     };
-    WarmContext context{uuid(config.at("instance")),std::nullopt};
+    WarmContext context{uuid(config.at("instance")),std::nullopt,std::nullopt};
     if (config.contains("catalogue") || config.contains("recipe")) {
       auto catalogue = ref(config.at("catalogue"));
       auto recipe = ref(config.at("recipe"));
       if (catalogue.selection==recipe.selection) throw warm::Error("duplicate warm selection");
       context.publications.emplace(std::move(catalogue),std::move(recipe));
+    }
+    if (config.contains("composed_recipe")) {
+      if (context.publications) throw warm::Error("multiple warm publication modes");
+      context.composed=ref(config.at("composed_recipe"));
     }
     return context;
   } catch (const std::exception &) {
@@ -97,6 +102,7 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
   using namespace warm;
   const auto selection = selected.ref;
   const auto roots = selected.selections.size();
+  const bool composed = selected.recipe_version == 3;
   int code = 0;
   std::exception_ptr failure;
   try {
@@ -109,7 +115,7 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
           return viewport::retained_restart_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),*saved,input.path,
               input.population_motion);
-        if (exposure)
+        if (exposure || composed)
           return viewport::retained_population_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
               input.insertion_slots,exposure,input.population_motion,
@@ -121,11 +127,12 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
       auto live_input=input;
       if (saved && !live_input.dt) live_input.dt=saved->dt;
       if (saved && saved->population) live_input.insertion_slots=saved->population->insertion_slots;
-      viewport::Json metadata{{"kind",warm_offer ? "retained_warm_to_active" : "retained_cold_to_warm_to_active"},
-           {"profile",exposure ? "retained-population" : "retained-catalogue"},
+      viewport::Json metadata{{"kind",(composed || warm_offer)
+               ? "retained_warm_to_active" : "retained_cold_to_warm_to_active"},
+           {"profile",composed ? "retained-composed" : exposure ? "retained-population" : "retained-catalogue"},
            {"catalogue_selection",catalogue.selection.str()},{"catalogue_revision",catalogue.revision.str()},
            {"selection",selection.selection.str()},{"revision",selection.revision.str()}};
-      if (exposure) {
+      if (exposure || composed) {
         metadata["acquisition_and_staging_ms"] = ms(acquisition_started)-selection_wait_ms;
         metadata["requested_roots"] = roots;
       }
@@ -137,7 +144,7 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
           {},{},saved ? std::optional(saved->tick) : std::nullopt);
     }
   } catch (const field::CapacityError &e) {
-    if (!exposure) failure=std::current_exception();
+    if (!exposure && !composed) failure=std::current_exception();
     else {
       viewport::write_live_event(input,{{"command","create"},{"status","capacity_exhausted"},
           {"requested_roots",roots},{"failure",{{"budget",field::budget_name(e.failure.budget)},
@@ -155,12 +162,15 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
 int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &manager,
                   const warm::SharedTicket &catalogue, const warm::Uuid &owner,
                   const std::optional<viewport::RetainedRestart> &saved,
-                  std::optional<warm::Exposure> exposure, Clock::time_point acquisition_started) {
+                  std::optional<warm::Exposure> exposure, Clock::time_point acquisition_started,
+                  bool composed = false) {
   using namespace warm;
   const auto catalogue_consumer = new_uuid();
   auto [acquired,pin] = viewport::acquire_guarded(
       [&] { return manager.acquire(catalogue,catalogue_consumer); },
       [&] { manager.release(catalogue,catalogue_consumer); });
+  if (composed && acquired.bundle.recipe_version!=3)
+    throw viewport::UsageError("configured composed publication requires warm recipe v3");
   const auto declarations = catalogue_roots(acquired.bundle);
   std::vector<ToolRef> roots;
   for (const auto &[entry,ref] : declarations) roots.push_back(ref);
@@ -176,10 +186,12 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
     if (!(words>>command) || command[0]=='#') continue;
     if (command=="quit" && !(words>>extra)) break;
     const char *status = "invalid_input";
-    if (exposure && command=="open" && !(words>>extra)) {
-      opened = true;
-      status = "ok";
-    } else if (!exposure && command=="open" && (words>>definition>>revision) && !(words>>extra)) {
+    if (command=="open" && (exposure || composed)) {
+      if (!(words>>extra)) {
+        opened = true;
+        status = "ok";
+      }
+    } else if (command=="open" && (words>>definition>>revision) && !(words>>extra)) {
       try {
         const Uuid exact(revision);
         for (const auto &[entry,pin] : declarations)
@@ -199,6 +211,9 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
     return 0;
   }
 
+  if (composed)
+    return run_selected_catalogue(input,manager,std::move(acquired.bundle),pin,
+        catalogue.ref(),owner,nullptr,{}, {},acquisition_started,selection_wait_ms);
   auto recipe = std::move(acquired.bundle);
   recipe.ref = saved ? saved->recipe : BundleRef{new_uuid(),new_uuid()};
   recipe.tools.clear();
@@ -288,6 +303,14 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     const auto started_acquisition = Clock::now();
     const auto actor = new_uuid(), owner = new_uuid();
     const auto context = live ? configured_warm_context() : std::nullopt;
+    if (context && context->composed) {
+      if (saved || !letters.empty() || focus_byte || exposure || live->insertion_slots)
+        throw viewport::UsageError("composed admission uses the configured recipe's declared selection");
+      Toolbox store(env("HCP_WARM_TEST_CONNINFO"),{actor,context->instance,WriterRole::Reader});
+      SharedManager manager(store,{object("00"),object("02")},{},{*context->composed});
+      return run_catalogue(*live,manager,manager.configured_ticket(*context->composed),owner,
+          {},{},started_acquisition,true);
+    }
     if (context && context->publications) {
       if (!saved || !saved->compact)
         throw viewport::UsageError("configured warm publications require a compact population checkpoint");

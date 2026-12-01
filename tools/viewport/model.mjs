@@ -132,7 +132,12 @@ export function validateSnapshot(value) {
   const focalIds = new Set();
   let total = 0, target = [0, 0, 0];
   for (const g of frame.focal_fields) {
-    const id = `${g.kind}:${g.value}`;
+    if (g.level_node !== undefined) {
+      const node = bindings[g.level_node];
+      requireValue(node && (node.role === 'root' || node.role === 'primary_step'),
+        'Focal level must reference a root or primary binding.');
+    }
+    const id = JSON.stringify([g.kind, g.value, g.level_node ?? null]);
     requireValue(!focalIds.has(id), 'Duplicate focal field.');
     focalIds.add(id);
     if (!total) target = [...g.position];

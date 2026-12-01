@@ -107,6 +107,25 @@ void composed_projection(Toolbox &store, const Uuid &owner, const Uuid &actor, c
   for (const auto &stage : stages) manager.release(stage,consumer);
   std::cout << "PASS: exact intermediate and shared memberships through partial expansion, full expansion and refolding\n";
 }
+void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &actor,
+                               const Uuid &epoch) {
+  auto recipe = composed_fixture::folded(owner,actor,epoch);
+  const auto root=recipe.tools[0].ref;
+  composed_fixture::expand(recipe,recipe.tools[7].ref,2);
+  const auto sibling=int(recipe.nodes.size());
+  recipe.nodes.push_back({0,warm::ScaleRole::PrimaryStep,18.75});
+  for (auto &row : recipe.structural_occurrences)
+    if (row.id==OccurrenceId{composed_fixture::expanded_entry,{1}})
+      row.node=sibling;
+  SharedManager manager(store,{object("00")},[](const ObjectKey &) -> std::optional<ColdRecord> {
+    throw Error("composed admission unexpectedly requested cold input");
+  });
+  const auto pin=manager.publish(std::move(recipe));
+  std::cout << "{\"instance\":\"" << owner.str() << "\",\"composed_recipe\":{\"selection\":\""
+            << pin.ref().selection.str() << "\",\"revision\":\"" << pin.ref().revision.str()
+            << "\"}}\n"
+            << "open ignored " << key(root.object) << ' ' << root.revision.str() << '\n';
+}
 }  // namespace
 int main(int argc, char **argv) {
   try {
@@ -131,6 +150,11 @@ int main(int argc, char **argv) {
          {actor}}};
     Administrator admin(conn);
     admin.configure(directory);
+    if (argc == 2 && std::string(argv[1]) == "--seed-composed-admission") {
+      Toolbox store(conn,context);
+      publish_composed_admission(store,instance,actor,epoch);
+      return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "--composed") {
       Toolbox store(conn,context);
       composed_projection(store,instance,actor,epoch);

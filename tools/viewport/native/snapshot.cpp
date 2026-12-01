@@ -46,17 +46,18 @@ CaptureContext context(const assembly::ActiveAssembly &a,
   for (const auto &t : a.shared_recipe().tools)
     if (t.notation) labels.emplace(t.ref.object, std::string(*t.notation));
   std::map<std::string, DisplayContext> selected;
+  const auto version=a.shared_recipe().recipe_version;
   for (const auto &s : a.shared_recipe().selections) {
     const auto aggregate = assembly::occurrence_text({a.study(), {s.entry, {}}});
     if (s.exposure == warm::Exposure::Aggregate)
       selected.emplace(aggregate, DisplayContext{"aggregate", aggregate, {}});
     else
       for (const auto &p : s.parts)
-        selected.emplace(assembly::occurrence_text({a.study(), p}),
+        selected.emplace(assembly::occurrence_text({a.study(), p},version),
                          DisplayContext{"parts", aggregate, {}});
   }
   for (const auto &o : a.origins()) {
-    const auto id = assembly::occurrence_text(o.occurrence);
+    const auto id = assembly::occurrence_text(o.occurrence,version);
     if (o.local) selected.emplace(id, DisplayContext{"standalone", id, {}});
     auto found = selected.find(id);
     if (found != selected.end()) {
@@ -116,7 +117,7 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
   }
   std::map<std::string, const warm::ObjectKey *> origins;
   for (const auto &o : r.origins)
-    need(origins.emplace(assembly::occurrence_text(o.occurrence), &o.definition()).second,
+    need(origins.emplace(assembly::occurrence_text(o.occurrence,r.recipe_version), &o.definition()).second,
          "viewport: duplicate occurrence origin");
   Json particles = Json::array();
   std::set<int> slots;
@@ -169,6 +170,8 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
     total = next;
     focal.push_back({{"kind", kind(p.groups[g].kind)}, {"value", p.groups[g].value},
                     {"position", point(centre[0], centre[1], centre[2])}, {"mass", mass}});
+    if (p.groups[g].level_node >= 0)
+      focal.back()["level_node"] = p.groups[g].level_node;
   }
   if (p.focal_groups.empty())
     for (int axis = 0; axis < 3; ++axis) target[axis] = -number(r.frame_anchor[axis]);
