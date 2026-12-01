@@ -35,6 +35,50 @@ particle records contain the positive represented shares. V3 live branch
 exchange and checkpoint restart follow under
 [#511](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511).
 
+### Qualify the full retained catalogue through Warm v3
+
+The local probe publishes a new composed study from an exact retained v2
+catalogue. It reuses all public definition pins, ordered construction shares,
+memberships, and the recorded geometry. It declares folded letter roots and
+their inactive character and byte paths. A direct one-byte character uses
+the recorded edge from the letter. A multibyte character has its own prefix
+before each byte. This control gives the letter and intervening character
+the owning node at 64 units and the exposed bytes the finer node at 1 unit.
+The definitions retain the construction below the declared byte bindings.
+
+Use an isolated copy of the qualified Warm v2 catalogue store. The
+[multilingual handoff](https://github.com/Human-Cognome-Project/human-cognome-project/pull/520)
+identifies the source publication. Supply the test manager's authorized
+actor and instance and the exact catalogue selection and revision. Apply
+migration 003 to the copy. With Warm integration enabled, build and run
+the probe from the repository root.
+
+```bash
+psql -Xq -v ON_ERROR_STOP=1 --dbname="$HCP_WARM_TEST_CONNINFO" \
+  -f kernels/database/warm/migrations/003-composed-recipes.sql
+cmake --build engine/build --target composed_retained_catalogue_probe viewport_live_study
+engine/build/composed_retained_catalogue_probe \
+  "$MANAGER_ACTOR" "$MANAGER_INSTANCE" "$CATALOGUE_SELECTION" "$CATALOGUE_REVISION" \
+  > composed-context.json
+export HCP_RETAINED_WARM_CONTEXT="$(cat composed-context.json)"
+source engine/build/engine-env.sh
+printf '%s\n' open 'tick 1' 'expand 465 . 0 0/0' 'tick 1' \
+  'expand 465 . 0 0/0 0/1' 'tick 1' 'refold 465' 'tick 1' quit > composed.commands
+env -u HCP_CORE_TEST_CONNINFO -u HCP_LING_TEST_CONNINFO \
+  engine/build/viewport/viewport_live_study --retained --paused --threads 2 --direct \
+  --dt 0.000001 --commands composed.commands > composed.jsonl
+node tools/viewport/tests/check-composed-retained-catalogue.mjs composed.jsonl
+```
+
+The local run re-acquired the new publication with 2,133 folded roots,
+7,977 declared occurrences, and all 3,103 original exact definitions. It
+processed four ordinary FP32 ticks through the Warm-only operator. French
+`í` disclosed C3, then AD, and refolded. Its owning level maintained four
+represented units and its fine level showed the two-unit shares in order.
+At each edit all 2,132 unrelated roots kept their exact state and native
+claims at the completed tick. Composed V5 replay on this catalogue follows
+[#519](https://github.com/Human-Cognome-Project/human-cognome-project/pull/519).
+
 ## Logical header and standalone target — 2026-11-23
 
 Contributor implementation under [#343](https://github.com/Human-Cognome-Project/human-cognome-project/issues/343),
