@@ -7,6 +7,7 @@
 #include <array>
 #include <iostream>
 #include <map>
+#include <tuple>
 
 namespace {
 void check(bool ok, const char *why) { if (!ok) throw std::runtime_error(why); }
@@ -68,6 +69,80 @@ void composed_budget() {
         retried.generation==edit.expected_generation+1 && retried.claims.particles_peak==4,
         "composed exchange retry failed");
   std::cout << "PASS: composed admission and exchange refused genuine capacity shortfalls and retried\n";
+}
+void composed_restart_cover() {
+  using namespace assembly;
+  const auto owner=warm::new_uuid();
+  auto recipe=composed_fixture::single_level_cover(warm::new_uuid(),owner,warm::new_uuid());
+  const warm::OccurrenceId root{7,{}}, a{7,{0}}, b{7,{1}};
+  recipe.selections.front().parts={a,b};
+  const auto source=std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(std::move(recipe),owner,false));
+  const auto submission=[](std::shared_ptr<const ActiveAssembly> selected) {
+    return viewport::retained_population_submission(std::move(selected),field::HostPath::CpuDirect,0,{},
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+  };
+  const auto restart=[&](warm::RecipeTable<warm::OccurrenceId> parts) {
+    auto selections=source->shared_recipe().selections;
+    selections.front().parts=std::move(parts);
+    auto request=submission(std::make_shared<const ActiveAssembly>(source->select_composed(std::move(selections))));
+    auto &pose=request.restart.emplace();
+    pose.frame=request.bindings.frame_anchor;
+    for (const auto &body : request.bindings.bodies)
+      pose.positions.push_back({body.occurrence.source,body.definition,
+          request.bindings.layout.at(body.node).units,{double(pose.positions.size()),0.,0.}});
+    return request;
+  };
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  ActiveSession session(settings);
+  const auto fresh=session.submit_prepared(submission(source),owner);
+  check(fresh.handle.has_value(),"complete child-only selection refused at fresh admission");
+  const auto &handle=*fresh.handle;
+  field::Parameters64 parameters;
+  parameters.dt=0.000001;
+  const auto tick=[&](const ExecutionHandle &active) {
+    return session.tick_prepared(active,owner,parameters).status==field::TickStatus::Ok;
+  };
+  check(tick(handle),"child-only selection failed its ordinary tick");
+  const auto before=viewport::observe(session,owner,handle);
+  const auto check_bodies=[&](const ActiveReport &report,const warm::OccurrenceId &first,
+                             const warm::OccurrenceId &second) {
+    const auto &bodies=report.prepared.particles;
+    check(bodies.size()==2 && std::string_view(bodies[0].occurrence.id)==occurrence_text({handle.study,first},3) &&
+        std::string_view(bodies[1].occurrence.id)==occurrence_text({handle.study,second},3) &&
+        bodies[0].exact_mass==2 && bodies[1].exact_mass==2,
+        "ready selection lost its two exact mass-two occurrences");
+  };
+  check_bodies(before.report,a,b);
+  auto incomplete=restart({a});
+  check(incomplete.bindings.bodies.size()==1 && incomplete.bindings.bodies.front().mass==2,
+        "incomplete restart control must request exactly one mass-two body");
+  const auto resources=incomplete.resources;
+  const auto refused=session.restore_prepared(handle,std::move(incomplete),owner);
+  check(!refused.handle && refused.preparation_status==detail::AdmissionPlanStatus::InvalidInput &&
+        refused.publication.status==field::UpdateStatus::InvalidInput && resources->result().charged_work==0,
+        "uncovered restart must refuse before native preparation");
+  session.accept(before.report,owner);
+  const auto after=viewport::observe(session,owner,handle);
+  const auto &previous_edges=before.report.prepared.participation;
+  const auto &current_edges=after.report.prepared.participation;
+  const auto edge_key=[](const Participation &row) {
+    return std::tie(row.occurrence,row.slot,row.group,row.parent_value,row.ordinal,row.exact_count,row.share);
+  };
+  check(after.report.particles==before.report.particles && after.report.groups==before.report.groups &&
+        std::equal(before.body_records.begin(),before.body_records.end(),after.body_records.begin(),
+                   after.body_records.end(),field::detail::same_handle) &&
+        std::equal(previous_edges.begin(),previous_edges.end(),current_edges.begin(),current_edges.end(),
+                   [&](const auto &x,const auto &y) { return edge_key(x)==edge_key(y); }),
+        "refused restart changed the completed execution");
+  check(tick(handle) && session.completed_ticks(handle)==2,"execution could not tick after refused restart");
+  const auto restored=session.restore_prepared(handle,restart({root,a}),owner);
+  check(restored.handle && !session.ready(handle) && session.completed_ticks(*restored.handle)==0,
+        "restart with the folded remainder did not publish a new generation at tick zero");
+  check_bodies(viewport::observe(session,owner,*restored.handle).report,root,a);
+  std::cout << "PASS: direct composed restart preserves the live cover on refusal and accepts the folded remainder\n";
 }
 void run(int workers, field::HostPath path) {
   using namespace assembly;
@@ -171,6 +246,10 @@ int main(int argc, char **argv) {
   try {
     if (argc==2 && std::string_view(argv[1])=="--composed-budget") {
       composed_budget();
+      return 0;
+    }
+    if (argc==2 && std::string_view(argv[1])=="--composed-restart-cover") {
+      composed_restart_cover();
       return 0;
     }
     if (argc != 3) throw std::runtime_error("workers path required");

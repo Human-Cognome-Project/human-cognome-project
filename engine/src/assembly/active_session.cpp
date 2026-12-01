@@ -66,6 +66,13 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return false;
   }
+  if (composed) {
+    try {
+      source->require_complete_composed_cover();
+    } catch (const warm::Error &) {
+      return false;
+    }
+  }
   const auto &limits = request.capacity.limits();
   const auto scratch = field::detail::PreparedStorage::required_scratch(
       limits,false,request.capacity.profile(),request.capacity.hierarchy_mode());

@@ -17,7 +17,9 @@ case "$mode" in
 esac
 fixture=$("$@" "$package/warm_active_integration" "$seed")
 mapfile -t setup <<< "$fixture"
-test "${#setup[@]}" -eq 2
+publications=1
+if [[ "$mode" = composed-cover ]]; then publications=2; fi
+test "${#setup[@]}" -eq "$((publications+1))"
 HCP_RETAINED_WARM_CONTEXT=${setup[0]}
 export HCP_RETAINED_WARM_CONTEXT
 unset HCP_CORE_TEST_CONNINFO HCP_LING_TEST_CONNINFO
@@ -100,6 +102,14 @@ elif [[ "$mode" = composed-exchange || "$mode" = composed-cover ]]; then
 else
   test "$status" = 0
 fi
+if [[ "$mode" = composed-cover ]]; then
+  printf 'open\ntick 1\nquit\n' > "$evidence/incomplete-commands.txt"
+  status=0
+  HCP_RETAINED_WARM_CONTEXT=${setup[2]} \
+    "$@" "$package/viewport_live_study" --retained --paused --threads 2 --direct \
+    --dt 0.000001 --commands "$evidence/incomplete-commands.txt" > "$evidence/incomplete-events.jsonl" || status=$?
+  test "$status" = 1
+fi
 if [[ "$mode" = composed-restart ]]; then
   receiver="$evidence/warm-only"
   mkdir "$receiver"
@@ -123,4 +133,4 @@ fi
 psql -X -At -v ON_ERROR_STOP=1 --dbname="$HCP_WARM_TEST_CONNINFO" -c \
   'SELECT (SELECT count(*) FROM warm_toolbox.bundle_revision),
           (SELECT count(*) FROM warm_toolbox.bundle_lease)' > "$evidence/warm-after.txt"
-test "$(cat "$evidence/warm-after.txt")" = '1|0'
+test "$(cat "$evidence/warm-after.txt")" = "$publications|0"

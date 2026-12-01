@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {parseSnapshot} from '../model.mjs';
 
 const [mode, path] = process.argv.slice(2);
@@ -47,6 +48,17 @@ if (mode === 'composed-sparse') {
   assert.deepEqual(ticked.observation.execution.body_records, created.observation.execution.body_records);
   console.log('Verified ordinary open and tick with 1,024 folded roots and 2,048 reachable participation rows.');
 } else if (mode === 'composed-cover') {
+  const incomplete = readFileSync(join(dirname(path), 'incomplete-events.jsonl'), 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(incomplete.map(event => event.command),
+    ['catalogue_available', 'open', 'create', 'recipe_release']);
+  assert.equal(incomplete[1].status, 'ok');
+  assert.equal(incomplete[2].status, 'invalid_input');
+  assert.equal(incomplete[2].requested_roots, 1);
+  assert.equal(incomplete[2].observation, undefined);
+  assert.equal(incomplete[3].acquisitions, 1);
+  assert.equal(incomplete[3].releases, 1);
+
   assert.deepEqual(frames.map(event => event.command),
     ['create', 'tick', 'expand', 'expand', 'expand', 'expand', 'expand', 'refold', 'tick']);
   assert.deepEqual(frames.map(event => event.completed_tick), [0, 1, 1, 1, 1, 1, 1, 1, 2]);
@@ -100,7 +112,7 @@ if (mode === 'composed-sparse') {
   assert.deepEqual(exact(refolded), new Map([[root, '4']]));
   assert.deepEqual(exact(ticked), exact(refolded));
   assert.deepEqual(ticked.observation.execution.body_records, refolded.observation.execution.body_records);
-  console.log('Verified atomic refusal, folded remainder, complete child-only cover and weight-four refold at one conceptual level.');
+  console.log('Verified refusal of a fresh incomplete Warm selection and live cover changes at one conceptual level.');
 } else {
   assert.equal(mode, 'composed-branches');
   assert.deepEqual(frames.map(event => event.command),
