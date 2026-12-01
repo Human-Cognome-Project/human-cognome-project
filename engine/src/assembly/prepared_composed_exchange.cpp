@@ -1,11 +1,11 @@
 #include "assembly/prepared_study_owner.h"
+#include "assembly/projection_access.h"
 #include "field/cascade_source.h"
 #include "field/prepared_storage.h"
 
 #include <algorithm>
 #include <chrono>
 #include <map>
-#include <tuple>
 
 namespace assembly::detail {
 namespace {
@@ -25,6 +25,92 @@ ReservedVector<T> table(ReservationDomain *domain, PreparationWork &work,
 
 void require_mapping(bool valid) {
   if (!valid) throw std::logic_error("inconsistent composed exchange mapping");
+}
+
+// Split the declared branch into disjoint masses. Undeclared children remain
+// in their nearest declared whole. Each parcel contributes once per exposed
+// conceptual level, through its deepest represented occurrence on that level.
+struct ConstructionParcel {
+  int parent{-1},level{};
+  std::size_t before{},after{};
+  std::uint64_t remaining{};
+};
+using TransferKey=std::pair<std::size_t,std::size_t>; // Recipient, donor.
+using Transfer=std::pair<const TransferKey,std::uint64_t>;
+using Transfers=std::map<TransferKey,std::uint64_t,std::less<>,ReservationAllocator<Transfer>>;
+
+Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entry,
+    const ReservedVector<AdmissionOccurrenceCommand> &before,
+    const ReservedVector<AdmissionOccurrenceCommand> &after,
+    std::size_t level_count,ReservationDomain *domain,PreparationWork &work) {
+  const auto &rows=ProjectionAccess::rows(projection);
+  const auto begin=std::lower_bound(rows.begin(),rows.end(),entry,[&](const auto &row,auto value) {
+    work.charge(1);
+    return row.source.entry<value;
+  });
+  const auto end=std::upper_bound(begin,rows.end(),entry,[&](auto value,const auto &row) {
+    work.charge(1);
+    return value<row.source.entry;
+  });
+  const auto offset=std::size_t(begin-rows.begin());
+  auto parcels=table<ConstructionParcel>(domain,work,end-begin);
+  const auto body_at=[&](const auto &bodies,const auto &key) {
+    const auto at=std::lower_bound(bodies.begin(),bodies.end(),key,[&](const auto &row,const auto &id) {
+      work.copy_key(row.occurrence); work.copy_key(id);
+      return row.occurrence<id;
+    });
+    return at!=bodies.end() && work.equal(at->occurrence,key) ? std::size_t(at-bodies.begin()) : bodies.size();
+  };
+  for (auto row=begin;row!=end;++row) {
+    const auto index=std::size_t(row-rows.begin());
+    const auto &binding=ProjectionAccess::composition(projection,index);
+    const auto &tool=ProjectionAccess::tool(projection,index,&work);
+    require_mapping(tool.mass && (!binding.parent || *binding.parent>=offset));
+    const auto mass=*tool.mass;
+    const auto parent=binding.parent ? int(*binding.parent-offset) : -1;
+    if (parent>=0) {
+      auto &remaining=parcels.at(parent).remaining;
+      require_mapping(remaining>=mass);
+      remaining-=mass;
+    }
+    parcels.push_back({parent,binding.level_node,body_at(before,row->source),
+                       body_at(after,row->source),mass});
+  }
+  Transfers transfers(std::less<>{},ReservationAllocator<Transfer>(domain));
+  auto old_levels=table<std::size_t>(domain,work,level_count);
+  auto new_levels=table<unsigned char>(domain,work,level_count);
+  for (std::size_t i=0;i<parcels.size();++i) {
+    const auto count=parcels[i].remaining;
+    if (!count) continue;
+    work.elements(level_count,2);
+    old_levels.assign(level_count,before.size());
+    new_levels.assign(level_count,0);
+    for (int at=int(i);at>=0;at=parcels[at].parent) {
+      work.charge(1);
+      const auto &slice=parcels[at];
+      auto &donor=old_levels[slice.level];
+      if (donor==before.size()) donor=slice.before;
+    }
+    for (int at=int(i);at>=0;at=parcels[at].parent) {
+      work.charge(1);
+      const auto &slice=parcels[at];
+      if (slice.after==after.size() || new_levels[slice.level]) continue;
+      new_levels[slice.level]=1;
+      // Prefer a transferred share on the receiving level. A new level
+      // borrows the same parcel's represented state at its construction parent.
+      auto donor=old_levels[slice.level];
+      for (int parent=slice.parent;donor==before.size() && parent>=0;parent=parcels[parent].parent) {
+        work.charge(1);
+        donor=old_levels[parcels[parent].level];
+      }
+      if (donor==before.size()) continue;
+      work.charge(sizeof(Transfer));
+      auto &weight=transfers[{slice.after,donor}];
+      require_mapping(count<=UINT64_MAX-weight);
+      weight+=count;
+    }
+  }
+  return transfers;
 }
 }
 
@@ -172,29 +258,12 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     auto kept_bodies=table<unsigned char>(domain,work,bodies_.size());
     auto field_indexes=table<int>(domain,work,s.field_headers.size());
     auto addresses=table<int>(domain,work,F);
-    auto levels=table<int>(domain,work,scales_.size());
-    auto level_has_body=table<unsigned char>(domain,work,scales_.size());
     old_selected.resize(s.particle_headers.size());
     kept_bodies.resize(bodies_.size());
     field_indexes.resize(s.field_headers.size(),-1);
-    level_has_body.resize(scales_.size());
-    for (const auto &scale : scales_) {
-      work.charge(1);
-      const auto &node=scale.node;
-      levels.push_back(node.parent<0 || node.role==ScaleRole::PrimaryStep ?
-          int(levels.size()) : levels.at(node.parent));
-    }
-    const auto root=std::find_if(recipe.structural_occurrences.begin(),recipe.structural_occurrences.end(),
-        [&](const auto &row) {
-          work.charge(1);
-          return row.id.entry==request.entry && row.id.path.empty();
-        });
-    require_mapping(root!=recipe.structural_occurrences.end());
-    const auto root_level=levels[root->node];
     for (std::size_t i=0;i<bodies_.size();++i) {
       work.charge(1);
       old_selected[bodies_[i].record]=occurrences_[i].occurrence.entry==request.entry;
-      if (old_selected[bodies_[i].record]) level_has_body[levels[occurrences_[i].node]]=1;
     }
     const auto capacity=[&](field::Budget kind,std::size_t required) {
       if (required<=limits[kind]) return true;
@@ -214,12 +283,11 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       return capacity(kind,cursor+1);
     };
     std::size_t particle_address=0,field_address=0;
-    struct Incoming {
-      int anchor_level;
-      std::size_t body;
-      field::UpdateCommand command;
-    };
-    auto incoming=table<Incoming>(domain,work,P);
+    const auto transfers=branch_transfers(source_->projection_,request.entry,occurrences_,
+        plan.occurrences(),scales_.size(),domain,work);
+    auto anchors=table<Handle>(domain,work,transfers.size());
+    auto weights=table<std::uint64_t>(domain,work,transfers.size());
+    auto groups=table<field::PlacementExchangeGroup>(domain,work,P);
     for (std::size_t i=0;i<P;++i) {
       const auto &row=plan.occurrences()[i];
       const auto at=std::lower_bound(occurrences_.begin(),occurrences_.end(),row.occurrence,
@@ -228,63 +296,42 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
             return candidate.occurrence<key;
           });
       auto command=plan.commands()[row.command];
+      const auto first=transfers.lower_bound({i,0}),last=transfers.lower_bound({i+1,0});
       if (at!=occurrences_.end() && work.equal(at->occurrence,row.occurrence)) {
         const auto j=std::size_t(at-occurrences_.begin());
         const auto claim=bodies_[j];
         require_mapping(at->node==row.node && work.equal(at->definition,row.definition));
-        if (s.source_masses[claim.record]==*command.exact_mass) {
-          kept_bodies[j]=1;
-          next_bodies.push_back(claim);
-          body_refs.push_back(UpdateRef::existing(claim));
+        kept_bodies[j]=1;
+        next_bodies.push_back(claim);
+        body_refs.push_back(UpdateRef::existing(claim));
+        const bool same_donor=first==last || (first->first.second==j && std::next(first)==last);
+        if (same_donor && s.source_masses[claim.record]==*command.exact_mass)
           continue;
-        }
+        command.operation=UpdateOp::ReweightParticle;
+        command.first=body_refs.back();
+      } else {
+        if (!allocate(particle_address,field::Budget::Potential,bodies_)) return out;
+        command.address=int(particle_address-1);
+        next_bodies.push_back({});
+        body_refs.push_back(UpdateRef::pending(int(commands.size())));
       }
       require_mapping(row.occurrence.entry==request.entry);
-      if (!allocate(particle_address,field::Budget::Potential,bodies_)) return out;
-      command.address=int(particle_address-1);
-      // Keep starts in the nearest occupied level of this entry's scale
-      // ancestry. Never combine physical masses from distinct levels.
-      auto level=levels[row.node];
-      while (level>=0 && !level_has_body[level]) {
-        work.charge(1);
-        const auto parent=scales_[level].node.parent;
-        level=parent<0 ? -1 : levels[parent];
-      }
-      // A construction branch may bind to a sibling scale. Its owning
-      // occurrence supplies the fallback when that scale has no live start.
-      if (level<0 && level_has_body[root_level]) level=root_level;
-      if (level<0) {
+      if (first==last) {
         out.preparation=work.result();
         out.publication.status=UpdateStatus::Unsupported;
         return out;
       }
-      incoming.push_back({level,i,command});
-      body_refs.push_back({});
-      next_bodies.push_back({});
-    }
-    std::sort(incoming.begin(),incoming.end(),[&](const auto &a,const auto &b) {
-      work.charge(1);
-      return std::tie(a.anchor_level,a.body)<std::tie(b.anchor_level,b.body);
-    });
-    auto anchors=table<Handle>(domain,work,bodies_.size());
-    auto groups=table<field::PlacementExchangeGroup>(domain,work,scales_.size());
-    for (const auto &input : incoming) {
-      work.charge(1);
-      if (groups.empty() || input.anchor_level!=incoming[groups.back().incoming_begin].anchor_level) {
-        const auto first=anchors.size();
-        for (std::size_t i=0;i<bodies_.size();++i) {
-          work.charge(1);
-          if (old_selected[bodies_[i].record] && levels[occurrences_[i].node]==input.anchor_level)
-            anchors.push_back(bodies_[i]);
-        }
-        groups.push_back({first,anchors.size()-first,commands.size(),0});
+      const auto begin=anchors.size();
+      for (auto at=first;at!=last;++at) {
+        work.charge(1);
+        anchors.push_back(bodies_[at->first.second]);
+        weights.push_back(at->second);
       }
-      ++groups.back().incoming_count;
-      auto intrinsic=plan.intrinsics()[input.body];
+      groups.push_back({begin,anchors.size()-begin,commands.size(),1});
+      auto intrinsic=plan.intrinsics()[i];
       intrinsic.command=intrinsic.order=commands.size();
-      body_refs[input.body]=UpdateRef::pending(int(commands.size()));
       intrinsics.push_back(intrinsic);
-      commands.push_back(input.command);
+      commands.push_back(command);
     }
     for (std::size_t i=0;i<F;++i) {
       const auto &row=plan.fields()[i];
@@ -396,7 +443,8 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
         intrinsics.data(),intrinsics.size(),hierarchy,request.placement_work,1,
         request.hierarchy_work,true,false,focus.empty()?&empty_focus:focus.data(),focus.size(),
         anchors.empty()?nullptr:anchors.data(),anchors.size(),
-        groups.empty()?nullptr:groups.data(),groups.size(),nullptr,true);
+        groups.empty()?nullptr:groups.data(),groups.size(),nullptr,true,
+        weights.empty()?nullptr:weights.data());
     if (out.publication.status==UpdateStatus::Ok) {
       require_mapping(s.failure_point!=7 && s.completed_ticks==tick &&
                       s.generation==out.publication.generation);

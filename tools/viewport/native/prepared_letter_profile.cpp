@@ -678,39 +678,53 @@ assembly::PreparedStudySubmission retained_population_submission(
   constexpr std::uint64_t max_commands = 1<<20;
   std::uint64_t groups=primary.fields.size();
   if (composed) {
-    // Every declaration can appear once. Native claims overlap until the new
-    // ledger is ready. Each level owns its own sibling, parent and group fields.
+    // Claims overlap until publication. A surviving occurrence or field
+    // keeps its claim, so peak occupancy fits the union of declarations.
     std::map<warm::ObjectKey,const warm::Tool *> tools;
-    std::set<warm::ObjectKey> membership_targets;
-    for (const auto &tool : recipe.tools) {
+    for (const auto &tool : recipe.tools)
       tools.emplace(tool.ref.object,&tool);
-      for (const auto &member : tool.member_of) membership_targets.insert(member.object);
-    }
-    auto fields=primary.fields;
-    std::vector<int> levels;
-    for (const auto &node : recipe.nodes)
-      levels.push_back(node.parent<0 || node.role==warm::ScaleRole::PrimaryStep ?
-          int(levels.size()) : levels.at(node.parent));
+    using Field=std::tuple<GroupKind,warm::ObjectKey,int>;
+    struct Entry {
+      std::uint64_t bodies{}, edges{};
+      std::set<Field> fields;
+    };
+    std::map<std::uint64_t,Entry> entries;
+    std::set<Field> fields;
+    std::map<warm::OccurrenceId,int> levels;
     reserved_edges=0;
-    std::set<int> used_levels;
-    for (const auto &row : recipe.structural_occurrences) {
-      const auto level=levels.at(row.node);
-      const auto &tool=*tools.at(row.definition);
-      reserved_edges+=1+tool.parents.size()+membership_targets.size();
-      if (reserved_edges>max_commands)
+    const auto add=[&](Entry &entry,GroupKind kind,const warm::ObjectKey &object,int level) {
+      if (++reserved_edges>max_commands)
         throw field::CapacityError({Budget::Participation,reserved_edges,max_commands});
-      fields.emplace(GroupKind::SiblingDefinition,row.definition,level);
+      ++entry.edges;
+      fields.emplace(kind,object,level);
+      entry.fields.emplace(kind,object,level);
+    };
+    for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
+      const auto row=source->projected_occurrence(i);
+      const auto level=row.composition->level_node;
+      const auto &tool=*tools.at(row.definition.object);
+      auto &entry=entries[row.key.source.entry];
+      ++entry.bodies;
+      levels.emplace(row.key.source,level);
+      add(entry,GroupKind::SiblingDefinition,row.definition.object,level);
       for (const auto &parent : tool.parents)
-        fields.emplace(GroupKind::ParentValue,parent.target.object,level);
-      if (used_levels.insert(level).second)
-        for (const auto &target : membership_targets)
-          fields.emplace(GroupKind::Membership,target,level);
+        add(entry,GroupKind::ParentValue,parent.target.object,level);
     }
-    const auto declared=recipe.structural_occurrences.size();
-    reserved_particles=potential=2*declared;
-    groups=2*fields.size();
-    commands=declared+fields.size()+reserved_edges;
-    batch=2*commands;
+    const auto members=source->composed_membership_inventory();
+    for (std::size_t i=0;i<members.contribution_count();++i) {
+      const auto member=members.contribution(i);
+      const auto &id=member.occurrence.source;
+      add(entries.at(id.entry),member.kind,member.target.object,levels.at(id));
+    }
+    reserved_particles=potential=recipe.structural_occurrences.size();
+    groups=fields.size();
+    commands=reserved_particles+groups+reserved_edges;
+    // A batch can remove and insert the edited entry's ledgers. All other
+    // entries retain their claims and participation.
+    for (const auto &[entry,extent] : entries) {
+      (void)entry;
+      batch=std::max(batch,extent.bodies+extent.fields.size()+2*extent.edges);
+    }
   }
   const auto reserved_rows=reserved_particles+groups+reserved_edges;
   if (commands>max_commands)

@@ -265,7 +265,8 @@ void Placement::build_point_exchange() {
       math.invalid(b.create_cmp_le(mass,math.f(0)));
       auto *exact=b.create_cast(input(1,i),PrimitiveType::f64);
       auto *represented=b.create_cast(b.create_cast(exact,h_.real_type()),PrimitiveType::f64);
-      math.invalid(b.create_cmp_ne(mass,b.create_select(branch_anchor,represented,exact)));
+      math.invalid(b.create_select(branch_anchor,b.create_cmp_lt(mass,represented),
+                                   b.create_cmp_ne(mass,exact)));
       accumulate_exchange(b,math,sum,bodies,row,b.create_select(branch_anchor,exact,mass));
     }
     const auto state=finish_exchange(b,math,sum);
@@ -276,8 +277,18 @@ void Placement::build_point_exchange() {
     {
       auto group_guard=b.get_loop_guard(incoming);
       auto *rank=b.get_loop_index(incoming);
-      for (int k=0;k<6;++k)
-        b.create_global_store(b.create_external_ptr(requests,{b.get_int32(3+k),rank}),state[k]);
+      auto *single=b.create_logical_and(branch_anchor,
+          b.create_cmp_eq(b.create_sub(end,first),b.get_int32(1)));
+      const auto direct=b.create_if(single);
+      for (bool copy : {true,false}) {
+        auto use=b.get_if_guard(direct,copy);
+        auto *row=copy ? b.create_cast(input(0,first),PrimitiveType::i32) : nullptr;
+        for (int k=0;k<6;++k) {
+          auto *value=copy ? b.create_cast(b.create_global_load(
+              b.create_external_ptr(bodies,{b.get_int32(kPosX+k),row})),PrimitiveType::f64) : state[k];
+          b.create_global_store(b.create_external_ptr(requests,{b.get_int32(3+k),rank}),value);
+        }
+      }
     }
   }
   point_exchange_=engine::CompiledKernel(*h_.runtime_,
@@ -309,10 +320,10 @@ PlacementResult Placement::stage_exchange(std::uint64_t expected,
     const PlacementIntrinsic *inputs, std::size_t body_count,
     const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     std::uint64_t work, std::uint64_t cells,
-    const PlacementExchangeGroup *groups, std::size_t group_count, bool branch_anchor) {
+    const PlacementExchangeGroup *groups, std::size_t group_count, const std::uint64_t *transfer_counts) {
   if (h_.prepared_->capacity.independent_fields())
     return stage_point_exchange(expected,commands,command_count,inputs,body_count,
-                                outgoing,outgoing_count,work,groups,group_count,branch_anchor);
+                                outgoing,outgoing_count,work,groups,group_count,transfer_counts);
   if (!outgoing || !outgoing_count) {
     PlacementResult result;
     result.status = PlacementStatus::InvalidInput;
@@ -327,9 +338,10 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     const UpdateCommand *commands, std::size_t count, const PlacementIntrinsic *inputs,
     std::size_t bodies, const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     std::uint64_t work, const PlacementExchangeGroup *groups, std::size_t group_count,
-    bool branch_anchor) {
+    const std::uint64_t *transfer_counts) {
   auto &s=*h_.prepared_;
   const auto &limits=s.capacity.limits();
+  const bool branch_anchor=transfer_counts!=nullptr;
   PlacementResult out;
   out.generation=s.generation;
   if (!h_.ready_) return out;
@@ -338,61 +350,91 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   out.status=PlacementStatus::InvalidInput;
   if (!commands || !inputs || !outgoing || !groups || !group_count ||
       group_count>bodies || group_count>outgoing_count || bodies>count ||
-      (branch_anchor ? outgoing_count>s.live.particles : outgoing_count!=s.live.particles)) return out;
+      (!branch_anchor && outgoing_count!=s.live.particles)) return out;
   const auto exhaust=[&](Budget budget,std::uint64_t required,std::uint64_t allowed) {
     out.status=PlacementStatus::CapacityExhausted;
     out.failure={budget,required,allowed};
     return out;
   };
   if (count>limits[Budget::Batch]) return exhaust(Budget::Batch,count,limits[Budget::Batch]);
-  if (s.live.particles+bodies>limits[Budget::Particles])
-    return exhaust(Budget::Particles,s.live.particles+bodies,limits[Budget::Particles]);
+  std::size_t fresh=0;
+  constexpr auto exact_double_limit=UINT64_C(1)<<53;
+  for (std::size_t i=0;i<bodies;++i) {
+    const auto &in=inputs[i];
+    const auto op=commands[i].operation;
+    if (in.command!=i || in.order!=i ||
+        (op!=UpdateOp::DefineParticle && !(branch_anchor && op==UpdateOp::ReweightParticle)) ||
+        !in.geometry.complete || !in.geometry.definition || !in.geometry.revision ||
+        !commands[i].exact_mass || !*commands[i].exact_mass ||
+        (!branch_anchor && *commands[i].exact_mass>exact_double_limit) ||
+        in.mass!=double(*commands[i].exact_mass) ||
+        !radius_supported(in.radius)) return out;
+    fresh+=op==UpdateOp::DefineParticle;
+  }
+  if (s.live.particles+fresh>limits[Budget::Particles])
+    return exhaust(Budget::Particles,s.live.particles+fresh,limits[Budget::Particles]);
+  // Each recipient can use a subset of a source claim. Page the groups
+  // through the reserved native input when a donor supplies several groups.
+  const auto row_limit=std::size_t(h_.particles_);
+  std::size_t old_end=0,new_end=0,page_count=1,page_rows=0;
+  for (std::size_t i=0;i<group_count;++i) {
+    const auto &group=groups[i];
+    if (group.outgoing_begin!=old_end || group.incoming_begin!=new_end ||
+        !group.outgoing_count || !group.incoming_count ||
+        group.outgoing_count>row_limit || group.outgoing_count>outgoing_count-old_end ||
+        group.incoming_count>bodies-new_end) return out;
+    if (group.outgoing_count>row_limit-page_rows) {
+      ++page_count;
+      page_rows=0;
+    }
+    page_rows+=group.outgoing_count;
+    old_end+=group.outgoing_count;
+    new_end+=group.incoming_count;
+  }
+  if (old_end!=outgoing_count || new_end!=bodies) return out;
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
   std::uint64_t sort_width=0;
-  for (auto width=outgoing_count; width>1; width>>=1) ++sort_width;
-  const auto required=s.new_row_values.size()+request_values_.size()+point_exchange_values_.size()+
-      keep_values_.size()+8*count+(64+4*sort_width)*outgoing_count+64*(bodies+group_count);
+  for (auto width=std::min(outgoing_count,row_limit); width>1; width>>=1) ++sort_width;
+  const auto required=s.new_row_values.size()+request_values_.size()+
+      page_count*point_exchange_values_.size()+keep_values_.size()+
+      8*count+(64+4*sort_width)*outgoing_count+64*(bodies+group_count);
   if (work>limits[Budget::PlacementWork] || required>work)
     return exhaust(Budget::PlacementWork,std::max(work,required),std::min(work,limits[Budget::PlacementWork]));
   out.work=required;
-  const auto stride=s.capacity.command_capacity();
-  std::fill(request_values_.begin(),request_values_.end(),0);
-  for (std::size_t i=0;i<bodies;++i) {
-    const auto &in=inputs[i];
-    if (in.command!=i || in.order!=i || commands[i].operation!=UpdateOp::DefineParticle ||
-        !in.geometry.complete || !in.geometry.definition || !in.geometry.revision ||
-        !commands[i].exact_mass || !*commands[i].exact_mass ||
-        (!branch_anchor && *commands[i].exact_mass>(UINT64_C(1)<<53)) ||
-        in.mass!=double(*commands[i].exact_mass) ||
-        !radius_supported(in.radius)) return out;
-    request_values_[i]=in.mass;
-    request_values_[stride+i]=in.radius;
-    request_values_[2*stride+i]=double(i);
-  }
+
   std::fill(keep_values_.begin(),keep_values_.end(),0);
-  auto *records=point_exchange_values_.data();
-  const auto row_stride=std::size_t(h_.particles_)+1;
-  auto *masses=records+row_stride;
-  auto *old_offsets=masses+row_stride;
-  auto *new_offsets=old_offsets+row_stride;
   std::uint64_t total_mass=0;
-  constexpr auto exact_double_limit=UINT64_C(1)<<53;
-  for (std::size_t i=0;i<outgoing_count;++i) {
-    const auto &claim=outgoing[i];
-    const auto row=claim.record;
-    if (row<0 || row>=h_.particles_ || !claim.context || !same_handle(claim,s.particle_headers[row])) {
-      out.status=PlacementStatus::Stale;
-      return out;
+  for (std::size_t i=0;i<group_count;++i) {
+    const auto &group=groups[i];
+    std::uint64_t old_mass=0,new_mass=0;
+    for (auto j=group.outgoing_begin;j<group.outgoing_begin+group.outgoing_count;++j) {
+      const auto &claim=outgoing[j];
+      const auto row=claim.record;
+      if (row<0 || row>=h_.particles_ || !claim.context || !same_handle(claim,s.particle_headers[row])) {
+        out.status=PlacementStatus::Stale;
+        return out;
+      }
+      const int marker=branch_anchor ? int(i)+1 : 1;
+      if (keep_values_[row]==marker) return out;
+      keep_values_[row]=marker;
+      const auto mass=s.source_masses[row];
+      if (branch_anchor) {
+        if (!transfer_counts[j] || transfer_counts[j]>mass) return out;
+      } else {
+        if (!mass || mass>exact_double_limit-total_mass) {
+          out.status=PlacementStatus::Unsupported;
+          return out;
+        }
+        total_mass+=mass;
+        old_mass+=mass;
+      }
     }
-    if (keep_values_[row]) return out;
-    keep_values_[row]=1;
-    records[i]=row;
-    const auto mass=s.source_masses[row];
-    if (!mass || (!branch_anchor && mass>exact_double_limit-total_mass)) {
-      out.status=PlacementStatus::Unsupported;
-      return out;
+    for (auto j=group.incoming_begin;!branch_anchor && j<group.incoming_begin+group.incoming_count;++j) {
+      const auto mass=*commands[j].exact_mass;
+      if (mass>exact_double_limit-new_mass) return out;
+      new_mass+=mass;
     }
-    if (!branch_anchor) total_mass+=mass;
+    if (!branch_anchor && old_mass!=new_mass) return out;
   }
   std::size_t retired=0;
   for (std::size_t i=0;!branch_anchor && i<count;++i) if (commands[i].operation==UpdateOp::RetireParticle) {
@@ -404,52 +446,60 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     ++retired;
   }
   if (!branch_anchor && retired!=outgoing_count) return out;
-  old_offsets[0]=new_offsets[0]=0;
-  std::size_t old_end=0,new_end=0;
-  for (std::size_t i=0;i<group_count;++i) {
-    const auto &group=groups[i];
-    if (group.outgoing_begin!=old_end || group.incoming_begin!=new_end ||
-        !group.outgoing_count || !group.incoming_count ||
-        group.outgoing_count>outgoing_count-old_end || group.incoming_count>bodies-new_end) return out;
-    old_end+=group.outgoing_count;
-    new_end+=group.incoming_count;
-    old_offsets[i+1]=old_end;
-    new_offsets[i+1]=new_end;
-    // Preserve the physical-record summation order of the former mask scan.
-    std::sort(records+group.outgoing_begin,records+old_end);
-    std::uint64_t old_mass=0,new_mass=0;
-    for (auto j=group.outgoing_begin;j<old_end;++j) {
-      masses[j]=s.source_masses[records[j]];
-      if (!branch_anchor) old_mass+=masses[j];
-    }
-    for (auto j=group.incoming_begin;!branch_anchor && j<new_end;++j) {
-      const auto mass=*commands[j].exact_mass;
-      if (mass>exact_double_limit-new_mass) return out;
-      new_mass+=mass;
-    }
-    // Adding another conceptual level uses the branch centre without counting
-    // it as a transfer of physical mass between representations.
-    if (!branch_anchor && old_mass!=new_mass) return out;
+  const auto stride=s.capacity.command_capacity();
+  std::fill(request_values_.begin(),request_values_.end(),0);
+  for (std::size_t i=0;i<bodies;++i) {
+    request_values_[i]=inputs[i].mass;
+    request_values_[stride+i]=inputs[i].radius;
+    request_values_[2*stride+i]=double(i);
   }
-  if (old_end!=outgoing_count || new_end!=bodies) return out;
   try {
     h_.validate_prepared_bindings();
-    engine::upload(*point_exchange_rows_,records,point_exchange_values_.size()*sizeof(std::uint64_t));
     engine::upload(*requests_,request_values_.data(),request_values_.size()*sizeof(double));
-    out.upload_bytes=point_exchange_values_.size()*sizeof(std::uint64_t)+request_values_.size()*sizeof(double);
-    reduce_point_exchange(int(group_count),branch_anchor);
-    // The native reduction's centre and velocity become the transient
-    // replacement rows directly. Coincident parts require no search.
-    initialize(int(bodies),point_exchange_mode);
-    h_.runtime_->synchronize();
-    ++out.synchronizations;
-    std::array<std::uint64_t,2> diagnostics{};
-    engine::readback(*counts_,diagnostics.data(),sizeof(diagnostics));
-    out.readback_bytes=sizeof(diagnostics);
-    out.exchange_record_visits=diagnostics[1];
-    if (diagnostics[0] || diagnostics[1]!=outgoing_count) {
-      out.status=PlacementStatus::InvalidNumerics;
-      return out;
+    out.upload_bytes=request_values_.size()*sizeof(double);
+    auto *records=point_exchange_values_.data();
+    const auto row_stride=row_limit+1;
+    auto *masses=records+row_stride;
+    auto *old_offsets=masses+row_stride;
+    auto *new_offsets=old_offsets+row_stride;
+    for (std::size_t begin=0;begin<group_count;) {
+      std::size_t end=begin,used=0;
+      old_offsets[0]=0;
+      new_offsets[0]=groups[begin].incoming_begin;
+      while (end<group_count && groups[end].outgoing_count<=row_limit-used) {
+        const auto &group=groups[end];
+        for (std::size_t j=0;j<group.outgoing_count;++j) {
+          const auto row=outgoing[group.outgoing_begin+j].record;
+          records[used+j]=row;
+          keep_values_[row]=int(j);
+        }
+        // Use the same native-record order for each exact weighted reduction.
+        std::sort(records+used,records+used+group.outgoing_count);
+        for (auto j=used;j<used+group.outgoing_count;++j)
+          masses[j]=branch_anchor ? transfer_counts[group.outgoing_begin+keep_values_[records[j]]] :
+                                    s.source_masses[records[j]];
+        used+=group.outgoing_count;
+        old_offsets[end-begin+1]=used;
+        new_offsets[end-begin+1]=group.incoming_begin+group.incoming_count;
+        ++end;
+      }
+      const auto bytes=point_exchange_values_.size()*sizeof(std::uint64_t);
+      engine::upload(*point_exchange_rows_,records,bytes);
+      out.upload_bytes+=bytes;
+      reduce_point_exchange(int(end-begin),branch_anchor);
+      // Stage completed anchor reductions in the existing transient rows.
+      if (end==group_count) initialize(int(bodies),point_exchange_mode);
+      h_.runtime_->synchronize();
+      ++out.synchronizations;
+      std::array<std::uint64_t,2> diagnostics{};
+      engine::readback(*counts_,diagnostics.data(),sizeof(diagnostics));
+      out.readback_bytes+=sizeof(diagnostics);
+      out.exchange_record_visits+=diagnostics[1];
+      if (diagnostics[0] || diagnostics[1]!=used) {
+        out.status=PlacementStatus::InvalidNumerics;
+        return out;
+      }
+      begin=end;
     }
     out.placements=bodies;
     out.status=PlacementStatus::Ok;

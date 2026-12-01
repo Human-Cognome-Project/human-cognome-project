@@ -101,7 +101,8 @@ void Harness::prepare_update_execution() {
   const int p = particles_, g = groups_, gs = std::max(g, 1), n = p + g,
             threads = runtime_->cpu_threads();
   // Validation: [P state | G state | P wake | E edits | C edits].
-  // State 0 absent, -1 retired, P=1 survivor/>=2 command+2;
+  // State 0 absent, -1 retired, P=1 survivor/>=2 command+2.
+  // P wake bit 0 schedules the body. Bit 1 marks a staged survivor.
   // G=1 untouched/2 changed/>=3 command+3. Scratch row names are remapped to
   // actual NodeManager results only after numerical preflight succeeds.
   {
@@ -330,15 +331,19 @@ void Harness::prepare_update_execution() {
         auto fresh = b.get_if_guard(
             b.create_if(b.create_cmp_gt(state, b.get_int32(1))), true);
         auto *command = b.create_sub(state, b.get_int32(2));
-        for (int field = 0; field < kParticleFieldCount; ++field)
+        for (int field = 0; field < kForceX; ++field)
           write(b, particles, cell(b, field, target),
                 profile_.wide() && field <= kPosZ
                     ? detail::publish_position(
                           b, read(b, starts, cell(b, field, command)),
                           profile_.body_fraction_bits)
                     : b.create_cast(read(b, starts, cell(b, field, command)), f));
-        // Test adapter supplies a validated initial determiner, not survivor
-        // state.
+        auto new_claim = b.get_if_guard(b.create_if(b.create_cmp_lt(
+            read(b,v,{plus(b,row,n)}),b.get_int32(2))),true);
+        for (int field = kForceX; field < kParticleFieldCount; ++field)
+          write(b,particles,cell(b,field,target),
+                b.create_cast(read(b,starts,cell(b,field,command)),f));
+        // Test adapter supplies a validated initial determiner.
         write(b, determined, {target}, b.create_cast(read(b, starts, cell(b, 11, command)), f));
         for (int j = 0; j < 2; ++j)
           write(b, ps, cell(b, j, target), b.get_int32(0));
@@ -675,7 +680,7 @@ UpdateResult Harness::stage_current_admission(
     bool bootstrap, const UpdateRef *focus, std::size_t focus_count,
     const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     const PlacementExchangeGroup *exchange_groups, std::size_t exchange_group_count,
-    const FrameAnchor *starts, bool branch_anchor) {
+    const FrameAnchor *starts, bool branch_anchor, const std::uint64_t *transfer_counts) {
   UpdateResult out;
   if (!prepared_ || !ready_) {
     out.status = UpdateStatus::Unready;
@@ -693,7 +698,8 @@ UpdateResult Harness::stage_current_admission(
     return out;
   }
   const bool independent = prepared_->capacity.independent_fields();
-  if (branch_anchor && (!independent || bootstrap || !commit || starts)) return out;
+  if (branch_anchor && (!independent || bootstrap || !commit || starts ||
+                        (bodies && (!outgoing || !transfer_counts)))) return out;
   if (bootstrap && (prepared_->populated || prepared_->live.references() ||
                     live_hierarchy_installed() || (!independent && !focus_count) ||
                     (focus_count && !focus))) {
@@ -705,6 +711,8 @@ UpdateResult Harness::stage_current_admission(
   if ((exchange_groups || exchange_group_count) &&
       (!outgoing || !exchange_groups || !exchange_group_count)) return out;
   if (starts && ((bootstrap && !commit) || (!bootstrap && !independent) || outgoing)) return out;
+  for (std::size_t i=0;commands && i<count;++i)
+    if (commands[i].operation==UpdateOp::ReweightParticle && (!branch_anchor || i>=bodies)) return out;
   PlacementResult empty;
   empty.status=PlacementStatus::Ok;
   const auto placed = branch_anchor && !bodies ? empty : (starts || (bootstrap && independent))
@@ -712,7 +720,7 @@ UpdateResult Harness::stage_current_admission(
       : outgoing
       ? placement_->stage_exchange(expected, commands, count, intrinsics, bodies,
                                     outgoing, outgoing_count, placement_work, placement_cells,
-                                    exchange_groups, exchange_group_count,branch_anchor)
+                                    exchange_groups, exchange_group_count,transfer_counts)
       : placement_->stage(expected, commands, count, intrinsics,
                                          bodies, placement_work, placement_cells,
                                          bootstrap, focus, focus_count);
@@ -870,11 +878,12 @@ UpdateResult Harness::update_prepared_impl(
   detail::PreparedCounts candidate = s.live;
   if (replace_focus)
     candidate.focus = focus_count;
-  std::size_t pclaims = 0, gclaims = 0;
+  std::size_t pclaims = 0, gclaims = 0, reweighted = 0;
   for (std::size_t c = 0; c < count; ++c) {
     const auto &cmd = s.commands[c];
     if ((cmd.exact_mass &&
-         (cmd.operation != UpdateOp::DefineParticle || !*cmd.exact_mass)) ||
+         ((cmd.operation != UpdateOp::DefineParticle && cmd.operation != UpdateOp::ReweightParticle) ||
+          !*cmd.exact_mass)) ||
         (cmd.exact_count &&
          ((cmd.operation != UpdateOp::InsertParticipation &&
            cmd.operation != UpdateOp::ReplaceParticipation) ||
@@ -885,6 +894,19 @@ UpdateResult Harness::update_prepared_impl(
         ++pclaims;
         ++candidate.particles;
         break;
+      case UpdateOp::ReweightParticle: {
+        if (!generated_commit || bootstrap || !independent || !refresh || !cmd.exact_mass)
+          return reject(UpdateStatus::Unsupported);
+        const auto h=cmd.first.handle;
+        if (cmd.first.command>=0 || !h.context || h.record<0 || h.record>=p ||
+            !same(s.particle_headers[h.record],h) || s.validation[h.record]!=1)
+          return reject(UpdateStatus::Stale);
+        s.validation[h.record]=int(c)+2;
+        s.validation[n+h.record]=3;
+        s.prospective_source_masses[h.record]=*cmd.exact_mass;
+        ++reweighted;
+        break;
+      }
       case UpdateOp::DefineField:
         ++gclaims;
         ++candidate.fields;
@@ -1136,7 +1158,7 @@ UpdateResult Harness::update_prepared_impl(
     return reject(UpdateStatus::Ok);
   }
   bool changed =
-      pclaims || gclaims || candidate.particles != s.live.particles ||
+      pclaims || gclaims || reweighted || candidate.particles != s.live.particles ||
       candidate.fields != s.live.fields || candidate.edges != s.live.edges ||
       candidate.contacts != s.live.contacts;
   for (std::size_t row = 0; row < std::min(candidate.edges, s.live.edges);
@@ -1191,7 +1213,7 @@ UpdateResult Harness::update_prepared_impl(
       const auto &edge = pair.first[row];
       const int state = s.validation[p + edge.second.record];
       if (state != 1 && s.validation[edge.first.record] > 0)
-        s.validation[n + edge.first.record] = 1;
+        s.validation[n + edge.first.record] |= 1;
     }
   for (std::size_t c = 0; c < count; ++c) {
     const auto &cmd = s.commands[c];
@@ -1206,9 +1228,9 @@ UpdateResult Harness::update_prepared_impl(
         resolve(cmd.second, true, b);
       }
       if (s.validation[a.record] > 0)
-        s.validation[n + a.record] = 1;
+        s.validation[n + a.record] |= 1;
       if (s.validation[b.record] > 0)
-        s.validation[n + b.record] = 1;
+        s.validation[n + b.record] |= 1;
     }
   }
   // Candidate group CSR: source order preserved, no numerical-slot sorting.
@@ -1397,6 +1419,8 @@ UpdateResult Harness::update_prepared_impl(
         s.particle_headers[s.resolved[c].record] = s.resolved[c];
         s.source_masses[s.resolved[c].record] = cmd.exact_mass.value_or(0);
       }
+      if (cmd.operation == UpdateOp::ReweightParticle)
+        s.source_masses[cmd.first.handle.record]=*cmd.exact_mass;
       if (cmd.operation == UpdateOp::DefineField)
         s.field_headers[s.resolved[c].record] = s.resolved[c];
     }

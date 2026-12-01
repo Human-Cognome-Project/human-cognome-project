@@ -753,7 +753,8 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
       bool repair = r.plan[PriorSlot * a.H + slot] < 0;
       if (!repair) {
         const auto same_source = [&](int old, int next) {
-          return same_handle(s.particle_headers[a.sources[old]],
+          return s.validation[a.P+a.G+r.sources[next]]<2 &&
+                 same_handle(s.particle_headers[a.sources[old]],
                              s.prospective_particles[r.sources[next]]) &&
                  a.ratios[old] == r.ratios[next] &&
                  a.ratios[a.S + old] == r.ratios[a.S + next] &&
@@ -911,7 +912,7 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
       }
       if (different) {
         changed = true;
-        s.validation[a.P + a.G + body] = 1;
+        s.validation[a.P + a.G + body] |= 1;
       }
     }
     for (int slot = 0; slot < a.H; ++slot) {
@@ -930,13 +931,13 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
                j < a.config(CoverBegin, slot) + a.config(CoverCount, slot);
                ++j) {
             charge();
-            s.validation[a.P + a.G + a.coverage[j]] = 1;
+            s.validation[a.P + a.G + a.coverage[j]] |= 1;
           }
         if (present)
           for (int j = config(CoverBegin, slot);
                j < config(CoverBegin, slot) + config(CoverCount, slot); ++j) {
             charge();
-            s.validation[a.P + a.G + r.coverage[j]] = 1;
+            s.validation[a.P + a.G + r.coverage[j]] |= 1;
           }
       }
       if (present && repair) {

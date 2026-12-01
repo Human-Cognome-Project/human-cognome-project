@@ -58,6 +58,7 @@ class MembershipFields {
   const warm::ToolRef &target(const Row &,detail::PreparationWork * = nullptr) const;
   std::uint32_t retain_target(const warm::ToolRef &,detail::PreparationWork &);
   friend MembershipFields membership_fields(const LetterProjection &, MembershipBasis);
+  friend class ActiveAssembly;
   friend class detail::ExchangeOwner;
   friend class detail::ExchangeBindings;
   friend class detail::ExchangeCoordinator;

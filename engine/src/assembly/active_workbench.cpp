@@ -124,6 +124,10 @@ ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection
   out.focus_override_=focus_override_;
   return out;
 }
+MembershipFields ActiveAssembly::composed_membership_inventory() const {
+  require(shared_recipe().recipe_version==3);
+  return MembershipFields::collect(projection_,true);
+}
 ActiveAssembly ActiveAssembly::restart() const {
   auto rebuilt = assemble(projection_.recipe(),owner_,requires_local_,local_,{},membership_basis_);
   rebuilt.focal_fields_ = focal_fields_;

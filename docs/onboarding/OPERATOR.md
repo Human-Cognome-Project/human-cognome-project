@@ -243,8 +243,9 @@ Use `.` for the root and slash-separated construction ordinals such as
 `0/1` for its descendants. Include required parents at preceding conceptual
 levels. Use `refold ENTRY` to return that entry to aggregate exposure.
 These commands publish on the current handle at its completed tick. Other
-entries keep their current exposure and native particle claims. New bodies
-start at their entry's native centre at the nearest represented level.
+entries keep their current exposure and native particle claims. Disclosure
+and refolding transfer position and motion from the bodies that represented
+the same construction shares. A positive residual retains its native claim.
 The exact Warm publication supplies the declarations throughout. Use `tick 1`
 to advance the updated fields.
 

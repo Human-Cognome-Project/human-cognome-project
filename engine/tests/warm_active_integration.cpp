@@ -108,16 +108,21 @@ void composed_projection(Toolbox &store, const Uuid &owner, const Uuid &actor, c
   std::cout << "PASS: exact intermediate and shared memberships through partial expansion, full expansion and refolding\n";
 }
 void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &actor,
-                               const Uuid &epoch, bool live_exchange) {
-  auto recipe = composed_fixture::folded(owner,actor,epoch);
+                               const Uuid &epoch, std::string_view mode) {
+  auto recipe = mode=="--seed-composed-branches" ? composed_fixture::separated(owner,actor,epoch) :
+      mode=="--seed-composed-sparse" ? composed_fixture::sparse(owner,actor,epoch) :
+      composed_fixture::folded(owner,actor,epoch);
   const auto root=recipe.tools[0].ref;
-  if (live_exchange) recipe.focal_fields={{FieldKind::Membership,recipe.tools[7].ref.object}};
-  else composed_fixture::expand(recipe,recipe.tools[7].ref,2);
-  const auto sibling=int(recipe.nodes.size());
-  recipe.nodes.push_back({0,warm::ScaleRole::PrimaryStep,18.75});
-  for (auto &row : recipe.structural_occurrences)
-    if (row.id==OccurrenceId{composed_fixture::expanded_entry,{1}})
-      row.node=sibling;
+  if (mode=="--seed-composed-admission" || mode=="--seed-composed-exchange") {
+    if (mode=="--seed-composed-exchange")
+      recipe.focal_fields={{FieldKind::Membership,recipe.tools[7].ref.object}};
+    else composed_fixture::expand(recipe,recipe.tools[7].ref,2);
+    const auto sibling=int(recipe.nodes.size());
+    recipe.nodes.push_back({0,warm::ScaleRole::PrimaryStep,18.75});
+    for (auto &row : recipe.structural_occurrences)
+      if (row.id==OccurrenceId{composed_fixture::expanded_entry,{1}})
+        row.node=sibling;
+  }
   SharedManager manager(store,{object("00")},[](const ObjectKey &) -> std::optional<ColdRecord> {
     throw Error("composed admission unexpectedly requested cold input");
   });
@@ -152,9 +157,10 @@ int main(int argc, char **argv) {
     Administrator admin(conn);
     admin.configure(directory);
     const auto mode=argc==2 ? std::string_view(argv[1]) : std::string_view{};
-    if (mode=="--seed-composed-admission" || mode=="--seed-composed-exchange") {
+    if (mode=="--seed-composed-admission" || mode=="--seed-composed-exchange" ||
+        mode=="--seed-composed-branches" || mode=="--seed-composed-sparse") {
       Toolbox store(conn,context);
-      publish_composed_admission(store,instance,actor,epoch,mode=="--seed-composed-exchange");
+      publish_composed_admission(store,instance,actor,epoch,mode);
       return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "--composed") {

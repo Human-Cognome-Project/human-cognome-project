@@ -473,7 +473,8 @@ class Harness {
                                         const PlacementExchangeGroup *exchange_groups = nullptr,
                                         std::size_t exchange_group_count = 0,
                                         const FrameAnchor *starts = nullptr,
-                                        bool branch_anchor = false);
+                                        bool branch_anchor = false,
+                                        const std::uint64_t *transfer_counts = nullptr);
   UpdateResult update_prepared_impl(std::uint64_t,
                                     const UpdateCommand *,
                                     std::size_t,

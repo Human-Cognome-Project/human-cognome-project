@@ -75,6 +75,8 @@ class ActiveAssembly {
   const warm::Uuid &instance() const { return projection_.recipe().owner; }
   const warm::Bundle &shared_recipe() const { return projection_.recipe(); }
   const MembershipFields &memberships() const { return memberships_; }
+  // Possible level-qualified participation over the declared composed paths.
+  MembershipFields composed_membership_inventory() const;
   const std::optional<LocalInput> &local() const { return local_; }
   std::size_t projected_occurrence_count() const { return projection_.occurrence_count(); }
   ProjectedOccurrence projected_occurrence(std::size_t index) const {
