@@ -3,6 +3,8 @@
 #include "assembly/structural_admission_plan.h"
 
 namespace assembly {
+enum class IndependentLodEdits { InsertOnly, RemoveOnly, InsertAndRemove };
+
 struct PreparedLodAlternative {
   std::shared_ptr<const ActiveAssembly> source;
   detail::AdmissionBindings bindings;
@@ -11,6 +13,8 @@ struct PreparedLodAlternative {
   std::vector<std::uint64_t> initially_live{};
   warm::Exposure initial_exposure{warm::Exposure::Aggregate};
   std::vector<PreparedRootClone> initial_clones{};
+  // Applies to editable independent-field submissions.
+  IndependentLodEdits independent_edits{IndependentLodEdits::InsertOnly};
 };
 struct PreparedRestartPosition {
   warm::OccurrenceId occurrence;

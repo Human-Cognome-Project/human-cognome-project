@@ -32,10 +32,8 @@ AdmissionOccurrenceCommand copy(const AdmissionOccurrenceCommand &s,
   return {{s.occurrence.entry,std::move(path)},{{std::move(scope),std::move(address)},std::move(revision)},s.command,s.node,s.units};
 }
 }
-PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAssembly &alternative,
-    ReservedUnique<StructuralAdmissionPlan> plan,bool editable,bool fixed_character,
-    const std::vector<std::uint64_t> &initially_live,const std::vector<PreparedRootClone> &initial_clones,
-    PreparationWork &w)
+PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const PreparedLodAlternative &alternative,
+    ReservedUnique<StructuralAdmissionPlan> plan,bool editable,bool fixed_character,PreparationWork &w)
     :sides_{{Side(o.domain_.get()),Side(o.domain_.get())}},
      catalogue_(ReservationAllocator<AdmissionOccurrenceCommand>(o.domain_.get())),
      next_catalogue_(ReservationAllocator<AdmissionOccurrenceCommand>(o.domain_.get())),
@@ -72,13 +70,16 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
      field_cursors_(ReservationAllocator<std::size_t>(o.domain_.get())),
      live_templates_(ReservationAllocator<LiveTemplate>(o.domain_.get())),
      independent_(o.h_.prepared_storage().capacity.independent_fields()),
-     catalogue_edits_(independent_ || !initially_live.empty()),bootstrapping_(catalogue_edits_),
-     fixed_presence_(!editable) {
+     catalogue_edits_(independent_ || !alternative.initially_live.empty()),bootstrapping_(catalogue_edits_),
+     fixed_presence_(!editable),independent_edits_(alternative.independent_edits) {
+  const auto &initially_live=alternative.initially_live;
+  const auto &initial_clones=alternative.initial_clones;
+  const auto &source=*alternative.source;
   need(!catalogue_edits_ || editable || independent_);
   need(initial_clones.empty() || (independent_ && editable));
-  need(o.source_->projection_.recipe_.get()==alternative.projection_.recipe_.get() &&
-       o.source_->study()==alternative.study() && o.source_->owner()==alternative.owner() &&
-       !o.source_->local() && !alternative.local());
+  need(o.source_->projection_.recipe_.get()==source.projection_.recipe_.get() &&
+       o.source_->study()==source.study() && o.source_->owner()==source.owner() &&
+       !o.source_->local() && !source.local());
   const auto &a=*o.plan_; const auto &b=*plan;
   need(!a.occurrences().empty() && a.focus().size()==(independent_ ? 0 : 1) &&
        b.focus().size()==a.focus().size());
@@ -91,7 +92,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
       const auto &root = a.occurrences()[coarse];
       need(root.occurrence.path.empty() && root.node==1 &&
            o.source_->projection_.exposure(root.occurrence.entry)==warm::Exposure::Aggregate &&
-           alternative.projection_.exposure(root.occurrence.entry)==warm::Exposure::Parts);
+           source.projection_.exposure(root.occurrence.entry)==warm::Exposure::Parts);
       const auto declaration = LetterExchangeContract::collect(o.source_->projection_,
           {o.source_->study(),root.occurrence},warm::Exposure::Parts,o.domain_,&w,
           o.source_->projection_.recipe_);
@@ -136,7 +137,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
          fresh.occurrence.entry==old.occurrence.entry && fresh.occurrence.path.size()==2 &&
          fresh.occurrence.path[0]==0 && fresh.occurrence.path[1]==0 &&
          o.source_->projection_.exposure(old.occurrence.entry)==warm::Exposure::Aggregate &&
-         alternative.projection_.exposure(old.occurrence.entry)==warm::Exposure::Parts);
+         source.projection_.exposure(old.occurrence.entry)==warm::Exposure::Parts);
     const auto declaration=LetterExchangeContract::collect(o.source_->projection_,{o.source_->study(),old.occurrence},
         warm::Exposure::Parts,o.domain_,&w,o.source_->projection_.recipe_);
     need(declaration.outgoing().size()==1 && declaration.incoming().size()==1 &&
@@ -332,7 +333,10 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const ActiveAss
 field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,const PreparedOccurrenceEdit &r,PreparationWork &w) {
   field::UpdateResult out;out.generation=o.generation_;
   if(r.expected_generation!=o.generation_) {out.status=field::UpdateStatus::Stale;return out;}
-  if(fixed_presence_ && (!independent_ || r.present)){out.status=field::UpdateStatus::Unsupported;return out;}
+  const auto other_edit=r.present ? IndependentLodEdits::RemoveOnly : IndependentLodEdits::InsertOnly;
+  if (fixed_presence_ || (independent_ && independent_edits_==other_edit)) {
+    out.status=field::UpdateStatus::Unsupported;return out;
+  }
   if(!w.equal(r.occurrence.study,o.source_->study()) || !r.occurrence.source.path.empty())return out;
   if (independent_ && side_ && r.present && (!r.clone_from || r.definition_pin)) return out;
   const auto &declared=sides_[0].plan->occurrences(); auto immutable=declared.size();

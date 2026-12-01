@@ -83,9 +83,8 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
       }
       try {
         owner->lod_=reserve_unique<PreparedLodWorkspace>(domain,[&](auto *p){
-          ::new(static_cast<void*>(p))PreparedLodWorkspace(*owner,*alternative->source,
-              std::move(other.plan),editable_occurrences,fixed_character,alternative->initially_live,
-              alternative->initial_clones,work);
+          ::new(static_cast<void*>(p))PreparedLodWorkspace(*owner,*alternative,
+              std::move(other.plan),editable_occurrences,fixed_character,work);
         });
         if (owner->lod_->catalogue_edits_) {
           owner->lod_->sides_[0].plan = std::move(owner->plan_);

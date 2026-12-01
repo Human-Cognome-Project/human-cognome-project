@@ -768,10 +768,13 @@ assembly::PreparedStudySubmission retained_population_submission(
       std::make_shared<detail::ReservationDomain>(
           detail::ReservationBudget{metadata_bytes,metadata_bytes})};
   request.path = path;
-  request.editable_occurrences = insertion_slots != 0;
-  if (alternate)
+  request.editable_occurrences = alternate.has_value() || insertion_slots != 0;
+  if (alternate) {
     request.lod_alternative=PreparedLodAlternative{std::move(parts),std::move(alternate->binding),
                                                   std::move(live_roots),*initial_exposure};
+    request.lod_alternative->independent_edits=insertion_slots
+        ? IndependentLodEdits::InsertAndRemove : IndependentLodEdits::RemoveOnly;
+  }
   return request;
 }
 }

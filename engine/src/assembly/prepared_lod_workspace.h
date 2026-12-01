@@ -1,4 +1,5 @@
 #pragma once
+#include "assembly/prepared_submission.h"
 #include "assembly/prepared_study_owner.h"
 
 namespace assembly::detail {
@@ -11,9 +12,8 @@ namespace assembly::detail {
 class PreparedLodWorkspace {
   friend class PreparedStudyOwner;
  public:
-  PreparedLodWorkspace(PreparedStudyOwner &, const ActiveAssembly &,
+  PreparedLodWorkspace(PreparedStudyOwner &, const PreparedLodAlternative &,
       ReservedUnique<StructuralAdmissionPlan>, bool editable, bool fixed_character,
-      const std::vector<std::uint64_t> &initially_live,const std::vector<PreparedRootClone> &initial_clones,
       PreparationWork &);
  private:
   struct Participation { std::size_t occurrence{}, field{}; field::UpdateCommand command; };
@@ -73,6 +73,7 @@ class PreparedLodWorkspace {
   const bool independent_, catalogue_edits_;
   bool bootstrapping_{};
   const bool fixed_presence_;
+  const IndependentLodEdits independent_edits_;
   bool changing_{}, adding_{}, new_identity_{}, scoped_rows_{};
 };
 }

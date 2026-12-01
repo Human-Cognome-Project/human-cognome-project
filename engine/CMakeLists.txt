@@ -678,7 +678,10 @@ if(HCP_WITH_VIEWPORT)
       foreach(path bulk direct)
         add_test(NAME retained_membership_decision_${workers}_${path}
             COMMAND retained_membership_decision_test ${workers} ${path})
-        set_tests_properties(retained_membership_decision_${workers}_${path} PROPERTIES
+        add_test(NAME retained_independent_removal_${workers}_${path}
+            COMMAND retained_membership_decision_test ${workers} ${path} --independent-removal)
+        set_tests_properties(retained_membership_decision_${workers}_${path}
+            retained_independent_removal_${workers}_${path} PROPERTIES
             ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 300)
       endforeach()
     endforeach()
