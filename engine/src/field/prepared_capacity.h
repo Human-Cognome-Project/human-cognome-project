@@ -79,6 +79,7 @@ class PreparedCapacity {
       PreparedMotion motion = PreparedMotion::ForceVelocity);
   const NumericalProfile &profile() const { return profile_; }
   PreparedHierarchyMode hierarchy_mode() const { return hierarchy_; }
+  PreparedMotion motion() const { return motion_; }
   bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }
   bool direct_targets() const { return motion_ == PreparedMotion::DirectTarget; }
   bool scoped_rows() const {

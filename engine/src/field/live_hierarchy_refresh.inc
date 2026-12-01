@@ -167,7 +167,8 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         const auto from_body = [&](Stmt *source) {
           std::array<Stmt *, 4> value{};
           auto *body = read(b, a.sources, cell(b, 0, source));
-          for (int k = 0; k < 4; ++k) {
+          const bool exact_weight = h.prepared_->capacity.direct_targets() || !a.wide;
+          for (int k = 0; k < (exact_weight ? 3 : 4); ++k) {
             const int field = k == 3 ? kMass : kPosX + k;
             auto *v = b.create_local_var(real);
             auto *state = read(b, a.validation, {body});
@@ -187,7 +188,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
             }
             value[k] = b.create_local_load(v);
           }
-          value[3] = !a.wide
+          value[3] = exact_weight
               ? static_cast<Stmt *>(b.create_cast(read(b, a.ratios, cell(b, 0, source)), real))
               : b.create_mul(
               value[3],

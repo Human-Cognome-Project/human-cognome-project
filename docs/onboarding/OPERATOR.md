@@ -104,11 +104,9 @@ representation. Publication rounds the completed target to the nearest
 binary32 value with its lowest significand bit zero. Ties choose an even
 retained significand. Field centres use the full binary32 significand.
 A positive `dt` sets the model interval. Derive motion from successive
-completed positions in the same frame and their elapsed model time. The
-direct-target velocity slots contain their initialized zero values.
-Use `--legacy-motion` to compare force and velocity integration
-from the same starting positions. A fresh `--load FILE` uses the receiver's
-motion setting, and loading into an open study keeps that study's setting.
+completed positions in the same frame and their elapsed model time.
+Ordinary captures carry position and exact structural mass. The viewer
+sets the marker size for these points.
 A direct-target restart whose saved coordinates require FP64 keeps FP64
 backing so the receiver reproduces the saved positions exactly.
 Population events identify the setting in `motion`. Exported observations

@@ -75,7 +75,7 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
   }
   const auto &limits = request.capacity.limits();
   const auto scratch = field::detail::PreparedStorage::required_scratch(
-      limits,false,request.capacity.profile(),request.capacity.hierarchy_mode());
+      limits,false,request.capacity.profile(),request.capacity.hierarchy_mode(),request.capacity.motion());
   if (scratch > limits[field::Budget::ScratchBytes]) {
     out.preparation_status = detail::AdmissionPlanStatus::CapacityExhausted;
     out.failure = {field::Budget::ScratchBytes,scratch,limits[field::Budget::ScratchBytes]};

@@ -124,7 +124,7 @@ export function validateSnapshot(value) {
     ids.add(p.id); slots.add(p.slot);
     requireValue(p.id.startsWith(`${capture.study}/`) && p.aggregate.startsWith(`${capture.study}/`), 'Mixed study occurrence identities.');
     requireValue(bindings[p.binding] && p.level === bindings[p.binding].level, 'Missing or inconsistent conceptual binding.');
-    requireValue([...p.position, p.radius, p.mass].every(v => v === null ||
+    requireValue([...p.position, p.radius ?? null, p.mass ?? null].every(v => v === null ||
       (Number.isFinite(v) && (value.numerics?.profile === 'trial_f64' || Math.fround(v) === v))),
     'Particle scalars must preserve the declared native representation.');
     decimal(p.exact_mass);
@@ -165,7 +165,7 @@ export function rangesFor(snapshot) {
   for (const p of snapshot.particles) {
     if (!ranges.has(p.level)) ranges.set(p.level, {min: null, max: null, known: 0, unknown: 0, total: 0});
     const r = ranges.get(p.level); ++r.total;
-    if (p.mass === null) ++r.unknown;
+    if (p.mass == null) ++r.unknown;
     else {
       r.min = r.min === null ? p.mass : Math.min(r.min, p.mass);
       r.max = r.max === null ? p.mass : Math.max(r.max, p.mass); ++r.known;
@@ -175,7 +175,7 @@ export function rangesFor(snapshot) {
 }
 // A sequential spectrum; numeric RGB is also used directly by the legends.
 export function massColour(mass, range) {
-  if (mass === null) return '#9ba4b4';
+  if (mass == null) return '#9ba4b4';
   const t = range.min === range.max ? 0.5 : (mass - range.min) / (range.max - range.min);
   const stops = [[70, 100, 170], [32, 139, 163], [108, 190, 122], [250, 225, 70]];
   const x = Math.max(0, Math.min(1, t)) * (stops.length - 1);
@@ -186,9 +186,7 @@ export function selectParticles(snapshot, {level = '', exposure = '', text = ''}
   const needle = text.toLocaleLowerCase();
   const matched = snapshot.particles.filter(p => (level === '' || p.level === Number(level)) &&
     (!exposure || p.exposure === exposure) && (!needle || `${p.id} ${p.definition} ${p.label}`.toLocaleLowerCase().includes(needle)));
-  return {matched, drawable: matched.filter(p => p.radius !== null && p.radius > 0),
-    unavailable: matched.filter(p => p.radius === null).length,
-    zero: matched.filter(p => p.radius === 0).length};
+  return {matched, drawable: matched, points: matched.filter(p => !(p.radius > 0)).length};
 }
 export function boundsFor(particles) {
   if (!particles.length) return {centre: [0, 0, 0], radius: 1};

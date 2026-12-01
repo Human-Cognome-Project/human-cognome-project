@@ -287,7 +287,7 @@ struct TickExecution::Geometry {
 };
 
 std::uint64_t TickExecution::installed_contact_count() const {
-  return installed_->counts[PairCount];
+  return installed_ ? installed_->counts[PairCount] : 0;
 }
 Ndarray &TickExecution::admission_array(int id) const {
   const std::array<int, 6> ids{Pairs, PairFlags, SourceMap, Offsets, Orders, Stats};
@@ -297,8 +297,10 @@ void TickExecution::finish_admission(const std::array<std::int64_t, 16> &counts)
   installed_->counts = counts;
 }
 
-void TickExecution::append_layout(const BudgetDemand &l, NumericalProfile profile,
+void TickExecution::append_layout(const PreparedCapacity &capacity,
                                   std::vector<StorageExtent> &out) {
+  const auto &l = capacity.limits();
+  const auto &profile = capacity.profile();
   if (!l[Budget::TickWork])
     return;
   const auto p = std::max<std::uint64_t>(l[Budget::Particles], 1),
@@ -322,14 +324,17 @@ void TickExecution::append_layout(const BudgetDemand &l, NumericalProfile profil
       sizeof(int));
   add("tick-candidate-counters", TrialCounterCount + (live ? 10 + 2 * n : 0),
       sizeof(std::int64_t));
-  add("tick-private-contact-views", 22 * p + 34 * c, sizeof(int));
-  add("tick-private-geometry-counters", 48, sizeof(std::int64_t));
-  add("tick-private-geometry-focus", 8, profile.bytes());
+  if (!capacity.direct_targets()) {
+    add("tick-private-contact-views", 22 * p + 34 * c, sizeof(int));
+    add("tick-private-geometry-counters", 48, sizeof(std::int64_t));
+    add("tick-private-geometry-focus", 8, profile.bytes());
+    add("tick-geometry-control", 3, sizeof(Geometry));
+  }
   add("tick-validation", 2, sizeof(std::int64_t));
   add("tick-fixed-owner-control", 1, sizeof(TickExecution));
-  add("tick-geometry-control", 3, sizeof(Geometry));
   add("tick-copy-binding-descriptors", 21, sizeof(CopySlot));
-  add("tick-native-array-control", live ? 52 : 47,
+  add("tick-native-array-control", (live ? 52 : 47) -
+      (capacity.direct_targets() ? 2*GeometryArrayCount + 10 : 0),
       sizeof(Ndarray) + 4 * sizeof(int));
 }
 
@@ -363,7 +368,7 @@ engine::Runtime &TickExecution::checked_runtime(Harness &h) {
   return *h.runtime_;
 }
 Ndarray &TickExecution::installed_array(int id) const {
-  if (id < 0 || id >= GeometryArrayCount || !installed_->arrays[id])
+  if (!installed_ || id < 0 || id >= GeometryArrayCount || !installed_->arrays[id])
     throw std::out_of_range("installed contact array");
   return *installed_->arrays[id];
 }
@@ -421,10 +426,15 @@ TickExecution::TickExecution(Harness &h)
     hierarchy_ =
         tree.build_kernels(selection_.particles(), selection_.centroids());
   }
-  current_ = std::make_unique<Geometry>(*this, true);
-  candidate_ = std::make_unique<Geometry>(*this, true);
-  installed_ = std::make_unique<Geometry>(*this, false);
   const bool contacts = !h.prepared_->capacity.independent_fields();
+  if (!h.prepared_->capacity.direct_targets()) {
+    current_ = std::make_unique<Geometry>(*this, true);
+    candidate_ = std::make_unique<Geometry>(*this, true);
+    installed_ = std::make_unique<Geometry>(*this, false);
+    for (int side = 0; side < 4; ++side)
+      contact_csr_[side] = allocate(r, i, side < 2 ? 2 : 1, side < 2 ? 2 : 1,
+                                    side < 2 ? p : std::max(h.contacts_, 1));
+  }
   if (contacts) {
     for (int id : {Pairs, PairFlags, SourceMap, Offsets, Orders, Stats}) {
       auto &a = candidate_->arrays[id];
@@ -434,12 +444,11 @@ TickExecution::TickExecution(Harness &h)
                          rank, rank == 1 ? 1 : shape[0], shape.back(), false});
     }
   }
-  for (int side = 0; side < 4; ++side)
-    contact_csr_[side] = allocate(r, i, side < 2 ? 2 : 1, side < 2 ? 2 : 1,
-                                  side < 2 ? p : std::max(h.contacts_, 1));
   status_ = allocate(r, PrimitiveType::i64, 1, 1, 2);
   compile_copies();
-  compile_coverage();
+  if (contacts)
+    compile_coverage();
+  compile_validation();
   // Warm every enabled binding on the empty owner. Publication runs with its
   // writes disabled; neither numerical values nor committed bits change.
   copy(false);
@@ -762,6 +771,11 @@ void TickExecution::compile_coverage() {
                      Param::array(i, 2), Param::array(i), Param::array(i)},
                     engine::MathMode::Strict);
   }
+}
+void TickExecution::compile_validation() {
+  auto &r = *h_.runtime_;
+  const auto suffix = std::to_string(selection_.particles().cells->id);
+  const auto wide = PrimitiveType::i64;
   {
     IRBuilder b;
     std::vector<Param> params;
@@ -858,11 +872,13 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
                                              {{28, Visits}},
                                              {{29, GroupFlags}}}})
       ctx.set_arg_ndarray({entry[0]}, *values_[entry[1]]);
-    ctx.set_arg_ndarray({19}, *current_->arrays[Pairs]);
-    ctx.set_arg_ndarray({20}, *contact_csr_[0]);
-    ctx.set_arg_ndarray({21}, *contact_csr_[2]);
-    ctx.set_arg_ndarray({22}, *contact_csr_[1]);
-    ctx.set_arg_ndarray({23}, *contact_csr_[3]);
+    if (current_) {
+      ctx.set_arg_ndarray({19}, *current_->arrays[Pairs]);
+      ctx.set_arg_ndarray({20}, *contact_csr_[0]);
+      ctx.set_arg_ndarray({21}, *contact_csr_[2]);
+      ctx.set_arg_ndarray({22}, *contact_csr_[1]);
+      ctx.set_arg_ndarray({23}, *contact_csr_[3]);
+    }
   }
   engine::argument_int(ctx, 24, tree.node_count());
   engine::argument_float(ctx, 25, p.gravity);
@@ -1015,7 +1031,7 @@ TickResult TickExecution::tick(std::uint64_t expected,
         h_.live_hierarchy_ ? h_.live_hierarchy_->reference_count() : 0;
     const auto current_references =
         s.live.references() + hierarchy_references +
-        2 * (std::uint64_t(installed_->counts[PairCount]) + q.current.contacts);
+        2 * (installed_contact_count() + q.current.contacts);
     if (current_references > l[Budget::References])
       return exhaust(Budget::References, current_references,
                      l[Budget::References]);
@@ -1029,7 +1045,7 @@ TickResult TickExecution::tick(std::uint64_t expected,
     if (contacts && !collect_geometry(*candidate_, q.candidate))
       return q;
     const auto references = s.live.references() + hierarchy_references +
-                            2 * (std::uint64_t(installed_->counts[PairCount]) +
+                            2 * (installed_contact_count() +
                                  q.current.contacts + q.candidate.contacts);
     if (references > l[Budget::References])
       return exhaust(Budget::References, references, l[Budget::References]);
@@ -1109,9 +1125,9 @@ std::array<const Kernel *, 31> TickExecution::qualification_kernels() const {
   for (const auto &k : hierarchy_)
     out[n++] = h_.live_hierarchy_ ? &k : nullptr;
   for (const auto *geometry : {current_.get(), candidate_.get()}) {
-    for (const auto &k : geometry->kernels)
-      out[n++] = &k;
-    out[n++] = &geometry->reset;
+    for (std::size_t i=0; i<4; ++i)
+      out[n++] = geometry ? &geometry->kernels[i] : nullptr;
+    out[n++] = geometry ? &geometry->reset : nullptr;
   }
   for (const auto *k :
        {&stage_, &publish_, &before_, &after_, &compare_, &split_, &validate_})
@@ -1125,8 +1141,8 @@ std::array<const Ndarray *, 46> TickExecution::qualification_surfaces() const {
   for (const auto &value : values_)
     out[n++] = value.get();
   for (const auto *geometry : {current_.get(), candidate_.get()})
-    for (const auto &value : geometry->arrays)
-      out[n++] = value.get();
+    for (int i=0; i<GeometryArrayCount; ++i)
+      out[n++] = geometry ? geometry->arrays[i].get() : nullptr;
   for (const auto &value : contact_csr_)
     out[n++] = value.get();
   out[n++] = status_.get();
@@ -1144,6 +1160,7 @@ std::size_t TickExecution::binding_bytes() const {
     for (const auto &k : hierarchy_)
       bytes += k.prepared_bytes();
   for (const auto *g : {current_.get(), candidate_.get()}) {
+    if (!g) continue;
     for (const auto &k : g->kernels)
       bytes += k.prepared_bytes();
     bytes += g->reset.prepared_bytes();

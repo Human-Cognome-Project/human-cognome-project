@@ -403,28 +403,34 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
          o.node >= 0 && std::size_t(o.node) < units.size());
     need(input->kind > 0 && input->kind <= 255 && input->address >= 0);
     cap(Budget::Potential,std::uint64_t(input->address)+1);
-    need(input->geometry.complete && input->geometry.definition && input->geometry.revision);
+    const bool point = capacity.direct_targets();
     need(field::NumericalProfile::supported_real(input->mass) && input->mass > 0,
          AdmissionPlanStatus::InvalidNumerics);
     for (std::size_t j=0; j<i; ++j) {
       w.charge(1); need(commands_[j].address != input->address);
-      const auto &g = intrinsics_[j].geometry;
-      const bool same = w.equal(occurrences_[j].definition,input->definition);
-      need(same ? (g.definition == input->geometry.definition && g.revision == input->geometry.revision)
-                : (g.definition != input->geometry.definition || g.revision != input->geometry.revision));
+      if (!point) {
+        const auto &g = intrinsics_[j].geometry;
+        const bool same = w.equal(occurrences_[j].definition,input->definition);
+        need(same ? (g.definition == input->geometry.definition && g.revision == input->geometry.revision)
+                  : (g.definition != input->geometry.definition || g.revision != input->geometry.revision));
+      }
     }
     const auto &definition = tool(pin);
     need(definition.mass && *definition.mass);
-    const warm::Geometry *geometry = nullptr;
-    for (const auto &g : recipe.geometry) {
-      w.charge(1);
-      if (w.equal(g.object,pin.object)) { need(!geometry); geometry = &g; }
+    double radius = 0;
+    if (!point) {
+      need(input->geometry.complete && input->geometry.definition && input->geometry.revision);
+      const warm::Geometry *geometry = nullptr;
+      for (const auto &g : recipe.geometry) {
+        w.charge(1);
+        if (w.equal(g.object,pin.object)) { need(!geometry); geometry = &g; }
+      }
+      need(geometry);
+      w.elements(geometry->spheres.size(),sizeof(warm::Sphere));
+      radius = intrinsic_enclosing_radius(geometry->centroid,geometry->spheres) * units[o.node];
+      need(field::NumericalProfile::supported_real(radius) && radius >= 0,
+           AdmissionPlanStatus::InvalidNumerics);
     }
-    need(geometry);
-    w.elements(geometry->spheres.size(),sizeof(warm::Sphere));
-    const double radius = intrinsic_enclosing_radius(geometry->centroid,geometry->spheres) * units[o.node];
-    need(field::NumericalProfile::supported_real(radius) && radius >= 0,
-         AdmissionPlanStatus::InvalidNumerics);
     UpdateCommand c; c.operation = UpdateOp::DefineParticle;
     c.kind = input->kind; c.address = input->address;
     c.exact_mass = represented(ordered[i],definition);

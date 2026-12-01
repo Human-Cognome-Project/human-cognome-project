@@ -31,7 +31,7 @@ std::size_t physical(std::size_t n) {
 PreparedCapacity checked_storage(engine::Runtime &runtime,
                                  const PreparedCapacity &capacity) {
   const auto required = PreparedStorage::required_scratch(
-      capacity.limits(), runtime.on_cuda(), capacity.profile(), capacity.hierarchy_mode());
+      capacity.limits(), runtime.on_cuda(), capacity.profile(), capacity.hierarchy_mode(), capacity.motion());
   if (required > capacity.limits()[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          capacity.limits()[Budget::ScratchBytes]});
@@ -41,7 +41,7 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
   rlimit memory{};
   if (!runtime.on_cuda() && getrlimit(RLIMIT_AS,&memory)==0 && memory.rlim_cur!=RLIM_INFINITY) {
     const auto workspace=PreparedStorage::workspace_bytes(capacity.limits(),capacity.profile(),
-        capacity.hierarchy_mode());
+        capacity.hierarchy_mode(),capacity.motion());
     if (workspace>memory.rlim_cur)
       throw CapacityError({Budget::ScratchBytes,workspace,memory.rlim_cur});
   }
@@ -51,9 +51,9 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
 }  // namespace
 
 std::vector<StorageExtent> PreparedStorage::workspace_layout(
-    const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode) {
+    const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion) {
   const PreparedCapacity validate(l, profile, mode, profile.retained_float()
-      ? PreparedMotion::DirectTarget : PreparedMotion::ForceVelocity);
+      ? PreparedMotion::DirectTarget : motion);
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
              f = l[Budget::Focus], b = validate.command_capacity();
@@ -145,14 +145,14 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
            sizeof(std::uint64_t), 4);
   if (!profile.retained_float()) CentroidCascade::append_layout(l, result);
   LiveHierarchy::append_layout(l, profile, result);
-  TickExecution::append_layout(l, profile, result);
+  TickExecution::append_layout(validate, result);
   Placement::append_layout(validate, result);
   return result;
 }
 std::size_t PreparedStorage::workspace_bytes(const BudgetDemand &l,
-                                             NumericalProfile profile, PreparedHierarchyMode mode) {
+    NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion) {
   std::size_t result = 0;
-  for (const auto &entry : workspace_layout(l, profile, mode))
+  for (const auto &entry : workspace_layout(l, profile, mode, motion))
     add(result, entry.bytes);
   return result;
 }
@@ -202,9 +202,9 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
                : 0);
 }
 std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
-                                              NumericalProfile profile, PreparedHierarchyMode mode) {
-  auto result = workspace_bytes(l, profile, mode);
-  for (const auto &entry : workspace_layout(l, profile, mode))
+    NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion) {
+  auto result = workspace_bytes(l, profile, mode, motion);
+  for (const auto &entry : workspace_layout(l, profile, mode, motion))
     if (entry.count > (std::size_t{1} << 30))
       throw std::invalid_argument(
           "prepared typed workspace exceeds supported axis");
@@ -232,11 +232,11 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
              e = physical(l[Budget::Participation]),
              k = physical(l[Budget::Contacts]), f = physical(l[Budget::Focus]),
              b = physical(c.command_capacity());
-  const auto required = required_scratch(l, r.on_cuda(), profile, capacity.hierarchy_mode());
+  const auto required = required_scratch(l, r.on_cuda(), profile, capacity.hierarchy_mode(), capacity.motion());
   if (required > l[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          l[Budget::ScratchBytes]});
-  manifest = workspace_layout(l, profile, capacity.hierarchy_mode());
+  manifest = workspace_layout(l, profile, capacity.hierarchy_mode(), capacity.motion());
   particle_headers.resize(p);
   prospective_particles.resize(p);
   source_masses.resize(p);

@@ -81,6 +81,16 @@ void Placement::append_layout(const PreparedCapacity &capacity,
     out.push_back(
         {name, std::size_t(count), bytes, 1, std::size_t(count) * bytes});
   };
+  if (capacity.direct_targets()) {
+    add("placement-fixed-owner-control", 1, sizeof(Placement));
+    if (l[Budget::Batch]) {
+      add("point-exchange-claim-markers", p, sizeof(int));
+      add("point-exchange-records-and-ranges", 8*(p+1), sizeof(std::uint64_t));
+      add("point-exchange-counters", 2, sizeof(std::uint64_t));
+      add("point-exchange-array-control", 2, sizeof(Ndarray) + 4*sizeof(int));
+    }
+    return;
+  }
   add("placement-source-rows-and-filter", 3 * p,
       sizeof(int));  // native rows/filter + host filter
   add("placement-geometry-counters", 32,
@@ -131,6 +141,19 @@ Placement::Placement(Harness &h) : h_(h) {
                 h.prepared_->capacity.command_capacity(), 1),
             c = h.prepared_->capacity.limits()[Budget::PlacementCells];
   const auto d = PrimitiveType::f64, i = PrimitiveType::i32;
+  if (h.prepared_->capacity.direct_targets()) {
+    if (h.prepared_->capacity.limits()[Budget::Batch]) {
+      keep_values_.resize(p);
+      counts_ = allocate(r, PrimitiveType::u64, {2});
+      point_exchange_rows_ = allocate(r, PrimitiveType::u64, {4,p+1});
+      point_exchange_values_.resize(4*std::size_t(p+1));
+      build_point_exchange();
+      reduce_point_exchange(0);
+    }
+    r.synchronize();
+    native_bytes_ = native_requested(r) - before;
+    return;
+  }
   rows_ = allocate(r, i, {p});
   stats_ = allocate(r, PrimitiveType::i64, {16});
   focal_ = allocate(r, d, {4});
@@ -505,6 +528,7 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
   auto &s=*h_.prepared_;
   const auto &limits=s.capacity.limits();
   const bool independent=s.capacity.independent_fields();
+  const bool point=s.capacity.direct_targets();
   const bool seed=bootstrap && !positions && independent;
   const bool fp32=h_.profile_.retained_float();
   PlacementResult out;
@@ -527,8 +551,9 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
   for (std::size_t i=0; i<bodies; ++i) {
     const auto &in=intrinsics[i];
     if (in.command>=count || commands[in.command].operation!=UpdateOp::DefineParticle ||
-        !in.geometry.complete || !in.geometry.definition || !in.geometry.revision ||
-        !NumericalProfile::supported_real(in.mass) || in.mass<=0 || !radius_supported(in.radius)) return out;
+        (!point && (!in.geometry.complete || !in.geometry.definition ||
+                    !in.geometry.revision || !radius_supported(in.radius))) ||
+        !NumericalProfile::supported_real(in.mass) || in.mass<=0) return out;
     // Independent admission emits unique body definitions first.
     if (independent && in.command!=i) return out;
     if (seed) continue;
@@ -554,7 +579,7 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
   for (std::size_t i=0; i<bodies; ++i) {
     const auto &in=intrinsics[i];
     rows[kMass*stride+in.command]=in.mass;
-    rows[kRadius*stride+in.command]=in.radius;
+    if (!point) rows[kRadius*stride+in.command]=in.radius;
     for (int axis=0; axis<3; ++axis) {
       const double value = seed ? double(spread()-1)/std::minstd_rand::max()-0.5
                                 : positions[i][axis];
@@ -593,6 +618,10 @@ PlacementResult Placement::attempt(std::uint64_t expected,
   q.generation = s.generation;
   q.completed_ticks = s.completed_ticks;
   q.frame_anchor = h.frame_anchor_;
+  if (s.capacity.direct_targets()) {
+    q.status = PlacementStatus::Unsupported;
+    return q;
+  }
   const bool exchange = outgoing || outgoing_count;
   const bool grouped = groups || group_count;
   const auto fail = [&](Budget b, std::uint64_t needed,

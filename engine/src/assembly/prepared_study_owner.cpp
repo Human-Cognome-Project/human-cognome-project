@@ -266,6 +266,7 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
   const auto rows = associations(authorization,handle).read();
   ActiveReport report;
   report.handle = handle_;
+  report.direct_targets = h_.prepared_storage().capacity.direct_targets();
   report.prepared_generation = generation_;
   report.prepared_completed_tick = h_.prepared_storage().completed_ticks;
   if(lod_)report.prepared_exposure=lod_->exposure();

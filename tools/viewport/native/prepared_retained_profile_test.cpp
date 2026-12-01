@@ -70,6 +70,64 @@ void composed_budget() {
         "composed exchange retry failed");
   std::cout << "PASS: composed admission and exchange refused genuine capacity shortfalls and retried\n";
 }
+void point_targets() {
+  using namespace assembly;
+  const auto owner=warm::new_uuid(), epoch=warm::new_uuid();
+  warm::Bundle recipe;
+  recipe.ref={warm::new_uuid(),warm::new_uuid()};
+  recipe.owner=recipe.creator=owner;
+  recipe.recipe_version=3;
+  recipe.nodes={{-1,warm::ScaleRole::Root,1.}};
+  for (int i=0;i<6;++i) {
+    const auto object=letter_fixture::object(letter_fixture::floor_address(3000+i));
+    recipe.tools.push_back({{object,warm::new_uuid()},epoch,"point-target-control",{},1,{},{},owner});
+    if (i<3) {
+      recipe.structural_occurrences.push_back({{std::uint64_t(i+1),{}},object,0});
+      recipe.selections.push_back({std::uint64_t(i+1),warm::Exposure::Aggregate,{}});
+    }
+  }
+  recipe.tools[0].member_of={recipe.tools[3].ref,recipe.tools[4].ref,recipe.tools[5].ref};
+  recipe.tools[1].member_of={recipe.tools[3].ref};
+  auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  for (const auto profile : {field::NumericalProfile::retained(),field::NumericalProfile::trial()}) {
+    ActiveSession session(settings);
+    auto request=viewport::retained_population_submission(source,field::HostPath::CpuDirect,0,{},
+        field::PreparedMotion::DirectTarget,profile);
+    auto &pose=request.restart.emplace();
+    for (const auto &body : request.bindings.bodies)
+      pose.positions.push_back({body.occurrence.source,body.definition,1.,
+          {body.occurrence.source.entry==2 ? 18. : 2.,0.,0.}});
+    const auto admitted=session.submit_prepared(std::move(request),owner);
+    check(admitted.handle.has_value(),"geometry-free point restore failed");
+    const auto &handle=*admitted.handle;
+    const auto before=viewport::observe(session,owner,handle);
+    const auto x=[](const auto &state,std::size_t i) {
+      return state.report.particle_value(state.body_records.at(i).record);
+    };
+    check(before.body_records.size()==3 && x(before,0)==2 && x(before,2)==2 &&
+          before.body_records[0].record!=before.body_records[2].record,
+          "co-located points lost separate claims");
+    std::uint64_t local_weight=0, remote_weight=0;
+    const std::string_view recipient=before.report.prepared.particles[0].occurrence.id;
+    for (const auto &row : before.report.prepared.participation) {
+      if (row.occurrence!=recipient) continue;
+      const auto centre=before.report.group_value(row.group);
+      check(centre==2 || centre==10,"unexpected terminal point in geometry-free control");
+      (centre==2 ? local_weight : remote_weight)+=row.exact_count;
+    }
+    check(local_weight==3 && remote_weight==1,"coincident target weights were lost");
+    field::Parameters64 parameters;
+    parameters.dt=1;
+    const auto tick=session.tick_prepared(handle,owner,parameters);
+    const auto after=viewport::observe(session,owner,handle);
+    check(tick.status==field::TickStatus::Ok && x(after,0)==4 && x(after,2)==2,
+          "point tick did not publish the weighted average");
+    std::cout << "point_targets,wide=" << profile.wide() << ",xyz=4,coincident_weight=3 PASS\n";
+  }
+}
 void composed_restart_cover() {
   using namespace assembly;
   const auto owner=warm::new_uuid();
@@ -244,6 +302,10 @@ void run(int workers, field::HostPath path) {
 }
 int main(int argc, char **argv) {
   try {
+    if (argc==2 && std::string_view(argv[1])=="--point-targets") {
+      point_targets();
+      return 0;
+    }
     if (argc==2 && std::string_view(argv[1])=="--composed-budget") {
       composed_budget();
       return 0;

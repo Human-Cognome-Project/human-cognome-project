@@ -122,7 +122,7 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
     throw std::invalid_argument("certified placement currently requires x64");
   if (capacity) {
     const auto required = detail::PreparedStorage::required_scratch(
-        capacity->limits(), runtime.on_cuda(), profile_, capacity->hierarchy_mode());
+        capacity->limits(), runtime.on_cuda(), profile_, capacity->hierarchy_mode(), capacity->motion());
     if (required > capacity->limits()[Budget::ScratchBytes])
       throw CapacityError({Budget::ScratchBytes, required,
                            capacity->limits()[Budget::ScratchBytes]});
@@ -903,7 +903,7 @@ void Harness::prepare_empty_execution() {
   if (s.capacity.limits()[Budget::TickWork]) {
     tick_execution_.reset(new detail::TickExecution(*this));
     const auto required = detail::PreparedStorage::required_scratch(
-        s.capacity.limits(), runtime_->on_cuda(), profile_, s.capacity.hierarchy_mode());
+        s.capacity.limits(), runtime_->on_cuda(), profile_, s.capacity.hierarchy_mode(), s.capacity.motion());
     const auto native = tick_execution_->native_bytes();
     if (native > s.capacity.limits()[Budget::ScratchBytes] - required)
       throw CapacityError({Budget::ScratchBytes, required + native,
@@ -914,7 +914,7 @@ void Harness::prepare_empty_execution() {
   if (s.capacity.limits()[Budget::PlacementWork]) {
     placement_.reset(new detail::Placement(*this));
     const auto required = detail::PreparedStorage::required_scratch(
-        s.capacity.limits(), runtime_->on_cuda(), profile_, s.capacity.hierarchy_mode());
+        s.capacity.limits(), runtime_->on_cuda(), profile_, s.capacity.hierarchy_mode(), s.capacity.motion());
     const auto native = placement_->native_bytes();
     const auto tick_native =
         tick_execution_ ? tick_execution_->native_bytes() : 0;

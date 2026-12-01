@@ -590,16 +590,17 @@ void parts_insertion(ActiveSession &session, field::HostPath path, bool short_re
             << "paths=2,added_rows=6,admission_tick=2,next_tick=3 PASS\n";
 }
 
-void independent_exchange(ActiveSession &session, field::HostPath path) {
+void independent_exchange(ActiveSession &session, field::HostPath path, field::PreparedMotion motion) {
   letter_fixture::Fixture fixture;
   constexpr auto parts=warm::Exposure::Parts, aggregate=warm::Exposure::Aggregate;
   auto recipe=normalize_structural_letters(fixture.base,
       {{1,fixture.ref(fixture.english),parts},{2,fixture.ref(fixture.accented),parts},
        {3,fixture.ref(fixture.french),parts}});
+  if (motion==field::PreparedMotion::DirectTarget) recipe.geometry.clear();
   const auto owner=recipe.owner;
   const auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(
       std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
-  auto request=viewport::retained_population_submission(source,path,1,aggregate);
+  auto request=viewport::retained_population_submission(source,path,1,aggregate,motion);
   const auto capacity=request.capacity.limits()[Budget::Particles];
   const auto submission=session.submit_prepared(std::move(request),owner);
   check(submission.handle.has_value(),"prepared independent alternate did not open");
@@ -692,6 +693,11 @@ void independent_exchange(ActiveSession &session, field::HostPath path) {
     edit.hierarchy_work=UINT64_MAX;
     const auto changed=session.lod_prepared(handle,owner,edit).publication;
     const auto after=observe();
+    if (changed.status!=field::UpdateStatus::Ok)
+      std::cerr << "exposure update status=" << int(changed.status)
+                << " budget=" << field::budget_name(changed.failure.budget)
+                << " required=" << changed.failure.required
+                << " capacity=" << changed.failure.capacity << '\n';
     check(changed.status==field::UpdateStatus::Ok && after.tick==before.tick &&
           *after.prepared_generation==*before.prepared_generation+1 &&
           after.report.prepared_exposure==desired && after.response_trace.at("status")=="ok",
@@ -722,7 +728,8 @@ void independent_exchange(ActiveSession &session, field::HostPath path) {
   exchange(aggregate);
   check(session.tick_prepared(handle,owner,parameters).status==field::TickStatus::Ok,
         "restored aggregate did not tick");
-  std::cout << "independent_exposure_exchange,both_directions=1,refusal_retry=1,live_clone=1 PASS\n";
+  std::cout << "independent_exposure_exchange,direct=" << (motion==field::PreparedMotion::DirectTarget)
+            << ",both_directions=1,refusal_retry=1,live_clone=1 PASS\n";
 }
 
 void independent_removal(ActiveSession &session, field::HostPath path) {
@@ -816,7 +823,8 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
 int main(int argc, char **argv) {
   try {
     const bool removal_only=argc==4 && std::string_view(argv[3])=="--independent-removal";
-    if (argc!=3 && !removal_only) throw std::runtime_error("workers and path required");
+    const bool exchange_only=argc==4 && std::string_view(argv[3])=="--independent-exchange";
+    if (argc!=3 && !removal_only && !exchange_only) throw std::runtime_error("workers and path required");
     const auto workers = std::stoi(argv[1]);
     const auto path = std::string(argv[2]) == "direct" ? field::HostPath::CpuDirect : field::HostPath::BulkCopy;
     engine::InstanceSettings settings;
@@ -827,6 +835,12 @@ int main(int argc, char **argv) {
       independent_removal(session,path);
       return 0;
     }
+    if (exchange_only) {
+      ActiveSession session(settings);
+      independent_exchange(session,path,field::PreparedMotion::ForceVelocity);
+      independent_exchange(session,path,field::PreparedMotion::DirectTarget);
+      return 0;
+    }
     Input input; plan_checks(input);
     native_check(input,workers,path);
     ActiveSession session(settings);
@@ -834,7 +848,8 @@ int main(int argc, char **argv) {
     independent_fields(session,path,warm::Exposure::Parts);
     parts_insertion(session,path,true);
     parts_insertion(session,path,false);
-    independent_exchange(session,path);
+    independent_exchange(session,path,field::PreparedMotion::ForceVelocity);
+    independent_exchange(session,path,field::PreparedMotion::DirectTarget);
     return 0;
   } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

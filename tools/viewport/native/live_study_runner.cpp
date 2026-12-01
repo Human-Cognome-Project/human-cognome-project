@@ -88,7 +88,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const bool byte_focus=request.capacity.separate_membership_roots();
   auto limits=request.capacity.limits();
   const auto reserved_workspace = independent ? field::detail::PreparedStorage::workspace_bytes(
-      limits,request.capacity.profile(),request.capacity.hierarchy_mode()) : 0;
+      limits,request.capacity.profile(),request.capacity.hierarchy_mode(),request.capacity.motion()) : 0;
   const auto reserved_numerical = independent ? request.capacity.numerical_bytes() : 0;
   auto resources=request.resources;
   std::optional<std::uint64_t> insertion_slots;
@@ -239,11 +239,16 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     result["live_occurrences"]=Json::array();
     for (std::size_t i=0; i<state.body_records.size(); ++i) {
       const auto &claim=state.body_records[i];
-      const auto capacity=state.report.prepared.capacity;
-      const auto velocity=[&](int axis) {return state.report.particle_value((field::kVelX+axis)*capacity+claim.record);};
-      result["live_occurrences"].push_back({{"id",std::string(state.report.prepared.particles[i].occurrence.id)},
-        {"context",claim.context},{"incarnation",claim.incarnation},{"address",claim.address},{"record",claim.record},
-        {"velocity",{velocity(0),velocity(1),velocity(2)}}});
+      Json row{{"id",std::string(state.report.prepared.particles[i].occurrence.id)},
+        {"context",claim.context},{"incarnation",claim.incarnation},{"address",claim.address},{"record",claim.record}};
+      if (!direct_targets) {
+        const auto capacity=state.report.prepared.capacity;
+        const auto velocity=[&](int axis) {
+          return state.report.particle_value((field::kVelX+axis)*capacity+claim.record);
+        };
+        row["velocity"]={velocity(0),velocity(1),velocity(2)};
+      }
+      result["live_occurrences"].push_back(std::move(row));
     }
     result["observation"]=viewport::snapshot(state,context);
     write_live_event(input,result);

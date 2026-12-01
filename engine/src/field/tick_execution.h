@@ -25,7 +25,7 @@ enum class TickKernel {
 // remain borrowed from the owning Harness in the same Runtime.
 class TickExecution {
  public:
-  static void append_layout(const BudgetDemand &, NumericalProfile, std::vector<StorageExtent> &);
+  static void append_layout(const PreparedCapacity &, std::vector<StorageExtent> &);
   ~TickExecution();
   TickResult tick(std::uint64_t,
                   const Parameters64 &,
@@ -108,6 +108,7 @@ class TickExecution {
   void check_numerics();
   void compile_copies();
   void compile_coverage();
+  void compile_validation();
   std::uint64_t tick_work_bound(TickResult &) const;
 };
 }  // namespace field::detail

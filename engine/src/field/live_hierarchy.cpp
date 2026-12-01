@@ -840,7 +840,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
         auto *body = read(b, a.sources, cell(b, 0, source));
         for (int k = 0; k < 3; ++k)
           value[k] = read(b, a.bodies, cell(b, kPosX + k, body));
-        value[3] = !a.wide
+        value[3] = direct_targets || !a.wide
             ? static_cast<Stmt *>(b.create_cast(read(b, a.ratios, cell(b, 0, source)), h.real_type()))
             : b.create_mul(
             read(b, a.bodies, cell(b, kMass, body)),
