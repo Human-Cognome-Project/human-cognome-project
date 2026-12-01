@@ -407,6 +407,34 @@ with the same configured `composed_recipe` and its instance. Place the V5
 instance and its shared template manifest together. The receiver reports the
 saved tick and starts at completed tick zero with initialized velocity.
 
+#### Reproduce the multilingual composed restart
+
+Use the exact v3 publication from the [full catalogue probe](https://github.com/Human-Cognome-Project/human-cognome-project/pull/521).
+Configure its trusted `instance` and `composed_recipe` in
+`HCP_RETAINED_WARM_CONTEXT` and its isolated Warm store in
+`HCP_WARM_TEST_CONNINFO`. Build `viewport_live_study` with Warm integration.
+Run the control from the repository with Node.js and `jq` and give it a new
+evidence directory.
+
+```bash
+bash engine/scripts/check_composed_catalogue_restart.sh "$evidence_dir"
+```
+
+The producer exposes both finer bytes of French `í` at entry `465`, ticks and
+saves the mixed study. A fresh process restores from the V5 instance and its
+shared manifest with both Cold connection variables unset. The checker reads
+the packed space and disclosure bindings and compares all saved FP32 positions
+with the producer and the receiving tick-zero observation. It also compares
+the exact Warm pins, source occurrences and field participation and checks the
+next ordinary tick and lease release.
+
+On the integrated CPU build, the mixed save at tick three restored 2,135
+positioned bodies across two space nodes. The receiving study retained 2,136
+source paths, including the zero-residual letter root, and 8,840 exact
+participation rows across 3,010 fields. The instance and manifest together
+occupied 61,262 bytes. The receiver completed its first FP32 tick from those
+positions.
+
 ### Reuse an exact warm checkpoint recipe
 
 To keep the same manager instance across processes, configure

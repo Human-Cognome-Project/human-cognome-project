@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync, readdirSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+
+const [checkpoint, producerPath, receiverPath, saveIndex = '0'] = process.argv.slice(2);
+const events = file => readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+const produced = events(producerPath);
+const loaded = events(receiverPath);
+const producer = produced.filter(event => event.command === 'save')[Number(saveIndex)];
+const restored = loaded.find(event => event.command === 'create');
+const ticked = loaded.find(event => event.command === 'tick');
+for (const event of [producer, restored, ticked]) assert.equal(event?.status, 'ok');
+for (const run of [produced, loaded]) {
+  assert.equal(run.at(-1).command, 'recipe_release');
+  assert.equal(run.at(-1).acquisitions, 1);
+  assert.equal(run.at(-1).releases, 1);
+}
+
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const file = readFileSync(checkpoint);
+assert.equal(file.toString('ascii', 0, 8), 'HCPCHK5\n');
+const headerSize = file.readUInt32LE(8);
+assert(headerSize > 0 && headerSize <= 4096);
+const headerBytes = file.subarray(12, 12 + headerSize);
+assert.equal(sha256(headerBytes), file.toString('ascii', 12 + headerSize, 76 + headerSize));
+const header = JSON.parse(headerBytes);
+assert.equal(header.version, 5);
+assert.equal(header.exposure, 'explicit');
+assert.equal(header.precision, 'fp32');
+assert.equal(header.insertion_slots, 0);
+assert.equal(header.clones, 0);
+assert.equal(header.saved_tick, producer.completed_tick);
+assert.equal(header.saved_tick, restored.saved_tick);
+assert.equal(restored.completed_tick, 0);
+assert.equal(restored.actual_backend, 'native_cpu');
+assert.equal(ticked.completed_tick, 1);
+assert.equal(ticked.ticks, 1);
+assert.equal(ticked.observation.source.last_tick_dt, header.dt);
+
+const manifestDir = dirname(checkpoint);
+assert(!readdirSync(manifestDir).some(name => name.endsWith('.recovery')));
+assert.match(header.template_sha256, /^[a-f0-9]{64}$/);
+const manifestBytes = readFileSync(join(manifestDir, 'hcp-template-' + header.template_sha256 + '.json'));
+assert.equal(sha256(manifestBytes), header.template_sha256);
+const manifest = JSON.parse(manifestBytes);
+assert.equal(manifest.schema, 'hcp.retained.shared-template');
+assert.equal(manifest.version, 1);
+assert.equal(manifest.rollup.recipe_version, 3);
+assert.equal(manifest.rollup.memberships, 'represented-composition');
+assert.deepEqual(manifest.catalogue, manifest.recipe);
+
+for (const event of [producer, restored, ticked]) {
+  const shot = event.observation;
+  assert.equal(shot.numerics.profile, 'retained_f32');
+  assert.equal(shot.capture.study, header.study);
+  assert.equal(shot.source.kind, 'retained_warm_to_active');
+  assert.equal(shot.source.profile, 'retained-composed');
+  assert.deepEqual({selection: shot.source.selection, revision: shot.source.revision}, manifest.recipe);
+  assert.deepEqual({selection: shot.source.catalogue_selection, revision: shot.source.catalogue_revision},
+    manifest.catalogue);
+  assert.equal(shot.source.parameters.dt, header.dt);
+}
+assert.notEqual(restored.observation.capture.session, producer.observation.capture.session);
+assert.equal(ticked.observation.capture.session, restored.observation.capture.session);
+assert.equal(ticked.observation.capture.generation, restored.observation.capture.generation);
+assert.deepEqual(ticked.source_occurrences, restored.source_occurrences);
+assert.deepEqual(restored.observation.bindings, producer.observation.bindings);
+assert.deepEqual(restored.observation.frame.reference, header.frame);
+assert.deepEqual(producer.observation.frame.reference, header.frame);
+assert.deepEqual(restored.source_occurrences, producer.source_occurrences);
+assert(restored.live_occurrences.every(body => body.velocity.every(value => value === 0)));
+
+const payload = file.subarray(76 + headerSize);
+assert.equal(sha256(payload), header.payload_sha256);
+let cursor = 0;
+const roles = ['root', 'primary_step', 'secondary_compression', 'naming_equivalent'];
+const space = Array.from({length: header.space_rows}, () => {
+  const row = [payload.readUInt32LE(cursor) - 1, roles[payload.readUInt8(cursor + 4)], payload.readDoubleLE(cursor + 5)];
+  cursor += 13;
+  return row;
+});
+assert.deepEqual(space, producer.observation.bindings.map(binding => [binding.parent, binding.role, binding.units]));
+
+function selection(count) {
+  return Array.from({length: count}, () => {
+    const entry = payload.readBigUInt64LE(cursor).toString();
+    const node = payload.readUInt32LE(cursor + 8);
+    const depth = payload.readUInt32LE(cursor + 12);
+    cursor += 16;
+    assert(node < space.length && depth <= 32764);
+    const path = Array.from({length: depth}, () => {
+      const ordinal = payload.readUInt32LE(cursor);
+      cursor += 4;
+      return ordinal;
+    });
+    return [[header.study, entry, ...path].join('/'), node];
+  });
+}
+
+const active = selection(header.rows);
+const parts = selection(header.parts_rows);
+const saved = new Map(producer.observation.particles.map(row => [row.id, row]));
+const received = new Map(restored.observation.particles.map(row => [row.id, row]));
+assert.equal(saved.size, header.rows);
+assert.equal(received.size, header.rows);
+assert.equal(new Set(active.map(([id]) => id)).size, header.rows);
+for (const [id, node] of active) {
+  const before = saved.get(id);
+  const after = received.get(id);
+  const xyz = [0, 4, 8].map(offset => payload.readFloatLE(cursor + offset));
+  cursor += 12;
+  assert.equal(before.binding, node);
+  assert.equal(after.binding, node);
+  assert.deepEqual(xyz, before.position);
+  assert.deepEqual(after.position, xyz);
+  for (const key of ['definition', 'exact_mass', 'level', 'exposure', 'aggregate'])
+    assert.deepEqual(after[key], before[key]);
+}
+assert.equal(cursor, payload.length);
+
+const partsRoots = new Set([...saved.values()].filter(body => body.exposure === 'parts').map(body => body.aggregate));
+const expectedParts = producer.source_occurrences
+  .filter(row => partsRoots.has(row.id.split('/').slice(0, 2).join('/')))
+  .map(row => [row.id, row.node]);
+assert.deepEqual(parts.map(row => JSON.stringify(row)).sort(), expectedParts.map(row => JSON.stringify(row)).sort());
+
+const fieldKey = row => JSON.stringify([row.kind, row.object, row.level_node]);
+function participation(event) {
+  const fields = new Map(event.live_fields.map(row => [row.record, fieldKey(row)]));
+  return event.participation.map(row => {
+    assert(fields.has(row.field_record));
+    return JSON.stringify([row.occurrence, fields.get(row.field_record), row.ordinal, row.exact_count, row.share]);
+  }).sort();
+}
+assert.deepEqual(participation(restored), participation(producer));
+assert.deepEqual(participation(ticked), participation(restored));
+const oldFields = new Map(producer.live_fields.map(row => [fieldKey(row), row]));
+assert.equal(restored.live_fields.length, oldFields.size);
+for (const field of restored.live_fields) {
+  const before = oldFields.get(fieldKey(field));
+  assert.equal(field.mass, before.mass);
+  field.position.forEach((value, axis) =>
+    assert(Math.abs(value - before.position[axis]) <= 2e-7 * Math.max(1, Math.abs(value), Math.abs(before.position[axis]))));
+}
+console.log('Verified ' + header.rows + ' exact FP32 XYZ bindings, ' + parts.length + ' disclosure paths, ' +
+    restored.participation.length + ' participation rows, exact Warm pins and the next tick.');
