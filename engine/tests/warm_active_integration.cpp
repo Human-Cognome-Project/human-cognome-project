@@ -127,11 +127,23 @@ void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &a
   SharedManager manager(store,{object("00")},[](const ObjectKey &) -> std::optional<ColdRecord> {
     throw Error("composed admission unexpectedly requested cold input");
   });
+  const auto print_context=[&](const SharedTicket &pin) {
+    std::cout << "{\"instance\":\"" << owner.str() << "\",\"composed_recipe\":{\"selection\":\""
+              << pin.ref().selection.str() << "\",\"revision\":\"" << pin.ref().revision.str()
+              << "\"}}\n";
+  };
   const auto pin=manager.publish(std::move(recipe));
-  std::cout << "{\"instance\":\"" << owner.str() << "\",\"composed_recipe\":{\"selection\":\""
-            << pin.ref().selection.str() << "\",\"revision\":\"" << pin.ref().revision.str()
-            << "\"}}\n"
-            << "open ignored " << key(root.object) << ' ' << root.revision.str() << '\n';
+  print_context(pin);
+  std::cout << "open ignored " << key(root.object) << ' ' << root.revision.str() << '\n';
+  if (mode=="--seed-composed-cover") {
+    const auto consumer=new_uuid();
+    auto incomplete=manager.acquire(pin,consumer).bundle;
+    incomplete.ref={new_uuid(),new_uuid()};
+    incomplete.tools.clear();
+    incomplete.selections.front().parts={{7,{0}}};
+    print_context(manager.publish_selection(pin,consumer,std::move(incomplete),{root}));
+    manager.release(pin,consumer);
+  }
 }
 }  // namespace
 int main(int argc, char **argv) {

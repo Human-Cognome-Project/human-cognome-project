@@ -113,6 +113,8 @@ ActiveAssembly ActiveAssembly::expose_all(warm::Exposure target) const {
 }
 ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection> selections) const {
   require(!local_ && inputs_available() && shared_recipe().recipe_version==3);
+  require(std::equal(selections.begin(),selections.end(),shared_recipe().selections.begin(),
+      shared_recipe().selections.end(),[](const auto &a,const auto &b) { return a.entry==b.entry; }));
   auto view=shared_recipe();
   view.selections=std::move(selections);
   auto active=project_recipe(view,study());
@@ -123,6 +125,27 @@ ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection
   out.focal_fields_=focal_fields_;
   out.focus_override_=focus_override_;
   return out;
+}
+void ActiveAssembly::require_complete_composed_cover() const {
+  require(shared_recipe().recipe_version==3);
+  // The owning level must cover the whole construction. Additional levels
+  // can express a subset of that same mass.
+  std::uint64_t remaining=0;
+  int owning_level=-1;
+  for (std::size_t i=0;i<projection_.occurrence_count();++i) {
+    const auto &row=detail::ProjectionAccess::row(projection_,i);
+    const auto &binding=detail::ProjectionAccess::composition(projection_,i);
+    if (row.source.path.empty()) {
+      require(!remaining);
+      remaining=*detail::ProjectionAccess::tool(projection_,i).mass;
+      owning_level=binding.level_node;
+    }
+    if (binding.level_node==owning_level) {
+      require(binding.represented_mass<=remaining);
+      remaining-=binding.represented_mass;
+    }
+  }
+  require(!remaining);
 }
 MembershipFields ActiveAssembly::composed_membership_inventory() const {
   require(shared_recipe().recipe_version==3);

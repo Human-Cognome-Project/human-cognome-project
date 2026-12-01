@@ -25,9 +25,11 @@ struct PackedRestartTemplate {
   std::filesystem::path recovery;
   bool wide{};
   std::vector<assembly::ScaleBinding> space;
-  // Empty for a uniform catalogue exposure. Explicit rows are in XYZ order.
+  // Empty for a uniform catalogue exposure. Explicit physical rows are in XYZ order.
   std::vector<PackedOccurrence> active;
   std::vector<warm::ObjectKey> selectors;
+  // Composed parts selections include zero-residual paths. Other entries are folded.
+  std::optional<std::vector<PackedOccurrence>> disclosed;
 };
 struct RetainedRestart {
   warm::Uuid study;
@@ -42,6 +44,7 @@ struct RetainedRestart {
   std::optional<PackedRestartTemplate> packed;
   Json structure, revisions;
   assembly::PreparedRestart state;
+  bool composed() const { return packed && packed->disclosed.has_value(); }
 };
 
 RetainedRestart read_retained_restart(const std::string &path);
@@ -55,7 +58,8 @@ enum class CheckpointSave { Saved, VisibleDurabilityUnconfirmed };
 CheckpointSave save_retained_restart(const std::string &path, const CompletedState &,
                            const warm::Bundle &, const warm::BundleRef &catalogue, double dt,
                            std::optional<std::uint64_t> insertion_slots={},
-                           PopulationCheckpoint format=PopulationCheckpoint::Packed);
+                           PopulationCheckpoint format=PopulationCheckpoint::Packed,
+                           const assembly::ActiveAssembly *active=nullptr);
 assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly>, const RetainedRestart &, field::HostPath,
     field::PreparedMotion);

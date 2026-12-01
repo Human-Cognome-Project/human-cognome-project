@@ -9,7 +9,7 @@ shift 3
 mkdir -p "$evidence"
 case "$mode" in
   composed-native) seed=--seed-composed-admission ;;
-  composed-exchange) seed=--seed-composed-exchange ;;
+  composed-exchange|composed-restart) seed=--seed-composed-exchange ;;
   composed-branches) seed=--seed-composed-branches ;;
   composed-cover) seed=--seed-composed-cover ;;
   composed-sparse) seed=--seed-composed-sparse ;;
@@ -17,7 +17,9 @@ case "$mode" in
 esac
 fixture=$("$@" "$package/warm_active_integration" "$seed")
 mapfile -t setup <<< "$fixture"
-test "${#setup[@]}" -eq 2
+publications=1
+if [[ "$mode" = composed-cover ]]; then publications=2; fi
+test "${#setup[@]}" -eq "$((publications+1))"
 HCP_RETAINED_WARM_CONTEXT=${setup[0]}
 export HCP_RETAINED_WARM_CONTEXT
 unset HCP_CORE_TEST_CONNINFO HCP_LING_TEST_CONNINFO
@@ -49,6 +51,20 @@ expand 7 . 0
 expand 7 0 1
 refold 7
 tick 1
+quit
+EOF
+    ;;
+  composed-restart)
+    entry=18446744073709551615
+    cat > "$evidence/commands.txt" <<EOF
+open
+tick 1
+save $evidence/folded.v5
+expand $entry . 0 0/0 0/0/0 0/0/0/0 0/0/0/0/0 0/0/0/0/0/0 0/0/0/0/0/1 1
+tick 1
+save $evidence/expanded.v5
+expand 7 .
+save $evidence/root-parts.v5
 quit
 EOF
     ;;
@@ -86,7 +102,35 @@ elif [[ "$mode" = composed-exchange || "$mode" = composed-cover ]]; then
 else
   test "$status" = 0
 fi
+if [[ "$mode" = composed-cover ]]; then
+  printf 'open\ntick 1\nquit\n' > "$evidence/incomplete-commands.txt"
+  status=0
+  HCP_RETAINED_WARM_CONTEXT=${setup[2]} \
+    "$@" "$package/viewport_live_study" --retained --paused --threads 2 --direct \
+    --dt 0.000001 --commands "$evidence/incomplete-commands.txt" > "$evidence/incomplete-events.jsonl" || status=$?
+  test "$status" = 1
+fi
+if [[ "$mode" = composed-restart ]]; then
+  receiver="$evidence/warm-only"
+  mkdir "$receiver"
+  manifest=("$evidence"/hcp-template-*.json)
+  test "${#manifest[@]}" -eq 1
+  cp "${manifest[0]}" "$evidence/"{folded,expanded,root-parts}.v5 "$receiver/"
+  head -c -1 "$receiver/expanded.v5" > "$receiver/truncated.v5"
+  cat > "$receiver/commands.txt" <<EOF
+tick 1
+load $receiver/truncated.v5
+load $receiver/folded.v5
+load $receiver/root-parts.v5
+tick 1
+quit
+EOF
+  status=0
+  "$@" "$package/viewport_live_study" --retained --paused --threads 2 --direct \
+    --load "$receiver/expanded.v5" --commands "$receiver/commands.txt" > "$receiver/events.jsonl" || status=$?
+  test "$status" = 1
+fi
 psql -X -At -v ON_ERROR_STOP=1 --dbname="$HCP_WARM_TEST_CONNINFO" -c \
   'SELECT (SELECT count(*) FROM warm_toolbox.bundle_revision),
           (SELECT count(*) FROM warm_toolbox.bundle_lease)' > "$evidence/warm-after.txt"
-test "$(cat "$evidence/warm-after.txt")" = '1|0'
+test "$(cat "$evidence/warm-after.txt")" = "$publications|0"

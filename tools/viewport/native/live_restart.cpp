@@ -94,9 +94,23 @@ Json structure(const warm::Bundle &recipe) {
   for (const auto &row : recipe.structural_occurrences)
     occurrences.push_back({row.id.entry,row.id.path,row.node,warm::key(row.definition)});
   for (const auto &row : recipe.focal_fields) focus.push_back({int(row.kind),warm::key(row.object)});
-  for (const auto &row : recipe.nodes) nodes.push_back({row.parent,int(row.role)});
-  return {{"tools",std::move(tools)},{"geometry",std::move(geometry)},
-          {"occurrences",std::move(occurrences)},{"focus",std::move(focus)},{"nodes",std::move(nodes)}};
+  const bool composed=recipe.recipe_version==3;
+  for (const auto &row : recipe.nodes) {
+    auto item=Json::array({row.parent,int(row.role)});
+    if (composed) item.push_back(*row.units);
+    nodes.push_back(std::move(item));
+  }
+  Json result={{"tools",std::move(tools)},{"geometry",std::move(geometry)},
+               {"occurrences",std::move(occurrences)},{"focus",std::move(focus)},{"nodes",std::move(nodes)}};
+  if (composed) {
+    auto &selections=result["selections"]=Json::array();
+    for (const auto &selection : recipe.selections) {
+      auto paths=Json::array();
+      for (const auto &part : selection.parts) paths.push_back(part.path);
+      selections.push_back({selection.entry,int(selection.exposure),std::move(paths)});
+    }
+  }
+  return result;
 }
 void verify_selectors(const RetainedRestart &saved,const warm::Bundle &recipe) {
   if (saved.letters!=catalogue_letters(recipe) ||
@@ -241,6 +255,8 @@ class PackedBindings {
         throw UsageError("invalid packed checkpoint occurrence selection");
       const auto row = rows_.find({original->second,selected.id.path});
       if (row == rows_.end()) throw UsageError("packed checkpoint occurrence path is undeclared");
+      if (packed_.disclosed && selected.node!=std::uint32_t(row->second->node))
+        throw UsageError("packed checkpoint occurrence node differs from the declaration");
       const auto &object = row->second->definition;
       positions.push_back({selected.id,{object,pins.at(object)},packed_.space[selected.node].units,{}});
     }
@@ -287,7 +303,8 @@ std::vector<assembly::PreparedRestartPosition> verify_compact_bindings(
     if (selected.size() != compact.xyz.size())
       throw UsageError("saved position count differs from the restart bindings");
     auto rows = bindings.resolve(selected,pins);
-    if (compact.fingerprint != packed_binding_digest(rows,selected))
+    if (saved.packed->disclosed) bindings.resolve(*saved.packed->disclosed,pins);
+    if (compact.fingerprint != packed_binding_digest(rows,selected,saved.packed->disclosed))
       throw UsageError("saved catalogue structure or occurrence bindings differ");
     return rows;
   }
@@ -458,13 +475,26 @@ void rebind_retained_revisions(const RetainedRestart &saved,warm::Bundle &recipe
 
 CheckpointSave save_retained_restart(const std::string &path,const CompletedState &state,
     const warm::Bundle &recipe,const warm::BundleRef &catalogue,double dt,
-    std::optional<std::uint64_t> insertion_slots, PopulationCheckpoint format) {
+    std::optional<std::uint64_t> insertion_slots, PopulationCheckpoint format,
+    const assembly::ActiveAssembly *live) {
   const auto name = std::filesystem::path(path).filename().string();
   if (name.rfind("hcp-template-", 0) == 0)
     throw UsageError("checkpoint name is reserved for shared templates");
   const auto &report=state.report;
   if (report.prepared.particles.empty()) throw UsageError("restart positions are missing");
-  const bool packed=insertion_slots && format==PopulationCheckpoint::Packed;
+  const bool composed=recipe.recipe_version==3;
+  if (composed && (format!=PopulationCheckpoint::Packed || !live ||
+      &live->shared_recipe()!=&recipe || live->study()!=report.handle.study ||
+      catalogue.selection!=recipe.ref.selection || catalogue.revision!=recipe.ref.revision ||
+      insertion_slots.value_or(0)))
+    throw UsageError("composed checkpoint requires its live selection and exact warm publication");
+  if (composed) {
+    try { live->require_complete_composed_cover(); }
+    catch (const warm::Error &) {
+      throw UsageError("checkpoint disclosure does not cover the pinned composition");
+    }
+  }
+  const bool packed=(insertion_slots || composed) && format==PopulationCheckpoint::Packed;
   const bool wide=report.numerical_profile.wide();
   RetainedRestart saved;
   saved.study=report.handle.study;
@@ -472,17 +502,25 @@ CheckpointSave save_retained_restart(const std::string &path,const CompletedStat
   saved.recipe=recipe.ref;
   saved.exposure=report.prepared_exposure.value_or(warm::Exposure::Aggregate);
   if (!packed) saved.letters=catalogue_letters(recipe);
-  saved.focus_byte=catalogue_focus_byte(recipe,insertion_slots.has_value());
+  if (!composed) saved.focus_byte=catalogue_focus_byte(recipe,insertion_slots.has_value());
   saved.revisions=revisions(recipe);
   saved.state.frame=report.frame_anchor;
   const auto pins=saved_pins(saved.revisions,recipe);
   std::vector<assembly::PreparedRestartPosition> bindings;
   std::map<warm::OccurrenceId,const warm::ObjectKey *> declarations;
-  if (insertion_slots) {
-    saved.population=RetainedPopulationRestart{*insertion_slots,report.prepared_clones};
+  if (insertion_slots || composed) {
+    saved.population=RetainedPopulationRestart{insertion_slots.value_or(0),report.prepared_clones};
     if (packed) {
-      saved.packed.emplace(PackedRestartTemplate{{},{},wide,report.prepared.scales,{},object_selectors(recipe)});
+      saved.packed.emplace(PackedRestartTemplate{{},{},wide,report.prepared.scales,{},object_selectors(recipe),{}});
       validate_packed_space(saved.packed->space);
+      if (composed) {
+        auto &disclosed=saved.packed->disclosed.emplace();
+        for (std::size_t i=0;i<live->projected_occurrence_count();++i) {
+          auto row=live->projected_occurrence(i);
+          if (row.active && live->exposure(row.key.source.entry)==warm::Exposure::Parts)
+            disclosed.push_back({std::move(row.key.source),std::uint32_t(row.node)});
+        }
+      }
     } else {
       bindings=population_bindings(saved,recipe,pins,report.prepared.particles.size());
     }
@@ -571,8 +609,8 @@ CheckpointSave save_retained_restart(const std::string &path,const CompletedStat
       for (std::size_t i=0; i<captured.size(); ++i)
         if (!(bindings[i].definition == *captured[i].definition))
           throw UsageError("completed positions differ from the ordered restart bindings");
-      const auto digest = packed_binding_digest(bindings,active);
-      if (active == resolver.uniform(saved.exposure)) active.clear();
+      const auto digest = packed_binding_digest(bindings,active,saved.packed->disclosed);
+      if (!composed && active == resolver.uniform(saved.exposure)) active.clear();
       return write_packed_checkpoint(path,saved,recipe,digest,xyz,state.tick,dt);
     }
     auto file=saved.population ? compact_manifest(saved) : recovery(saved);
@@ -605,9 +643,43 @@ assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,const RetainedRestart &saved,field::HostPath path,
     field::PreparedMotion motion) {
   if (source->study()!=saved.study) throw UsageError("restart belongs to a different study");
-  if (saved.packed && !saved.packed->active.empty())
+  const bool composed=saved.composed();
+  if (composed!=(source->shared_recipe().recipe_version==3))
+    throw UsageError("checkpoint recipe version differs from the prepared study");
+  if (!composed && saved.packed && !saved.packed->active.empty())
     throw UsageError("explicit checkpoint exposure requires a study-directed assembly receiver");
   auto state=prepare_retained_restart(saved,source->shared_recipe());
+  if (composed) {
+    auto selections=source->shared_recipe().selections;
+    std::map<std::uint64_t,warm::Selection *> entries;
+    for (auto &entry : selections) {
+      entry.exposure=warm::Exposure::Aggregate;
+      entry.parts.clear();
+      entries.emplace(entry.entry,&entry);
+    }
+    for (const auto &row : *saved.packed->disclosed) {
+      auto &entry=*entries.at(row.id.entry);
+      entry.exposure=warm::Exposure::Parts;
+      entry.parts.push_back(row.id);
+    }
+    try {
+      source=std::make_shared<const assembly::ActiveAssembly>(source->select_composed(std::move(selections)));
+      source->require_complete_composed_cover();
+    } catch (const warm::Error &) {
+      throw UsageError("checkpoint disclosure does not cover the pinned composition");
+    }
+    std::size_t position=0;
+    for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
+      const auto row=source->projected_occurrence(i);
+      if (!row.active || !row.composition->represented_mass) continue;
+      if (position>=state.positions.size() ||
+          !(state.positions[position].occurrence==row.key.source))
+        throw UsageError("saved positions differ from the composed disclosure");
+      ++position;
+    }
+    if (position!=state.positions.size())
+      throw UsageError("saved positions differ from the composed disclosure");
+  }
   if (saved.population) {
     // Files whose coordinates require FP64 retain that backing on restart.
     const auto exact_float = [](const auto &row) {
@@ -618,13 +690,13 @@ assembly::PreparedStudySubmission retained_restart_submission(
     const auto profile = motion==field::PreparedMotion::DirectTarget && fp32
         ? field::NumericalProfile::retained() : field::NumericalProfile::trial();
     auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,
-                                                saved.exposure,motion,profile);
+        composed ? std::nullopt : std::optional{saved.exposure},motion,profile);
     if (saved.packed && !std::equal(saved.packed->space.begin(),saved.packed->space.end(),
           request.bindings.layout.begin(),request.bindings.layout.end(),[](const auto &a,const auto &b) {
             return a.node.parent == b.node.parent && a.node.role == b.node.role && a.units == b.units;
           }))
       throw UsageError("checkpoint space differs from the prepared catalogue space");
-    request.lod_alternative->initial_clones=saved.population->clones;
+    if (!composed) request.lod_alternative->initial_clones=saved.population->clones;
     request.restart=std::move(state);
     return request;
   }

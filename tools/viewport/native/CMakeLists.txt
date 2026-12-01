@@ -119,7 +119,9 @@ target_include_directories(viewport_prepared_retained_profile_test PRIVATE ../..
 target_compile_options(viewport_prepared_retained_profile_test PRIVATE -Wall -Wextra -Werror)
 add_test(NAME viewport_composed_capacity_retry
   COMMAND viewport_prepared_retained_profile_test --composed-budget)
-set_tests_properties(viewport_composed_capacity_retry PROPERTIES
+add_test(NAME viewport_composed_restart_cover
+  COMMAND viewport_prepared_retained_profile_test --composed-restart-cover)
+set_tests_properties(viewport_composed_capacity_retry viewport_composed_restart_cover PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 300)
 foreach(workers 1 2)
   foreach(path bulk direct)

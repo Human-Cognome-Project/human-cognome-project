@@ -360,7 +360,7 @@ jobs:
             "$hcp_active_container" hcp_core hcp_linguistics composed-native
           bash engine/scripts/run_warm_active_acceptance.sh engine/build \
             "$hcp_active_container" hcp_core hcp_linguistics composed-exchange
-          for hcp_composed_control in composed-branches composed-sparse composed-cover; do
+          for hcp_composed_control in composed-branches composed-sparse composed-cover composed-restart; do
             bash engine/scripts/run_warm_active_acceptance.sh engine/build \
               "$hcp_active_container" hcp_core hcp_linguistics "$hcp_composed_control"
           done

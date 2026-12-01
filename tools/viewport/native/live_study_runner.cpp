@@ -94,7 +94,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   std::optional<std::uint64_t> insertion_slots;
   if (independent) insertion_slots=input.insertion_slots;
   std::optional<warm::BundleRef> catalogue_ref;
-  if (!composed && (catalogue_edits || independent) && source_metadata.contains("catalogue_selection"))
+  if ((catalogue_edits || independent) && source_metadata.contains("catalogue_selection"))
     catalogue_ref=warm::BundleRef{warm::Uuid(source_metadata.at("catalogue_selection").get<std::string>()),
         warm::Uuid(source_metadata.at("catalogue_revision").get<std::string>())};
   const auto startup=LiveClock::now();
@@ -359,11 +359,12 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       } else if ((command == "observe" || command == "list") && argument.empty()) {
         emit({{"command",command},{"status","ok"},{"catalogue",available}});
       } else if ((command == "save" || command == "load") && !argument.empty()) {
-        if (!catalogue_ref) throw UsageError("position restart requires a retained letter catalogue");
+        if (!catalogue_ref) throw UsageError("position restart requires a retained warm publication");
         if (command=="save") {
           const auto state=observe();
-          const auto saved=save_retained_restart(argument,state,source->shared_recipe(),*catalogue_ref,
-                                                 parameters.dt,insertion_slots);
+          const auto &selected=composed ? session.prepared_source(handle,source->owner()) : *source;
+          const auto saved=save_retained_restart(argument,state,selected.shared_recipe(),*catalogue_ref,
+              parameters.dt,insertion_slots,PopulationCheckpoint::Packed,composed ? &selected : nullptr);
           if (saved==CheckpointSave::VisibleDurabilityUnconfirmed) {
             rejected=true;
             emit({{"command",command},{"status","durability_unconfirmed"},{"saved_tick",state.tick},

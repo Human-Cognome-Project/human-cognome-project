@@ -316,10 +316,10 @@ Each clone pair contains two unsigned 64-bit entries. The pinned recipe
 supplies the underlying definitions and their ordered construction.
 The instance records its defined space with node parents, scale roles and
 units. Uniform catalogue saves use a compact exposure marker when it
-matches all completed rows. An explicit selection stores each active entry,
-path and space node. Such a file can carry mixed bindings at the format
-boundary. Opening that selection as a live study requires the
-study-directed assembly work in [#511](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511).
+matches all completed rows. An explicit selection stores each positioned
+entry, path and space node. Composed saves also record the declared paths
+selected as parts, including zero-residual parents. The pinned recipe and
+this selection reconstruct the same exposed branches on reload.
 
 The first save in a directory publishes two shared files named
 `hcp-template-DIGEST.json` and `hcp-template-DIGEST.recovery`. The digest
@@ -399,6 +399,13 @@ Each composed observation lists the active source paths, including fully represe
 parents with zero residual mass. The body records and exact participation
 rows show the positive represented shares admitted to native state. Each
 field reports the node that introduces its conceptual level.
+
+Use `save FILE` after an exchange to write the current composed selection
+and its completed XYZ. In the same study, `load FILE` prepares and publishes
+a replacement using the pinned recipe. A fresh receiver uses `--load FILE`
+with the same configured `composed_recipe` and its instance. Place the V5
+instance and its shared template manifest together. The receiver reports the
+saved tick and starts at completed tick zero with initialized velocity.
 
 ### Reuse an exact warm checkpoint recipe
 
