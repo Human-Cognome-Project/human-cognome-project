@@ -736,7 +736,19 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
         std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
     auto request=viewport::retained_population_submission(source,path,0,aggregate,
         field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
-    if (fixed) request.editable_occurrences=false;
+    if (fixed) {
+      request.editable_occurrences=false;
+      const std::vector<PreparedRootClone> clones{{10,1},{11,1}};
+      const auto restored=viewport::retained_population_submission(source,path,0,aggregate,
+          field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),clones);
+      const auto hinted=viewport::retained_population_submission(source,path,2,aggregate,
+          field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+      const auto actual=restored.capacity.limits()[Budget::Particles];
+      check(actual==request.capacity.limits()[Budget::Particles]+4 &&
+            actual<hinted.capacity.limits()[Budget::Particles] &&
+            restored.lod_alternative->initial_clones.size()==2,
+            "restored planning used the largest template for saved copies");
+    }
     const auto submitted=session.submit_prepared(std::move(request),owner);
     if (!submitted.handle)
       throw std::runtime_error(std::string(fixed ? "fixed" : "editable") +

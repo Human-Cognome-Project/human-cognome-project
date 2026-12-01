@@ -545,11 +545,40 @@ double retained_population_units(const warm::Node &node) {
 
 namespace {
 struct RetainedPopulationPlan {
+  struct Extent { std::uint64_t bodies{}, rows{}; };
   assembly::detail::AdmissionBindings binding;
   std::set<std::tuple<assembly::GroupKind,warm::ObjectKey,int>> fields;
+  std::map<std::uint64_t,Extent> root_sizes;
   std::uint64_t edges{}, max_insert_bodies{}, max_insert_rows{}, max_insert_commands{};
   std::uint64_t bootstrap_commands() const { return binding.bodies.size()+fields.size()+edges; }
 };
+
+std::uint64_t add_extent(field::Budget budget,std::uint64_t a,std::uint64_t b) {
+  if (b>UINT64_MAX-a) throw field::CapacityError({budget,UINT64_MAX,a});
+  return a+b;
+}
+
+std::uint64_t reserve_extent(field::Budget budget,std::uint64_t count,std::uint64_t width) {
+  if (width && count>UINT64_MAX/width)
+    throw field::CapacityError({budget,UINT64_MAX,UINT64_MAX/width});
+  return count*width;
+}
+
+RetainedPopulationPlan::Extent current_extent(const RetainedPopulationPlan &plan,
+    const std::vector<assembly::PreparedRootClone> &clones,const std::vector<std::uint64_t> *entries) {
+  using field::Budget;
+  RetainedPopulationPlan::Extent total;
+  const auto add_root=[&](auto entry) {
+    const auto root=plan.root_sizes.find(entry);
+    if (root==plan.root_sizes.end()) throw warm::Error("retained population root template is undeclared");
+    total.bodies=add_extent(Budget::Particles,total.bodies,root->second.bodies);
+    total.rows=add_extent(Budget::Participation,total.rows,root->second.rows);
+  };
+  if (entries) for (const auto entry : *entries) add_root(entry);
+  else total={plan.binding.bodies.size(),plan.edges};
+  for (const auto &clone : clones) add_root(clone.template_entry);
+  return total;
+}
 
 RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &source,
     bool size_insertion) {
@@ -594,8 +623,7 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
   }
   const auto &memberships=source.memberships();
   plan.edges+=memberships.contribution_count();
-  struct InsertionSize { std::uint64_t bodies{}, rows{}; };
-  std::map<std::uint64_t,InsertionSize> insertions;
+  auto &insertions=plan.root_sizes;
   for (std::size_t i=0; i<memberships.contribution_count(); ++i) {
     const auto member = memberships.contribution(i);
     plan.fields.emplace(member.kind,member.target.object,
@@ -633,16 +661,22 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
 assembly::PreparedStudySubmission retained_population_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source, field::HostPath path,
     std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure,
-    field::PreparedMotion motion, field::NumericalProfile profile) {
+    field::PreparedMotion motion, field::NumericalProfile profile,
+    const std::vector<assembly::PreparedRootClone> &initial_clones,
+    const std::vector<std::uint64_t> *initially_live) {
   using namespace assembly;
   using field::Budget;
   constexpr std::uint64_t address_axis = 1u<<30;
   constexpr std::uint64_t ordinary_address_span = 1u<<22;
   if (insertion_slots>address_axis)
     throw field::CapacityError({Budget::Potential,insertion_slots,address_axis});
+  if (initial_clones.size()>address_axis)
+    throw field::CapacityError({Budget::Potential,initial_clones.size(),address_axis});
   const bool composed = source->shared_recipe().recipe_version == 3;
   if (composed && (initial_exposure || insertion_slots || !source->shared_recipe().contacts.empty()))
     throw warm::Error("composed admission requires a contact-free declared selection");
+  if (!initial_exposure && (initially_live || !initial_clones.empty()))
+    throw warm::Error("retained clone roster requires a uniform exposure");
   std::shared_ptr<const ActiveAssembly> parts;
   std::optional<RetainedPopulationPlan> alternate;
   if (initial_exposure) {
@@ -655,32 +689,53 @@ assembly::PreparedStudySubmission retained_population_submission(
     }
     alternate=retained_population_plan(*parts,true);
   }
-  auto primary=retained_population_plan(*source,insertion_slots!=0);
+  auto primary=retained_population_plan(*source,alternate.has_value() || insertion_slots!=0);
   const auto &recipe=source->shared_recipe();
-  auto reserved_particles=primary.binding.bodies.size()+insertion_slots*primary.max_insert_bodies;
-  auto reserved_edges=primary.edges+insertion_slots*primary.max_insert_rows;
+  auto reserved_particles=add_extent(Budget::Particles,primary.binding.bodies.size(),
+      reserve_extent(Budget::Particles,insertion_slots,primary.max_insert_bodies));
+  auto reserved_edges=add_extent(Budget::Participation,primary.edges,
+      reserve_extent(Budget::Participation,insertion_slots,primary.max_insert_rows));
   auto potential=reserved_particles;
   auto commands=primary.bootstrap_commands();
   auto batch=primary.max_insert_commands;
   std::vector<std::uint64_t> live_roots;
   if (alternate) {
-    // A restart can bootstrap with every insertion slot already occupied.
-    commands=std::max(commands+insertion_slots*primary.max_insert_commands,
-        alternate->bootstrap_commands()+insertion_slots*alternate->max_insert_commands);
-    reserved_particles+=alternate->binding.bodies.size()+insertion_slots*alternate->max_insert_bodies;
-    const auto parts_edges=alternate->edges+insertion_slots*alternate->max_insert_rows;
-    const auto exchange_edges=reserved_edges+parts_edges;
-    reserved_edges=std::max(reserved_edges,parts_edges);
+    const auto aggregate_live=current_extent(primary,initial_clones,initially_live);
+    const auto parts_live=current_extent(*alternate,initial_clones,initially_live);
+    const auto &opening=*initial_exposure==warm::Exposure::Parts ? parts_live : aggregate_live;
+    const auto &opening_plan=*initial_exposure==warm::Exposure::Parts ? *alternate : primary;
+    commands=std::max({commands,alternate->bootstrap_commands(),
+        add_extent(Budget::BootstrapCommands,opening_plan.fields.size(),
+            add_extent(Budget::BootstrapCommands,opening.bodies,opening.rows))});
+    const auto free_hint=insertion_slots>initial_clones.size() ? insertion_slots-initial_clones.size() : 0;
+    const auto provision=[&](const auto &plan,const auto &live) {
+      // Both complete template plans must still fit even when a restart has
+      // withdrawn some declared roots.
+      return RetainedPopulationPlan::Extent{
+        std::max<std::uint64_t>(plan.binding.bodies.size(),
+          add_extent(Budget::Particles,live.bodies,reserve_extent(Budget::Particles,free_hint,plan.max_insert_bodies))),
+        std::max(plan.edges,
+          add_extent(Budget::Participation,live.rows,reserve_extent(Budget::Participation,free_hint,plan.max_insert_rows)))};
+    };
+    const auto aggregate=provision(primary,aggregate_live);
+    const auto fine=provision(*alternate,parts_live);
+    reserved_particles=add_extent(Budget::Particles,aggregate.bodies,fine.bodies);
+    const auto exchange_edges=add_extent(Budget::Batch,aggregate.rows,fine.rows);
+    reserved_edges=std::max(aggregate.rows,fine.rows);
     primary.fields.merge(alternate->fields);
     // Claims overlap both exposures. Only the projected participation
     // ledger lives after retirement, while the batch also removes old rows.
-    batch=reserved_particles+exchange_edges+primary.fields.size();
-    potential=(recipe.selections.size()+insertion_slots)*(1+alternate->max_insert_bodies);
+    batch=add_extent(Budget::Batch,primary.fields.size(),add_extent(Budget::Batch,reserved_particles,exchange_edges));
+    const auto roots=add_extent(Budget::Potential,recipe.selections.size(),
+        std::max<std::uint64_t>(insertion_slots,initial_clones.size()));
+    potential=reserve_extent(Budget::Potential,roots,1+alternate->max_insert_bodies);
     potential=std::max(potential,ordinary_address_span);
-    live_roots.reserve(recipe.selections.size());
-    for (const auto &selection : recipe.selections) live_roots.push_back(selection.entry);
+    if (initially_live) live_roots=*initially_live;
+    else {
+      live_roots.reserve(recipe.selections.size());
+      for (const auto &selection : recipe.selections) live_roots.push_back(selection.entry);
+    }
   }
-  constexpr std::uint64_t max_commands = 1<<20;
   std::uint64_t groups=primary.fields.size();
   if (composed) {
     // Claims overlap until publication. A surviving occurrence or field
@@ -698,8 +753,8 @@ assembly::PreparedStudySubmission retained_population_submission(
     std::map<warm::OccurrenceId,int> levels;
     reserved_edges=0;
     const auto add=[&](Entry &entry,GroupKind kind,const warm::ObjectKey &object,int level) {
-      if (++reserved_edges>max_commands)
-        throw field::CapacityError({Budget::Participation,reserved_edges,max_commands});
+      if (++reserved_edges>address_axis)
+        throw field::CapacityError({Budget::Participation,reserved_edges,address_axis});
       ++entry.edges;
       fields.emplace(kind,object,level);
       entry.fields.emplace(kind,object,level);
@@ -731,16 +786,17 @@ assembly::PreparedStudySubmission retained_population_submission(
       batch=std::max(batch,extent.bodies+extent.fields.size()+2*extent.edges);
     }
   }
-  const auto reserved_rows=reserved_particles+groups+reserved_edges;
-  if (commands>max_commands)
-    throw field::CapacityError({Budget::BootstrapCommands,commands,max_commands});
-  if (batch>max_commands) throw field::CapacityError({Budget::Batch,batch,max_commands});
   if (potential>address_axis) throw field::CapacityError({Budget::Potential,potential,address_axis});
+  if (commands>address_axis) throw field::CapacityError({Budget::BootstrapCommands,commands,address_axis});
+  if (batch>address_axis) throw field::CapacityError({Budget::Batch,batch,address_axis});
+  const auto reserved_rows=add_extent(Budget::References,reserved_particles,
+      add_extent(Budget::References,groups,reserved_edges));
   // Refresh keeps both hierarchy descriptors alongside the native ledger.
   const auto reference_headers=insertion_slots || alternate || composed
       ? std::max(2*(reserved_particles+groups),reserved_particles+3*groups)
       : 2*(reserved_particles+groups);
-  const auto references=reference_headers+8*reserved_edges;
+  const auto references=add_extent(Budget::References,reference_headers,
+      reserve_extent(Budget::References,8,reserved_edges));
   constexpr std::uint64_t max_references = 1<<30;
   if (references>max_references)
     throw field::CapacityError({Budget::References,references,max_references});
@@ -763,8 +819,12 @@ assembly::PreparedStudySubmission retained_population_submission(
   }
   // Native staging visits, coverage/response checks, and scalar copies are
   // work limits only. The backing reservations above are linear in source rows.
-  limits[Budget::CascadeWork] = 64*(reserved_rows+1)*(reserved_rows+1);
-  limits[Budget::TickWork] = 64*reserved_edges*(reserved_edges+1) + 512*(reserved_rows+1);
+  const auto square_work=[&](Budget budget,std::uint64_t a,std::uint64_t b) {
+    return reserve_extent(budget,64,reserve_extent(budget,a,b));
+  };
+  limits[Budget::CascadeWork] = square_work(Budget::CascadeWork,reserved_rows+1,reserved_rows+1);
+  limits[Budget::TickWork] = add_extent(Budget::TickWork,
+      square_work(Budget::TickWork,reserved_edges,reserved_edges+1),512*(reserved_rows+1));
   constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
       limits,false,profile,mode) + 256*1024*1024;
@@ -777,7 +837,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   request.editable_occurrences = alternate.has_value() || insertion_slots != 0;
   if (alternate) {
     request.lod_alternative=PreparedLodAlternative{std::move(parts),std::move(alternate->binding),
-                                                  std::move(live_roots),*initial_exposure};
+                                                  std::move(live_roots),*initial_exposure,initial_clones};
     request.lod_alternative->independent_edits=IndependentLodEdits::InsertAndRemove;
   }
   return request;

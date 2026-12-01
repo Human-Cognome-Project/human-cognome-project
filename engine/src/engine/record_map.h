@@ -46,7 +46,18 @@ struct RecordBindings {
 // kernels. Layout construction/destruction are resource operations, never
 // stream updates.
 class PreparedRecordMap {
+  struct Impl;
  public:
+  class Growth {
+   public:
+    ~Growth();
+    const RecordBindings &bindings() const;
+   private:
+    friend class PreparedRecordMap;
+    explicit Growth(std::unique_ptr<Impl>,const Impl &source);
+    std::unique_ptr<Impl> impl_;
+    std::uint64_t source_layout_{}, source_generation_{};
+  };
   PreparedRecordMap(Runtime &runtime,
                     int potential_capacity,
                     int record_capacity,
@@ -70,6 +81,14 @@ class PreparedRecordMap {
   RecordStatus release_batch(const RecordHandle *handles,
                              std::size_t count,
                              RecordResult *results);
+  // Backing per transport window. A logical batch can contain many windows.
+  static std::size_t transport_rows(std::size_t logical_batch);
+  // Exclusive resource operation. Stage a larger native layout with the
+  // current claims. Callers can prepare dependent bindings before publishing.
+  std::unique_ptr<Growth> prepare_growth(int potential_capacity,int record_capacity,int batch_capacity);
+  // On success the Growth object owns the retired layout. Keep it alive
+  // until dependent launches have retired their old bindings.
+  bool publish_growth(Growth &) noexcept;
   const RecordBindings &bindings() const;
   std::size_t size() const;
   std::uint64_t generation() const;
@@ -78,7 +97,6 @@ class PreparedRecordMap {
   std::size_t prepared_bytes() const;
 
  private:
-  struct Impl;
   std::unique_ptr<Impl> impl_;
 };
 }  // namespace engine

@@ -44,5 +44,7 @@ assembly::PreparedStudySubmission retained_population_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,field::HostPath,
     std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure={},
     field::PreparedMotion motion=field::PreparedMotion::ForceVelocity,
-    field::NumericalProfile profile=field::NumericalProfile::trial());
+    field::NumericalProfile profile=field::NumericalProfile::trial(),
+    const std::vector<assembly::PreparedRootClone> &initial_clones={},
+    const std::vector<std::uint64_t> *initially_live=nullptr);
 }

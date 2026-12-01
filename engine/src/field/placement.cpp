@@ -151,11 +151,11 @@ Placement::Placement(Harness &h) : h_(h) {
   if (h.prepared_->capacity.limits()[Budget::BootstrapCommands]) {
     const int e = std::max(h.edges_, 1);
     bootstrap_contributions_ = allocate(r, PrimitiveType::u64, {3, e});
-    bootstrap_values_.resize(3 * e);
+    bootstrap_values_.resize(3 * std::size_t(e));
   }
   keep_values_.resize(p);
-  request_values_.resize(3 * b);
-  result_values_.resize(7 * b);
+  request_values_.resize(3 * std::size_t(b));
+  result_values_.resize(7 * std::size_t(b));
   intrinsics_.resize(b);
   published_intrinsics_.resize(b);
   published_commands_.resize(b);

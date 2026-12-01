@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 #include "engine/transfer.h"
 #include "field/centroid_cascade.h"
@@ -27,14 +30,22 @@ std::size_t physical(std::size_t n) {
 }
 PreparedCapacity checked_storage(engine::Runtime &runtime,
                                  const PreparedCapacity &capacity) {
-  if (capacity.command_capacity() > (std::uint64_t{1} << 20))
-    throw std::invalid_argument(
-        "prepared native batch exceeds supported command axis");
   const auto required = PreparedStorage::required_scratch(
       capacity.limits(), runtime.on_cuda(), capacity.profile(), capacity.hierarchy_mode());
   if (required > capacity.limits()[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          capacity.limits()[Budget::ScratchBytes]});
+#if defined(__linux__)
+  // An explicit process limit bounds even the minimum typed host backing.
+  // The address space may contain other allocations as well.
+  rlimit memory{};
+  if (!runtime.on_cuda() && getrlimit(RLIMIT_AS,&memory)==0 && memory.rlim_cur!=RLIM_INFINITY) {
+    const auto workspace=PreparedStorage::workspace_bytes(capacity.limits(),capacity.profile(),
+        capacity.hierarchy_mode());
+    if (workspace>memory.rlim_cur)
+      throw CapacityError({Budget::ScratchBytes,workspace,memory.rlim_cur});
+  }
+#endif
   return capacity;
 }
 }  // namespace
@@ -46,6 +57,18 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
              f = l[Budget::Focus], b = validate.command_capacity();
+  constexpr std::uint64_t axis=INT32_MAX;
+  const auto check_axis=[&](Budget budget,std::uint64_t units,std::uint64_t maximum) {
+    if (units>maximum) throw CapacityError({budget,units,maximum});
+  };
+  // Flat allocation axes and signed offset arithmetic in the native views.
+  check_axis(Budget::ScratchBytes,(2*p+g+e+c)*sizeof(int),axis*sizeof(int));
+  check_axis(Budget::Fields,g,(axis-12)/14);
+  if (l[Budget::LiveResponses]) {
+    check_axis(Budget::CascadeNodes,l[Budget::CascadeNodes],axis/10);
+    check_axis(Budget::CascadeReferences,l[Budget::CascadeReferences],axis/2);
+    check_axis(Budget::LiveResponses,l[Budget::LiveResponses],axis/4);
+  }
   std::vector<StorageExtent> result;
   const auto extent = [&](const char *name, std::size_t n, std::size_t bytes,
                           std::size_t copies) {
@@ -97,8 +120,9 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
          sizeof(int), 1);
   extent("selected-focus-host", f, sizeof(int),
          2);  // slots and sorted selection, no backend blob copy
-  extent("map-batch-buffers", 3 + 10 * physical(b), sizeof(std::int64_t),
+  extent("map-batch-buffers", 3 + 10 * engine::PreparedRecordMap::transport_rows(b), sizeof(std::int64_t),
          4);  // two maps, host+backend
+  if (b) extent("map-batch-key-validation", b, sizeof(int), 2);
   extent("map-single-command-buffers", 10, sizeof(std::int64_t),
          2);  // two maps, backend only
   if (l[Budget::GeometryWork]) {

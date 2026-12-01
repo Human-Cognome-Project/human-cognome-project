@@ -36,13 +36,8 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
     throw std::invalid_argument("independent fields require a live hierarchy without contact rows");
   if (direct_targets() && (!independent_fields() || !limits_[Budget::TickWork]))
     throw std::invalid_argument("direct targets require a transactional independent-field tick");
-  if (limits[Budget::BootstrapCommands] > (std::uint64_t{1} << 20))
-    throw std::invalid_argument("bootstrap commands exceed native reservation");
-  if (profile_.transactional() &&
-      2 * std::max<std::uint64_t>(limits[Budget::Participation], 1) +
-              std::max<std::uint64_t>(limits[Budget::Fields], 1) >
-          std::uint64_t(INT32_MAX))
-    throw std::invalid_argument("prepared source descriptor exceeds native axis");
+  if (limits[Budget::BootstrapCommands] > (std::uint64_t{1} << 30))
+    throw CapacityError({Budget::BootstrapCommands,limits[Budget::BootstrapCommands],std::uint64_t{1}<<30});
   if (limits[Budget::GeometryWork] > std::uint64_t(INT64_MAX))
     throw std::invalid_argument(
         "geometry work exceeds signed native counter range");
@@ -57,8 +52,13 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
   for (std::size_t i = 0; i < static_cast<std::size_t>(Budget::ScratchBytes);
        ++i) {
     if (limits.values[i] > (std::uint64_t{1} << 30))
-      throw std::invalid_argument(
-          "prepared logical dimension exceeds padded i32 domain");
+      throw CapacityError({static_cast<Budget>(i),limits.values[i],std::uint64_t{1}<<30});
+  }
+  if (profile_.transactional()) {
+    const auto fields=std::max<std::uint64_t>(limits[Budget::Fields],1);
+    const auto rows=std::max<std::uint64_t>(limits[Budget::Participation],1);
+    const auto maximum=(std::uint64_t(INT32_MAX)-fields)/2;
+    if (rows>maximum) throw CapacityError({Budget::Participation,rows,maximum});
   }
   if (!limits[Budget::Potential] ||
       limits[Budget::Particles] > limits[Budget::Potential] ||
