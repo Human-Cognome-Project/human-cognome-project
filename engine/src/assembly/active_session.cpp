@@ -75,7 +75,8 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
   }
   const auto &limits = request.capacity.limits();
   const auto scratch = field::detail::PreparedStorage::required_scratch(
-      limits,false,request.capacity.profile(),request.capacity.hierarchy_mode());
+      limits,false,request.capacity.profile(),request.capacity.hierarchy_mode(),
+      request.capacity.motion(),request.capacity.owned_positions());
   if (scratch > limits[field::Budget::ScratchBytes]) {
     out.preparation_status = detail::AdmissionPlanStatus::CapacityExhausted;
     out.failure = {field::Budget::ScratchBytes,scratch,limits[field::Budget::ScratchBytes]};
@@ -201,6 +202,9 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
     if (recipe.ref.selection!=old_recipe.ref.selection || recipe.ref.revision!=old_recipe.ref.revision)
       return out;
   } else if (previous!=executions_.end()) return out;
+  if (request.capacity.profile().retained_float())
+    request.capacity = field::PreparedCapacity(request.capacity.limits(),request.capacity.profile(),
+        request.capacity.hierarchy_mode(),request.capacity.motion(),true);
   if (!preflight_prepared_request(request,recipe,out)) return out;
   const auto start = std::chrono::steady_clock::now();
   // Reserve the publication map node before native publication. A successful
@@ -307,6 +311,11 @@ field::TickResult ActiveSession::tick_prepared(const ExecutionHandle &h,
   auto *owner = prepared_owner(h,authorization);
   require(owner != nullptr);
   return owner->tick(authorization,h,parameters,tick_work,geometry_work);
+}
+field::TickPositionView ActiveSession::position_updates(const ExecutionHandle &h,
+    const warm::Uuid &authorization,const field::TickResult &tick) const {
+  require(prepared_owner(h,authorization) != nullptr);
+  return get(h).harness->position_updates(tick);
 }
 PreparedOccurrenceEditResult ActiveSession::lod_prepared(const ExecutionHandle &h,
     const warm::Uuid &authorization,const PreparedLodEdit &request) {

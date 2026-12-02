@@ -83,7 +83,8 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
                r.determined64.empty()),
        "viewport: mixed numeric report containers");
   need((wide ? r.particles64.size() : r.particles.size()) ==
-               std::size_t(field::kParticleFieldCount) *
+               std::size_t(r.direct_targets ? field::kPositionComponents :
+                                              field::kParticleFieldCount) *
                    std::max(N, std::size_t(1)) &&
            (wide ? r.groups64.size() : r.groups.size()) ==
                std::size_t(field::kGroupFieldCount) *
@@ -132,20 +133,25 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
       const auto i = std::size_t(f) * N + o.slot;
       return number(wide ? r.particles64.at(i) : r.particles.at(i));
     };
-    const auto mass = scalar(field::kMass), radius = scalar(field::kRadius);
-    need(mass > 0 && radius >= 0 && v.exact_mass > 0,
-         "viewport: invalid particle mass/extent");
+    need(v.exact_mass > 0, "viewport: invalid exact occurrence mass");
     const auto &d = c.occurrences.at(std::string(o.id));
     need(d.exposure == "aggregate" || d.exposure == "parts" || d.exposure == "standalone",
          "viewport: invalid supplied exposure");
     auto definition = warm::key(*origins.at(std::string(o.id)));
     need(std::string_view(o.definition.data(),o.definition.size()) == std::string_view(definition),
          "viewport: occurrence definition differs from provenance pin");
-    particles.push_back({{"id", std::string(o.id)}, {"definition", std::move(definition)},
+    Json particle{{"id", std::string(o.id)}, {"definition", std::move(definition)},
       {"slot", o.slot}, {"position", point(scalar(field::kPosX), scalar(field::kPosY), scalar(field::kPosZ))},
-      {"radius", radius}, {"mass", mass}, {"exact_mass", std::to_string(v.exact_mass)},
+      {"exact_mass", std::to_string(v.exact_mass)},
       {"binding", o.study_node}, {"level", levels.at(o.study_node)},
-      {"exposure", d.exposure}, {"aggregate", d.aggregate}, {"label", d.label}});
+      {"exposure", d.exposure}, {"aggregate", d.aggregate}, {"label", d.label}};
+    if (!r.direct_targets) {
+      const auto mass = scalar(field::kMass), radius = scalar(field::kRadius);
+      need(mass > 0 && radius >= 0, "viewport: invalid particle mass/extent");
+      particle["radius"] = radius;
+      particle["mass"] = mass;
+    }
+    particles.push_back(std::move(particle));
   }
   need(c.occurrences.size() == particles.size(), "viewport: exposure coverage mismatch");
   Json focal = Json::array();

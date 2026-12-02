@@ -1,5 +1,6 @@
 #include "engine/record_map.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <limits>
@@ -12,7 +13,7 @@
 namespace engine {
 namespace {
 using namespace taichi::lang;
-enum Command { Define, Inspect, SetKind, Release };
+enum Command { Define, Inspect, SetKind, Release, ValidateDefine, ValidateRelease };
 const std::vector<int> arg_input{0}, arg_output{1};
 
 std::uint64_t next_context() {
@@ -65,7 +66,8 @@ RecordResult failed(RecordStatus status) {
 struct PreparedRecordMap::Impl {
   SNodeTreeOwner tree;
   Runtime &runtime;
-  const std::uint64_t context{next_context()};
+  const std::uint64_t layout{next_context()};
+  std::uint64_t context{layout};
   RecordBindings binding;
   std::size_t live{0};
   std::uint64_t serial{0}, committed{0};
@@ -73,6 +75,7 @@ struct PreparedRecordMap::Impl {
   std::unique_ptr<Ndarray> input, output;
   std::unique_ptr<Ndarray> batch_input, batch_output;
   std::vector<std::int64_t> staged_batch, returned_batch;
+  std::vector<int> batch_keys;
   CompiledKernel mutate, find, batch;
   std::unique_ptr<LaunchContextBuilder> mutate_context, find_context,
       batch_context;
@@ -80,7 +83,7 @@ struct PreparedRecordMap::Impl {
   Impl(Runtime &r, int potential, int records, int batch_capacity)
       : runtime(r) {
     if (potential <= 0 || potential > (1 << 30) || records < 0 ||
-        records > potential || batch_capacity < 0 || batch_capacity > (1 << 20))
+        records > potential || batch_capacity < 0)
       throw std::invalid_argument("invalid prepared record capacities");
     auto root = std::make_unique<SNode>(0, SNodeType::root);
     auto &declarations = root->dense(Axis(0), potential);
@@ -102,8 +105,10 @@ struct PreparedRecordMap::Impl {
                                       std::vector<int>{5});
     output = std::make_unique<Ndarray>(&r.program(), PrimitiveType::i64,
                                        std::vector<int>{5});
-    staged_batch.resize(2 + 5 * std::size_t(std::max(batch_capacity, 1)));
-    returned_batch.resize(1 + 5 * std::size_t(std::max(batch_capacity, 1)));
+    const auto window=transport_rows(batch_capacity);
+    staged_batch.resize(2 + 5 * window);
+    returned_batch.resize(1 + 5 * window);
+    batch_keys.resize(batch_capacity);
     batch_input =
         std::make_unique<Ndarray>(&r.program(), PrimitiveType::i64,
                                   std::vector<int>{int(staged_batch.size())});
@@ -286,8 +291,9 @@ struct PreparedRecordMap::Impl {
           b.create_add(b.get_int32(2), b.create_mul(i, b.get_int32(5)));
       auto *key = b.create_cast(input_at(base), PrimitiveType::i32);
       {
-        auto define = b.get_if_guard(
-            b.create_if(b.create_cmp_eq(command, b.get_int32(Define))), true);
+        auto define = b.get_if_guard(b.create_if(b.create_logical_or(
+            b.create_cmp_eq(command,b.get_int32(Define)),
+            b.create_cmp_eq(command,b.get_int32(ValidateDefine)))),true);
         auto duplicate = b.get_if_guard(
             b.create_if(b.create_cmp_ne(read(b, binding.declaration, key),
                                         b.get_int32(0))),
@@ -297,8 +303,9 @@ struct PreparedRecordMap::Impl {
             b.get_int64(static_cast<int>(RecordStatus::AlreadyDefined)));
       }
       {
-        auto release = b.get_if_guard(
-            b.create_if(b.create_cmp_eq(command, b.get_int32(Release))), true);
+        auto release = b.get_if_guard(b.create_if(b.create_logical_or(
+            b.create_cmp_eq(command,b.get_int32(Release)),
+            b.create_cmp_eq(command,b.get_int32(ValidateRelease)))),true);
         auto *row = b.create_cast(input_at(b.create_add(base, b.get_int32(2))),
                                   PrimitiveType::i32);
         auto *present = b.create_if(active(b, binding.presence, row));
@@ -322,8 +329,11 @@ struct PreparedRecordMap::Impl {
       }
     }
     {
-      auto *end = b.create_select(
-          b.create_cmp_eq(b.create_global_load(global), b.get_int64(0)), count,
+      auto *mutating=b.create_logical_or(
+          b.create_cmp_eq(command,b.get_int32(Define)),
+          b.create_cmp_eq(command,b.get_int32(Release)));
+      auto *end = b.create_select(b.create_logical_and(mutating,
+          b.create_cmp_eq(b.create_global_load(global), b.get_int64(0))), count,
           b.get_int32(0));
       auto *loop = b.create_range_for(b.get_int32(0), end, false, 1, 0, true);
       auto guard = b.get_loop_guard(loop);
@@ -420,14 +430,14 @@ struct PreparedRecordMap::Impl {
       batch.launch(*batch_context);
       runtime.synchronize();
       readback(*batch_output, returned_batch.data(),
-               (1 + 5 * count) * sizeof(std::int64_t));
+               (answers ? 1 + 5 * count : 1) * sizeof(std::int64_t));
       if (returned_batch[0] < 0 ||
           returned_batch[0] > static_cast<int>(RecordStatus::Unready))
         throw std::runtime_error("invalid native batch result");
       const auto status = static_cast<RecordStatus>(returned_batch[0]);
       if (status == RecordStatus::Unready)
         usable = false;
-      for (std::size_t i = 0; i < count; ++i) {
+      for (std::size_t i = 0; answers && i < count; ++i) {
         const auto *out = returned_batch.data() + 1 + 5 * i;
         answers[i] =
             status == RecordStatus::Ok
@@ -443,6 +453,109 @@ struct PreparedRecordMap::Impl {
       usable = false;
       throw;
     }
+  }
+
+  bool duplicate_keys(std::size_t count) {
+    const auto end=batch_keys.begin()+count;
+    std::sort(batch_keys.begin(),end);
+    return std::adjacent_find(batch_keys.begin(),end)!=end;
+  }
+
+  template<class Fill>
+  RecordStatus execute_windows(Command operation, std::size_t count, RecordResult *answers, const Fill &fill) {
+    const auto window=transport_rows(binding.batch_capacity);
+    const auto pass=[&](Command command,RecordResult *output) {
+      for (std::size_t begin=0;begin<count;begin+=window) {
+        const auto n=std::min(window,count-begin);
+        staged_batch[0]=command;
+        staged_batch[1]=n;
+        for (std::size_t i=0;i<n;++i)
+          fill(begin+i,staged_batch.data()+2+5*i);
+        const auto status=execute_batch(n,output ? output+begin : nullptr);
+        if (status!=RecordStatus::Ok) return status;
+      }
+      return RecordStatus::Ok;
+    };
+    if (count<=window) return pass(operation,answers);
+    // Validate the complete request before any window acquires or retires
+    // records. This owner is exclusive throughout validation and commit.
+    auto status=pass(operation==Define ? ValidateDefine : ValidateRelease,nullptr);
+    if (status==RecordStatus::Ok) {
+      status=pass(operation,answers);
+      if (status!=RecordStatus::Ok) {
+        usable=false;
+        status=RecordStatus::Unready;
+      }
+    }
+    if (status!=RecordStatus::Ok) std::fill_n(answers,count,failed(status));
+    return status;
+  }
+
+  void copy_claims_from(const Impl &source) {
+    IRBuilder b;
+    auto *out=b.create_ndarray_arg_load(arg_input,PrimitiveType::i64,1,0);
+    auto *errors=b.create_external_ptr(out,{b.get_int32(0)});
+    auto *copied=b.create_external_ptr(out,{b.get_int32(1)});
+    b.create_global_store(errors,b.get_int64(0));
+    b.create_global_store(copied,b.get_int64(0));
+    const auto recycle=[&](Stmt *row) {
+      auto *status=internal(b,"prepared_node_recycle_index",{b.get_int32(binding.allocator->id),row});
+      auto failed=b.get_if_guard(b.create_if(b.create_cmp_ne(status,b.get_int32(0))),true);
+      b.create_global_store(errors,b.get_int64(1));
+    };
+    {
+      auto *loop=b.create_range_for(b.get_int32(0),b.get_int32(binding.record_capacity),false,1,0,true);
+      auto guard=b.get_loop_guard(loop);
+      auto *row=internal(b,"prepared_node_acquire_index",{b.get_int32(binding.allocator->id)});
+      auto *usable_row=b.create_if(b.create_logical_and(b.create_cmp_ge(row,b.get_int32(0)),
+          b.create_cmp_lt(row,b.get_int32(binding.record_capacity))));
+      {
+        auto invalid=b.get_if_guard(usable_row,false);
+        b.create_global_store(errors,b.get_int64(1));
+      }
+      auto valid=b.get_if_guard(usable_row,true);
+      auto *within_source=b.create_if(b.create_cmp_lt(row,b.get_int32(source.binding.record_capacity)));
+      {
+        auto new_record=b.get_if_guard(within_source,false);
+        recycle(row);
+      }
+      {
+        auto old_record=b.get_if_guard(within_source,true);
+        auto *present=b.create_if(active(b,source.binding.presence,row));
+        {
+          auto unused=b.get_if_guard(present,false);
+          recycle(row);
+        }
+        {
+          auto existing=b.get_if_guard(present,true);
+          auto *key=read(b,source.binding.address,row);
+          operation(b,binding.presence,row,SNodeOpType::activate);
+          write(b,binding.address,row,key);
+          write(b,binding.incarnation,row,read(b,source.binding.incarnation,row));
+          write(b,binding.declaration,key,read(b,source.binding.declaration,key));
+          b.create_global_store(copied,b.create_add(b.create_global_load(copied),b.get_int64(1)));
+        }
+      }
+    }
+    auto *collected=internal(b,"prepared_node_collect",{b.get_int32(binding.allocator->id)});
+    {
+      auto failed=b.get_if_guard(b.create_if(b.create_cmp_ne(collected,b.get_int32(0))),true);
+      b.create_global_store(errors,b.get_int64(1));
+    }
+    CompiledKernel transfer(runtime,"record_map_grow_"+std::to_string(binding.presence->id),
+        b.extract_ir(),{Param::array(PrimitiveType::i64)});
+    auto launch=transfer.make_context();
+    launch.set_arg_ndarray({0},*output);
+    transfer.launch(launch);
+    runtime.synchronize();
+    std::array<std::int64_t,2> result{};
+    readback(*output,result.data(),sizeof(result));
+    if (result[0] || result[1]!=std::int64_t(source.live))
+      throw std::runtime_error("prepared record growth did not preserve every claim");
+    context=source.context;
+    live=source.live;
+    serial=source.serial;
+    committed=source.committed;
   }
 
   RecordResult execute(const std::array<std::int64_t, 5> &request,
@@ -486,6 +599,33 @@ PreparedRecordMap::PreparedRecordMap(Runtime &r, int v, int p, int batch)
     : impl_(std::make_unique<Impl>(r, v, p, batch)) {
 }
 PreparedRecordMap::~PreparedRecordMap() = default;
+PreparedRecordMap::Growth::Growth(std::unique_ptr<Impl> candidate,const Impl &source)
+    :impl_(std::move(candidate)),source_layout_(source.layout),source_generation_(source.committed) {}
+PreparedRecordMap::Growth::~Growth() = default;
+const RecordBindings &PreparedRecordMap::Growth::bindings() const { return impl_->binding; }
+
+std::unique_ptr<PreparedRecordMap::Growth> PreparedRecordMap::prepare_growth(int potential,int records,int batch) {
+  const auto &old=*impl_;
+  if (!old.usable || potential<old.binding.potential_capacity ||
+      records<old.binding.record_capacity || batch<old.binding.batch_capacity)
+    throw std::invalid_argument("prepared record growth requires a ready map and nondecreasing capacities");
+  auto candidate=std::make_unique<Impl>(old.runtime,potential,records,batch);
+  candidate->copy_claims_from(old);
+  return std::unique_ptr<Growth>(new Growth(std::move(candidate),old));
+}
+
+bool PreparedRecordMap::publish_growth(Growth &growth) noexcept {
+  if (!impl_->usable || growth.source_layout_!=impl_->layout ||
+      growth.source_generation_!=impl_->committed) return false;
+  impl_.swap(growth.impl_);
+  growth.source_layout_=0;
+  return true;
+}
+
+std::size_t PreparedRecordMap::transport_rows(std::size_t logical_batch) {
+  constexpr std::size_t window=4096;
+  return std::clamp<std::size_t>(logical_batch,1,window);
+}
 RecordResult PreparedRecordMap::define(int address, int kind) {
   auto &s = *impl_;
   if (!s.usable)
@@ -558,29 +698,25 @@ RecordStatus PreparedRecordMap::define_batch(const int *addresses,
     return RecordStatus::Ok;
   if (!addresses || !kinds || !answers)
     return RecordStatus::InvalidInput;
-  for (std::size_t i = 0; i < count; ++i) {
-    if (addresses[i] < 0 || addresses[i] >= s.binding.potential_capacity ||
-        kinds[i] < 1 || kinds[i] > 255)
-      return RecordStatus::InvalidInput;
-    for (std::size_t j = 0; j < i; ++j)
-      if (addresses[j] == addresses[i])
-        return RecordStatus::AlreadyDefined;
+  std::size_t valid=0;
+  for (;valid<count;++valid) {
+    if (addresses[valid]<0 || addresses[valid]>=s.binding.potential_capacity ||
+        kinds[valid]<1 || kinds[valid]>255) break;
+    s.batch_keys[valid]=addresses[valid];
   }
+  if (s.duplicate_keys(valid)) return RecordStatus::AlreadyDefined;
+  if (valid!=count) return RecordStatus::InvalidInput;
   if (count > std::size_t(s.binding.record_capacity) - s.live ||
       count >
           std::uint64_t(std::numeric_limits<std::int64_t>::max()) - s.serial)
     return RecordStatus::CapacityExhausted;
-  s.staged_batch[0] = Define;
-  s.staged_batch[1] = std::int64_t(count);
-  for (std::size_t i = 0; i < count; ++i) {
-    auto *entry = s.staged_batch.data() + 2 + 5 * i;
+  const auto status=s.execute_windows(Define,count,answers,[&](std::size_t i,std::int64_t *entry) {
     entry[0] = addresses[i];
     entry[1] = kinds[i];
     entry[2] = 0;
     entry[3] = std::int64_t(s.serial + i + 1);
     entry[4] = 0;
-  }
-  const auto status = s.execute_batch(count, answers);
+  });
   if (status == RecordStatus::Ok) {
     s.serial += count;
     s.live += count;
@@ -601,25 +737,22 @@ RecordStatus PreparedRecordMap::release_batch(const RecordHandle *handles,
     return RecordStatus::Ok;
   if (!handles || !answers)
     return RecordStatus::InvalidInput;
-  for (std::size_t i = 0; i < count; ++i) {
-    const auto invalid = s.invalid(handles[i]);
-    if (invalid.status != RecordStatus::Ok)
-      return invalid.status;
-    for (std::size_t j = 0; j < i; ++j)
-      if (handles[j].record == handles[i].record)
-        return RecordStatus::InvalidInput;
+  std::size_t valid=0;
+  RecordStatus checked=RecordStatus::Ok;
+  for (;valid<count;++valid) {
+    checked=s.invalid(handles[valid]).status;
+    if (checked!=RecordStatus::Ok) break;
+    s.batch_keys[valid]=handles[valid].record;
   }
-  s.staged_batch[0] = Release;
-  s.staged_batch[1] = std::int64_t(count);
-  for (std::size_t i = 0; i < count; ++i) {
-    auto *entry = s.staged_batch.data() + 2 + 5 * i;
+  if (s.duplicate_keys(valid)) return RecordStatus::InvalidInput;
+  if (checked!=RecordStatus::Ok) return checked;
+  const auto status=s.execute_windows(Release,count,answers,[&](std::size_t i,std::int64_t *entry) {
     entry[0] = handles[i].address;
     entry[1] = 0;
     entry[2] = handles[i].record;
     entry[3] = std::int64_t(handles[i].incarnation);
     entry[4] = 0;
-  }
-  const auto status = s.execute_batch(count, answers);
+  });
   if (status == RecordStatus::Ok) {
     s.live -= count;
     ++s.committed;

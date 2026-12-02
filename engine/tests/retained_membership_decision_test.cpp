@@ -590,16 +590,17 @@ void parts_insertion(ActiveSession &session, field::HostPath path, bool short_re
             << "paths=2,added_rows=6,admission_tick=2,next_tick=3 PASS\n";
 }
 
-void independent_exchange(ActiveSession &session, field::HostPath path) {
+void independent_exchange(ActiveSession &session, field::HostPath path, field::PreparedMotion motion) {
   letter_fixture::Fixture fixture;
   constexpr auto parts=warm::Exposure::Parts, aggregate=warm::Exposure::Aggregate;
   auto recipe=normalize_structural_letters(fixture.base,
       {{1,fixture.ref(fixture.english),parts},{2,fixture.ref(fixture.accented),parts},
        {3,fixture.ref(fixture.french),parts}});
+  if (motion==field::PreparedMotion::DirectTarget) recipe.geometry.clear();
   const auto owner=recipe.owner;
   const auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(
       std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
-  auto request=viewport::retained_population_submission(source,path,1,aggregate);
+  auto request=viewport::retained_population_submission(source,path,1,aggregate,motion);
   const auto capacity=request.capacity.limits()[Budget::Particles];
   const auto submission=session.submit_prepared(std::move(request),owner);
   check(submission.handle.has_value(),"prepared independent alternate did not open");
@@ -615,6 +616,10 @@ void independent_exchange(ActiveSession &session, field::HostPath path) {
   insert.insertion_point=field::FrameAnchor{0.75,0,0};
   insert.expected_generation=*initial.prepared_generation;
   check(session.edit_prepared(handle,owner,insert).queued,"exchange owner did not queue insertion");
+  PreparedOccurrenceEdit remove{{source->study(),{1,{}}},false};
+  remove.expected_generation=*initial.prepared_generation;
+  check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Unsupported,
+        "removal overwrote a pending insertion");
   PreparedLodEdit pending{parts,*initial.prepared_generation};
   check(session.lod_prepared(handle,owner,pending).publication.status==field::UpdateStatus::Unsupported,
         "exchange overwrote a pending insertion");
@@ -629,10 +634,16 @@ void independent_exchange(ActiveSession &session, field::HostPath path) {
   auto extra=insert;
   extra.occurrence.source.entry=11;
   extra.expected_generation=*observe().prepared_generation;
-  const auto full=session.edit_prepared(handle,owner,extra);
-  check(!full.queued && full.publication.status==field::UpdateStatus::CapacityExhausted &&
-        full.publication.failure.budget==Budget::Potential,
-        "paired exposure reserve admitted more roots than it could address");
+  check(session.edit_prepared(handle,owner,extra).queued,
+        "startup hint prevented admission into prepared backing");
+  const auto second_copy=session.tick_prepared(handle,owner,parameters);
+  check(second_copy.status==field::TickStatus::Ok && second_copy.insertion &&
+        second_copy.insertion->status==field::UpdateStatus::Ok && observe().body_records.size()==5,
+        "admission beyond the startup hint did not publish");
+  remove.occurrence.source.entry=11;
+  remove.expected_generation=*observe().prepared_generation;
+  check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Ok &&
+        observe().body_records.size()==4,"added copy could not be removed");
 
   struct RootState { std::size_t bodies{}; double mass{}; std::array<double,6> moment{}; };
   const auto roots=[&](const viewport::CompletedState &sample) {
@@ -644,13 +655,14 @@ void independent_exchange(ActiveSession &session, field::HostPath path) {
       });
       check(origin!=sample.report.origins.end(),"published exchange body has no origin");
       const auto record=body.occurrence.slot;
-      const auto mass=particles[field::kMass*capacity+record];
+      const bool point=motion==field::PreparedMotion::DirectTarget;
+      const auto mass=point ? double(body.exact_mass) : particles[field::kMass*capacity+record];
       auto &root=by_root[origin->occurrence.source.entry];
       ++root.bodies;
       root.mass+=mass;
       for (int axis=0;axis<3;++axis) {
         root.moment[axis]+=mass*particles[(field::kPosX+axis)*capacity+record];
-        root.moment[3+axis]+=mass*particles[(field::kVelX+axis)*capacity+record];
+        if (!point) root.moment[3+axis]+=mass*particles[(field::kVelX+axis)*capacity+record];
       }
     }
     return by_root;
@@ -682,6 +694,11 @@ void independent_exchange(ActiveSession &session, field::HostPath path) {
     edit.hierarchy_work=UINT64_MAX;
     const auto changed=session.lod_prepared(handle,owner,edit).publication;
     const auto after=observe();
+    if (changed.status!=field::UpdateStatus::Ok)
+      std::cerr << "exposure update status=" << int(changed.status)
+                << " budget=" << field::budget_name(changed.failure.budget)
+                << " required=" << changed.failure.required
+                << " capacity=" << changed.failure.capacity << '\n';
     check(changed.status==field::UpdateStatus::Ok && after.tick==before.tick &&
           *after.prepared_generation==*before.prepared_generation+1 &&
           after.report.prepared_exposure==desired && after.response_trace.at("status")=="ok",
@@ -712,25 +729,128 @@ void independent_exchange(ActiveSession &session, field::HostPath path) {
   exchange(aggregate);
   check(session.tick_prepared(handle,owner,parameters).status==field::TickStatus::Ok,
         "restored aggregate did not tick");
-  std::cout << "independent_exposure_exchange,both_directions=1,refusal_retry=1,live_clone=1 PASS\n";
+  std::cout << "independent_exposure_exchange,direct=" << (motion==field::PreparedMotion::DirectTarget)
+            << ",both_directions=1,refusal_retry=1,live_clone=1 PASS\n";
+}
+
+void independent_removal(ActiveSession &session, field::HostPath path) {
+  letter_fixture::Fixture fixture;
+  constexpr auto parts=warm::Exposure::Parts, aggregate=warm::Exposure::Aggregate;
+  for (const bool fixed : {true,false}) {
+    auto recipe=normalize_structural_letters(fixture.base,
+        {{1,fixture.ref(fixture.english),parts},{2,fixture.ref(fixture.accented),parts}});
+    const auto owner=recipe.owner;
+    const auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(
+        std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
+    auto request=viewport::retained_population_submission(source,path,0,aggregate,
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+    if (fixed) {
+      request.editable_occurrences=false;
+      const std::vector<PreparedRootClone> clones{{10,1},{11,1}};
+      const auto restored=viewport::retained_population_submission(source,path,0,aggregate,
+          field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),clones);
+      const auto hinted=viewport::retained_population_submission(source,path,2,aggregate,
+          field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+      const auto actual=restored.capacity.limits()[Budget::Particles];
+      check(actual==request.capacity.limits()[Budget::Particles]+4 &&
+            actual<hinted.capacity.limits()[Budget::Particles] &&
+            restored.lod_alternative->initial_clones.size()==2,
+            "restored planning used the largest template for saved copies");
+    }
+    const auto submitted=session.submit_prepared(std::move(request),owner);
+    if (!submitted.handle)
+      throw std::runtime_error(std::string(fixed ? "fixed" : "editable") +
+          " zero-slot submission refused (preparation " + std::to_string(int(submitted.preparation_status)) +
+          ", publication " + std::to_string(int(submitted.publication.status)) +
+          ", budget " + field::budget_name(submitted.failure.budget) +
+          ", required " + std::to_string(submitted.failure.required) +
+          ", capacity " + std::to_string(submitted.failure.capacity) + ")");
+    const auto &handle=*submitted.handle;
+    const auto observe=[&] { return viewport::observe(session,owner,handle); };
+    const auto initial=observe();
+    const auto first=occurrence_text({source->study(),{1,{}}});
+    const auto second=occurrence_text({source->study(),{2,{}}});
+    const auto id=[](const auto &state,std::size_t index) {
+      return std::string_view(state.report.prepared.particles.at(index).occurrence.id);
+    };
+    check(initial.body_records.size()==2 && id(initial,0)==first && id(initial,1)==second,
+          "wrong zero-slot starting population");
+
+    PreparedOccurrenceEdit remove{{source->study(),{1,{}}},false};
+    remove.expected_generation=*initial.prepared_generation;
+    const auto result=session.edit_prepared(handle,owner,remove);
+    const auto after=observe();
+    if (fixed) {
+      check(result.publication.status==field::UpdateStatus::Unsupported &&
+            after.prepared_generation==initial.prepared_generation && after.tick==initial.tick &&
+            after.body_records.size()==2 && id(after,0)==first && id(after,1)==second &&
+            std::equal(initial.body_records.begin(),initial.body_records.end(),
+                       after.body_records.begin(),field::detail::same_handle),
+            "fixed population changed after removal refusal");
+      continue;
+    }
+    check(result.publication.status==field::UpdateStatus::Ok && after.tick==initial.tick &&
+          *after.prepared_generation==*initial.prepared_generation+1 &&
+          after.body_records.size()==1 && id(after,0)==second &&
+          field::detail::same_handle(after.body_records.front(),initial.body_records.back()),
+          "zero-slot removal did not preserve the surviving root");
+
+    PreparedOccurrenceEdit insert{{source->study(),{10,{}}},true};
+    insert.expected_generation=*after.prepared_generation;
+    insert.clone_from=remove.occurrence;
+    insert.insertion_point=field::FrameAnchor{};
+    remove.occurrence.source.entry=2;
+    remove.expected_generation=*after.prepared_generation;
+    check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Unsupported,
+          "last live root removal was allowed");
+    check(session.edit_prepared(handle,owner,insert).queued,
+          "zero initial reserve prevented admission into prepared backing");
+    field::Parameters64 parameters;
+    parameters.dt=1e-6;
+    const auto tick=session.tick_prepared(handle,owner,parameters);
+    const auto advanced=observe();
+    check(tick.status==field::TickStatus::Ok && tick.insertion &&
+          tick.insertion->status==field::UpdateStatus::Ok && advanced.tick==after.tick+1 &&
+          *advanced.prepared_generation==*after.prepared_generation+1 &&
+          advanced.report.numerical_profile.retained_float() &&
+          advanced.body_records.size()==2 && id(advanced,0)==second &&
+          id(advanced,1)==occurrence_text(insert.occurrence) &&
+          field::detail::same_handle(advanced.body_records.front(),initial.body_records.back()),
+          "zero-hint population did not admit the new copy and tick with the survivor");
+  }
+  std::cout << "independent_removal,fixed_refusal=1,zero_slots=1,last_root_refusal=1,next_tick=1 PASS\n";
 }
 }
 int main(int argc, char **argv) {
   try {
-    if (argc != 3) throw std::runtime_error("workers path required");
-    Input input; plan_checks(input);
+    const bool removal_only=argc==4 && std::string_view(argv[3])=="--independent-removal";
+    const bool exchange_only=argc==4 && std::string_view(argv[3])=="--independent-exchange";
+    if (argc!=3 && !removal_only && !exchange_only) throw std::runtime_error("workers and path required");
     const auto workers = std::stoi(argv[1]);
     const auto path = std::string(argv[2]) == "direct" ? field::HostPath::CpuDirect : field::HostPath::BulkCopy;
-    native_check(input,workers,path);
     engine::InstanceSettings settings;
     settings.read_environment = false;
     settings.cpu_threads = workers;
+    if (removal_only) {
+      ActiveSession session(settings);
+      independent_removal(session,path);
+      return 0;
+    }
+    if (exchange_only) {
+      ActiveSession session(settings);
+      independent_exchange(session,path,field::PreparedMotion::ForceVelocity);
+      independent_exchange(session,path,field::PreparedMotion::DirectTarget);
+      return 0;
+    }
+    Input input; plan_checks(input);
+    native_check(input,workers,path);
     ActiveSession session(settings);
     independent_fields(session,path,warm::Exposure::Aggregate);
     independent_fields(session,path,warm::Exposure::Parts);
     parts_insertion(session,path,true);
     parts_insertion(session,path,false);
-    independent_exchange(session,path);
+    independent_exchange(session,path,field::PreparedMotion::ForceVelocity);
+    independent_exchange(session,path,field::PreparedMotion::DirectTarget);
     return 0;
   } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

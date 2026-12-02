@@ -104,11 +104,9 @@ representation. Publication rounds the completed target to the nearest
 binary32 value with its lowest significand bit zero. Ties choose an even
 retained significand. Field centres use the full binary32 significand.
 A positive `dt` sets the model interval. Derive motion from successive
-completed positions in the same frame and their elapsed model time. The
-direct-target velocity slots contain their initialized zero values.
-Use `--legacy-motion` to compare force and velocity integration
-from the same starting positions. A fresh `--load FILE` uses the receiver's
-motion setting, and loading into an open study keeps that study's setting.
+completed positions in the same frame and their elapsed model time.
+Ordinary captures carry position and exact structural mass. The viewer
+sets the marker size for these points.
 A direct-target restart whose saved coordinates require FP64 keeps FP64
 backing so the receiver reproduces the saved positions exactly.
 Population events identify the setting in `motion`. Exported observations
@@ -125,8 +123,9 @@ engine/build/viewport/viewport_live_study --retained \
 ```
 
 Use the definition and revision from the first row of `catalogue_available`
-in `open DEFINITION REVISION`. Only that root starts live. Use the second
-row's pin in `add 2 DEFINITION REVISION`, then run `tick 1`, `lod parts`,
+in `open DEFINITION REVISION`. Only that root starts live, in aggregate
+exposure. Use the second row's pin in `add 2 DEFINITION REVISION` to queue it
+at the origin. Then run `tick 1`, `lod parts`,
 `lod aggregate`, `remove 2`, and `tick 1`. `list` still includes the
 removed definition. The catalogue and study pins are released when their
 owner is finished with them.
@@ -139,7 +138,7 @@ declared or remembered template is refused.
 
 English A and B share nibble `4` through their bytes `41` and `42`. Use
 `--letter 02.00.00.00.04` as the second address to replay the pair. In parts
-exposure, the response trace shows both scoped contributions under the same
+exposure, the response trace shows both exact contributions to the same
 nibble field. Each contributes through its own byte path. Run `tick 1` in
 parts exposure to observe the shared field before rolling up.
 
@@ -274,18 +273,29 @@ occurrences to edit. Give each added copy its own unused entry. The copy
 participates in the fields defined by its existing relationships.
 
 In the **full multilingual population**, `insert ENTRY TEMPLATE [X Y Z]`
-queues one new occurrence from a declared template within `--insertion-slots`.
+queues one new occurrence from a declared template using prepared native
+backing. `--insertion-slots N` requests extra initial backing. The prepared
+study reports its potential address span and working capacities separately.
 The default point is the origin. Wait for `queued: true`, run `tick 1`, and
 check `insertions[].status` and the new entry in the completed result before
-issuing the next insert. A second request while an insert is pending returns
-`unsupported`. `add ENTRY` and `remove ENTRY` also return `unsupported` on
-this path. The full catalogue insertion tests used French `í` template `465`.
+issuing the next insert. Presence edits while an insert is pending return
+`unsupported`. Use `insert` for this path. The full catalogue insertion
+tests used French `í` template `465`.
 The new occurrence's aggregate body or two parts were committed on tick N and
 first used the updated fields on N+1. [Aggregate replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/498#issuecomment-7258138192) · [Parts replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/503#issuecomment-7262939453)
 
 A local replay of the historical aggregate save inserted another copy from
 template `465` at entry `10000`. Both added copies kept their distinct IDs
 through the next ordinary tick. [Local replay](https://github.com/Human-Cognome-Project/human-cognome-project/pull/520)
+
+Use `remove ENTRY` with a live root ID at either uniform exposure. The edit
+completes at the current tick boundary and withdraws all exposed bodies of
+that root. The result shows the surviving claims and positions,
+`participation` rows with exact counts, and updated `live_fields` masses.
+Run `tick 1` to advance the survivors with those fields. A missing or
+already removed ID returns `invalid_input` with the study intact. The last
+live root must remain. The catalogue continues to offer the declared
+template after an occurrence is removed.
 
 In the **smaller editable CPU study**, `add ENTRY TEMPLATE` introduces a
 distinct copy and `remove ENTRY` withdraws that live occurrence by its own
@@ -296,20 +306,20 @@ pin, then removed that copy at parts exposure while the other native claims
 survived. [Editable fixture](../../engine/docs/LIVE-EDITABLE-STUDY.md#run-one-study-and-edit-it) · [Retained parts control](../../engine/scripts/check_retained_live_study.sh)
 
 For a selection of available templates, the Analyst can sequence one
-insertion and successful tick at a time while capacity remains. On the
-smaller editable path it can sequence single-entry removals by the requested
-live IDs. The startup query qualifies the alphabet selection at open. Live
+insertion and successful tick at a time while capacity remains. On both
+editable paths it can sequence single-entry removals by the requested live
+IDs. The startup query qualifies the alphabet selection at open. Live
 addition of a full language selection, punctuation, and repeated copies across
 such a selection still need an operator replay. Punctuation entries require
-a catalogue that offers those templates. Removing any selection from the full
-population requires support for removing one live occurrence on that path.
+a catalogue that offers those templates.
 [Release scope and review](https://github.com/Human-Cognome-Project/human-cognome-project/pull/520#issuecomment-7312533240)
 
 ### Save and reload a retained CPU study
 
 Enter `save FILE` after a completed command. A retained population save uses
 packed V5 at either exposure. The instance file records the study, saved tick,
-timestep, frame, exposure, insertion reserve, and live clone-to-template pairs.
+timestep, frame, exposure, initial insertion hint, and live clone-to-template
+pairs. The receiver budgets for the saved clones when it prepares the study.
 XYZ is stored as little-endian IEEE 754 binary32 or binary64 at the active
 width, in increasing unsigned-entry and then lexicographic part-path order.
 Each clone pair contains two unsigned 64-bit entries. The pinned recipe
@@ -317,7 +327,10 @@ supplies the underlying definitions and their ordered construction.
 The instance records its defined space with node parents, scale roles and
 units. Uniform catalogue saves use a compact exposure marker when it
 matches all completed rows. An explicit selection stores each positioned
-entry, path and space node. Composed saves also record the declared paths
+entry, path and space node. For the ordinary population this preserves
+removed declared roots across restart, with one complete exposure for every
+surviving root. Removed clones are absent from the live clone pairs.
+Composed saves also record the declared paths
 selected as parts, including zero-residual parents. The pinned recipe and
 this selection reconstruct the same exposed branches on reload.
 

@@ -7,7 +7,7 @@
 namespace {
 enum class Preset { EditableEnglish, WholeFieldEnglish, UnicodeI, Retained };
 void help() {
-  std::cout << "viewport_live_study [--dt X] [--pace-ms MS] [--paused] [--threads N] [--direct] [--whole-field | --unicode-i | --retained] [--letter ADDRESS] [--exposure aggregate|parts] [--legacy-motion] [--focus-byte ADDRESS] [--load FILE] [--response-work-limit N] [--commands FILE]\n"
+  std::cout << "viewport_live_study [--dt X] [--pace-ms MS] [--paused] [--threads N] [--direct] [--whole-field | --unicode-i | --retained] [--letter ADDRESS] [--exposure aggregate|parts] [--focus-byte ADDRESS] [--load FILE] [--response-work-limit N] [--commands FILE]\n"
       "Commands: dt [X]; run [MS]; pause; observe; list; add ENTRY [TEMPLATE_ENTRY]; add ENTRY DEFINITION REVISION; remove ENTRY; lod aggregate|parts; tick [N [GEOMETRY_WORK]]; quit\n"
       "--dt X sets simulation time per tick (fresh default 1). dt X changes subsequent ticks.\n"
       "--pace-ms MS starts a paced run (1..86400000 ms). Interactive terminals start at 250 ms by default.\n"
@@ -24,9 +24,9 @@ void help() {
       "For an acquired v3 recipe, set HCP_RETAINED_WARM_CONTEXT with instance and composed_recipe pins and use bare open.\n"
       "Use expand ENTRY PATH [PATH ...] and refold ENTRY on that live study. A dot selects the root path.\n"
       "Use save FILE and load FILE for composed V5 checkpoints. A fresh receiver uses --load FILE with the same composed_recipe pin.\n"
-      "Retained populations publish direct targets by default. Use --legacy-motion to integrate forces.\n"
+      "Retained populations publish direct targets.\n"
       "Use lod aggregate or lod parts to exchange their exposure at the current completed tick.\n"
-      "With --exposure, --insertion-slots N reserves space for insert ENTRY TEMPLATE [X Y Z].\n"
+      "With --exposure, --insertion-slots N requests extra initial backing for insert ENTRY TEMPLATE [X Y Z].\n"
       "Every exposed body of the new root enters at the supplied point, which defaults to the origin.\n"
       "With --letter, --focus-byte ADDRESS selects a shared direct byte of the declared roots.\n"
       "In that catalogue, bare add ENTRY uses a declared or remembered template. New entries require a selector.\n";
@@ -42,17 +42,16 @@ int main(int argc, char **argv) {
     std::optional<std::string> focus_byte;
     std::optional<std::string> load_file;
     std::optional<warm::Exposure> exposure;
-    std::uint64_t insertion_slots=0;
+    std::optional<std::uint64_t> insertion_slots;
     std::optional<double> dt;
     std::optional<std::chrono::milliseconds> period;
-    bool paused=false, legacy_motion=false;
+    bool paused=false;
     Preset preset=Preset::EditableEnglish;
     std::optional<viewport::ResponseRequest> responses;
     for (int i=1; i<argc; ++i) {
       const std::string arg=argv[i];
       if (arg == "--help") { help(); return 0; }
       if (arg == "--direct") path=field::HostPath::CpuDirect;
-      else if (arg == "--legacy-motion") legacy_motion=true;
       else if (arg == "--whole-field" || arg == "--unicode-i" || arg == "--retained") {
         const auto selected=arg=="--whole-field" ? Preset::WholeFieldEnglish :
             arg=="--unicode-i" ? Preset::UnicodeI : Preset::Retained;
@@ -69,7 +68,7 @@ int main(int argc, char **argv) {
       }
       else if (arg == "--focus-byte" && i+1<argc && !focus_byte) focus_byte=argv[++i];
       else if (arg == "--insertion-slots" && i+1<argc && !insertion_slots)
-        insertion_slots=viewport::parse_count("--insertion-slots",argv[++i],1,1<<20);
+        insertion_slots=viewport::parse_count("--insertion-slots",argv[++i],0,UINT64_MAX);
       else if (arg == "--load" && i+1<argc && !load_file) load_file=argv[++i];
       else if (arg == "--response-work-limit" && i+1<argc)
         responses=viewport::ResponseRequest{viewport::parse_count("--response-work-limit",argv[++i],0,UINT64_MAX)};
@@ -88,16 +87,13 @@ int main(int argc, char **argv) {
     if (focus_byte && letters.empty() && !load_file) throw std::invalid_argument("--focus-byte requires a retained letter catalogue");
     if (exposure && (preset!=Preset::Retained || letters.empty() || focus_byte || load_file))
       throw std::invalid_argument("--exposure requires --retained and --letter, without --focus-byte or --load");
-    if (insertion_slots && !exposure)
-      throw std::invalid_argument("--insertion-slots requires --exposure");
-    if (legacy_motion && !exposure && !load_file)
-      throw std::invalid_argument("--legacy-motion requires a retained population or restart");
+    if (insertion_slots && !exposure && (letters.empty() || focus_byte))
+      throw std::invalid_argument("--insertion-slots requires an ordinary retained catalogue");
     viewport::ignore_live_sigpipe();
     viewport::LiveCommandInput input(command_file,preset==Preset::Retained);
     viewport::LiveStudyInput run{input,std::cout,settings,path,responses};
     run.dt=dt;
-    run.insertion_slots=insertion_slots;
-    if (legacy_motion) run.population_motion=field::PreparedMotion::ForceVelocity;
+    run.insertion_slots=insertion_slots.value_or(0);
     if (period) run.period=*period;
     run.running=!paused && (period || (command_file.empty() && isatty(STDIN_FILENO)));
     if (preset==Preset::Retained) {

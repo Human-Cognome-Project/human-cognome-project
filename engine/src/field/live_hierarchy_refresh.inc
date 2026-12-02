@@ -26,7 +26,7 @@ struct RefreshArgs {
       *validation, *derived, *status, *groups, *delta, *flags, *dest, *visits;
   Stmt *count;
   const bool wide;
-  RefreshArgs(IRBuilder &b, bool wide) : wide(wide) {
+  RefreshArgs(IRBuilder &b, bool wide, bool point) : wide(wide) {
     const auto d = real_type(wide), i = PrimitiveType::i32,
                u = PrimitiveType::u64;
     live = array(b, 0, d, 2);
@@ -42,7 +42,7 @@ struct RefreshArgs {
     masks = array(b, 10, u);
     plan = array(b, 11, i, 2);
     bodies = array(b, 12, d, 2);
-    starts = array(b, 13, PrimitiveType::f64, 2);
+    starts = array(b, 13, point ? d : PrimitiveType::f64, 2);
     validation = array(b, 14, i);
     derived = array(b, 15, d);
     status = array(b, 16, i);
@@ -55,7 +55,7 @@ struct RefreshArgs {
   }
   Stmt *real(IRBuilder &b, double value) const { return real_constant(b,wide,value); }
 };
-std::vector<engine::Param> refresh_signature(bool wide) {
+std::vector<engine::Param> refresh_signature(bool wide, bool point) {
   using engine::Param;
   const auto d = real_type(wide), i = PrimitiveType::i32,
              u = PrimitiveType::u64;
@@ -65,7 +65,7 @@ std::vector<engine::Param> refresh_signature(bool wide) {
           Param::array(i, 2), Param::array(i),
           Param::array(i, 2), Param::array(u, 2),
           Param::array(u),    Param::array(i, 2),
-          Param::array(d, 2), Param::array(PrimitiveType::f64, 2),
+          Param::array(d, 2), Param::array(point ? d : PrimitiveType::f64, 2),
           Param::array(i),    Param::array(d),
           Param::array(i),    Param::array(d, 2),
           Param::array(d, 2), Param::array(i, 2),
@@ -84,6 +84,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
   refresh = std::make_unique<Refresh>(*this);
   auto &r = *refresh;
   const bool scoped_rows = h.prepared_->capacity.scoped_rows();
+  const bool point = h.prepared_->capacity.direct_targets();
   const auto real = h.real_type();
   const std::array<DataType, 9> types{
       real, PrimitiveType::i32, real,
@@ -105,7 +106,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
   }
   {
     IRBuilder b;
-    RefreshArgs a(b, h.profile_.wide());
+    RefreshArgs a(b, h.profile_.wide(), point);
     write(b, a.status, {b.get_int32(0)}, b.get_int32(0));
     // One edit-time ordered pass. Unchanged child packets are copied, never
     // solved from bodies to hide their pending native publication lag.
@@ -167,16 +168,18 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         const auto from_body = [&](Stmt *source) {
           std::array<Stmt *, 4> value{};
           auto *body = read(b, a.sources, cell(b, 0, source));
-          for (int k = 0; k < 4; ++k) {
+          const bool exact_weight = h.prepared_->capacity.direct_targets() || !a.wide;
+          for (int k = 0; k < (exact_weight ? 3 : 4); ++k) {
             const int field = k == 3 ? kMass : kPosX + k;
             auto *v = b.create_local_var(real);
             auto *state = read(b, a.validation, {body});
             auto *fresh = b.create_if(b.create_cmp_gt(state, b.get_int32(1)));
             {
               auto yes = b.get_if_guard(fresh, true);
-              Stmt *x =
-                  read(b, a.starts,
-                       cell(b, field, b.create_sub(state, b.get_int32(2))));
+              auto *command = b.create_sub(state, b.get_int32(2));
+              Stmt *x = read(b,a.starts,point
+                  ? std::vector<Stmt *>{command,b.get_int32(field)}
+                  : cell(b,field,command));
               if (a.wide && k < 3)
                 x = publish_position(b, x, h.profile_.body_fraction_bits);
               b.create_local_store(v, b.create_cast(x,real));
@@ -187,7 +190,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
             }
             value[k] = b.create_local_load(v);
           }
-          value[3] = !a.wide
+          value[3] = exact_weight
               ? static_cast<Stmt *>(b.create_cast(read(b, a.ratios, cell(b, 0, source)), real))
               : b.create_mul(
               value[3],
@@ -306,11 +309,11 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         *h.runtime_,
         "live_refresh_candidate_" +
             std::to_string(h.activity_->centroids.cells->id),
-        b.extract_ir(), refresh_signature(h.profile_.wide()), engine::MathMode::Strict);
+        b.extract_ir(), refresh_signature(h.profile_.wide(),point), engine::MathMode::Strict);
   }
   {
     IRBuilder b;
-    RefreshArgs a(b, h.profile_.wide());
+    RefreshArgs a(b, h.profile_.wide(), point);
     auto *loop = b.create_range_for(b.get_int32(0), b.get_int32(H), false,
                                     h.runtime_->cpu_threads());
     auto scope = b.get_loop_guard(loop);
@@ -374,7 +377,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         *h.runtime_,
         "live_refresh_commit_" +
             std::to_string(h.activity_->centroids.cells->id),
-        b.extract_ir(), refresh_signature(h.profile_.wide()), engine::MathMode::Strict);
+        b.extract_ir(), refresh_signature(h.profile_.wide(),point), engine::MathMode::Strict);
   }
   launch_refresh(false);
   launch_refresh(true);
@@ -394,7 +397,7 @@ void LiveHierarchy::Impl::launch_refresh(bool commit) {
     for (int i = 0; i < 9; ++i)
       c.set_arg_ndarray({i + 3}, *r.arrays[i]);
     h.bind(c, 12, h.particle_array_.get(), h.particle_values_,
-           {kParticleFieldCount, std::max(P, 1)});
+           {h.particle_components(), std::max(P, 1)});
     c.set_arg_ndarray({13}, *s.new_rows_array);
     c.set_arg_ndarray({14}, *s.validation_array);
     c.set_arg_ndarray({15}, *s.derived_array);

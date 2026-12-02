@@ -476,12 +476,12 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
   out.publication.generation=h_.prepared_storage().generation;
   if (!ready()) { out.publication.status=field::UpdateStatus::Unready; return out; }
   const bool independent = h_.prepared_storage().capacity.independent_fields();
-  if (independent != request.insertion_point.has_value() ||
-      (independent && (!request.present || pending_insertion_))) {
+  if (request.insertion_point.has_value() != (independent && request.present) ||
+      (independent && (pending_insertion_ || (!request.present && !lod_)))) {
     out.publication.status=field::UpdateStatus::Unsupported;
     return out;
   }
-  if(lod_ && !independent)return edit_lod_presence(request);
+  if(lod_ && (!independent || !request.present))return edit_lod_presence(request);
   if (!edits_ && !lod_) { out.publication.status=field::UpdateStatus::Unsupported; return out; }
   using Clock=std::chrono::steady_clock;
   const auto elapsed=[](Clock::time_point start) {

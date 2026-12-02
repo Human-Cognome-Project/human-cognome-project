@@ -38,6 +38,7 @@ struct ActiveReport {
   std::optional<warm::Exposure> prepared_exposure{};
   std::vector<PreparedRootClone> prepared_clones{};
   int recipe_version{1};
+  bool direct_targets{};
 };
 // Owns all native bindings. Destruction drains work, destroys studies/kernels
 // while their Program is alive, then finalizes it. Logical assemblies/pins are
@@ -64,6 +65,9 @@ class ActiveSession {
   field::TickResult tick_prepared(const ExecutionHandle &, const warm::Uuid &owner,
       const field::Parameters64 &, std::uint64_t tick_work = UINT64_MAX,
       std::uint64_t geometry_work = UINT64_MAX);
+  // The caller consumes this batch before mutating the study or ticking again.
+  field::TickPositionView position_updates(const ExecutionHandle &, const warm::Uuid &owner,
+                                           const field::TickResult &) const;
   ExecutionHandle refresh(const ExecutionHandle &old,
                           const ActiveAssembly &assembly,
                           const field::Parameters &parameters);

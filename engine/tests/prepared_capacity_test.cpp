@@ -42,6 +42,11 @@ int main() {
             "bootstrap reservation widened ordinary edits");
     bootstrap_limits[Budget::BootstrapCommands] =
         (std::uint64_t{1} << 20) + 1;
+    const PreparedCapacity resident(bootstrap_limits);
+    require(resident.command_capacity()==bootstrap_limits[Budget::BootstrapCommands] &&
+                engine::PreparedRecordMap::transport_rows(resident.command_capacity())==4096,
+            "logical bootstrap commands were limited by record transport");
+    bootstrap_limits[Budget::BootstrapCommands]=(std::uint64_t{1}<<30)+1;
     rejects<std::invalid_argument>(
         [&] { PreparedCapacity bad(bootstrap_limits); });
     require(!prepared.check(limits).exhausted(), "exact limits rejected");

@@ -88,7 +88,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const bool byte_focus=request.capacity.separate_membership_roots();
   auto limits=request.capacity.limits();
   const auto reserved_workspace = independent ? field::detail::PreparedStorage::workspace_bytes(
-      limits,request.capacity.profile(),request.capacity.hierarchy_mode()) : 0;
+      limits,request.capacity.profile(),request.capacity.hierarchy_mode(),request.capacity.motion(),
+      request.capacity.profile().retained_float()) : 0;
   const auto reserved_numerical = independent ? request.capacity.numerical_bytes() : 0;
   auto resources=request.resources;
   std::optional<std::uint64_t> insertion_slots;
@@ -229,6 +230,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             {"ordinal",binding.parent->ordinal},{"exact_share",std::to_string(binding.parent->share)}};
         result["source_occurrences"].push_back(std::move(entry));
       }
+    }
+    if (independent) {
       result["participation"]=Json::array();
       for (const auto &row : state.report.prepared.participation)
         result["participation"].push_back({{"occurrence",row.occurrence},{"field_record",row.group},
@@ -237,11 +240,16 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     result["live_occurrences"]=Json::array();
     for (std::size_t i=0; i<state.body_records.size(); ++i) {
       const auto &claim=state.body_records[i];
-      const auto capacity=state.report.prepared.capacity;
-      const auto velocity=[&](int axis) {return state.report.particle_value((field::kVelX+axis)*capacity+claim.record);};
-      result["live_occurrences"].push_back({{"id",std::string(state.report.prepared.particles[i].occurrence.id)},
-        {"context",claim.context},{"incarnation",claim.incarnation},{"address",claim.address},{"record",claim.record},
-        {"velocity",{velocity(0),velocity(1),velocity(2)}}});
+      Json row{{"id",std::string(state.report.prepared.particles[i].occurrence.id)},
+        {"context",claim.context},{"incarnation",claim.incarnation},{"address",claim.address},{"record",claim.record}};
+      if (!direct_targets) {
+        const auto capacity=state.report.prepared.capacity;
+        const auto velocity=[&](int axis) {
+          return state.report.particle_value((field::kVelX+axis)*capacity+claim.record);
+        };
+        row["velocity"]={velocity(0),velocity(1),velocity(2)};
+      }
+      result["live_occurrences"].push_back(std::move(row));
     }
     result["observation"]=viewport::snapshot(state,context);
     write_live_event(input,result);
@@ -258,6 +266,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       {"batch",limits[field::Budget::Batch]},{"scratch_bytes",limits[field::Budget::ScratchBytes]}}}};
   if (independent) {
     const auto &publication = submitted.publication;
+    created["capacities"]["potential_addresses"]=limits[field::Budget::Potential];
     created["native_startup_ms"] = startup_ms;
     created["admission"]={{"requested_roots",source->shared_recipe().selections.size()},
         {"admitted_bodies",publication.claims.particles_after},{"fields",publication.claims.fields_after},
@@ -469,6 +478,14 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
               {"geometry_work",last.geometry_work},{"contacts",last.candidate.contacts},
               {"first_tick_ms",first_tick_ms},{"batch_ms",
                   std::chrono::duration<double,std::milli>(LiveClock::now()-tick_start).count()}};
+        if (last.positions) {
+          const auto &xyz=*last.positions;
+          result["last_success"]["positions"]={{"staged_xyz_bytes",0},
+              {"validated_xyz_bytes",xyz.validated_xyz_bytes},
+              {"published_xyz_bytes",xyz.published_xyz_bytes},
+              {"delivered_bytes",xyz.delivered_bytes},
+              {"changed",xyz.changed},{"invalid",xyz.invalid}};
+        }
         if (refusal && automatic) running=false;
         if (refusal) {
           rejected=true;
@@ -507,7 +524,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         assembly::PreparedOccurrenceEdit edit{{source->study(),{entry,{}}},command == "add"};
         if (!revision.empty()) {
           edit.definition_pin=catalogue_pin(catalogue,extra,revision);
-        } else if (command == "add" && (!extra.empty() || !catalogue_edits)) {
+        } else if (command == "add" && (!extra.empty() || (!catalogue_edits && !independent))) {
           bool declared_entry=false;
           for (const auto &item : catalogue) declared_entry |= item.occurrence.source.entry == entry;
           const auto template_entry=extra.empty() ? (declared_entry ? entry : 2)
@@ -517,9 +534,12 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
               edit.clone_from=item.occurrence;
           if (!edit.clone_from) throw UsageError("template is not in the declared source catalogue");
         }
+        if (independent && edit.present) edit.insertion_point=field::FrameAnchor{};
         edit.expected_generation=*observe().prepared_generation;
-        edit.preparation_work=10000000; edit.placement_work=100000000;
-        edit.placement_cells=65536; edit.hierarchy_work=1000000;
+        if (!independent) {
+          edit.preparation_work=10000000; edit.placement_work=100000000;
+          edit.placement_cells=65536; edit.hierarchy_work=1000000;
+        }
         const auto result=session.edit_prepared(handle,source->owner(),edit);
         const auto code=result.publication.status;
         if (code != field::UpdateStatus::Ok && code != field::UpdateStatus::NoChange) rejected=true;
@@ -530,6 +550,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           claims["fields"]={{"before",c.fields_before},{"peak",c.fields_peak},{"after",c.fields_after}};
         }
         emit({{"command",command},{"entry",entry},{"status",status(code)},
+          {"queued",result.queued},
           {"native_claims",std::move(claims)},
           {"preparation_status",int(result.preparation.status)},
           {"preparation_work",result.preparation.charged}});

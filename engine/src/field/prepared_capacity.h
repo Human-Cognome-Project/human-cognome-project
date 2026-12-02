@@ -74,13 +74,18 @@ enum class PreparedMotion { ForceVelocity, DirectTarget };
 // not allocate backing, bind kernels, or certify scratch for a future batch.
 class PreparedCapacity {
  public:
+  // Owned position output assumes accepted XYZ is writable only through
+  // validated tick, admission and rebase operations.
   explicit PreparedCapacity(BudgetDemand limits, NumericalProfile profile = {},
       PreparedHierarchyMode hierarchy = PreparedHierarchyMode::ExpressedTree,
-      PreparedMotion motion = PreparedMotion::ForceVelocity);
+      PreparedMotion motion = PreparedMotion::ForceVelocity,
+      bool owned_positions = false);
   const NumericalProfile &profile() const { return profile_; }
   PreparedHierarchyMode hierarchy_mode() const { return hierarchy_; }
+  PreparedMotion motion() const { return motion_; }
   bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }
   bool direct_targets() const { return motion_ == PreparedMotion::DirectTarget; }
+  bool owned_positions() const { return owned_positions_; }
   bool scoped_rows() const {
     return hierarchy_ != PreparedHierarchyMode::ExpressedTree && !independent_fields();
   }
@@ -108,5 +113,6 @@ class PreparedCapacity {
   NumericalProfile profile_;
   PreparedHierarchyMode hierarchy_;
   PreparedMotion motion_;
+  bool owned_positions_;
 };
 }  // namespace field

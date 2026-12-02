@@ -112,9 +112,10 @@ ExchangeMoments exchange_moments(IRBuilder &b,placement::Math &math) {
 }
 
 void accumulate_exchange(IRBuilder &b,placement::Math &math,const ExchangeMoments &sum,
-    ArgLoadStmt *body,Stmt *row,Stmt *mass,const std::array<AllocaStmt *,3> *magnitude=nullptr) {
+    ArgLoadStmt *body,Stmt *row,Stmt *mass,const std::array<AllocaStmt *,3> *magnitude=nullptr,
+    int components=6) {
   b.create_local_store(sum[6],b.create_add(b.create_local_load(sum[6]),mass));
-  for (int k=0;k<6;++k) {
+  for (int k=0;k<components;++k) {
     const int column=k<3 ? kPosX+k : kVelX+k-3;
     auto *value=math.checked(b.create_cast(b.create_global_load(b.create_external_ptr(body,{b.get_int32(column),row})),PrimitiveType::f64),
                              -256,128);
@@ -232,9 +233,12 @@ void Placement::target_exchange(int begin, int end) {
 
 void Placement::build_point_exchange() {
   IRBuilder b;
+  const bool point=h_.prepared_->capacity.direct_targets();
+  const int components=point ? 3 : 6;
+  const auto output_type=point ? h_.real_type() : PrimitiveType::f64;
   auto *bodies=b.create_ndarray_arg_load({0},h_.real_type(),2,0);
   auto *rows=b.create_ndarray_arg_load({1},PrimitiveType::u64,2,0);
-  auto *requests=b.create_ndarray_arg_load({2},PrimitiveType::f64,2,0);
+  auto *requests=b.create_ndarray_arg_load({2},output_type,2,0);
   auto *counters=b.create_ndarray_arg_load({3},PrimitiveType::u64,1,0);
   auto *group_count=b.create_arg_load({4},PrimitiveType::i32,false,0);
   auto *branch_anchor=b.create_arg_load({5},PrimitiveType::i32,false,0);
@@ -260,14 +264,18 @@ void Placement::build_point_exchange() {
       auto group_guard=b.get_loop_guard(outgoing);
       auto *i=b.get_loop_index(outgoing);
       auto *row=b.create_cast(input(0,i),PrimitiveType::i32);
-      auto *mass=math.checked(b.create_cast(b.create_global_load(
-          b.create_external_ptr(bodies,{b.get_int32(kMass),row})),PrimitiveType::f64),-128,128);
-      math.invalid(b.create_cmp_le(mass,math.f(0)));
       auto *exact=b.create_cast(input(1,i),PrimitiveType::f64);
-      auto *represented=b.create_cast(b.create_cast(exact,h_.real_type()),PrimitiveType::f64);
-      math.invalid(b.create_select(branch_anchor,b.create_cmp_lt(mass,represented),
-                                   b.create_cmp_ne(mass,exact)));
-      accumulate_exchange(b,math,sum,bodies,row,b.create_select(branch_anchor,exact,mass));
+      if (point) {
+        accumulate_exchange(b,math,sum,bodies,row,exact,nullptr,components);
+      } else {
+        auto *mass=math.checked(b.create_cast(b.create_global_load(
+            b.create_external_ptr(bodies,{b.get_int32(kMass),row})),PrimitiveType::f64),-128,128);
+        math.invalid(b.create_cmp_le(mass,math.f(0)));
+        auto *represented=b.create_cast(b.create_cast(exact,h_.real_type()),PrimitiveType::f64);
+        math.invalid(b.create_select(branch_anchor,b.create_cmp_lt(mass,represented),
+                                     b.create_cmp_ne(mass,exact)));
+        accumulate_exchange(b,math,sum,bodies,row,b.create_select(branch_anchor,exact,mass));
+      }
     }
     const auto state=finish_exchange(b,math,sum);
     b.create_atomic_or(counter(0),b.create_cast(b.create_local_load(status),PrimitiveType::u64));
@@ -283,19 +291,24 @@ void Placement::build_point_exchange() {
       for (bool copy : {true,false}) {
         auto use=b.get_if_guard(direct,copy);
         auto *row=copy ? b.create_cast(input(0,first),PrimitiveType::i32) : nullptr;
-        for (int k=0;k<6;++k) {
+        for (int k=0;k<components;++k) {
           auto *value=copy ? b.create_cast(b.create_global_load(
               b.create_external_ptr(bodies,{b.get_int32(kPosX+k),row})),PrimitiveType::f64) : state[k];
-          b.create_global_store(b.create_external_ptr(requests,{b.get_int32(3+k),rank}),value);
+          if (point)
+            b.create_global_store(b.create_external_ptr(requests,{rank,b.get_int32(k)}),
+                                  b.create_cast(value,output_type));
+          else
+            b.create_global_store(b.create_external_ptr(requests,{b.get_int32(3+k),rank}),value);
         }
       }
     }
   }
   point_exchange_=engine::CompiledKernel(*h_.runtime_,
-      h_.profile_.retained_float() ? "placement_point_exchange_f32" : "placement_point_exchange",
+      point ? (h_.profile_.wide() ? "point_exchange_xyz_f64" : "point_exchange_xyz_f32")
+            : "placement_point_exchange",
       b.extract_ir(),
       {Param::array(h_.real_type(),2),Param::array(PrimitiveType::u64,2),
-       Param::array(PrimitiveType::f64,2),Param::array(PrimitiveType::u64),
+       Param::array(output_type,2),Param::array(PrimitiveType::u64),
        Param::scalar(PrimitiveType::i32),Param::scalar(PrimitiveType::i32)},
       engine::MathMode::Strict);
 }
@@ -305,9 +318,10 @@ void Placement::reduce_point_exchange(int groups, bool branch_anchor) {
   auto &c=call.get();
   if (!c.prepared) {
     h_.bind(c,0,h_.particle_array_.get(),h_.particle_values_,
-            {kParticleFieldCount,std::max(h_.particles_,1)});
+            {h_.particle_components(),std::max(h_.particles_,1)});
     c.set_arg_ndarray({1},*point_exchange_rows_);
-    c.set_arg_ndarray({2},*requests_);
+    const auto &s=*h_.prepared_;
+    c.set_arg_ndarray({2},s.capacity.direct_targets() ? *s.new_rows_array : *requests_);
     c.set_arg_ndarray({3},*counts_);
   }
   engine::argument_int(c,4,groups);
@@ -342,6 +356,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   auto &s=*h_.prepared_;
   const auto &limits=s.capacity.limits();
   const bool branch_anchor=transfer_counts!=nullptr;
+  const bool point=s.capacity.direct_targets();
   PlacementResult out;
   out.generation=s.generation;
   if (!h_.ready_) return out;
@@ -364,11 +379,11 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     const auto op=commands[i].operation;
     if (in.command!=i || in.order!=i ||
         (op!=UpdateOp::DefineParticle && !(branch_anchor && op==UpdateOp::ReweightParticle)) ||
-        !in.geometry.complete || !in.geometry.definition || !in.geometry.revision ||
+        (!point && (!in.geometry.complete || !in.geometry.definition ||
+                    !in.geometry.revision || !radius_supported(in.radius))) ||
         !commands[i].exact_mass || !*commands[i].exact_mass ||
         (!branch_anchor && *commands[i].exact_mass>exact_double_limit) ||
-        in.mass!=double(*commands[i].exact_mass) ||
-        !radius_supported(in.radius)) return out;
+        in.mass!=double(*commands[i].exact_mass)) return out;
     fresh+=op==UpdateOp::DefineParticle;
   }
   if (s.live.particles+fresh>limits[Budget::Particles])
@@ -396,7 +411,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
   std::uint64_t sort_width=0;
   for (auto width=std::min(outgoing_count,row_limit); width>1; width>>=1) ++sort_width;
-  const auto required=s.new_row_values.size()+request_values_.size()+
+  const auto required=(point ? kPositionComponents*bodies : s.new_row_values.size())+request_values_.size()+
       page_count*point_exchange_values_.size()+keep_values_.size()+
       8*count+(64+4*sort_width)*outgoing_count+64*(bodies+group_count);
   if (work>limits[Budget::PlacementWork] || required>work)
@@ -451,16 +466,18 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   }
   if (!branch_anchor && retired!=outgoing_count) return out;
   const auto stride=s.capacity.command_capacity();
-  std::fill(request_values_.begin(),request_values_.end(),0);
-  for (std::size_t i=0;i<bodies;++i) {
-    request_values_[i]=inputs[i].mass;
-    request_values_[stride+i]=inputs[i].radius;
-    request_values_[2*stride+i]=double(i);
-  }
   try {
     h_.validate_prepared_bindings();
-    engine::upload(*requests_,request_values_.data(),request_values_.size()*sizeof(double));
-    out.upload_bytes=request_values_.size()*sizeof(double);
+    if (!point) {
+      std::fill(request_values_.begin(),request_values_.end(),0);
+      for (std::size_t i=0;i<bodies;++i) {
+        request_values_[i]=inputs[i].mass;
+        request_values_[stride+i]=inputs[i].radius;
+        request_values_[2*stride+i]=double(i);
+      }
+      engine::upload(*requests_,request_values_.data(),request_values_.size()*sizeof(double));
+      out.upload_bytes=request_values_.size()*sizeof(double);
+    }
     auto *records=point_exchange_values_.data();
     const auto row_stride=row_limit+1;
     auto *masses=records+row_stride;
@@ -492,7 +509,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
       out.upload_bytes+=bytes;
       reduce_point_exchange(int(end-begin),branch_anchor);
       // Stage completed anchor reductions in the existing transient rows.
-      if (end==group_count) initialize(int(bodies),point_exchange_mode);
+      if (!point && end==group_count) initialize(int(bodies),point_exchange_mode);
       h_.runtime_->synchronize();
       ++out.synchronizations;
       std::array<std::uint64_t,2> diagnostics{};
@@ -506,6 +523,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
       begin=end;
     }
     out.placements=bodies;
+    if (point) s.staged_points=bodies;
     out.status=PlacementStatus::Ok;
     return out;
   } catch (...) {

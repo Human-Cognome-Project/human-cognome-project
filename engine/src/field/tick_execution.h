@@ -25,7 +25,7 @@ enum class TickKernel {
 // remain borrowed from the owning Harness in the same Runtime.
 class TickExecution {
  public:
-  static void append_layout(const BudgetDemand &, NumericalProfile, std::vector<StorageExtent> &);
+  static void append_layout(const PreparedCapacity &, std::vector<StorageExtent> &);
   ~TickExecution();
   TickResult tick(std::uint64_t,
                   const Parameters64 &,
@@ -87,11 +87,19 @@ class TickExecution {
   std::unique_ptr<taichi::lang::Ndarray> status_;
   std::vector<CopySlot> copies_;
   std::array<std::int64_t, 2> status_values_{};
+  // Compact host output: one signed record ID and three FP32 bit patterns.
+  // Negative IDs identify invalid results and carry no position.
+  std::vector<std::array<std::int32_t,4>> position_output_;
+  // Native status by working record, followed by the compact evaluated list.
+  std::unique_ptr<taichi::lang::Ndarray> position_work_;
+  std::int32_t position_evaluated_{};
+  std::array<std::int32_t,2> position_counts_{};
   std::array<engine::CompiledKernel, 7> numerical_;
   std::array<engine::CompiledKernel, 6> activity_;
   std::array<engine::CompiledKernel, 3> hierarchy_;
   engine::CompiledKernel stage_, publish_, before_, after_, compare_, validate_,
       split_;
+  engine::CompiledKernel publish_positions_;
   std::uint64_t copy_values_{}, native_bytes_{};
   void add(Surface,
            taichi::lang::Ndarray *,
@@ -107,7 +115,10 @@ class TickExecution {
   void split_contacts();
   void check_numerics();
   void compile_copies();
+  void compile_positions();
+  void publish_positions(bool enabled);
   void compile_coverage();
+  void compile_validation();
   std::uint64_t tick_work_bound(TickResult &) const;
 };
 }  // namespace field::detail

@@ -20,7 +20,7 @@ case "$exit_mode" in
     set -- "$@" --paused --dt 0.001 --exposure aggregate --insertion-slots 2 \
       --letter 02.00.20.00.1W ;;
   catalogue) set -- "$@" --letter 02.00.00.00.03 --letter 02.00.00.00.1W ;;
-  catalogue-single) set -- "$@" --letter 02.00.00.00.03 ;;
+  catalogue-single) set -- "$@" --letter 02.00.00.00.03 --insertion-slots 1 ;;
   catalogue-shared|catalogue-shared-direct)
     if [[ $exit_mode == catalogue-shared-direct ]]; then set -- "$@" --threads 2 --direct; fi
     set -- "$@" --letter 02.00.00.00.03 --letter 02.00.00.00.04
@@ -130,7 +130,7 @@ wait_for_exit() {
 }
 claim() {
   printf '%s\n' "$event" | sed -nE \
-    's|.*(\{"address":[0-9]+,"context":[0-9]+,"id":"'"$study/$1"'","incarnation":[0-9]+,"record":[0-9]+),.*|\1|p'
+    's|.*(\{"address":[0-9]+,"context":[0-9]+,"id":"'"$study/$1"'","incarnation":[0-9]+,"record":[0-9]+)[,}].*|\1|p'
 }
 release_catalogue() {
   step=catalogue-release
@@ -209,14 +209,16 @@ if [[ $exit_mode == population-restart ]]; then
     printf '%s\n' "$event" | tr '{' '\n' | sed -nE \
       's/^"aggregate":"([^"]+)".*"definition":"([^"]+)","exact_mass":"([0-9]+)","exposure":"([^"]+)","id":"([^"]+)"[^}]*"position":(\[[^]]+\]).*/\1|\2|\3|\4|\5|\6/p'
   }
+  root_count() {
+    positions | cut -d '|' -f 1 | sort -u | wc -l
+  }
   check_loaded() {
     test "$(json_number saved_tick)" -eq "$1"
     test "$(json_number completed_tick)" -eq 0
     test "$(positions)" = "$2"
     [[ "$event" == *'"profile":"retained_f32","storage_bits":32'* ]]
     [[ "$event" == *'"focal_fields":[]'* ]]
-    live_bodies=$(printf '%s\n' "$2" | wc -l)
-    test "$(printf '%s\n' "$event" | tr '{' '\n' | awk '/"velocity":\[0\.0,0\.0,0\.0\]/ { ++n } END { print n+0 }')" -eq "$live_bodies"
+    [[ "$event" != *'"velocity":'* && "$event" != *'"radius":'* ]]
   }
   template_repeat() {
     send insert 10 2
@@ -300,6 +302,45 @@ if [[ $exit_mode == population-restart ]]; then
   check_loaded 3 "$aggregate_positions"
   template_repeat
   subsequent_insertion 1
+
+  step=population-remove
+  test "$(root_count)" -eq 4
+  surviving_positions=$(positions | awk -F'|' '$1 !~ /\/11$/')
+  send remove 11
+  receive '"status":"ok"'
+  test "$(positions)" = "$surviving_positions"
+  test "$(root_count)" -eq 3
+  removal_generation=$(json_number generation)
+  for missing in 11 99; do
+    send remove "$missing"
+    receive '"status":"invalid_input"'
+    test "$(positions)" = "$surviving_positions"
+    test "$(json_number generation)" -eq "$removal_generation"
+    test "$(json_number completed_tick)" -eq 2
+  done
+
+  surviving_positions=$(positions | awk -F'|' '$1 !~ /\/1$/')
+  send remove 1
+  receive '"status":"ok"'
+  test "$(positions)" = "$surviving_positions"
+  send tick 1
+  receive '"completed_tick":3,'
+  send save "$out/removed-aggregate.restart.json"
+  receive '"status":"ok"'
+  removed_aggregate_positions=$(positions)
+  test "$(root_count)" -eq 2
+  send lod parts
+  receive '"status":"ok"'
+  surviving_positions=$(positions | awk -F'|' '$1 !~ /\/2$/')
+  send remove 2
+  receive '"status":"ok"'
+  test "$(positions)" = "$surviving_positions"
+  test "$(root_count)" -eq 1
+  send tick 1
+  receive '"completed_tick":4,'
+  send save "$out/removed-parts.restart.json"
+  receive '"status":"ok"'
+  removed_parts_positions=$(positions)
   release_catalogue 1
 
   step=population-restart-startup
@@ -328,7 +369,7 @@ if [[ $exit_mode == population-restart ]]; then
   test -n "$HCP_RETAINED_WARM_CONTEXT"
   retained_tools=$(warm_sql 'SELECT count(*) FROM warm_toolbox.tool_revision')
   mkdir "$out/warm-only"
-  cp "${templates[0]}" "$out/"{aggregate,parts,stale}.restart.json "$out/warm-only/"
+  cp "${templates[0]}" "$out/"{aggregate,parts,stale,removed-aggregate,removed-parts}.restart.json "$out/warm-only/"
   warm_receiver=(env -u HCP_CORE_TEST_CONNINFO -u HCP_LING_TEST_CONNINFO "${restart_receiver[@]}" --paused --threads 2 --direct)
   refused=0
   "${warm_receiver[@]}" --retained --load "$out/warm-only/stale.restart.json" </dev/null >"$out/warm-refused.stdout" 2>"$out/warm-refused.stderr" || refused=$?
@@ -358,8 +399,28 @@ if [[ $exit_mode == population-restart ]]; then
   test "$(state)" = '2|2|1'
   template_repeat
   release_catalogue 0
+
+  step=population-remove-warm-aggregate
+  start_study "$out/warm-removed-aggregate.stderr" "${warm_receiver[@]}" --load "$out/warm-only/removed-aggregate.restart.json"
+  receive '"command":"catalogue_available"'
+  test "$event" = "$catalogue_offer"
+  receive '"command":"create"'
+  check_loaded 3 "$removed_aggregate_positions"
+  test "$(root_count)" -eq 2
+  subsequent_insertion 1
+  release_catalogue 0
+
+  step=population-remove-warm-parts
+  start_study "$out/warm-removed-parts.stderr" "${warm_receiver[@]}" --load "$out/warm-only/removed-parts.restart.json"
+  receive '"command":"catalogue_available"'
+  test "$event" = "$catalogue_offer"
+  receive '"command":"create"'
+  check_loaded 4 "$removed_parts_positions"
+  test "$(root_count)" -eq 1
+  subsequent_insertion 2
+  release_catalogue 0
   test "$(warm_sql 'SELECT count(*) FROM warm_toolbox.tool_revision')" = "$retained_tools"
-  printf 'PASS: configured warm startup reused both exact publications without cold credentials\n'
+  printf 'PASS: Warm-only startup restored aggregate and parts populations, including removed roots and released clone slots\n'
   exit 0
 fi
 if [[ $exit_mode == population-* ]]; then
@@ -882,244 +943,95 @@ if [[ $exit_mode == catalogue* ]]; then
     exit 0
   fi
 
-  if [[ $exit_mode == catalogue-shared ]]; then
-    scoped_rows() {
-      printf '%s\n' "$event" | sed 's/},{"body":/}\n{"body":/g' | sed -nE \
-        's/.*"record":([0-9]+)\},"body_mass":[^,]+,"child":([0-9]+),[^}]*"denominator":"2","extraction_valid":true,"kind":"scoped_inherited","numerator":"1","parent":([0-9]+),"production_eligible":(true|false),.*/\1 \2 \3 \4/p'
-    }
-    shared_nibble() {
-      local a_record b_record r1 r2 child1 child2 parent1 parent2
-      local -a scoped
-      readarray -t scoped < <(scoped_rows)
-      test "${#scoped[@]}" -eq 2
-      a_record=$(claim 1/0/0); a_record=${a_record##*:}
-      b_record=$(claim 2/0/0); b_record=${b_record##*:}
-      read -r r1 child1 parent1 _ <<< "${scoped[0]}"
-      read -r r2 child2 parent2 _ <<< "${scoped[1]}"
-      [[ "$r1 $r2" == "$a_record $b_record" || "$r1 $r2" == "$b_record $a_record" ]]
-      test "$child1" = "$child2"
-      test "$parent1" != "$parent2"
-    }
-
-    step=shared-refusal
-    send add 2 "$second" 00000000-0000-0000-0000-000000000000
-    receive '"status":"invalid_input"'
-    test "$(claim 1)" = "$original"
-    test -z "$(claim 2)"
-
-    step=shared-add
-    send add 2 "$second" "$second_revision"
-    receive '"status":"ok"'
-    observe_state 4
-    test "$(claim 1)" = "$original"
-    test -n "$(claim 2)"
+  # Ordinary no-exposure selection opens on the point path. Its add is a
+  # queued insertion, committed after the next completed tick.
+  step=point-catalogue-bootstrap
+  [[ "$event" == *'"motion":"direct_target"'* &&
+     "$event" == *'"contacts":0,'* && "$event" == *'"focal_fields":[]'* &&
+     "$event" != *'"velocity":'* && "$event" != *'"radius":'* ]]
+  point_tick=0
+  add_point() {
+    local entry=$1
+    send add "$@"
+    receive '"queued":true'
+    [[ "$event" == *'"status":"ok"'* ]]
+    test "$(json_number completed_tick)" -eq "$point_tick"
+    test -z "$(claim "$entry")"
     send tick 1
-    receive '"completed_tick":1'
+    ((point_tick+=1))
+    receive '"completed_tick":'"$point_tick"','
+    [[ "$event" == *'"status":"ok","structure_visits":'* ]]
+    test -n "$(claim "$entry")"
+  }
 
-    step=shared-parts
-    send lod parts
-    receive '"status":"ok"'
-    observe_state 4
-    [[ "$event" == *"\"id\":\"$study/1/0/0\""*"\"id\":\"$study/2/0/0\""* ]]
-    shared_nibble
-    a_part=$(claim 1/0/0)
-    b_part=$(claim 2/0/0)
-    send tick 1
-    receive '"completed_tick":2'
-    shared_nibble
-
-    step=shared-clone
-    send add 27 "$a" "$a_revision"
-    receive '"status":"ok"'
-    observe_state 6
-    test -n "$(claim 27/0/0)"
-    test "$(scoped_rows | wc -l)" -eq 3
-    send tick 1
-    receive '"completed_tick":3'
-    test "$(scoped_rows | awk '$4=="true"{++eligible} END{print eligible+0}')" -eq 2
-    send remove 27
-    receive '"status":"ok"'
-    shared_nibble
-    test "$(claim 1/0/0)" = "$a_part"
-    test "$(claim 2/0/0)" = "$b_part"
-
-    step=shared-remove-in-parts
-    send remove 2
-    receive '"status":"ok"'
-    observe_state 2
-    test "$(claim 1/0/0)" = "$a_part"
-    test -z "$(claim 2/0/0)"
-    test -z "$(scoped_rows)"
-
-    step=shared-readd-in-parts
-    send add 2 "$second" "$second_revision"
-    receive '"status":"ok"'
-    observe_state 4
-    shared_nibble
-    test "$(claim 1/0/0)" = "$a_part"
-    test "$(claim 2/0/0)" != "$b_part"
-
-    step=shared-rollup
-    send lod aggregate
-    receive '"status":"ok"'
-    observe_state 4
-    rolled=$(claim 1)
-    test -n "$rolled"
-    test -n "$(claim 2)"
-
-    step=shared-remove
-    send remove 2
-    receive '"status":"ok"'
-    observe_state 2
-    test -z "$(claim 2)"
-    step=shared-final-tick
-    send tick 1
-    receive '"completed_tick":4'
-    observe_state 2
-    test "$(claim 1)" = "$rolled"
-    release_catalogue
-    echo 'PASS: retained A and B preserve one shared nibble with ordered per-byte contributions'
-    exit 0
-  fi
-
-  step=catalogue-declared-retry
+  step=point-catalogue-retry
   send add 1
   receive '"status":"no_change"'
   test "$(claim 1)" = "$original"
-
-  step=catalogue-clone-retry
-  send add 27 "$a" "$a_revision"
-  receive '"status":"ok"'
-  clone=$(claim 27)
-  test -n "$clone"
-  clone_generation=$(json_number generation)
-  send add 27
-  receive '"status":"no_change"'
-  test "$(claim 27)" = "$clone"
-  test "$(json_number generation)" = "$clone_generation"
-
-  step=catalogue-clone-conflict
-  if [[ $exit_mode == catalogue ]]; then
-    send add 27 2
-    receive '"status":"invalid_input"'
-    test "$(claim 27)" = "$clone"
-    test "$(json_number generation)" = "$clone_generation"
-    send add 27 "$second" "$second_revision"
-  else
-    send add 27 "$a" 00000000-0000-0000-0000-000000000000
-  fi
-  receive '"status":"invalid_input"'
-  test "$(claim 27)" = "$clone"
-  test "$(json_number generation)" = "$clone_generation"
-
-  step=catalogue-clone-restore
-  send remove 27
-  receive '"status":"ok"'
-  test -z "$(claim 27)"
-  send add 27
-  receive '"status":"ok"'
-  restored=$(claim 27)
-  test -n "$restored"
-  test "$restored" != "$clone"
-  test "$(mass)" = 4
-  send add 27 1
-  receive '"status":"no_change"'
-  test "$(claim 27)" = "$restored"
-
-  step=catalogue-unknown-refusal
-  restored_generation=$(json_number generation)
   send add 28
   receive '"status":"invalid_input"'
-  test "$(json_number generation)" = "$restored_generation"
-  test "$(claim 27)" = "$restored"
-  test -z "$(claim 28)"
-  send remove 27
-  receive '"status":"ok"'
   test "$(claim 1)" = "$original"
-  test -z "$(claim 27)"
   if [[ $exit_mode == catalogue-single ]]; then
-    step=catalogue-single-tick
-    send tick 1
-    receive '"completed_tick":1'
-    observe_state 2
+    step=point-catalogue-clone
+    add_point 27 "$a" "$a_revision"
+    observe_state 4
+    test "$(claim 1)" = "$original"
+    first_clone=$(claim 27)
+    send remove 27
+    receive '"status":"ok"'
+    test -z "$(claim 27)"
+    add_point 27
+    test "$(claim 27)" != "$first_clone"
     test "$(claim 1)" = "$original"
     release_catalogue
-    echo 'PASS: single-root retained catalogue retries, restores and requires a selector for new entries'
+    echo 'PASS: single-root point catalogue restores a remembered clone and preserves the survivor'
     exit 0
   fi
 
-  initial_generation=$(json_number generation)
-
-  step=catalogue-refusal
+  step=point-catalogue-add
   send add 2 "$second" 00000000-0000-0000-0000-000000000000
   receive '"status":"invalid_input"'
-  test "$(json_number generation)" = "$initial_generation"
-  test "$(claim 1)" = "$original"
   test -z "$(claim 2)"
-
-  step=catalogue-add
-  send add 2 "$second" "$second_revision"
-  receive '"status":"ok"'
-  observe_state 6
+  add_point 2 "$second" "$second_revision"
   test "$(claim 1)" = "$original"
-  test -n "$(claim 2)"
-  send tick 1
-  receive '"completed_tick":1'
-  test "$(claim 1)" = "$original"
+  both_mass=$(mass)
 
-  step=catalogue-parts
+  step=point-catalogue-parts
   send lod parts
   receive '"status":"ok"'
-  observe_state 6
-  [[ "$event" == *"\"id\":\"$study/1/0/0\""*"\"id\":\"$study/2/0/0\""*"\"id\":\"$study/2/0/1\""* ]]
+  observe_state "$both_mass"
   test -n "$(claim 1/0/0)"
   test -n "$(claim 2/0/0)"
-  test -n "$(claim 2/0/1)"
+  if [[ $exit_mode == catalogue-shared ]]; then
+    # Each byte contributes once, with its exact share, to the same nibble.
+    links=$(printf '%s\n' "$event" | sed 's/},{"body":/}\n{"body":/g' | sed -nE \
+      's/.*"record":([0-9]+)\},"body_mass":[^,]+,"child":([0-9]+),[^}]*"denominator":"2",[^}]*"kind":"local","numerator":"1","parent":([0-9]+),.*/\1 \2 \3/p')
+    a_record=$(claim 1/0/0); a_record=${a_record##*:}
+    b_record=$(claim 2/0/0); b_record=${b_record##*:}
+    test -n "$(awk -v a="$a_record" -v b="$b_record" \
+      '$2==$3 && $1==a { x[$2]=1 } $2==$3 && $1==b { y[$2]=1 } END { for (k in x) if (y[k]) print k }' <<< "$links")"
+  fi
+  send tick 1
+  ((point_tick+=1))
+  receive '"completed_tick":'"$point_tick"','
 
-  step=catalogue-rollup
+  step=point-catalogue-rollup
   send lod aggregate
   receive '"status":"ok"'
-  observe_state 6
+  observe_state "$both_mass"
   rolled=$(claim 1)
   test -n "$rolled"
   test -n "$(claim 2)"
-
-  step=catalogue-remove
   send remove 2
   receive '"status":"ok"'
   observe_state 2
   test "$(claim 1)" = "$rolled"
   test -z "$(claim 2)"
-  send list
-  receive '"command":"list"'
-  [[ "$event" == *"\"definition\":\"$second\",\"entry\":2,\"id\":\"$study/2\",\"revision\":\"$second_revision\"}"* ]]
-
-  step=catalogue-declared-restore
-  send add 2
-  receive '"status":"ok"'
-  test "$(mass)" = 6
+  add_point 2
+  observe_state "$both_mass"
   test "$(claim 1)" = "$rolled"
-  test -n "$(claim 2)"
-  send remove 2
-  receive '"status":"ok"'
-  test -z "$(claim 2)"
-
-  step=catalogue-final-tick
-  send tick 1
-  receive '"completed_tick":2'
-  observe_state 2
-  test "$(claim 1)" = "$rolled"
-
-  step=catalogue-reselect
-  send add 3 "$second" "$second_revision"
-  receive '"status":"ok"'
-  observe_state 6
-  test "$(claim 1)" = "$rolled"
-  test -z "$(claim 2)"
-  test -n "$(claim 3)"
-
   release_catalogue
-  echo 'PASS: retained catalogue edited and exchanged differently composed roots on one handle'
+  echo 'PASS: ordinary catalogue shared exact field contributions and exchanged both exposures'
   exit 0
 fi
 
