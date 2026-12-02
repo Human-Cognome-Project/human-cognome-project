@@ -180,6 +180,7 @@ void invalid_point_target() {
     check(admitted.handle.has_value(),"invalid target control admission failed");
     const auto &handle=*admitted.handle;
     const auto prior=viewport::observe(session,owner,handle);
+    const auto &faulting_body=prior.body_records.at(2);
     const auto first=session.tick_prepared(handle,owner,{});
     check(first.status==field::TickStatus::Ok && first.completed_ticks==1 &&
           first.positions && first.positions->invalid==1 && first.positions->changed==6 &&
@@ -191,7 +192,7 @@ void invalid_point_target() {
       const auto row=updates.at(i);
       if (field::detail::same_handle(row.body,prior.body_records[0]))
         valid=row.xyz==std::optional{std::array{4.5f,0.5f,0.5f}};
-      if (field::detail::same_handle(row.body,prior.body_records[2]))
+      if (field::detail::same_handle(row.body,faulting_body))
         invalid=!row.xyz;
     }
     check(valid && invalid,"completed batch lost the valid move or the failing identity");
@@ -209,8 +210,19 @@ void invalid_point_target() {
           r.group_value(2*stride+slot)==2.375 && r.group_value(3*stride+slot)==4,
           "centroid did not use valid changes and the invalid member's retained share");
     const auto second=session.tick_prepared(handle,owner,{});
-    check(second.status==field::TickStatus::Ok && second.positions && !second.positions->invalid,
-          "changed fields did not wake the invalid member on the next tick");
+    check(second.status==field::TickStatus::Ok && second.completed_ticks==2 &&
+          second.positions && !second.positions->invalid,"second point tick did not complete without faults");
+    // The six unit-weight targets give offset sums of 3*2^126, 10.375 and
+    // -27.625 in FP32. Apply them to C's retained start and round for publication.
+    constexpr std::array recovered_xyz{0x1p125f,-0x1.22aaacp1f,0x1.d95558p2f};
+    const auto recovered=session.position_updates(handle,owner,second);
+    bool woke=false;
+    for (std::size_t i=0;i<recovered.size();++i) {
+      const auto row=recovered.at(i);
+      if (field::detail::same_handle(row.body,faulting_body))
+        woke=row.xyz==std::optional{recovered_xyz};
+    }
+    check(woke,"changed incident fields did not publish the expected recovery for the faulting body");
     bool stale=false;
     try { session.position_updates(handle,owner,first); }
     catch (const std::invalid_argument &) { stale=true; }
