@@ -5,6 +5,7 @@
 #include "field/cascade_source.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <map>
 #include <tuple>
@@ -131,6 +132,89 @@ void point_targets() {
     check(tick.status==field::TickStatus::Ok && x(after,0)==4 && x(after,2)==2,
           "point tick did not publish the weighted average");
     std::cout << "point_targets,wide=" << profile.wide() << ",xyz=4,coincident_weight=3 PASS\n";
+  }
+}
+void invalid_point_target() {
+  using namespace assembly;
+  const auto owner=warm::new_uuid(), epoch=warm::new_uuid();
+  warm::Bundle recipe;
+  recipe.ref={warm::new_uuid(),warm::new_uuid()};
+  recipe.owner=recipe.creator=owner;
+  recipe.recipe_version=3;
+  recipe.nodes={{-1,warm::ScaleRole::Root,1.}};
+  constexpr int bodies=7, shared=7, first_distant=8;
+  for (int i=0;i<12;++i) {
+    const auto object=letter_fixture::object(letter_fixture::floor_address(3000+i));
+    recipe.tools.push_back({{object,warm::new_uuid()},epoch,"invalid-point-control",
+        {},i==1?2U:1U,{},{},owner});
+    if (i<bodies) {
+      recipe.structural_occurrences.push_back({{std::uint64_t(i+1),{}},object,0});
+      recipe.selections.push_back({std::uint64_t(i+1),warm::Exposure::Aggregate,{}});
+    }
+  }
+  for (int i=0;i<3;++i)
+    recipe.tools[i].member_of={recipe.tools[shared].ref};
+  // Each distant centroid has a finite midpoint. Only body 3 adds all four
+  // distant offsets, overflowing FP32 on X while its other lanes stay finite.
+  for (int i=0;i<4;++i) {
+    recipe.tools[2].member_of.push_back(recipe.tools[first_distant+i].ref);
+    recipe.tools[3+i].member_of={recipe.tools[first_distant+i].ref};
+  }
+  const auto shared_field=warm::key(recipe.tools[shared].ref.object);
+  auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  for (auto path : {field::HostPath::CpuDirect,field::HostPath::BulkCopy}) {
+    engine::InstanceSettings settings;
+    settings.read_environment=false;
+    settings.cpu_threads=2;
+    ActiveSession session(settings);
+    auto request=viewport::retained_population_submission(source,path,0,{},
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+    const std::array<field::FrameAnchor,3> starts{{{0,0,0},{8,4,-4},{20,-4,12}}};
+    auto &restart=request.restart.emplace();
+    for (const auto &body : request.bindings.bodies) {
+      const auto index=body.occurrence.source.entry-1;
+      restart.positions.push_back({body.occurrence.source,body.definition,1.,
+          index<starts.size() ? starts[index] : field::FrameAnchor{std::ldexp(1.f,127),0,0}});
+    }
+    const auto admitted=session.submit_prepared(std::move(request),owner);
+    check(admitted.handle.has_value(),"invalid target control admission failed");
+    const auto &handle=*admitted.handle;
+    const auto prior=viewport::observe(session,owner,handle);
+    const auto first=session.tick_prepared(handle,owner,{});
+    check(first.status==field::TickStatus::Ok && first.completed_ticks==1 &&
+          first.positions && first.positions->invalid==1 && first.positions->changed==6 &&
+          first.positions->validated_xyz_bytes==84 && first.positions->published_xyz_bytes==72 &&
+          first.positions->delivered_bytes==100,"position-local fault blocked completion or miscounted results");
+    const auto updates=session.position_updates(handle,owner,first);
+    bool valid=false, invalid=false;
+    for (std::size_t i=0;i<updates.size();++i) {
+      const auto row=updates.at(i);
+      if (field::detail::same_handle(row.body,prior.body_records[0]))
+        valid=row.xyz==std::optional{std::array{4.5f,0.5f,0.5f}};
+      if (field::detail::same_handle(row.body,prior.body_records[2]))
+        invalid=!row.xyz;
+    }
+    check(valid && invalid,"completed batch lost the valid move or the failing identity");
+    const auto after=viewport::observe(session,owner,handle);
+    const auto &r=after.report;
+    for (int axis=0;axis<3;++axis)
+      check(r.particle_value(axis*r.prepared.capacity+after.body_records[2].record)==starts[2][axis],
+            "the entire invalid triple must be retained");
+    const auto field=std::find_if(r.prepared.groups.begin(),r.prepared.groups.end(),
+        [&](const auto &group){ return group.value==shared_field; });
+    check(field!=r.prepared.groups.end(),"shared field absent");
+    const auto slot=std::size_t(field-r.prepared.groups.begin());
+    const auto stride=r.prepared.groups.size();
+    check(r.group_value(slot)==10.375 && r.group_value(stride+slot)==0.375 &&
+          r.group_value(2*stride+slot)==2.375 && r.group_value(3*stride+slot)==4,
+          "centroid did not use valid changes and the invalid member's retained share");
+    const auto second=session.tick_prepared(handle,owner,{});
+    check(second.status==field::TickStatus::Ok && second.positions && !second.positions->invalid,
+          "changed fields did not wake the invalid member on the next tick");
+    bool stale=false;
+    try { session.position_updates(handle,owner,first); }
+    catch (const std::invalid_argument &) { stale=true; }
+    check(stale,"reused output storage accepted a historical completion");
   }
 }
 void composed_restart_cover() {
@@ -309,6 +393,7 @@ int main(int argc, char **argv) {
   try {
     if (argc==2 && std::string_view(argv[1])=="--point-targets") {
       point_targets();
+      invalid_point_target();
       return 0;
     }
     if (argc==2 && std::string_view(argv[1])=="--composed-budget") {

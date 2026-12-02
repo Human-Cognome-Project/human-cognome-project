@@ -965,7 +965,7 @@ void Harness::prepare_empty_execution() {
       s.capacity.limits()[Budget::CascadeCoverage] != 0, profile_.transactional(),
       s.capacity.limits()[Budget::LiveResponses] != 0,
       s.capacity.limits()[Budget::TickWork] != 0,
-      s.capacity.limits()[Budget::PlacementWork] != 0);
+      s.capacity.limits()[Budget::PlacementWork] != 0,s.capacity.owned_positions());
   if (s.binding_bytes > reserve)
     throw std::runtime_error(
         "prepared binding signature exceeds declared reservation");

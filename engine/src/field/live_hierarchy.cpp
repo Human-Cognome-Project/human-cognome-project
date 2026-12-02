@@ -227,14 +227,16 @@ std::array<Stmt *, 3> contribution(IRBuilder &b,
 
 void publish_target(IRBuilder &b, const Args &a, Stmt *body,
                     NativeSet pending_points, NativeSet dirty_fields,
-                    NumericalProfile profile) {
+                    NumericalProfile profile, ArgLoadStmt *accepted,
+                    ArgLoadStmt *position_work, ArgLoadStmt *evaluated) {
   const auto type = real_type(a.wide);
   std::array<Stmt *, 3> position{};
+  std::array<Stmt *, 3> next_position{};
   std::array<AllocaStmt *, 3> sum{};
   auto *weight = b.create_local_var(type);
   b.create_local_store(weight, a.real(b,0));
   for (int axis = 0; axis < 3; ++axis) {
-    position[axis] = read(b, a.bodies, cell(b, kPosX + axis, body));
+    position[axis] = read(b, accepted ? accepted : a.bodies, cell(b, kPosX + axis, body));
     sum[axis] = b.create_local_var(type);
     b.create_local_store(sum[axis], a.real(b,0));
   }
@@ -261,17 +263,38 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
   auto *divisor = b.create_select(b.create_cmp_gt(total, a.real(b,0)), total, a.real(b,1));
   auto *advancing = b.create_cmp_gt(a.op, b.get_int32(0));
   Stmt *changed = b.get_int32(0), *attempted = b.get_int32(0);
+  Stmt *valid = b.get_int32(1);
   for (int axis = 0; axis < 3; ++axis) {
     auto *target = b.create_add(position[axis], b.create_div(b.create_local_load(sum[axis]), divisor));
-    mark_nonfinite(b, a.stats, target, Errors, a.wide);
+    if (!accepted)
+      mark_nonfinite(b, a.stats, target, Errors, a.wide);
     auto *rounded = profile.retained_float() ? publish_retained_float(b, target)
                                              : publish_position(b, target, profile.body_fraction_bits);
     auto *next = b.create_select(advancing, rounded, position[axis]);
-    mark_nonfinite(b, a.stats, next, Errors, a.wide);
-    changed = b.create_logical_or(changed, b.create_cmp_ne(next, position[axis]));
+    if (accepted) {
+      valid = b.create_logical_and(valid, supported_real(b,target,false));
+      valid = b.create_logical_and(valid, supported_real(b,next,false));
+    } else {
+      mark_nonfinite(b, a.stats, next, Errors, a.wide);
+      changed = b.create_logical_or(changed, b.create_cmp_ne(next, position[axis]));
+    }
     attempted = b.create_logical_or(attempted,
         b.create_logical_and(advancing, b.create_cmp_ne(target, position[axis])));
-    write(b, a.bodies, cell(b, kPosX + axis, body), next);
+    if (accepted)
+      next_position[axis] = next;
+    else
+      write(b, a.bodies, cell(b, kPosX + axis, body), next);
+  }
+  if (accepted) {
+    auto *ordinal = b.create_atomic_add(b.create_external_ptr(evaluated,{b.get_int32(0)}),
+                                        b.get_int32(1));
+    write(b,position_work,cell(b,1,ordinal),body);
+    write(b,position_work,cell(b,0,body),b.create_select(valid,b.get_int32(1),b.get_int32(-1)));
+    for (int axis = 0; axis < 3; ++axis) {
+      auto *next = b.create_select(valid,next_position[axis],position[axis]);
+      changed = b.create_logical_or(changed, b.create_cmp_ne(next, position[axis]));
+      write(b, a.bodies, cell(b, kPosX + axis, body), next);
+    }
   }
   count(b, a.activity, Evaluated);
   {
@@ -536,7 +559,8 @@ struct LiveHierarchy::Impl {
   int &config(int c, int n) {
     return cfg[c * H + n];
   }
-  std::array<engine::CompiledKernel, 3> build_kernels(NativeSet, NativeSet);
+  std::array<engine::CompiledKernel, 3> build_kernels(NativeSet, NativeSet,
+      bool owned_positions = false);
   void prepare_refresh_execution();
   void prepare_response_observation();
   void prepare_intent_observation();
@@ -758,13 +782,18 @@ void LiveHierarchy::Impl::prepare_response_observation() {
 
 std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     NativeSet particle_selection,
-    NativeSet centroid_selection) {
+    NativeSet centroid_selection, bool owned_positions) {
   std::array<engine::CompiledKernel, 3> kernels;
   const auto suffix = std::to_string(centroid_selection.cells->id);
   const int threads = h.runtime_->cpu_threads();
   const bool scoped_rows = h.prepared_->capacity.scoped_rows();
   const bool scoped_responses = h.prepared_->capacity.scoped_responses();
   const bool direct_targets = h.prepared_->capacity.direct_targets();
+  auto position_signature = signature(h.profile_.wide(),direct_targets);
+  if (owned_positions) {
+    position_signature.push_back(engine::Param::array(PrimitiveType::f32,2));
+    position_signature.push_back(engine::Param::array(PrimitiveType::i32,2));
+  }
   {
     IRBuilder b;
     Args a(b, h.profile_.wide(),direct_targets);
@@ -801,11 +830,15 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
   {
     IRBuilder b;
     Args a(b, h.profile_.wide(),direct_targets);
+    auto *accepted = owned_positions ? array(b,23,PrimitiveType::f32,2) : nullptr;
+    auto *position_work = owned_positions ? array(b,24,PrimitiveType::i32,2) : nullptr;
+    auto *evaluated = owned_positions ? array(b,25,PrimitiveType::i32) : nullptr;
     auto *loop = b.create_struct_for(particle_selection.cells, false, threads);
     auto scope = b.get_loop_guard(loop);
     auto *body = b.get_loop_index(loop);
     if (direct_targets) {
-      publish_target(b, a, body, particle_selection, centroid_selection, h.profile_);
+      publish_target(b, a, body, particle_selection, centroid_selection, h.profile_,
+                     accepted,position_work,evaluated);
     } else {
       auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
                                       read(b, a.offsets, cell(b, 1, body)), false,
@@ -824,14 +857,19 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
         write(b, a.bodies, cell(b, kForceX + k, body),
               b.create_add(read(b, a.bodies, cell(b, kForceX + k, body)), f[k]));
     }
+    auto target_signature = position_signature;
+    if (owned_positions)
+      target_signature.push_back(engine::Param::array(PrimitiveType::i32));
     kernels[0] = engine::CompiledKernel(
         *h.runtime_, (direct_targets ? "live_hierarchy_target_" : "live_hierarchy_force_") + suffix,
         b.extract_ir(),
-        signature(h.profile_.wide(),direct_targets), engine::MathMode::Strict);
+        target_signature, engine::MathMode::Strict);
   }
   {
     IRBuilder b;
     Args a(b, h.profile_.wide(),direct_targets);
+    auto *accepted = owned_positions ? array(b,23,PrimitiveType::f32,2) : nullptr;
+    auto *position_work = owned_positions ? array(b,24,PrimitiveType::i32,2) : nullptr;
     auto *loop =
         b.create_struct_for(centroid_selection.cells, false, threads, 1);
     auto scope = b.get_loop_guard(loop);
@@ -886,8 +924,23 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       const auto from_body = [&](Stmt *source) {
         std::array<Stmt *, 4> value{};
         auto *body = read(b, a.sources, cell(b, 0, source));
-        for (int k = 0; k < 3; ++k)
-          value[k] = read(b, a.bodies, cell(b, kPosX + k, body));
+        if (accepted) {
+          std::array<AllocaStmt *, 3> position;
+          for (auto &axis : position)
+            axis = b.create_local_var(PrimitiveType::f32);
+          auto *written = b.create_if(read(b,position_work,cell(b,0,body)));
+          for (bool candidate : {true,false}) {
+            auto guard = b.get_if_guard(written,candidate);
+            for (int k = 0; k < 3; ++k)
+              b.create_local_store(position[k],read(b,candidate ? a.bodies : accepted,
+                                                   cell(b,kPosX+k,body)));
+          }
+          for (int k = 0; k < 3; ++k)
+            value[k] = b.create_local_load(position[k]);
+        } else {
+          for (int k = 0; k < 3; ++k)
+            value[k] = read(b, a.bodies, cell(b, kPosX + k, body));
+        }
         value[3] = direct_targets || !a.wide
             ? static_cast<Stmt *>(b.create_cast(read(b, a.ratios, cell(b, 0, source)), h.real_type()))
             : b.create_mul(
@@ -1091,7 +1144,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     }
     kernels[1] = engine::CompiledKernel(
         *h.runtime_, "live_hierarchy_poll_" + suffix, b.extract_ir(),
-        signature(h.profile_.wide(),direct_targets), engine::MathMode::Strict);
+        position_signature, engine::MathMode::Strict);
   }
   return kernels;
 }
@@ -1123,8 +1176,8 @@ std::array<const engine::CompiledKernel *, 3> LiveHierarchy::kernels() const {
 }
 std::array<engine::CompiledKernel, 3> LiveHierarchy::build_kernels(
     NativeSet particles,
-    NativeSet centroids) {
-  return impl_->build_kernels(particles, centroids);
+    NativeSet centroids, bool owned_positions) {
+  return impl_->build_kernels(particles, centroids,owned_positions);
 }
 void LiveHierarchy::bind_input(LaunchContextBuilder &c,
                                int argument,

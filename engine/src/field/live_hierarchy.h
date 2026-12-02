@@ -136,7 +136,8 @@ class LiveHierarchy {
   // Build the same numerical kernels for a qualified transaction-local native
   // selection surface. Returned kernels have no bindings until their owner
   // supplies complete, fixed-lifetime inputs.
-  std::array<engine::CompiledKernel, 3> build_kernels(NativeSet, NativeSet);
+  std::array<engine::CompiledKernel, 3> build_kernels(NativeSet, NativeSet,
+      bool owned_positions = false);
   void bind_input(taichi::lang::LaunchContextBuilder &,
                   int argument,
                   int input) const;

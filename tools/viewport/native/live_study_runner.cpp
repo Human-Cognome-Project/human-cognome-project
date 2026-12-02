@@ -88,7 +88,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const bool byte_focus=request.capacity.separate_membership_roots();
   auto limits=request.capacity.limits();
   const auto reserved_workspace = independent ? field::detail::PreparedStorage::workspace_bytes(
-      limits,request.capacity.profile(),request.capacity.hierarchy_mode(),request.capacity.motion()) : 0;
+      limits,request.capacity.profile(),request.capacity.hierarchy_mode(),request.capacity.motion(),
+      request.capacity.profile().retained_float()) : 0;
   const auto reserved_numerical = independent ? request.capacity.numerical_bytes() : 0;
   auto resources=request.resources;
   std::optional<std::uint64_t> insertion_slots;
@@ -477,6 +478,14 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
               {"geometry_work",last.geometry_work},{"contacts",last.candidate.contacts},
               {"first_tick_ms",first_tick_ms},{"batch_ms",
                   std::chrono::duration<double,std::milli>(LiveClock::now()-tick_start).count()}};
+        if (last.positions) {
+          const auto &xyz=*last.positions;
+          result["last_success"]["positions"]={{"staged_xyz_bytes",0},
+              {"validated_xyz_bytes",xyz.validated_xyz_bytes},
+              {"published_xyz_bytes",xyz.published_xyz_bytes},
+              {"delivered_bytes",xyz.delivered_bytes},
+              {"changed",xyz.changed},{"invalid",xyz.invalid}};
+        }
         if (refusal && automatic) running=false;
         if (refusal) {
           rejected=true;

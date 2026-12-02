@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include "engine/transfer.h"
@@ -333,6 +334,11 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
     add("tick-geometry-control", 3, sizeof(Geometry));
   }
   add("tick-validation", 2, sizeof(std::int64_t));
+  if (capacity.owned_positions()) {
+    add("tick-position-output", p, sizeof(std::array<std::int32_t,4>));
+    add("tick-position-work",p,2*sizeof(std::int32_t));
+    add("tick-position-work-descriptor",1,sizeof(Ndarray)+4*sizeof(int));
+  }
   add("tick-fixed-owner-control", 1, sizeof(TickExecution));
   add("tick-copy-binding-descriptors", point ? 11 : 21, sizeof(CopySlot));
   add("tick-native-array-control", (live ? 52 : 47) -
@@ -388,8 +394,15 @@ TickExecution::TickExecution(Harness &h)
   const bool point = h.prepared_->capacity.direct_targets();
   copies_.reserve(point ? 11 : 21);
   const auto f = h.real_type(), i = PrimitiveType::i32;
-  add(Bodies, h.particle_array_.get(), &h.particle_values_, f, 2,
-      h.particle_components(), p);
+  if (h.prepared_->capacity.owned_positions()) {
+    values_[Bodies] = allocate(r,f,2,kPositionComponents,p);
+    position_work_ = allocate(r,i,2,2,p);
+    position_output_.resize(p);
+    compile_positions();
+  } else {
+    add(Bodies, h.particle_array_.get(), &h.particle_values_, f, 2,
+        h.particle_components(), p);
+  }
   add(Groups, h.group_array_.get(), &h.group_values_, f, 2, kGroupFieldCount,
       g);
   if (!point) {
@@ -428,7 +441,8 @@ TickExecution::TickExecution(Harness &h)
           id == HierarchyCounters ? 10 : n);
     }
     hierarchy_ =
-        tree.build_kernels(selection_.particles(), selection_.centroids());
+        tree.build_kernels(selection_.particles(), selection_.centroids(),
+                           bool(position_work_));
   }
   const bool contacts = !h.prepared_->capacity.independent_fields();
   if (!h.prepared_->capacity.direct_targets()) {
@@ -475,6 +489,8 @@ TickExecution::TickExecution(Harness &h)
   }
   check_numerics();
   copy(true, false);
+  if (!position_output_.empty())
+    publish_positions(false);
   selection_.abandon();
   r.synchronize();
   native_bytes_ = native_requested(r) - native_before_;
@@ -645,6 +661,79 @@ void TickExecution::copy(bool publication, bool enabled) {
     }
   engine::argument_int(ctx, 2 * copies_.size(), enabled);
   k.launch(ctx);
+}
+
+void TickExecution::compile_positions() {
+  IRBuilder b;
+  const auto f = PrimitiveType::f32, i = PrimitiveType::i32;
+  auto *accepted = array(b,0,f,2), *candidate = array(b,1,f,2);
+  auto *rows = array(b,2,i,2), *counts = array(b,3,i), *work = array(b,4,i,2);
+  auto *evaluated = b.create_arg_load({5},i,false,0);
+  auto *loop = b.create_range_for(b.get_int32(0),evaluated,false,h_.runtime_->cpu_threads());
+  {
+    auto loop_guard = b.get_loop_guard(loop);
+    auto *body = read(b,work,at(b,1,b.get_loop_index(loop)));
+    auto *state = read(b,work,at(b,0,body));
+    write(b,work,at(b,0,body),b.get_int32(0));
+    auto *enabled = b.create_arg_load({6},i,false,0);
+    auto enabled_guard = b.get_if_guard(b.create_if(enabled),true);
+    auto *fault = b.create_cmp_lt(state,b.get_int32(0));
+    auto *claim = b.create_add(body,b.get_int32(1));
+    auto append = [&] {
+      return b.create_atomic_add(b.create_external_ptr(counts,{b.get_int32(0)}),
+                                 b.get_int32(1));
+    };
+    auto *invalid_branch = b.create_if(fault);
+    {
+      auto guard = b.get_if_guard(invalid_branch,true);
+      auto *row = append();
+      write(b,rows,{row,b.get_int32(0)},b.create_sub(b.get_int32(0),claim));
+      b.create_atomic_add(b.create_external_ptr(counts,{b.get_int32(1)}),b.get_int32(1));
+    }
+    {
+      auto guard = b.get_if_guard(invalid_branch,false);
+      std::array<Stmt *,3> next{};
+      Stmt *changed = b.get_int32(0);
+      for (int axis=0;axis<3;++axis) {
+        const auto index = at(b,axis,body);
+        next[axis] = read(b,candidate,index);
+        changed = b.create_logical_or(changed,b.create_cmp_ne(
+            b.create_bit_cast(next[axis],i),b.create_bit_cast(read(b,accepted,index),i)));
+      }
+      auto publish = b.get_if_guard(b.create_if(changed),true);
+      auto *row = append();
+      write(b,rows,{row,b.get_int32(0)},claim);
+      for (int axis=0;axis<3;++axis) {
+        write(b,accepted,at(b,axis,body),next[axis]);
+        write(b,rows,{row,b.get_int32(axis+1)},b.create_bit_cast(next[axis],i));
+      }
+    }
+  }
+  publish_positions_ = Kernel(*h_.runtime_,"tick_publish_positions_"+
+      std::to_string(selection_.particles().cells->id),b.extract_ir(),
+      {Param::array(f,2),Param::array(f,2),Param::array(i,2),Param::array(i),
+       Param::array(i,2),Param::scalar(i),Param::scalar(i)},engine::MathMode::Strict);
+}
+
+void TickExecution::publish_positions(bool enabled) {
+  if (enabled)
+    position_counts_.fill(0);
+  auto call = publish_positions_.invocation(true);
+  auto &ctx = call.get();
+  if (!ctx.prepared) {
+    const int p = int(position_output_.size());
+    h_.bind(ctx,0,h_.particle_array_.get(),h_.particle_values_,{3,p});
+    ctx.set_arg_ndarray({1},*values_[Bodies]);
+    ctx.set_arg_external_array_with_shape({2},reinterpret_cast<std::uintptr_t>(position_output_.data()),
+        p*sizeof(position_output_[0]),{p,4});
+    ctx.set_arg_external_array_with_shape({3},reinterpret_cast<std::uintptr_t>(position_counts_.data()),
+        sizeof(position_counts_),{2});
+    ctx.set_arg_ndarray({4},*position_work_);
+  }
+  engine::argument_int(ctx,5,position_evaluated_);
+  engine::argument_int(ctx,6,enabled);
+  publish_positions_.launch(ctx);
+  position_evaluated_=0;
 }
 
 void TickExecution::compile_coverage() {
@@ -881,6 +970,14 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
                                              {{point ? 21 : 28, Visits}},
                                              {{point ? 22 : 29, GroupFlags}}}})
       ctx.set_arg_ndarray({entry[0]}, *values_[entry[1]]);
+    if (phase != 2 && position_work_) {
+      h_.bind(ctx,23,h_.particle_array_.get(),h_.particle_values_,
+              {3,int(position_output_.size())});
+      ctx.set_arg_ndarray({24},*position_work_);
+      if (phase == 0)
+        ctx.set_arg_external_array_with_shape({25},reinterpret_cast<std::uintptr_t>(&position_evaluated_),
+            sizeof(position_evaluated_),{1});
+    }
     if (current_) {
       ctx.set_arg_ndarray({19}, *current_->arrays[Pairs]);
       ctx.set_arg_ndarray({20}, *contact_csr_[0]);
@@ -967,6 +1064,8 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
       add(q.numerical_work_bound,
           mul(64, mul(l[Budget::CascadeCoverage], references)));
   q.selection_work_bound = add(mul(8, add(p, g)), mul(8, c));
+  if (!position_output_.empty())
+    q.selection_work_bound = add(q.selection_work_bound,mul(6,p));
   return add(add(q.copy_values, q.numerical_work_bound),
              q.selection_work_bound);
 }
@@ -1040,6 +1139,10 @@ TickResult TickExecution::tick(std::uint64_t expected,
     if (h_.live_hierarchy_)
       h_.live_hierarchy_->validate();
     const auto start = std::chrono::steady_clock::now();
+    // A healthy rejection does not publish or erase the last result batch.
+    // Clear only the recorded rows before using this workspace again.
+    if (position_evaluated_)
+      publish_positions(false);
     copy(false);
     selection_.stage();
     if (contacts && !collect_geometry(*current_, q.current))
@@ -1101,6 +1204,8 @@ TickResult TickExecution::tick(std::uint64_t expected,
     // No healthy rejection is possible beyond this point. Readers remain
     // excluded until numerical, contact and native selection copies finish.
     copy(true);
+    if (!position_output_.empty())
+      publish_positions(true);
     if (s.failure_point == 201)
       throw std::runtime_error("injected publication failure");
     selection_.publish();
@@ -1114,6 +1219,18 @@ TickResult TickExecution::tick(std::uint64_t expected,
         h_.live_hierarchy_->retag_generation(s.generation);
     }
     ++s.completed_ticks;
+    if (!position_output_.empty()) {
+      const auto rows = std::size_t(position_counts_[0]);
+      const auto invalid = std::size_t(position_counts_[1]);
+      if (rows > position_output_.size() || invalid > rows)
+        throw std::logic_error("inconsistent completed position counts");
+      const auto changed = rows-invalid;
+      constexpr auto xyz_bytes = 3*sizeof(float);
+      q.positions = TickPositionCounts{s.generation,report.particles_evaluated*xyz_bytes,
+          changed*xyz_bytes,changed*sizeof(position_output_[0])+invalid*sizeof(std::int32_t),
+          changed,invalid};
+      q.copy_values += 3*changed;
+    }
     h_.previous_parameters_ = p;
     h_.invalidated_ = false;
     report.frame_anchor = h_.frame_anchor_;
@@ -1183,13 +1300,47 @@ std::size_t TickExecution::binding_bytes() const {
     bytes += g->reset.prepared_bytes();
   }
   for (const auto *k :
-       {&stage_, &publish_, &before_, &after_, &compare_, &validate_, &split_})
+       {&stage_, &publish_, &before_, &after_, &compare_, &validate_, &split_,
+        &publish_positions_})
     bytes += k->prepared_bytes();
   return bytes;
 }
 }  // namespace field::detail
 
 namespace field {
+TickPositionUpdate TickPositionView::at(std::size_t index) const {
+  if (index >= size_)
+    throw std::out_of_range("position result row");
+  const auto &row = rows_[index];
+  const auto record = (row[0] < 0 ? -row[0] : row[0])-1;
+  TickPositionUpdate result{headers_[record],std::nullopt};
+  if (row[0] > 0) {
+    result.xyz.emplace();
+    std::memcpy(result.xyz->data(),row.data()+1,3*sizeof(float));
+  }
+  return result;
+}
+
+TickPositionView Harness::position_updates(const TickResult &tick) const {
+  if (!prepared_ || !ready_ || !tick_execution_ || !tick.positions ||
+      tick.status != TickStatus::Ok || tick.context != prepared_->particles.context() ||
+      tick.generation != prepared_->generation ||
+      tick.completed_ticks != prepared_->completed_ticks)
+    throw std::invalid_argument("position results require the current completed tick");
+  // A queued insertion publishes after the tick. It adds records while
+  // preserving the old claims used by the position result.
+  if (tick.positions->generation != prepared_->generation &&
+      (!tick.insertion || tick.insertion->status != UpdateStatus::Ok ||
+       tick.positions->generation+1 != tick.generation ||
+       tick.insertion->generation != tick.generation))
+    throw std::invalid_argument("position results require the current completed tick");
+  TickPositionView view;
+  view.rows_ = tick_execution_->position_output_.data();
+  view.headers_ = prepared_->particle_headers.data();
+  view.size_ = std::size_t(tick_execution_->position_counts_[0]);
+  return view;
+}
+
 TickResult Harness::tick_prepared(std::uint64_t generation,
                                   const Parameters64 &p,
                                   std::uint64_t tick_work,

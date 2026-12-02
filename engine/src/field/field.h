@@ -263,6 +263,8 @@ class Harness {
                            const Parameters64 &,
                            std::uint64_t tick_work = UINT64_MAX,
                            std::uint64_t geometry_work = UINT64_MAX);
+  // Borrowed completed output, valid until the next mutation of the execution.
+  TickPositionView position_updates(const TickResult &) const;
   PlacementResult query_prepared_placement(std::uint64_t expected_generation,
                                            const UpdateCommand *proposal,
                                            std::size_t command_count,

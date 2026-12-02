@@ -827,7 +827,7 @@ assembly::PreparedStudySubmission retained_population_submission(
       square_work(Budget::TickWork,reserved_edges,reserved_edges+1),512*(reserved_rows+1));
   constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
-      limits,false,profile,mode,motion) + 256*1024*1024;
+      limits,false,profile,mode,motion,profile.retained_float()) + 256*1024*1024;
   const auto metadata_bytes = 2*1024*1024 + 2048*(reserved_rows+recipe.tools.size());
   PreparedStudySubmission request{std::move(source),std::move(primary.binding),
       field::PreparedCapacity(limits,profile,mode,motion),

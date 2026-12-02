@@ -25,9 +25,12 @@ DenseShape shape(const char *name,
 PreparedCapacity::PreparedCapacity(BudgetDemand limits,
                                    NumericalProfile profile,
                                    PreparedHierarchyMode hierarchy,
-                                   PreparedMotion motion)
-    : limits_(limits), profile_(profile), hierarchy_(hierarchy), motion_(motion) {
+                                   PreparedMotion motion, bool owned_positions)
+    : limits_(limits), profile_(profile), hierarchy_(hierarchy), motion_(motion),
+      owned_positions_(owned_positions) {
   profile_.validate();
+  if (owned_positions_ && !profile.retained_float())
+    throw std::invalid_argument("owned position results require retained FP32");
   if (profile.retained_float() && (!independent_fields() || !direct_targets()))
     throw std::invalid_argument("retained FP32 requires independent direct targets");
   if (scoped_rows() && (!profile_.wide() || !limits_[Budget::LiveResponses]))

@@ -31,7 +31,8 @@ std::size_t physical(std::size_t n) {
 PreparedCapacity checked_storage(engine::Runtime &runtime,
                                  const PreparedCapacity &capacity) {
   const auto required = PreparedStorage::required_scratch(
-      capacity.limits(), runtime.on_cuda(), capacity.profile(), capacity.hierarchy_mode(), capacity.motion());
+      capacity.limits(), runtime.on_cuda(), capacity.profile(), capacity.hierarchy_mode(),
+      capacity.motion(),capacity.owned_positions());
   if (required > capacity.limits()[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          capacity.limits()[Budget::ScratchBytes]});
@@ -41,7 +42,7 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
   rlimit memory{};
   if (!runtime.on_cuda() && getrlimit(RLIMIT_AS,&memory)==0 && memory.rlim_cur!=RLIM_INFINITY) {
     const auto workspace=PreparedStorage::workspace_bytes(capacity.limits(),capacity.profile(),
-        capacity.hierarchy_mode(),capacity.motion());
+        capacity.hierarchy_mode(),capacity.motion(),capacity.owned_positions());
     if (workspace>memory.rlim_cur)
       throw CapacityError({Budget::ScratchBytes,workspace,memory.rlim_cur});
   }
@@ -51,9 +52,10 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
 }  // namespace
 
 std::vector<StorageExtent> PreparedStorage::workspace_layout(
-    const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion) {
+    const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
+    bool owned_positions) {
   const PreparedCapacity validate(l, profile, mode, profile.retained_float()
-      ? PreparedMotion::DirectTarget : motion);
+      ? PreparedMotion::DirectTarget : motion,owned_positions);
   const bool point = validate.direct_targets();
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
@@ -155,9 +157,10 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   return result;
 }
 std::size_t PreparedStorage::workspace_bytes(const BudgetDemand &l,
-    NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion) {
+    NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
+    bool owned_positions) {
   std::size_t result = 0;
-  for (const auto &entry : workspace_layout(l, profile, mode, motion))
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions))
     add(result, entry.bytes);
   return result;
 }
@@ -168,7 +171,7 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
                                                    bool wide,
                                                    bool live,
                                                    bool ticks,
-                                                   bool placement) {
+                                                   bool placement, bool owned_positions) {
   // Seven Harness signatures: 8+12+11+12+3+12+5 = 63 parameters.
   // Six Activity signatures: 14+10+7+13+1+0 = 45. Two maps, each with
   // mutate/find/batch signatures: 12. Inspection: 2. Total 122, 20 contexts.
@@ -192,12 +195,14 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
                         (cascade && weighted ? 2 : 0) + (wide ? 6 : 0) +
                         (live ? 92 + 2 + 46 + 32 + 6 : 0) + (live && ticks ? 31 : 0) +
                         (ticks ? (live ? 531 : 417) : 0) + (placement ? 101 : 0) +
-                        (placement && live ? 51 + (ticks ? 13 : 0) : 0),
+                        (placement && live ? 51 + (ticks ? 13 : 0) : 0) +
+                        (owned_positions ? 12 : 0),
                     contexts = 22 + (geometry ? 4 : 0) + (cascade ? 2 : 0) +
                                (live ? 7 : 0) + (live && ticks ? 3 : 0) +
                                (ticks ? (live ? 34 : 31) : 0) +
                                (placement ? 9 : 0) +
-                               (placement && live ? 6 + (ticks ? 1 : 0) : 0),
+                               (placement && live ? 6 + (ticks ? 1 : 0) : 0) +
+                               (owned_positions ? 1 : 0),
                     abi_per_arg = 24;
   using Scalar = taichi::lang::LaunchContextBuilder::Prepared::Scalar;
   using Array = taichi::lang::LaunchContextBuilder::ArrayBinding;
@@ -207,9 +212,10 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
                : 0);
 }
 std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
-    NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion) {
-  auto result = workspace_bytes(l, profile, mode, motion);
-  for (const auto &entry : workspace_layout(l, profile, mode, motion))
+    NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
+    bool owned_positions) {
+  auto result = workspace_bytes(l, profile, mode, motion,owned_positions);
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions))
     if (entry.count > (std::size_t{1} << 30))
       throw std::invalid_argument(
           "prepared typed workspace exceeds supported axis");
@@ -217,7 +223,8 @@ std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
                   cuda, l[Budget::GeometryWork] != 0,
                   l[Budget::CascadeNodes] != 0, l[Budget::CascadeCoverage] != 0,
                   profile.transactional(), l[Budget::LiveResponses] != 0,
-                  l[Budget::TickWork] != 0, l[Budget::PlacementWork] != 0));
+                  l[Budget::TickWork] != 0, l[Budget::PlacementWork] != 0,
+                  owned_positions));
   return result;
 }
 PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
@@ -238,11 +245,13 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
              e = physical(l[Budget::Participation]),
              k = physical(l[Budget::Contacts]), f = physical(l[Budget::Focus]),
              b = physical(c.command_capacity());
-  const auto required = required_scratch(l, r.on_cuda(), profile, capacity.hierarchy_mode(), capacity.motion());
+  const auto required = required_scratch(l, r.on_cuda(), profile, capacity.hierarchy_mode(),
+      capacity.motion(),capacity.owned_positions());
   if (required > l[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          l[Budget::ScratchBytes]});
-  manifest = workspace_layout(l, profile, capacity.hierarchy_mode(), capacity.motion());
+  manifest = workspace_layout(l, profile, capacity.hierarchy_mode(), capacity.motion(),
+      capacity.owned_positions());
   particle_headers.resize(p);
   prospective_particles.resize(p);
   source_masses.resize(p);
