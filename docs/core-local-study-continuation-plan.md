@@ -2,6 +2,16 @@
 
 ## Current assignment for the coding agent
 
+### Calculate relative positions along exposed pivot paths
+
+Patrick’s model axiom is “where compatible dimensions cross within the construct those dimensions must be calculated for relative positions”. The study defines an n-dimensional scatter plot by selecting the data, pivot paths and exposed levels. Only the selected data enter the calculation. Detail beneath a folded edge contributes through the successive rollup formulas. Filtering a branch out of the study removes its contribution to that pivot.
+
+An object is a reusable set of pivot formulas. Opening an occurrence brings every field the object imposes at that exposure into the calculation. Each rolled-up occurrence presents the field-specific results required by the next exposed pivots. Derive compatibility from the declared memberships, the selected field bindings and their level and coordinate units. Count each represented share once per occurrence and field. Separate fields can share participants or a centre and still contribute independently.
+
+Warm holds the definitions. The Analyst’s Hot layer composes the selected occurrences, maps their working identities and interprets completed results. The numerical working surface reads the positions and participating masses at the exposed crossings. In the current point model, members determine their field’s mass-weighted centre and each occurrence combines the offsets to its participating centres. A folded member can supply its accepted result directly.
+
+**Current review task.** Trace one existing Warm v3 branch when folded, partly open and refolded. List the expected crossings from the definitions and selection before comparing them with the native reads, writes and copies. Identify the first missing, duplicated or unnecessary calculation, or show where the existing path already agrees. The earlier implementation sequence below provides the baseline. [Investigation and acceptance evidence](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7442851529)
+
 <a id="scale-retained-contact-storage-and-discovery"></a>
 
 <a id="investigate-contact-scope-and-range-before-implementation"></a>
