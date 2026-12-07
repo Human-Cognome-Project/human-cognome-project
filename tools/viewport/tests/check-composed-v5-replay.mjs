@@ -50,8 +50,13 @@ assert.equal(manifest.rollup.recipe_version, 3);
 assert.equal(manifest.rollup.memberships, 'represented-composition');
 assert.deepEqual(manifest.catalogue, manifest.recipe);
 
+const pointRecords = !Object.hasOwn(producer.observation.particles[0], 'radius');
+const claims = event => event.live_occurrences.map(({id, context, incarnation, address, record}) =>
+  ({id, context, incarnation, address, record}));
 for (const event of [producer, restored, ticked]) {
   const shot = event.observation;
+  assert.equal(event.motion, 'direct_target');
+  assert.equal(shot.source.motion, event.motion);
   assert.equal(shot.numerics.profile, 'retained_f32');
   assert.equal(shot.capture.study, header.study);
   assert.equal(shot.source.kind, 'retained_warm_to_active');
@@ -60,6 +65,27 @@ for (const event of [producer, restored, ticked]) {
   assert.deepEqual({selection: shot.source.catalogue_selection, revision: shot.source.catalogue_revision},
     manifest.catalogue);
   assert.equal(shot.source.parameters.dt, header.dt);
+  const particles = new Map(shot.particles.map(row => [row.id, row]));
+  const records = new Map(shot.execution.body_records.map(row => [row.record, row]));
+  const sources = new Map(event.source_occurrences.map(row => [row.id, row]));
+  assert.equal(event.live_occurrences.length, particles.size);
+  assert.equal(new Set(event.live_occurrences.map(row => row.id)).size, particles.size);
+  for (const row of event.live_occurrences) {
+    const particle = particles.get(row.id);
+    assert.equal(particle.slot, row.record);
+    assert.equal(particle.exact_mass, sources.get(row.id).represented_mass);
+    assert.deepEqual(records.get(row.record), {
+      context: String(row.context), incarnation: String(row.incarnation), address: row.address, record: row.record,
+    });
+    assert.equal(Object.hasOwn(particle, 'radius'), !pointRecords);
+    assert.equal(Object.hasOwn(particle, 'mass'), !pointRecords);
+    if (pointRecords) {
+      assert(!Object.hasOwn(row, 'velocity'), 'direct-target point claim carries velocity');
+    } else {
+      assert(Array.isArray(row.velocity) && row.velocity.length === 3 && row.velocity.every(Number.isFinite));
+      if (event === restored) assert(row.velocity.every(value => value === 0));
+    }
+  }
 }
 assert.notEqual(restored.observation.capture.session, producer.observation.capture.session);
 assert.equal(ticked.observation.capture.session, restored.observation.capture.session);
@@ -69,7 +95,7 @@ assert.deepEqual(restored.observation.bindings, producer.observation.bindings);
 assert.deepEqual(restored.observation.frame.reference, header.frame);
 assert.deepEqual(producer.observation.frame.reference, header.frame);
 assert.deepEqual(restored.source_occurrences, producer.source_occurrences);
-assert(restored.live_occurrences.every(body => body.velocity.every(value => value === 0)));
+assert.deepEqual(claims(ticked), claims(restored));
 
 const payload = file.subarray(76 + headerSize);
 assert.equal(sha256(payload), header.payload_sha256);
