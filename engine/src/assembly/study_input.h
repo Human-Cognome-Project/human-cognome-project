@@ -70,6 +70,7 @@ struct Membership {
   InputText occurrence, group;
 };
 enum class GroupKind { SiblingDefinition, ParentValue, Membership };
+enum class FieldUse { Ordinary, Symbol, Encoding };
 struct FocalField {
   GroupKind kind;
   InputText value;

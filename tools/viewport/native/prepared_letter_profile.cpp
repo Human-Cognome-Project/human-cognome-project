@@ -547,7 +547,7 @@ namespace {
 struct RetainedPopulationPlan {
   struct Extent { std::uint64_t bodies{}, rows{}; };
   assembly::detail::AdmissionBindings binding;
-  std::set<std::tuple<assembly::GroupKind,warm::ObjectKey,int>> fields;
+  std::set<std::tuple<assembly::GroupKind,warm::ObjectKey,int,assembly::FieldUse>> fields;
   std::map<std::uint64_t,Extent> root_sizes;
   std::uint64_t edges{}, max_insert_bodies{}, max_insert_rows{}, max_insert_commands{};
   std::uint64_t bootstrap_commands() const { return binding.bodies.size()+fields.size()+edges; }
@@ -613,13 +613,16 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
       if (!row.active || !binding.represented_mass) continue;
       body(row.key.source,row.definition,row.node,binding.represented_mass);
       levels.emplace(row.key.source,binding.level_node);
-      plan.fields.emplace(GroupKind::SiblingDefinition,row.definition.object,binding.level_node);
+      plan.fields.emplace(GroupKind::SiblingDefinition,row.definition.object,binding.level_node,
+                          source.composed_definition_use(row.definition,binding.level_node));
     }
-    for (std::size_t i=0;i<source.projected_parent_count();++i) {
-      const auto row=source.projected_parent(i);
-      plan.fields.emplace(row.field.kind,row.field.object,levels.at(row.occurrence.source));
-    }
-    plan.edges=binding.bodies.size()+source.projected_parent_count();
+    plan.edges=binding.bodies.size();
+    for (std::size_t i=0;i<source.projected_parent_count();++i)
+      if (const auto parent=source.composed_parent_field(i)) {
+        const auto &field=parent->field;
+        plan.fields.emplace(field.kind,field.object,field.level_node,field.use);
+        ++plan.edges;
+      }
   }
   const auto &memberships=source.memberships();
   plan.edges+=memberships.contribution_count();
@@ -627,7 +630,7 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
   for (std::size_t i=0; i<memberships.contribution_count(); ++i) {
     const auto member = memberships.contribution(i);
     plan.fields.emplace(member.kind,member.target.object,
-        composed ? levels.at(member.occurrence.source) : -1);
+        composed ? levels.at(member.occurrence.source) : -1,FieldUse::Ordinary);
     if (size_insertion) ++insertions[member.occurrence.source.entry].rows;
   }
   if (composed) return plan;
@@ -637,9 +640,9 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
     const auto i = definitions.at(row.definition);
     const auto &definition = recipe.tools[i];
     body(row.id,definition.ref,row.node,*definition.mass);
-    plan.fields.emplace(GroupKind::SiblingDefinition,row.definition,-1);
+    plan.fields.emplace(GroupKind::SiblingDefinition,row.definition,-1,FieldUse::Ordinary);
     for (const auto &parent : definition.parents)
-      plan.fields.emplace(GroupKind::ParentValue,parent.target.object,-1);
+      plan.fields.emplace(GroupKind::ParentValue,parent.target.object,-1,FieldUse::Ordinary);
     plan.edges+=1+definition.parents.size();
     if (size_insertion) {
       auto &insertion=insertions[row.id.entry];
@@ -743,7 +746,7 @@ assembly::PreparedStudySubmission retained_population_submission(
     std::map<warm::ObjectKey,const warm::Tool *> tools;
     for (const auto &tool : recipe.tools)
       tools.emplace(tool.ref.object,&tool);
-    using Field=std::tuple<GroupKind,warm::ObjectKey,int>;
+    using Field=std::tuple<GroupKind,warm::ObjectKey,int,FieldUse>;
     struct Entry {
       std::uint64_t bodies{}, edges{};
       std::set<Field> fields;
@@ -752,12 +755,14 @@ assembly::PreparedStudySubmission retained_population_submission(
     std::set<Field> fields;
     std::map<warm::OccurrenceId,int> levels;
     reserved_edges=0;
-    const auto add=[&](Entry &entry,GroupKind kind,const warm::ObjectKey &object,int level) {
+    const auto add=[&](Entry &entry,GroupKind kind,const warm::ObjectKey &object,int level,
+                       FieldUse use=FieldUse::Ordinary) {
       if (++reserved_edges>address_axis)
         throw field::CapacityError({Budget::Participation,reserved_edges,address_axis});
       ++entry.edges;
-      fields.emplace(kind,object,level);
-      entry.fields.emplace(kind,object,level);
+      const auto field_kind=composed_field_kind(kind,use);
+      fields.emplace(field_kind,object,level,use);
+      entry.fields.emplace(field_kind,object,level,use);
     };
     for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
       const auto row=source->projected_occurrence(i);
@@ -766,9 +771,11 @@ assembly::PreparedStudySubmission retained_population_submission(
       auto &entry=entries[row.key.source.entry];
       ++entry.bodies;
       levels.emplace(row.key.source,level);
-      add(entry,GroupKind::SiblingDefinition,row.definition.object,level);
+      add(entry,GroupKind::SiblingDefinition,row.definition.object,level,
+          source->composed_definition_use(row.definition,level));
       for (const auto &parent : tool.parents)
-        add(entry,GroupKind::ParentValue,parent.target.object,level);
+        if (const auto use=source->composed_parent_use(row.definition,level,parent.ordinal))
+          add(entry,GroupKind::ParentValue,parent.target.object,level,*use);
     }
     const auto members=source->composed_membership_inventory();
     for (std::size_t i=0;i<members.contribution_count();++i) {

@@ -293,7 +293,7 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
   for (std::size_t i=0; i<rows.field_sources.size(); ++i) {
     const auto field = rows.field(i);
     mapping.groups.at(field.claim.record) = {field.source.field.kind,
-        warm::key(field.source.field.object),field.source.field.level_node};
+        warm::key(field.source.field.object),field.source.field.level_node,field.source.field.use};
   }
   for (std::size_t i=0; i<rows.occurrences.size(); ++i) {
     const auto body = rows.body(i);

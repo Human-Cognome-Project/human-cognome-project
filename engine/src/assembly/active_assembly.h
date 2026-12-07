@@ -51,6 +51,15 @@ struct Origin {
   const warm::ObjectKey &definition() const;
 };
 
+// Hot declaration for a pinned definition on one conceptual level. Parent
+// entries follow construction ordinals. An empty entry leaves that share folded.
+struct ComposedFieldFormula {
+  warm::ToolRef definition;
+  int level_node;
+  FieldUse definition_use{FieldUse::Ordinary};
+  std::vector<std::optional<FieldUse>> parent_uses;
+};
+
 // Pure logical hot state. No Program, SNode pointers, manager or SQL handles.
 // Even private-derived placements referring only to shared tools live here.
 class ActiveAssembly {
@@ -67,6 +76,15 @@ class ActiveAssembly {
   ActiveAssembly expose_all(warm::Exposure) const;
   // Reproject an explicit v3 selection against the same pinned declarations.
   ActiveAssembly select_composed(warm::RecipeTable<warm::Selection>) const;
+  // An explicit surface leaves undeclared parent uses folded. The original
+  // composed path supplies its ordinary parent fields without a surface.
+  ActiveAssembly with_composed_field_formulas(std::vector<ComposedFieldFormula>) const;
+  bool has_composed_field_formulas() const { return bool(composed_formulas_); }
+  FieldUse composed_definition_use(const warm::ToolRef &,int,
+      detail::PreparationWork * = nullptr) const;
+  std::optional<FieldUse> composed_parent_use(const warm::ToolRef &,int,std::size_t,
+      detail::PreparationWork * = nullptr) const;
+  std::optional<ParentContribution> composed_parent_field(std::size_t) const;
   void require_complete_composed_cover() const;
   warm::Exposure exposure(std::uint64_t entry) const { return projection_.exposure(entry); }
   bool inputs_available() const {
@@ -102,6 +120,8 @@ class ActiveAssembly {
   friend struct testing::ActiveAssemblyAccess;
   ActiveAssembly(LetterProjection projection, warm::Uuid owner, bool required,
                  std::optional<LocalInput> local, MembershipBasis);
+  const ComposedFieldFormula *composed_formula(const warm::ToolRef &,int,
+      detail::PreparationWork *) const;
   LetterProjection projection_;
   MembershipFields memberships_;
   warm::Uuid owner_, generation_;
@@ -110,5 +130,6 @@ class ActiveAssembly {
   std::optional<LocalInput> local_;
   std::vector<FocalField> focal_fields_;
   bool focus_override_{false};
+  std::shared_ptr<const std::vector<ComposedFieldFormula>> composed_formulas_;
 };
 }  // namespace assembly

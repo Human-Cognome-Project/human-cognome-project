@@ -22,7 +22,12 @@ struct PreparedParticle {
   Point position, velocity;
   float mass{0}, radius{0};
 };
-struct Group { GroupKind kind; std::string value; int level_node{-1}; };
+struct Group {
+  GroupKind kind;
+  std::string value;
+  int level_node{-1};
+  FieldUse use{FieldUse::Ordinary};
+};
 struct Participation {
   std::string occurrence;
   int slot{-1}, group{-1};

@@ -229,6 +229,154 @@ void invalid_point_target() {
     check(stale,"reused output storage accepted a historical completion");
   }
 }
+void composed_field_uses() {
+  using namespace assembly;
+  const auto owner=warm::new_uuid(), epoch=warm::new_uuid();
+  for (auto path : {field::HostPath::CpuDirect,field::HostPath::BulkCopy}) {
+    engine::InstanceSettings settings;
+    settings.read_environment=false;
+    settings.cpu_threads=2;
+    ActiveSession session(settings);
+    const auto open=[&](const auto &source,const std::vector<double> &starts) {
+      auto request=viewport::retained_population_submission(source,path,0,{},
+          field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+      auto &restart=request.restart.emplace();
+      for (const auto &body : request.bindings.bodies) {
+        const auto x=starts.at(restart.positions.size());
+        restart.positions.push_back({body.occurrence.source,body.definition,
+            request.bindings.layout.at(body.node).units,{x,0,0}});
+      }
+      const auto admitted=session.submit_prepared(std::move(request),owner);
+      check(admitted.handle.has_value(),"explicit composed field admission failed");
+      return *admitted.handle;
+    };
+    for (bool ascii : {true,false}) {
+      warm::Bundle recipe;
+      recipe.ref={warm::new_uuid(),warm::new_uuid()};
+      recipe.owner=recipe.creator=owner;
+      recipe.recipe_version=3;
+      recipe.nodes={{-1,warm::ScaleRole::Root,1.},{0,warm::ScaleRole::PrimaryStep,64.}};
+      const auto add=[&](int address,std::uint64_t mass) {
+        const auto obj=letter_fixture::object(letter_fixture::floor_address(address));
+        recipe.tools.push_back({{obj,warm::new_uuid()},epoch,"composed-field-use",{},mass,{},{},owner});
+        return recipe.tools.back().ref;
+      };
+      const auto en=add(3000,ascii?2:4), fr=add(3001,ascii?2:4);
+      const auto literal=add(3002,ascii?2:4), other=ascii?literal:add(3003,4);
+      const auto byte=ascii?literal:add(3004,2);
+      const auto edge=[](const auto &pin,std::uint32_t ordinal,std::uint64_t count) {
+        return warm::Parent{pin,ordinal,{},count};
+      };
+      recipe.tools[0].parents={edge(literal,0,ascii?2:4)};
+      recipe.tools[1].parents={edge(other,0,ascii?2:4)};
+      if (!ascii) {
+        const auto en_tail=add(3005,2), fr_tail=add(3006,2);
+        recipe.tools[2].parents={edge(byte,0,2),edge(en_tail,1,2)};
+        recipe.tools[3].parents={edge(byte,0,2),edge(fr_tail,1,2)};
+      }
+      const auto en_group=add(3007,1), fr_group=add(3008,1);
+      recipe.tools[0].member_of={en_group};
+      recipe.tools[1].member_of={fr_group};
+      for (std::uint64_t n : {1,2}) {
+        recipe.selections.push_back({n,warm::Exposure::Aggregate,{}});
+        recipe.structural_occurrences.push_back({{n,{}},(n==1?en:fr).object,1});
+        recipe.structural_occurrences.push_back({{n,{0}},(n==1?literal:other).object,ascii?0:1});
+        if (!ascii) recipe.structural_occurrences.push_back({{n,{0,0}},byte.object,0});
+      }
+      auto source=ActiveAssembly::assemble(std::move(recipe),owner,false);
+      const auto folded=std::make_shared<const ActiveAssembly>(source.with_composed_field_formulas({
+          {en,1,FieldUse::Ordinary,{FieldUse::Symbol}},
+          {fr,1,FieldUse::Ordinary,{FieldUse::Symbol}},
+          {byte,0,FieldUse::Encoding,{}}}));
+      const auto handle=open(folded,{0,8});
+      const auto inspect=[&] {
+        return viewport::observe(session,owner,handle,{},viewport::ResponseRequest{100000});
+      };
+      const auto field_rows=[&](const viewport::CompletedState &state,const warm::ToolRef &pin,
+                                FieldUse use,int level) {
+        const auto &groups=state.report.prepared.groups;
+        std::vector<std::uint64_t> shares;
+        for (const auto &row : state.report.prepared.participation) {
+          const auto &g=groups.at(row.group);
+          if (g.value==warm::key(pin.object) && g.use==use && g.level_node==level)
+            shares.push_back(row.exact_count);
+        }
+        return shares;
+      };
+      const auto before=inspect();
+      check(field_rows(before,literal,FieldUse::Symbol,1)==
+                (ascii?std::vector<std::uint64_t>{2,2}:std::vector<std::uint64_t>{4}),
+            "symbol fields did not use the original exact shares");
+      check(field_rows(before,en_group,FieldUse::Ordinary,1).size()==1 &&
+            field_rows(before,fr_group,FieldUse::Ordinary,1).size()==1,
+            "explicit surface lost language membership");
+      check(field_rows(before,byte,FieldUse::Encoding,0).empty(),
+            "folded byte contributed to the working surface");
+      check(field_rows(before,byte,FieldUse::Ordinary,1).empty(),
+            "structural byte gained an extra numerical row");
+      const auto tick=session.tick_prepared(handle,owner,{});
+      check(tick.status==field::TickStatus::Ok,"explicit surface did not tick");
+      const auto advanced=inspect();
+      check(advanced.response_trace.at("status")=="ok","explicit surface response trace unavailable");
+      if (ascii) {
+        const auto &groups=advanced.report.prepared.groups;
+        const auto shared=std::find_if(groups.begin(),groups.end(),[&](const auto &g){
+          return g.use==FieldUse::Symbol && g.value==warm::key(literal.object);
+        });
+        check(shared!=groups.end(),"shared symbol field was not bound");
+        const auto record=std::size_t(shared-groups.begin());
+        check(advanced.report.group_value(field::kCenM*groups.size()+record)==4 &&
+              tick.positions && tick.positions->changed==2,
+              "shared symbol did not run the numerical target and centroid");
+        const auto comparison=std::find_if(advanced.comparisons.begin(),advanced.comparisons.end(),
+            [&](const auto &node){return std::size_t(node.field.record)==record;});
+        check(comparison!=advanced.comparisons.end(),"shared symbol was missing its native comparison");
+        const auto &trace=advanced.response_trace;
+        const auto &packets=trace.at("packets");
+        const auto packet=std::find_if(packets.begin(),packets.end(),[&](const auto &p){
+          return p.at("comparison")==std::to_string(comparison->comparison);
+        });
+        check(packet!=packets.end(),"shared symbol was missing its response packet");
+        int symbol_reads=0;
+        for (const auto &row : trace.at("rows")) {
+          if (row.at("child")!=packet->at("slot")) continue;
+          check(row.at("numerator")=="2" && row.at("source_mass")==4 &&
+                row.at("production_eligible")==true,"shared symbol packet read had the wrong weight");
+          ++symbol_reads;
+        }
+        check(symbol_reads==2,"each occurrence must read the shared symbol once");
+      } else {
+        check(tick.positions && !tick.positions->changed,"folded distinct symbols crossed through their byte");
+        const auto exchange=[&](std::uint64_t entry,std::vector<warm::OccurrencePath> paths) {
+          PreparedComposedEdit edit;
+          edit.entry=entry;
+          edit.expected_generation=*inspect().prepared_generation;
+          edit.paths=std::move(paths);
+          const auto result=session.exchange_composed(handle,owner,edit);
+          check(result.publication.status==field::UpdateStatus::Ok,"field use was lost across composed exposure");
+        };
+        exchange(1,{{},{0},{0,0}});
+        check(field_rows(inspect(),byte,FieldUse::Encoding,0)==std::vector<std::uint64_t>{2},
+              "unopened branch added a byte share");
+        exchange(2,{{},{0},{0,0}});
+        const auto expanded=inspect();
+        check(field_rows(expanded,byte,FieldUse::Encoding,0)==std::vector<std::uint64_t>({2,2}) &&
+              field_rows(expanded,byte,FieldUse::Ordinary,1).empty(),
+              "explicit encoding used the wrong level or repeated a folded term");
+        const auto motion=session.tick_prepared(handle,owner,{});
+        check(motion.status==field::TickStatus::Ok && motion.positions && motion.positions->changed==2,
+              "only exposed bytes should move in the encoding control");
+        exchange(1,{});
+        exchange(2,{});
+        const auto refolded=inspect();
+        check(field_rows(refolded,byte,FieldUse::Encoding,0).empty() &&
+              field_rows(refolded,literal,FieldUse::Symbol,1)==std::vector<std::uint64_t>{4},
+              "refold preserved an encoding term or lost the symbol");
+      }
+    }
+  }
+  std::cout << "PASS: composed field use resolved exact symbol and encoding rows on CPU direct and bulk\n";
+}
 void composed_restart_cover() {
   using namespace assembly;
   const auto owner=warm::new_uuid();
@@ -406,6 +554,7 @@ int main(int argc, char **argv) {
     if (argc==2 && std::string_view(argv[1])=="--point-targets") {
       point_targets();
       invalid_point_target();
+      composed_field_uses();
       return 0;
     }
     if (argc==2 && std::string_view(argv[1])=="--composed-budget") {
