@@ -605,8 +605,11 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
   };
   std::map<warm::OccurrenceId,int> levels;
   if (composed) {
-    for (const auto &f : recipe.focal_fields)
-      binding.focus.push_back({static_cast<GroupKind>(f.kind),f.object});
+    if (const auto *targets=source.composed_focus())
+      binding.focus.assign(targets->begin(),targets->end());
+    else
+      for (const auto &f : recipe.focal_fields)
+        binding.focus.push_back({static_cast<GroupKind>(f.kind),f.object});
     for (std::size_t i=0;i<source.projected_occurrence_count();++i) {
       const auto row=source.projected_occurrence(i);
       const auto &binding=*row.composition;

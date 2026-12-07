@@ -479,6 +479,8 @@ CheckpointSave save_retained_restart(const std::string &path,const CompletedStat
     const warm::Bundle &recipe,const warm::BundleRef &catalogue,double dt,
     std::optional<std::uint64_t> insertion_slots, PopulationCheckpoint format,
     const assembly::ActiveAssembly *live) {
+  if (live && live->has_composed_field_formulas())
+    throw UsageError("V5 cannot save an explicit composed surface");
   const auto name = std::filesystem::path(path).filename().string();
   if (name.rfind("hcp-template-", 0) == 0)
     throw UsageError("checkpoint name is reserved for shared templates");
@@ -644,6 +646,8 @@ CheckpointSave save_retained_restart(const std::string &path,const CompletedStat
 assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,const RetainedRestart &saved,field::HostPath path,
     field::PreparedMotion motion) {
+  if (source->has_composed_field_formulas())
+    throw UsageError("V5 cannot restore into an explicit composed surface");
   if (source->study()!=saved.study) throw UsageError("restart belongs to a different study");
   const bool composed=saved.composed();
   if (composed!=(source->shared_recipe().recipe_version==3))

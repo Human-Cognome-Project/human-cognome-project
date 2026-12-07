@@ -70,7 +70,8 @@ struct Membership {
   InputText occurrence, group;
 };
 enum class GroupKind { SiblingDefinition, ParentValue, Membership };
-enum class FieldUse { Ordinary, Symbol, Encoding };
+// Other values index study-defined role names in the composed surface.
+enum class FieldUse : std::size_t { Ordinary };
 struct FocalField {
   GroupKind kind;
   InputText value;

@@ -13,9 +13,6 @@ namespace {
 void require(bool ok) {
   if (!ok) throw warm::Error("invalid or incomplete active input");
 }
-bool valid_use(FieldUse use) {
-  return use==FieldUse::Ordinary || use==FieldUse::Symbol || use==FieldUse::Encoding;
-}
 Point point(warm::Point p) { return {p.x, p.y, p.z}; }
 void local_ref(const LocalRef &r, const warm::Uuid &instance,
                const warm::Uuid &owner) {
@@ -97,7 +94,7 @@ ActiveAssembly ActiveAssembly::revise(std::optional<LocalInput> local) const {
   auto revised = ActiveAssembly(projection_,owner_,requires_local_,std::move(local),membership_basis_);
   revised.focal_fields_ = focal_fields_;
   revised.focus_override_ = focus_override_;
-  revised.composed_formulas_ = composed_formulas_;
+  revised.composed_surface_ = composed_surface_;
   return revised;
 }
 ActiveAssembly ActiveAssembly::expose_all(warm::Exposure target) const {
@@ -129,11 +126,25 @@ ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection
   ActiveAssembly out(std::move(active),owner_,requires_local_,{},membership_basis_);
   out.focal_fields_=focal_fields_;
   out.focus_override_=focus_override_;
-  out.composed_formulas_=composed_formulas_;
+  out.composed_surface_=composed_surface_;
   return out;
 }
 
-ActiveAssembly ActiveAssembly::with_composed_field_formulas(std::vector<ComposedFieldFormula> formulas) const {
+struct ActiveAssembly::ResolvedFieldFormula {
+  warm::ToolRef definition;
+  int level_node;
+  FieldUse definition_use;
+  std::vector<std::optional<FieldUse>> parent_uses;
+};
+
+struct ActiveAssembly::ComposedSurface {
+  std::vector<std::string> roles;
+  std::vector<ResolvedFieldFormula> formulas;
+  std::optional<std::vector<FieldKey>> focus;
+};
+
+ActiveAssembly ActiveAssembly::with_composed_field_formulas(std::vector<ComposedFieldFormula> formulas,
+    std::optional<std::vector<ComposedFieldFocus>> focus) const {
   const auto &recipe=shared_recipe();
   require(recipe.recipe_version==3 && !local_ && inputs_available());
   const auto key=[](const auto &row) {
@@ -142,28 +153,72 @@ ActiveAssembly ActiveAssembly::with_composed_field_formulas(std::vector<Composed
   std::sort(formulas.begin(),formulas.end(),[&](const auto &a,const auto &b) {
     return key(a)<key(b);
   });
+  std::set<std::string> names{std::string{}};
+  for (const auto &formula : formulas) {
+    names.insert(formula.definition_use);
+    for (const auto &parent : formula.parent_uses)
+      if (parent) names.insert(*parent);
+  }
+  auto surface=std::make_shared<ComposedSurface>();
+  surface->roles.assign(names.begin(),names.end());
+  surface->formulas.reserve(formulas.size());
+  const auto id_of=[&](const std::string &role) {
+    return static_cast<FieldUse>(std::lower_bound(surface->roles.begin(),surface->roles.end(),role)-
+                                 surface->roles.begin());
+  };
+  std::map<warm::ObjectKey,const warm::Tool *> definitions;
+  for (const auto &tool : recipe.tools) definitions.emplace(tool.ref.object,&tool);
+  using UseKey=std::tuple<warm::ObjectKey,int,FieldUse>;
+  std::set<UseKey> available;
   for (std::size_t i=0;i<formulas.size();++i) {
     const auto &row=formulas[i];
     require(!i || key(formulas[i-1])!=key(row));
     require(row.level_node>=0 && std::size_t(row.level_node)<recipe.nodes.size());
     const auto role=recipe.nodes[row.level_node].role;
     require(role==warm::ScaleRole::Root || role==warm::ScaleRole::PrimaryStep);
-    const auto definition=std::find_if(recipe.tools.begin(),recipe.tools.end(),
-        [&](const auto &tool){return tool.ref==row.definition;});
-    require(definition!=recipe.tools.end() && row.parent_uses.size()==definition->parents.size());
-    require(valid_use(row.definition_use));
-    for (const auto &use : row.parent_uses)
-      require(!use || valid_use(*use));
+    const auto definition=definitions.find(row.definition.object);
+    require(definition!=definitions.end() && definition->second->ref==row.definition &&
+            row.parent_uses.size()==definition->second->parents.size());
+    ResolvedFieldFormula resolved{row.definition,row.level_node,id_of(row.definition_use),{}};
+    resolved.parent_uses.resize(row.parent_uses.size());
+    if (focus) available.emplace(row.definition.object,row.level_node,resolved.definition_use);
+    for (const auto &parent : definition->second->parents) {
+      const auto &use=row.parent_uses.at(parent.ordinal);
+      if (!use) continue;
+      resolved.parent_uses[parent.ordinal]=id_of(*use);
+      if (focus) available.emplace(parent.target.object,row.level_node,*resolved.parent_uses[parent.ordinal]);
+    }
+    surface->formulas.push_back(std::move(resolved));
+  }
+  if (focus) {
+    auto &bound=surface->focus.emplace();
+    for (const auto &target : *focus) {
+      const auto definition=definitions.find(target.definition.object);
+      require(definition!=definitions.end() && definition->second->ref==target.definition &&
+              !target.use.empty() && names.count(target.use));
+      const auto use=id_of(target.use);
+      require(available.erase({target.definition.object,target.level_node,use})==1);
+      bound.push_back({GroupKind::SiblingDefinition,target.definition.object,target.level_node,use});
+    }
   }
   auto selected=revise(local_);
-  selected.composed_formulas_=std::make_shared<const std::vector<ComposedFieldFormula>>(std::move(formulas));
+  selected.composed_surface_=std::move(surface);
   return selected;
 }
 
-const ComposedFieldFormula *ActiveAssembly::composed_formula(
+std::string_view ActiveAssembly::composed_use_name(FieldUse use) const {
+  if (use==FieldUse::Ordinary) return {};
+  return composed_surface_->roles.at(static_cast<std::size_t>(use));
+}
+
+const std::vector<FieldKey> *ActiveAssembly::composed_focus() const {
+  return composed_surface_ && composed_surface_->focus ? &*composed_surface_->focus : nullptr;
+}
+
+const ActiveAssembly::ResolvedFieldFormula *ActiveAssembly::composed_formula(
     const warm::ToolRef &definition,int level,detail::PreparationWork *work) const {
-  if (!composed_formulas_) return nullptr;
-  const auto &formulas=*composed_formulas_;
+  if (!composed_surface_) return nullptr;
+  const auto &formulas=composed_surface_->formulas;
   const auto key=std::tie(definition.object,level);
   const auto at=std::lower_bound(formulas.begin(),formulas.end(),key,[&](const auto &row,const auto &target) {
     if (work) {
@@ -185,7 +240,7 @@ FieldUse ActiveAssembly::composed_definition_use(const warm::ToolRef &definition
 
 std::optional<FieldUse> ActiveAssembly::composed_parent_use(const warm::ToolRef &definition,
     int level,std::size_t ordinal,detail::PreparationWork *work) const {
-  if (!composed_formulas_) return FieldUse::Ordinary;
+  if (!composed_surface_) return FieldUse::Ordinary;
   const auto *formula=composed_formula(definition,level,work);
   return formula ? formula->parent_uses.at(ordinal) : std::nullopt;
 }
@@ -231,7 +286,7 @@ ActiveAssembly ActiveAssembly::restart() const {
   auto rebuilt = assemble(projection_.recipe(),owner_,requires_local_,local_,{},membership_basis_);
   rebuilt.focal_fields_ = focal_fields_;
   rebuilt.focus_override_ = focus_override_;
-  rebuilt.composed_formulas_ = composed_formulas_;
+  rebuilt.composed_surface_ = composed_surface_;
   return rebuilt;
 }
 ActiveAssembly ActiveAssembly::focus(std::vector<FocalField> fields) const {

@@ -178,6 +178,7 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
                     {"position", point(centre[0], centre[1], centre[2])}, {"mass", mass}});
     if (p.groups[g].level_node >= 0)
       focal.back()["level_node"] = p.groups[g].level_node;
+    if (!p.groups[g].use.empty()) focal.back()["use"] = p.groups[g].use;
   }
   if (p.focal_groups.empty())
     for (int axis = 0; axis < 3; ++axis) target[axis] = -number(r.frame_anchor[axis]);

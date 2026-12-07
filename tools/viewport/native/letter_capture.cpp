@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -71,6 +73,54 @@ std::optional<WarmContext> configured_warm_context() {
   }
 }
 
+assembly::ActiveAssembly bind_composed_surface(const assembly::ActiveAssembly &source,
+                                               const std::string &path) {
+  std::ifstream input(path);
+  if (!input) throw viewport::UsageError("could not open composed surface file");
+  try {
+    using viewport::Json;
+    const auto declaration=Json::parse(input);
+    const auto pin=[](const Json &row) -> warm::ToolRef {
+      const auto key=row.at("definition").get<std::string>();
+      const auto split=key.find('/');
+      if (split==std::string::npos || !warm::Uuid(key.substr(0,split)).nil())
+        throw warm::Error("composed surface requires a shared definition");
+      return {object(key.substr(split+1)),warm::Uuid(row.at("revision").get<std::string>())};
+    };
+    const auto level=[](const Json &row) {
+      const auto &value=row.at("level_node");
+      if (!value.is_number_integer() || value.get<std::uint64_t>()>INT_MAX)
+        throw warm::Error("invalid composed level");
+      return value.get<int>();
+    };
+    const auto array=[](const Json &value) -> const Json & {
+      if (!value.is_array()) throw warm::Error("expected composed surface array");
+      return value;
+    };
+    std::vector<assembly::ComposedFieldFormula> formulas;
+    for (const auto &row : array(declaration.at("formulas"))) {
+      assembly::ComposedFieldFormula formula{pin(row),level(row),row.value("use",std::string{}),{}};
+      for (const auto &use : array(row.at("parents")))
+        formula.parent_uses.push_back(use.is_null() ? std::nullopt : std::optional{use.get<std::string>()});
+      formulas.push_back(std::move(formula));
+    }
+    std::optional<std::vector<assembly::ComposedFieldFocus>> focus;
+    if (declaration.contains("focus")) {
+      auto &targets=focus.emplace();
+      for (const auto &row : array(declaration.at("focus"))) {
+        targets.push_back({pin(row),level(row),row.at("use").get<std::string>()});
+      }
+    }
+    return source.with_composed_field_formulas(std::move(formulas),std::move(focus));
+  } catch (const viewport::Json::exception &) {
+    throw viewport::UsageError("invalid composed surface JSON");
+  } catch (const std::invalid_argument &) {
+    throw viewport::UsageError("invalid composed surface definition address");
+  } catch (const warm::Error &) {
+    throw viewport::UsageError("composed surface does not match the pinned study definitions and roles");
+  }
+}
+
 using CatalogueRoots = std::vector<std::pair<std::uint64_t,warm::ToolRef>>;
 CatalogueRoots catalogue_roots(const warm::Bundle &bundle) {
   CatalogueRoots roots;
@@ -112,6 +162,7 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
       auto logical = assembly::ActiveAssembly::assemble(std::move(selected),owner,false,{},
           saved ? saved->study : Uuid{},
           initial_exposure ? assembly::MembershipBasis::ExposedAndOwning : assembly::MembershipBasis::OwningLetter);
+      if (input.composed_surface) logical=bind_composed_surface(logical,*input.composed_surface);
       auto request = [&] {
         if (saved)
           return viewport::retained_restart_submission(
@@ -307,6 +358,8 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     const auto started_acquisition = Clock::now();
     const auto actor = new_uuid(), owner = new_uuid();
     const auto context = live ? configured_warm_context() : std::nullopt;
+    if (live && live->composed_surface && (!context || !context->composed))
+      throw viewport::UsageError("--composed-surface requires a configured composed warm publication");
     if (context && context->composed) {
       if (!letters.empty() || focus_byte || exposure || live->insertion_slots)
         throw viewport::UsageError("composed admission uses the configured warm publication");

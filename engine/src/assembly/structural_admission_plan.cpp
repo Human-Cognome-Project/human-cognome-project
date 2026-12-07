@@ -354,8 +354,10 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     w.copy_key(*a.object); w.copy_key(*c.object);
     return *a.object < *c.object;
   };
-  using FieldEntry = std::pair<const SourceField,std::size_t>;
-  std::map<SourceField,std::size_t,decltype(less),ReservationAllocator<FieldEntry>>
+  const auto source_bit=[](GroupKind kind) { return 1u<<static_cast<unsigned>(kind); };
+  struct DerivedField { int index; unsigned source_kinds; };
+  using FieldEntry = std::pair<const SourceField,DerivedField>;
+  std::map<SourceField,DerivedField,decltype(less),ReservationAllocator<FieldEntry>>
       derived(less,ReservationAllocator<FieldEntry>(domain_.get()));
   if (independent) {
     const auto add = [&](GroupKind kind,const warm::ObjectKey &object,int at_level,
@@ -363,10 +365,13 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       w.charge(1);
       const SourceField key{composed_field_kind(kind,use),&object,at_level,use};
       const auto at = derived.lower_bound(key);
-      if (at != derived.end() && !less(key,at->first)) return;
+      if (at != derived.end() && !less(key,at->first)) {
+        at->second.source_kinds|=source_bit(kind);
+        return;
+      }
       cap(Budget::Fields,sum(derived.size(),1));
       cap(Budget::CascadeNodes,sum(derived.size(),1));
-      derived.emplace_hint(at,key,0);
+      derived.emplace_hint(at,key,DerivedField{0,source_bit(kind)});
     };
     for (auto index : ordered) {
       const auto *definition = ProjectionAccess::resolve(p,index,&w);
@@ -467,9 +472,9 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     w.charge(sizeof(AdmissionFieldCommand));
     fields_.push_back({{kind,std::move(object),at_level,use},command});
   };
-  for (auto &[key,index] : derived) {
-    index = fields_.size();
-    define_field(key.kind,*key.object,1,int(index),key.level,key.use);
+  for (auto &[key,binding] : derived) {
+    binding.index = int(fields_.size());
+    define_field(key.kind,*key.object,1,binding.index,key.level,key.use);
   }
   for (std::size_t i=0; i<b.fields.size(); ++i) {
     w.charge(1); const auto &f = b.fields[i];
@@ -486,7 +491,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     if (independent) {
       const auto at = derived.find({composed_field_kind(kind,use),&object,at_level,use});
       need(at != derived.end());
-      return at->second;
+      return std::size_t(at->second.index);
     }
     for (std::size_t i=0; i<fields_.size(); ++i) {
       w.charge(1);
@@ -573,6 +578,25 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   // Every declared field owns all and only its emitted source rows. The caller
   // chooses the tree, while cohort order comes from this one canonical ledger.
   const auto select_focus = [&] {
+    const auto append_focus=[&](int command) {
+      for (const auto &current : focus_) {
+        w.charge(1);
+        if (current.command==command) return;
+      }
+      cap(Budget::Focus,sum(focus_.size(),1));
+      w.charge(sizeof(UpdateRef));
+      focus_.push_back(UpdateRef::pending(command));
+    };
+    if (const auto *targets=assembly.composed_focus()) {
+      need(composed && targets->size()==b.focus.size());
+      for (std::size_t i=0; i<targets->size(); ++i) {
+        const auto &key=b.focus[i];
+        need(same_field(targets->at(i),key,w));
+        const auto selected=derived.find({key.kind,&key.object,key.level_node,key.use});
+        if (selected!=derived.end()) append_focus(fields_[selected->second.index].command);
+      }
+      return;
+    }
     // An explicit ActiveAssembly override takes precedence over recipe focus.
     const auto requested = assembly.focus_override_ ? assembly.focal_fields_.size() : recipe.focal_fields.size();
     need(requested == b.focus.size());
@@ -581,17 +605,25 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       if (assembly.focus_override_) need(same_focus(assembly.focal_fields_[i],key,w));
       else need(int(recipe.focal_fields[i].kind) == int(key.kind) &&
                 w.equal(recipe.focal_fields[i].object,key.object));
-      need(key.level_node == -1);
+      need(key.level_node == -1 && key.use==FieldUse::Ordinary &&
+           key.kind>=GroupKind::SiblingDefinition && key.kind<=GroupKind::Membership);
       for (std::size_t j=0; j<i; ++j) need(!same_field(key,b.focus[j],w));
       if (composed) {
         const auto start=focus_.size();
-        for (const auto &f : fields_) {
+        std::optional<FieldUse> matched_use;
+        for (const auto &[source,field] : derived) {
           w.charge(1);
-          if (f.field.kind!=key.kind || !w.equal(f.field.object,key.object)) continue;
-          cap(Budget::Focus,sum(focus_.size(),1));
-          w.charge(sizeof(UpdateRef)); focus_.push_back(UpdateRef::pending(f.command));
+          if (!(field.source_kinds & source_bit(key.kind)) || !w.equal(*source.object,key.object)) continue;
+          // An untyped focal request cannot determine which of two declared
+          // uses to follow. Omit that observation until an exact role is chosen.
+          if (matched_use && *matched_use!=source.use) {
+            focus_.resize(start);
+            break;
+          }
+          matched_use=source.use;
+          append_focus(fields_[field.index].command);
         }
-        need(focus_.size()>start);
+        if (!assembly.has_composed_field_formulas()) need(focus_.size()>start);
       } else {
         const auto f = field_index(key.kind,key.object);
         w.charge(sizeof(UpdateRef)); focus_.push_back(UpdateRef::pending(fields_[f].command));

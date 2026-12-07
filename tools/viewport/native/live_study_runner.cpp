@@ -206,8 +206,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         }
         if (composed) {
           item["level_node"]=group.level_node;
-          if (group.use!=assembly::FieldUse::Ordinary)
-            item["use"]=group.use==assembly::FieldUse::Symbol ? "symbol" : "encoding";
+          if (!group.use.empty()) item["use"]=group.use;
         }
         result["live_fields"].push_back(std::move(item));
       }

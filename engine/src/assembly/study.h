@@ -26,7 +26,7 @@ struct Group {
   GroupKind kind;
   std::string value;
   int level_node{-1};
-  FieldUse use{FieldUse::Ordinary};
+  std::string use{};
 };
 struct Participation {
   std::string occurrence;

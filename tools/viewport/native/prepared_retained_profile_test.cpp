@@ -277,6 +277,7 @@ void composed_field_uses() {
       const auto en_group=add(3007,1), fr_group=add(3008,1);
       recipe.tools[0].member_of={en_group};
       recipe.tools[1].member_of={fr_group};
+      if (ascii) recipe.focal_fields={{warm::FieldKind::ParentValue,literal.object}};
       for (std::uint64_t n : {1,2}) {
         recipe.selections.push_back({n,warm::Exposure::Aggregate,{}});
         recipe.structural_occurrences.push_back({{n,{}},(n==1?en:fr).object,1});
@@ -285,15 +286,15 @@ void composed_field_uses() {
       }
       auto source=ActiveAssembly::assemble(std::move(recipe),owner,false);
       const auto folded=std::make_shared<const ActiveAssembly>(source.with_composed_field_formulas({
-          {en,1,FieldUse::Ordinary,{FieldUse::Symbol}},
-          {fr,1,FieldUse::Ordinary,{FieldUse::Symbol}},
-          {byte,0,FieldUse::Encoding,{}}}));
+          {en,1,{},{{"symbol"}}},
+          {fr,1,{},{{"symbol"}}},
+          {byte,0,"encoding",{}}}));
       const auto handle=open(folded,{0,8});
       const auto inspect=[&] {
         return viewport::observe(session,owner,handle,{},viewport::ResponseRequest{100000});
       };
       const auto field_rows=[&](const viewport::CompletedState &state,const warm::ToolRef &pin,
-                                FieldUse use,int level) {
+                                std::string_view use,int level) {
         const auto &groups=state.report.prepared.groups;
         std::vector<std::uint64_t> shares;
         for (const auto &row : state.report.prepared.participation) {
@@ -304,15 +305,15 @@ void composed_field_uses() {
         return shares;
       };
       const auto before=inspect();
-      check(field_rows(before,literal,FieldUse::Symbol,1)==
+      check(field_rows(before,literal,"symbol",1)==
                 (ascii?std::vector<std::uint64_t>{2,2}:std::vector<std::uint64_t>{4}),
             "symbol fields did not use the original exact shares");
-      check(field_rows(before,en_group,FieldUse::Ordinary,1).size()==1 &&
-            field_rows(before,fr_group,FieldUse::Ordinary,1).size()==1,
+      check(field_rows(before,en_group,{},1).size()==1 &&
+            field_rows(before,fr_group,{},1).size()==1,
             "explicit surface lost language membership");
-      check(field_rows(before,byte,FieldUse::Encoding,0).empty(),
+      check(field_rows(before,byte,"encoding",0).empty(),
             "folded byte contributed to the working surface");
-      check(field_rows(before,byte,FieldUse::Ordinary,1).empty(),
+      check(field_rows(before,byte,{},1).empty(),
             "structural byte gained an extra numerical row");
       const auto tick=session.tick_prepared(handle,owner,{});
       check(tick.status==field::TickStatus::Ok,"explicit surface did not tick");
@@ -321,10 +322,12 @@ void composed_field_uses() {
       if (ascii) {
         const auto &groups=advanced.report.prepared.groups;
         const auto shared=std::find_if(groups.begin(),groups.end(),[&](const auto &g){
-          return g.use==FieldUse::Symbol && g.value==warm::key(literal.object);
+          return g.use=="symbol" && g.value==warm::key(literal.object);
         });
         check(shared!=groups.end(),"shared symbol field was not bound");
         const auto record=std::size_t(shared-groups.begin());
+        check(advanced.report.prepared.focal_groups==std::vector<int>{int(record)},
+              "inherited parent focal key did not follow its declared symbol field");
         check(advanced.report.group_value(field::kCenM*groups.size()+record)==4 &&
               tick.positions && tick.positions->changed==2,
               "shared symbol did not run the numerical target and centroid");
@@ -345,6 +348,24 @@ void composed_field_uses() {
           ++symbol_reads;
         }
         check(symbol_reads==2,"each occurrence must read the shared symbol once");
+        for (const std::string use : {"buyer","seller"}) {
+          const auto split=std::make_shared<const ActiveAssembly>(source.restart().with_composed_field_formulas({
+              {en,1,{},{{"buyer"}}}, {fr,1,{},{{"seller"}}}},
+              std::vector<ComposedFieldFocus>{{literal,1,use}}));
+          const auto split_handle=open(split,{0,8});
+          const auto state=viewport::observe(session,owner,split_handle,{},viewport::ResponseRequest{100000});
+          const auto &foci=state.report.prepared.focal_groups;
+          check(foci.size()==1 && state.report.prepared.groups.at(foci.front()).use==use,
+                "exact focal role selected more than its own field");
+          check(state.report.group_value(field::kCenX*state.report.prepared.groups.size()+foci.front())==
+                    (use=="buyer" ? 0. : 8.),"camera target crossed distinct roles");
+          check(field_rows(state,literal,"buyer",1)==std::vector<std::uint64_t>{2} &&
+                field_rows(state,literal,"seller",1)==std::vector<std::uint64_t>{2},
+                "observation focus changed the distinct role shares");
+          const auto still=session.tick_prepared(split_handle,owner,{});
+          check(still.status==field::TickStatus::Ok && still.positions && !still.positions->changed,
+                "distinct non-language roles crossed in the numerical target");
+        }
       } else {
         check(tick.positions && !tick.positions->changed,"folded distinct symbols crossed through their byte");
         const auto exchange=[&](std::uint64_t entry,std::vector<warm::OccurrencePath> paths) {
@@ -356,12 +377,12 @@ void composed_field_uses() {
           check(result.publication.status==field::UpdateStatus::Ok,"field use was lost across composed exposure");
         };
         exchange(1,{{},{0},{0,0}});
-        check(field_rows(inspect(),byte,FieldUse::Encoding,0)==std::vector<std::uint64_t>{2},
+        check(field_rows(inspect(),byte,"encoding",0)==std::vector<std::uint64_t>{2},
               "unopened branch added a byte share");
         exchange(2,{{},{0},{0,0}});
         const auto expanded=inspect();
-        check(field_rows(expanded,byte,FieldUse::Encoding,0)==std::vector<std::uint64_t>({2,2}) &&
-              field_rows(expanded,byte,FieldUse::Ordinary,1).empty(),
+        check(field_rows(expanded,byte,"encoding",0)==std::vector<std::uint64_t>({2,2}) &&
+              field_rows(expanded,byte,{},1).empty(),
               "explicit encoding used the wrong level or repeated a folded term");
         const auto motion=session.tick_prepared(handle,owner,{});
         check(motion.status==field::TickStatus::Ok && motion.positions && motion.positions->changed==2,
@@ -369,8 +390,8 @@ void composed_field_uses() {
         exchange(1,{});
         exchange(2,{});
         const auto refolded=inspect();
-        check(field_rows(refolded,byte,FieldUse::Encoding,0).empty() &&
-              field_rows(refolded,literal,FieldUse::Symbol,1)==std::vector<std::uint64_t>{4},
+        check(field_rows(refolded,byte,"encoding",0).empty() &&
+              field_rows(refolded,literal,"symbol",1)==std::vector<std::uint64_t>{4},
               "refold preserved an encoding term or lost the symbol");
       }
     }

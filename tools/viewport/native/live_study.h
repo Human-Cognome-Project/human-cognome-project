@@ -16,6 +16,7 @@ struct LiveStudyInput {
   std::chrono::milliseconds period{250};
   bool running{false};
   std::uint64_t insertion_slots{};
+  std::optional<std::string> composed_surface{};
 };
 
 void write_live_event(const LiveStudyInput &, const Json &);

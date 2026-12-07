@@ -668,6 +668,19 @@ int main() {
       refused_cover=std::string_view(error.what())=="checkpoint disclosure does not cover the pinned composition";
     }
     check(refused_cover && !fs::exists(missing_cover),"composed save refuses an uncovered source before publication");
+    const auto explicit_source=incomplete_source.with_composed_field_formulas({});
+    const auto existing=(dir/"mixed-first.packed").string();
+    const auto original=slurp(existing);
+    const auto &recipe=explicit_source.shared_recipe();
+    bool refused_surface=false;
+    try {
+      viewport::save_retained_restart(existing,incomplete_state,recipe,recipe.ref,0.1,0,
+          viewport::PopulationCheckpoint::Packed,&explicit_source);
+    } catch (const viewport::UsageError &error) {
+      refused_surface=std::string_view(error.what())=="V5 cannot save an explicit composed surface";
+    }
+    check(refused_surface && !original.empty() && slurp(existing)==original,
+          "explicit surface save refuses before replacing an existing checkpoint");
     fs::remove_all(dir);
     std::cout << checks << " viewport snapshot checks passed\n";
     return 0;
