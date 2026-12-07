@@ -236,9 +236,9 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
       std::optional<IRBuilder::IfGuard> live;
       if (!point) {
         auto *particles = array(b, 0, f);
-        live.emplace(b.get_if_guard(
+        live.emplace(b,
             b.create_if(b.create_cmp_gt(read(b, particles, cell(b, kMass, p)),real(b, 0))),
-            true));
+            true);
       }
       particle_activity.activate(b, p);
     }
