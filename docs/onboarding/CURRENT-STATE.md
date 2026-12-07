@@ -6,7 +6,7 @@ The executable baseline through #422 includes standalone logical assembly, nativ
 
 ## Active and deferred work
 
-The current planning review traces relative positions along compatible crossings in the study’s exposed pivot paths. Use the existing Warm v3 folded and partly open branch to compare the expected contributions with the numerical work on draft #523. [Current coding-agent assignment](../core-local-study-continuation-plan.md#calculate-relative-positions-along-exposed-pivot-paths)
+The current investigation traces how a declared symbol summary reaches the math surface on draft #523. Use the French A live-edit control to distinguish the observation origin, the exposed symbol crossing and the byte-41 crossing exercised by the control. [Current coding-agent assignment](../core-local-study-continuation-plan.md#calculate-relative-positions-along-exposed-pivot-paths)
 
 The retained CPU operator loads the full multilingual letter catalogue through Warm recipe v2, inserts occurrences, exchanges aggregate and parts exposure, and publishes a weighted position for each exposed particle. Ordinary direct-target ticks use FP32. V5 checkpoints share definition templates, and a receiver can restore either catalogue exposure from the exact configured Warm publications. [Multilingual CPU handoff](OPERATOR.md#run-the-multilingual-population-on-cpu) · [FP32 operator](https://github.com/Human-Cognome-Project/human-cognome-project/pull/509) · [V5 checkpoints](https://github.com/Human-Cognome-Project/human-cognome-project/pull/512)
 
