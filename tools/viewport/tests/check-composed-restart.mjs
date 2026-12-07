@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {parseSnapshot} from '../model.mjs';
+import {pointFrame} from './check-composed-point-frame.mjs';
 
 const [directory] = process.argv.slice(2);
 const receiver = join(directory, 'warm-only');
@@ -22,11 +22,11 @@ const [, fresh, tick, refused, restoredFolded, restoredRootParts, next] = loaded
 const study = folded.observation.capture.study;
 const aggregate = study + '/7';
 const expandedRoot = study + '/18446744073709551615';
-const snapshot = event => parseSnapshot(JSON.stringify(event.observation));
+for (const event of [...produced, ...loaded].filter(event => event.observation)) pointFrame(event);
 const byId = (a,b) => a.id.localeCompare(b.id);
 const compareState = (before, after) => {
-  const original = snapshot(before);
-  const restored = snapshot(after);
+  const original = before.observation;
+  const restored = after.observation;
   assert.equal(after.status, 'ok');
   assert.equal(after.completed_tick, 0);
   assert.equal(after.saved_tick, before.completed_tick);
@@ -42,7 +42,6 @@ const compareState = (before, after) => {
     ({id:p.id, definition:p.definition, exact_mass:p.exact_mass, binding:p.binding,
       position:p.position, exposure:p.exposure})).sort(byId);
   assert.deepEqual(particles(restored), particles(original));
-  assert(after.live_occurrences.every(body => body.velocity.every(value => value === 0)));
   const fieldKey = f => JSON.stringify([f.kind,f.object,f.level_node]);
   const participation = (event) => {
     const keys = new Map(event.live_fields.map(f => [f.record, fieldKey(f)]));
@@ -76,6 +75,10 @@ assert.equal(tick.status, 'ok');
 assert.equal(next.status, 'ok');
 assert.equal(tick.completed_tick, 1);
 assert.equal(next.completed_tick, 1);
+for (const [before, after] of [[fresh, tick], [restoredRootParts, next]]) {
+  assert.deepEqual(after.live_occurrences, before.live_occurrences);
+  assert.deepEqual(after.participation, before.participation);
+}
 assert.equal(refused.status, 'invalid_input');
 assert.match(refused.message, /truncated packed checkpoint/);
 assert.equal(refused.completed_tick, tick.completed_tick);
