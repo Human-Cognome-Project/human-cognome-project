@@ -250,10 +250,11 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
       auto *g = b.get_loop_index(loop);
       std::optional<IRBuilder::IfGuard> presence_guard;
       if (prepared_)
-        presence_guard.emplace(b.get_if_guard(
+        presence_guard.emplace(
+            b,
             b.create_if(
                 NativeSet{prepared_->fields.bindings().presence}.active(b, g)),
-            true));
+            true);
       auto live =
           b.get_if_guard(b.create_if(b.create_cmp_gt(
                              read(b, groups, cell(b, kCenM, g)), real(b, 0))),
@@ -479,12 +480,13 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
       const bool group = entry.first.cells == centroids.cells;
       std::optional<IRBuilder::IfGuard> presence_guard;
       if (prepared_)
-        presence_guard.emplace(b.get_if_guard(
+        presence_guard.emplace(
+            b,
             b.create_if(
                 NativeSet{group ? prepared_->fields.bindings().presence
                                 : prepared_->particles.bindings().presence}
                     .active(b, row)),
-            true));
+            true);
       entry.first.activate(b, row);
       if (group)
         write(b, flags, cell(b, Flagged, row), b.get_int32(1));
