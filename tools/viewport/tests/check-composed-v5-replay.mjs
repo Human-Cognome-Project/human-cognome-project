@@ -53,6 +53,13 @@ assert.deepEqual(manifest.catalogue, manifest.recipe);
 const pointRecords = !Object.hasOwn(producer.observation.particles[0], 'radius');
 const claims = event => event.live_occurrences.map(({id, context, incarnation, address, record}) =>
   ({id, context, incarnation, address, record}));
+function unique(rows, key, description) {
+  assert.equal(new Set(rows.map(row => row[key])).size, rows.length, 'duplicate ' + description);
+}
+const maxExactMass = (1n << 64n) - 1n;
+function positiveExactMass(value) {
+  return typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= maxExactMass;
+}
 for (const event of [producer, restored, ticked]) {
   const shot = event.observation;
   assert.equal(event.motion, 'direct_target');
@@ -65,15 +72,27 @@ for (const event of [producer, restored, ticked]) {
   assert.deepEqual({selection: shot.source.catalogue_selection, revision: shot.source.catalogue_revision},
     manifest.catalogue);
   assert.equal(shot.source.parameters.dt, header.dt);
+  unique(event.live_occurrences, 'id', 'live occurrence ID');
+  unique(event.live_occurrences, 'record', 'live occurrence record');
+  unique(shot.particles, 'id', 'snapshot occurrence ID');
+  unique(shot.particles, 'slot', 'snapshot occurrence slot');
+  unique(shot.execution.body_records, 'record', 'execution body record');
+  unique(event.source_occurrences, 'id', 'source occurrence ID');
+  assert.equal(event.live_occurrences.length, header.rows, 'wrong live occurrence count');
+  assert.equal(shot.particles.length, header.rows, 'wrong snapshot occurrence count');
+  assert.equal(shot.execution.body_records.length, header.rows, 'wrong execution body record count');
   const particles = new Map(shot.particles.map(row => [row.id, row]));
   const records = new Map(shot.execution.body_records.map(row => [row.record, row]));
   const sources = new Map(event.source_occurrences.map(row => [row.id, row]));
-  assert.equal(event.live_occurrences.length, particles.size);
-  assert.equal(new Set(event.live_occurrences.map(row => row.id)).size, particles.size);
   for (const row of event.live_occurrences) {
     const particle = particles.get(row.id);
+    assert(particle, 'live occurrence is missing its snapshot particle');
+    assert(Number.isInteger(row.record) && row.record >= 0, 'invalid live occurrence record');
     assert.equal(particle.slot, row.record);
-    assert.equal(particle.exact_mass, sources.get(row.id).represented_mass);
+    const sourceMass = sources.get(row.id)?.represented_mass;
+    assert(positiveExactMass(particle.exact_mass), 'invalid snapshot exact mass');
+    assert(positiveExactMass(sourceMass), 'invalid source represented mass');
+    assert.equal(particle.exact_mass, sourceMass);
     assert.deepEqual(records.get(row.record), {
       context: String(row.context), incarnation: String(row.incarnation), address: row.address, record: row.record,
     });
