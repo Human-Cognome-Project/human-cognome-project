@@ -5,12 +5,53 @@
 #include "capture_options.h"
 #include "snapshot.h"
 #include "hierarchy_entry_trace.h"
+#include "engine/transfer.h"
 #include "field/cascade_source.h"
+#include "field/tick_execution.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <map>
 #include <string_view>
+
+namespace field::testing {
+struct TickExecutionAccess {
+  static std::vector<std::int32_t> evaluated_points(Harness &h, const TickResult &result) {
+    const auto count=result.positions->validated_xyz_bytes/(3*sizeof(float));
+    if (!count) return {};
+    const auto stride=std::size_t(h.particle_capacity());
+    if (count>stride) throw std::runtime_error("point evaluations exceeded the test capacity");
+    std::vector<std::int32_t> rows(2*stride);
+    engine::readback(*h.tick_execution_->position_work_,rows.data(),rows.size()*sizeof(rows.front()));
+    // The second lane holds the evaluated record in each dispatch ordinal.
+    return {rows.begin()+stride,rows.begin()+stride+count};
+  }
+};
+}
+
+namespace {
+thread_local std::vector<std::int32_t> *point_evaluations{};
+struct PointEvaluationCapture {
+  explicit PointEvaluationCapture(std::vector<std::int32_t> &rows) { point_evaluations=&rows; }
+  ~PointEvaluationCapture() { point_evaluations=nullptr; }
+  PointEvaluationCapture(const PointEvaluationCapture &)=delete;
+  PointEvaluationCapture &operator=(const PointEvaluationCapture &)=delete;
+};
+}
+
+field::TickResult point_real_tick(field::Harness *,std::uint64_t,const field::Parameters64 &,
+    std::uint64_t,std::uint64_t)
+    __asm__("__real__ZN5field7Harness13tick_preparedEmRKNS_12Parameters64Emm");
+field::TickResult point_wrap_tick(field::Harness *,std::uint64_t,const field::Parameters64 &,
+    std::uint64_t,std::uint64_t)
+    __asm__("__wrap__ZN5field7Harness13tick_preparedEmRKNS_12Parameters64Emm");
+field::TickResult point_wrap_tick(field::Harness *h,std::uint64_t generation,
+    const field::Parameters64 &parameters,std::uint64_t tick_work,std::uint64_t geometry_work) {
+  auto result=point_real_tick(h,generation,parameters,tick_work,geometry_work);
+  if (point_evaluations && result.status==field::TickStatus::Ok && result.positions)
+    *point_evaluations=field::testing::TickExecutionAccess::evaluated_points(*h,result);
+  return result;
+}
 
 namespace {
 using namespace assembly;
@@ -733,6 +774,60 @@ void independent_exchange(ActiveSession &session, field::HostPath path, field::P
             << ",both_directions=1,refusal_retry=1,live_clone=1 PASS\n";
 }
 
+void point_invalidation(ActiveSession &session,const warm::Uuid &owner,
+    const ExecutionHandle &handle,const viewport::CompletedState &after_removal) {
+  const auto survivor=after_removal.body_records.front();
+  check(survivor.record==1 && after_removal.report.prepared.capacity>survivor.record,
+        "point invalidation needs a live record beside the vacated record 0");
+  const auto &report=after_removal.report;
+  const std::array<double,3> xyz{
+      report.particle_value(survivor.record),
+      report.particle_value(report.prepared.capacity+survivor.record),
+      report.particle_value(2*report.prepared.capacity+survivor.record)};
+  for (double dt : {0.,1.}) {
+    for (bool invalidates : {true,false}) {
+      field::Parameters64 parameters;
+      parameters.dt=dt;
+      std::vector<std::int32_t> evaluated;
+      const auto tick=[&] {
+        PointEvaluationCapture capture(evaluated);
+        return session.tick_prepared(handle,owner,parameters);
+      }();
+      check(tick.status==field::TickStatus::Ok && tick.positions &&
+            !tick.positions->changed && !tick.positions->invalid,
+            "one-point invalidation changed or invalidated accepted XYZ");
+      const auto expected=invalidates ? std::vector<std::int32_t>{survivor.record}
+                                      : std::vector<std::int32_t>{};
+      check(evaluated==expected,"point target evaluated a vacant or unexpected record");
+      const auto state=viewport::observe(session,owner,handle);
+      const auto &current=state.report;
+      const auto &demand=current.demand;
+      check(state.body_records.size()==1 && field::detail::same_handle(state.body_records.front(),survivor),
+            "point invalidation changed the surviving claim");
+      check(demand.particles_exposed==1 && demand.particles_evaluated==expected.size() &&
+            demand.particles_skipped==1-expected.size() &&
+            demand.native_particle_entries==expected.size() &&
+            demand.invalidation_particle_visits==expected.size(),
+            "point invalidation or stable tick reported the wrong particle demand");
+      check(demand.target_rows==2*expected.size() && !demand.centroid_reduction_edges &&
+            !demand.centroids_recomputed && !demand.particles_moved,
+            "point invalidation changed response or centroid work");
+      check(current.prepared.participation.size()==2,"point invalidation changed participation");
+      double max_mass=0;
+      for (const auto &edge : current.prepared.participation) {
+        check(edge.slot==survivor.record && edge.exact_count==4,
+              "point invalidation changed the surviving shares");
+        max_mass=std::max(max_mass,current.group_value(field::kCenM*current.prepared.groups.size()+edge.group));
+      }
+      check(max_mass==4 && current.particle_value(survivor.record)==xyz[0] &&
+            current.particle_value(current.prepared.capacity+survivor.record)==xyz[1] &&
+            current.particle_value(2*current.prepared.capacity+survivor.record)==xyz[2],
+            "point invalidation changed accepted XYZ or field mass");
+    }
+  }
+  std::cout << "PASS: point invalidation evaluated record 1 with two target rows; stable ticks were quiet\n";
+}
+
 void independent_removal(ActiveSession &session, field::HostPath path) {
   letter_fixture::Fixture fixture;
   constexpr auto parts=warm::Exposure::Parts, aggregate=warm::Exposure::Aggregate;
@@ -756,6 +851,11 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
             actual<hinted.capacity.limits()[Budget::Particles] &&
             restored.lod_alternative->initial_clones.size()==2,
             "restored planning used the largest template for saved copies");
+    } else {
+      auto &pose=request.restart.emplace();
+      for (const auto &body : request.bindings.bodies)
+        pose.positions.push_back({body.occurrence.source,body.definition,
+            request.bindings.layout.at(body.node).units,{0.,0.,0.}});
     }
     const auto submitted=session.submit_prepared(std::move(request),owner);
     if (!submitted.handle)
@@ -767,6 +867,9 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
           ", capacity " + std::to_string(submitted.failure.capacity) + ")");
     const auto &handle=*submitted.handle;
     const auto observe=[&] { return viewport::observe(session,owner,handle); };
+    if (!fixed)
+      check(session.tick_prepared(handle,owner,{}).status==field::TickStatus::Ok,
+            "initial point tick failed");
     const auto initial=observe();
     const auto first=occurrence_text({source->study(),{1,{}}});
     const auto second=occurrence_text({source->study(),{2,{}}});
@@ -794,13 +897,16 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
           after.body_records.size()==1 && id(after,0)==second &&
           field::detail::same_handle(after.body_records.front(),initial.body_records.back()),
           "zero-slot removal did not preserve the surviving root");
+    check(initial.body_records.front().record==0,"point removal needs a hole at record 0");
+    point_invalidation(session,owner,handle,after);
+    const auto stable=observe();
 
     PreparedOccurrenceEdit insert{{source->study(),{10,{}}},true};
-    insert.expected_generation=*after.prepared_generation;
+    insert.expected_generation=*stable.prepared_generation;
     insert.clone_from=remove.occurrence;
     insert.insertion_point=field::FrameAnchor{};
     remove.occurrence.source.entry=2;
-    remove.expected_generation=*after.prepared_generation;
+    remove.expected_generation=*stable.prepared_generation;
     check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Unsupported,
           "last live root removal was allowed");
     check(session.edit_prepared(handle,owner,insert).queued,
@@ -810,8 +916,8 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
     const auto tick=session.tick_prepared(handle,owner,parameters);
     const auto advanced=observe();
     check(tick.status==field::TickStatus::Ok && tick.insertion &&
-          tick.insertion->status==field::UpdateStatus::Ok && advanced.tick==after.tick+1 &&
-          *advanced.prepared_generation==*after.prepared_generation+1 &&
+          tick.insertion->status==field::UpdateStatus::Ok && advanced.tick==stable.tick+1 &&
+          *advanced.prepared_generation==*stable.prepared_generation+1 &&
           advanced.report.numerical_profile.retained_float() &&
           advanced.body_records.size()==2 && id(advanced,0)==second &&
           id(advanced,1)==occurrence_text(insert.occurrence) &&

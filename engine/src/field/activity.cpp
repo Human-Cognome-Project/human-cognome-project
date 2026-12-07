@@ -227,11 +227,11 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
       auto *p = b.get_loop_index(loop);
       std::optional<IRBuilder::IfGuard> presence_guard;
       if (prepared_)
-        presence_guard.emplace(b.get_if_guard(
+        presence_guard.emplace(b,
             b.create_if(
                 NativeSet{prepared_->particles.bindings().presence}.active(b,
                                                                            p)),
-            true));
+            true);
       count(b, c, InvalidatedSlots);
       std::optional<IRBuilder::IfGuard> live;
       if (!point) {
