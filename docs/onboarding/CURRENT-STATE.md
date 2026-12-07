@@ -6,7 +6,7 @@ The executable baseline through #422 includes standalone logical assembly, nativ
 
 ## Active and deferred work
 
-The shared Core identity for English A and French A is verified through Warm. The current investigation checks how the declared study surface binds that identity and which parts of exposure and wake the existing Taichi SNode structure can carry. [Current coding-agent assignment](../core-local-study-continuation-plan.md#calculate-relative-positions-along-exposed-pivot-paths)
+The first proposed correction is in Hot’s composition of the study. Bind the role of an exposed field at its level, then use that binding for numerical inputs, centroid shares and wakes. The continuation plan gives the A and ä/í acceptance cases. [Current coding-agent assignment](../core-local-study-continuation-plan.md#calculate-relative-positions-along-exposed-pivot-paths)
 
 The retained CPU operator loads the full multilingual letter catalogue through Warm recipe v2, inserts occurrences, exchanges aggregate and parts exposure, and publishes a weighted position for each exposed particle. Ordinary direct-target ticks use FP32. V5 checkpoints share definition templates, and a receiver can restore either catalogue exposure from the exact configured Warm publications. [Multilingual CPU handoff](OPERATOR.md#run-the-multilingual-population-on-cpu) · [FP32 operator](https://github.com/Human-Cognome-Project/human-cognome-project/pull/509) · [V5 checkpoints](https://github.com/Human-Cognome-Project/human-cognome-project/pull/512)
 
