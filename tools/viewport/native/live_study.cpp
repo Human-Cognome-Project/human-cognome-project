@@ -7,7 +7,7 @@
 namespace {
 enum class Preset { EditableEnglish, WholeFieldEnglish, UnicodeI, Retained };
 void help() {
-  std::cout << "viewport_live_study [--dt X] [--pace-ms MS] [--paused] [--threads N] [--direct] [--whole-field | --unicode-i | --retained] [--letter ADDRESS] [--exposure aggregate|parts] [--focus-byte ADDRESS] [--load FILE] [--response-work-limit N] [--commands FILE]\n"
+  std::cout << "viewport_live_study [--dt X] [--pace-ms MS] [--paused] [--threads N] [--direct] [--whole-field | --unicode-i | --retained] [--letter ADDRESS] [--exposure aggregate|parts] [--focus-byte ADDRESS] [--composed-surface FILE] [--load FILE] [--response-work-limit N] [--commands FILE]\n"
       "Commands: dt [X]; run [MS]; pause; observe; list; add ENTRY [TEMPLATE_ENTRY]; add ENTRY DEFINITION REVISION; remove ENTRY; lod aggregate|parts; tick [N [GEOMETRY_WORK]]; quit\n"
       "--dt X sets simulation time per tick (fresh default 1). dt X changes subsequent ticks.\n"
       "--pace-ms MS starts a paced run (1..86400000 ms). Interactive terminals start at 250 ms by default.\n"
@@ -22,8 +22,9 @@ void help() {
       "With --retained, repeat --letter ADDRESS to offer a catalogue and use open DEFINITION REVISION.\n"
       "With --exposure aggregate|parts, use bare open to start all requested letters with independent fields.\n"
       "For an acquired v3 recipe, set HCP_RETAINED_WARM_CONTEXT with instance and composed_recipe pins and use bare open.\n"
+      "--composed-surface FILE declares the field roles and optional role-qualified focus for that study.\n"
       "Use expand ENTRY PATH [PATH ...] and refold ENTRY on that live study. A dot selects the root path.\n"
-      "Use save FILE and load FILE for composed V5 checkpoints. A fresh receiver uses --load FILE with the same composed_recipe pin.\n"
+      "Use save FILE and load FILE for composed V5 checkpoints with ordinary bindings. A fresh receiver uses --load FILE with the same composed_recipe pin.\n"
       "Retained populations publish direct targets.\n"
       "Use lod aggregate or lod parts to exchange their exposure at the current completed tick.\n"
       "With --exposure, --insertion-slots N requests extra initial backing for insert ENTRY TEMPLATE [X Y Z].\n"
@@ -41,6 +42,7 @@ int main(int argc, char **argv) {
     std::vector<std::string> letters;
     std::optional<std::string> focus_byte;
     std::optional<std::string> load_file;
+    std::optional<std::string> composed_surface;
     std::optional<warm::Exposure> exposure;
     std::optional<std::uint64_t> insertion_slots;
     std::optional<double> dt;
@@ -70,6 +72,7 @@ int main(int argc, char **argv) {
       else if (arg == "--insertion-slots" && i+1<argc && !insertion_slots)
         insertion_slots=viewport::parse_count("--insertion-slots",argv[++i],0,UINT64_MAX);
       else if (arg == "--load" && i+1<argc && !load_file) load_file=argv[++i];
+      else if (arg == "--composed-surface" && i+1<argc && !composed_surface) composed_surface=argv[++i];
       else if (arg == "--response-work-limit" && i+1<argc)
         responses=viewport::ResponseRequest{viewport::parse_count("--response-work-limit",argv[++i],0,UINT64_MAX)};
       else if (arg == "--dt" && i+1<argc && !dt)
@@ -84,6 +87,8 @@ int main(int argc, char **argv) {
     }
     if (!letters.empty() && preset!=Preset::Retained) throw std::invalid_argument("--letter requires --retained");
     if (load_file && preset!=Preset::Retained) throw std::invalid_argument("--load requires --retained");
+    if (composed_surface && (preset!=Preset::Retained || load_file))
+      throw std::invalid_argument("--composed-surface requires a fresh retained composed study");
     if (focus_byte && letters.empty() && !load_file) throw std::invalid_argument("--focus-byte requires a retained letter catalogue");
     if (exposure && (preset!=Preset::Retained || letters.empty() || focus_byte || load_file))
       throw std::invalid_argument("--exposure requires --retained and --letter, without --focus-byte or --load");
@@ -94,6 +99,7 @@ int main(int argc, char **argv) {
     viewport::LiveStudyInput run{input,std::cout,settings,path,responses};
     run.dt=dt;
     run.insertion_slots=insertion_slots.value_or(0);
+    run.composed_surface=std::move(composed_surface);
     if (period) run.period=*period;
     run.running=!paused && (period || (command_file.empty() && isatty(STDIN_FILENO)));
     if (preset==Preset::Retained) {

@@ -204,7 +204,10 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           item["mass"] = value(field::kCenM);
           item["position"] = {value(field::kCenX),value(field::kCenY),value(field::kCenZ)};
         }
-        if (composed) item["level_node"]=group.level_node;
+        if (composed) {
+          item["level_node"]=group.level_node;
+          if (!group.use.empty()) item["use"]=group.use;
+        }
         result["live_fields"].push_back(std::move(item));
       }
       if (independent) {

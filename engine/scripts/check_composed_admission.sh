@@ -19,7 +19,9 @@ fixture=$("$@" "$package/warm_active_integration" "$seed")
 mapfile -t setup <<< "$fixture"
 publications=1
 if [[ "$mode" = composed-cover ]]; then publications=2; fi
-test "${#setup[@]}" -eq "$((publications+1))"
+extra=0
+if [[ "$mode" = composed-native ]]; then extra=1; fi
+test "${#setup[@]}" -eq "$((publications+1+extra))"
 HCP_RETAINED_WARM_CONTEXT=${setup[0]}
 export HCP_RETAINED_WARM_CONTEXT
 unset HCP_CORE_TEST_CONNINFO HCP_LING_TEST_CONNINFO
@@ -95,6 +97,11 @@ status=0
 if [[ "$mode" = composed-native ]]; then
   test "$status" = 0
   "$@" "$package/viewport_retained_capture_check" --composed-admission "$evidence/events.jsonl"
+  printf '%s\n' "${setup[2]}" > "$evidence/surface.json"
+  printf 'open\ntick 1\nquit\n' > "$evidence/surface-commands.txt"
+  "$@" "$package/viewport_live_study" --retained --paused --threads 2 --direct \
+    --composed-surface "$evidence/surface.json" --commands "$evidence/surface-commands.txt" \
+    --response-work-limit 100000 > "$evidence/surface-events.jsonl"
 elif [[ "$mode" = composed-exchange || "$mode" = composed-cover ]]; then
   # The reader verifies the deliberate refusal and the successful retry in
   # the same study.

@@ -149,7 +149,8 @@ fi
 test "$hcp_active_result" = 0
 if test "$hcp_active_mode" = composed-native; then
   node "$hcp_active_repo/tools/viewport/tests/check-composed-admission.mjs" \
-    "$hcp_active_evidence/retained-probe/events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"
+    "$hcp_active_evidence/retained-probe/events.jsonl" \
+    "$hcp_active_evidence/retained-probe/surface-events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"
 elif test "$hcp_active_mode" = composed-exchange; then
   node "$hcp_active_repo/tools/viewport/tests/check-composed-exchange.mjs" \
     "$hcp_active_evidence/retained-probe/events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"

@@ -413,12 +413,30 @@ parents with zero residual mass. The body records and exact participation
 rows show the positive represented shares admitted to native state. Each
 field reports the node that introduces its conceptual level.
 
+Pass `--composed-surface FILE` to apply explicit field formulas to the acquired
+study. The JSON file contains a `formulas` array. Each row names the exact
+`definition` (`SCOPE/ADDRESS`), its `revision`, and the `level_node` binding ID.
+The optional `use` names the role of the occurrence's own definition. The
+`parents` array follows the definition's construction ordinals. A string names
+the field role for that share, and `null` leaves the share folded. An omitted
+formula leaves its parent shares folded. The empty role string requests the
+ordinary binding. Role names are chosen by the study.
+
+An optional `focus` array selects fields by `definition`, `revision`,
+`level_node`, and a named `use`. An empty array clears the inherited focus.
+With the array omitted, a recipe's focal key follows the role bound to its
+declared relationship when that role is unambiguous. A folded or ambiguous
+field supplies no camera target. Observations report the named role alongside
+the working field and its level.
+
 Use `save FILE` after an exchange to write the current composed selection
 and its completed XYZ. In the same study, `load FILE` prepares and publishes
 a replacement using the pinned recipe. A fresh receiver uses `--load FILE`
 with the same configured `composed_recipe` and its instance. Place the V5
 instance and its shared template manifest together. The receiver reports the
 saved tick and starts at completed tick zero with initialized velocity.
+V5 records ordinary bindings. Explicit composed surfaces refuse save and load,
+and a refused save preserves any existing checkpoint.
 
 #### Reproduce the multilingual composed restart
 

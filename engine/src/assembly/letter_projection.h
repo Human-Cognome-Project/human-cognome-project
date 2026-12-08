@@ -56,7 +56,13 @@ struct FieldKey {
   GroupKind kind;
   warm::ObjectKey object;
   int level_node{-1};  // V3 qualifies fields by conceptual level.
+  FieldUse use{FieldUse::Ordinary};
 };
+// A declared use compares the pinned definition. An occurrence can supply it
+// through its own definition or through a construction edge.
+inline GroupKind composed_field_kind(GroupKind source_kind,FieldUse use) {
+  return use==FieldUse::Ordinary ? source_kind : GroupKind::SiblingDefinition;
+}
 struct ByteProvenance {
   OccurrenceKey owner;
   warm::ToolRef character;

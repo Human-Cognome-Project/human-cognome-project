@@ -351,7 +351,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       const auto at=std::find_if(field_sources_.begin(),field_sources_.end(),[&](const auto &candidate) {
         work.charge(1);
         const auto &a=candidate.field,&b=row.field;
-        return a.kind==b.kind && a.level_node==b.level_node && work.equal(a.object,b.object);
+        return a.kind==b.kind && a.level_node==b.level_node && a.use==b.use && work.equal(a.object,b.object);
       });
       if (at!=field_sources_.end()) {
         const auto claim=fields_[at-field_sources_.begin()];

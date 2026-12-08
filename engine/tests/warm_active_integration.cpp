@@ -114,6 +114,8 @@ void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &a
       mode=="--seed-composed-sparse" ? composed_fixture::sparse(owner,actor,epoch) :
       composed_fixture::folded(owner,actor,epoch);
   const auto root=recipe.tools[0].ref;
+  const auto operand=mode=="--seed-composed-admission" ?
+      std::optional{recipe.tools[0].parents.front().target} : std::nullopt;
   if (mode=="--seed-composed-admission" || mode=="--seed-composed-exchange") {
     if (mode=="--seed-composed-exchange")
       recipe.focal_fields={{FieldKind::Membership,recipe.tools[7].ref.object}};
@@ -135,6 +137,14 @@ void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &a
   const auto pin=manager.publish(std::move(recipe));
   print_context(pin);
   std::cout << "open ignored " << key(root.object) << ' ' << root.revision.str() << '\n';
+  if (operand) {
+    std::cout << "{\"formulas\":[{\"definition\":\"" << key(root.object)
+              << "\",\"revision\":\"" << root.revision.str()
+              << "\",\"level_node\":0,\"parents\":[\"buyer\",\"seller\"]}],"
+              << "\"focus\":[{\"definition\":\"" << key(operand->object)
+              << "\",\"revision\":\"" << operand->revision.str()
+              << "\",\"level_node\":0,\"use\":\"buyer\"}]}\n";
+  }
   if (mode=="--seed-composed-cover") {
     const auto consumer=new_uuid();
     auto incomplete=manager.acquire(pin,consumer).bundle;
