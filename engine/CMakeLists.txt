@@ -185,6 +185,17 @@ foreach(mode padded direct large large-direct letters letters-direct)
       ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 300)
 endforeach()
 
+add_executable(prepared_presence_guard_test tests/prepared_presence_guard_test.cpp)
+target_link_libraries(prepared_presence_guard_test PRIVATE field_core)
+foreach(path bulk direct)
+  foreach(site field reset mass-zero mass-stale)
+    add_test(NAME prepared_presence_${site}_${path}
+        COMMAND prepared_presence_guard_test ${site} ${path})
+    set_tests_properties(prepared_presence_${site}_${path} PROPERTIES
+        ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 180)
+  endforeach()
+endforeach()
+
 add_executable(prepared_update_test tests/prepared_update_test.cpp)
 target_include_directories(prepared_update_test PRIVATE tests)
 target_link_libraries(prepared_update_test PRIVATE study_assembly membership_fields)

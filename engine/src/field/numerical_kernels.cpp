@@ -114,11 +114,12 @@ std::array<engine::CompiledKernel, 7> Harness::build_numerical_kernels(
       auto *i = b.get_loop_index(loop);
       std::optional<IRBuilder::IfGuard> presence_guard;
       if (prepared_)
-        presence_guard.emplace(b.get_if_guard(
+        presence_guard.emplace(
+            b,
             b.create_if(
                 detail::NativeSet{prepared_->particles.bindings().presence}
                     .active(b, i)),
-            true));
+            true);
       if (profile_.wide())
         for (int axis = 0; axis < 3; ++axis)
           store(b, particles, at(b, kPosX + axis, i),
