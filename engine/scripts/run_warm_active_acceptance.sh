@@ -160,6 +160,9 @@ elif test "$hcp_active_mode" = composed-restart; then
   node "$hcp_active_repo/tools/viewport/tests/check-composed-v5-replay.mjs" \
     "$hcp_active_replay/warm-only/expanded.v5" "$hcp_active_replay/events.jsonl" \
     "$hcp_active_replay/warm-only/events.jsonl" 1 | tee -a "$hcp_active_evidence/native-checks.txt"
+  node "$hcp_active_repo/tools/viewport/tests/check-composed-v5-replay-negative.mjs" \
+    "$hcp_active_replay/warm-only/expanded.v5" "$hcp_active_replay/events.jsonl" \
+    "$hcp_active_replay/warm-only/events.jsonl" 1 | tee -a "$hcp_active_evidence/native-checks.txt"
 elif [[ "$hcp_active_mode" = composed-* ]]; then
   node "$hcp_active_repo/tools/viewport/tests/check-composed-corrections.mjs" \
     "$hcp_active_mode" "$hcp_active_evidence/retained-probe/events.jsonl" | tee -a "$hcp_active_evidence/native-checks.txt"
