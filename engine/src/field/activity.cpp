@@ -49,6 +49,9 @@ bool Activity::transactional() const {
 bool Activity::wide() const {
   return prepared_ && prepared_->capacity.profile().wide();
 }
+bool Activity::direct_targets() const {
+  return prepared_ && prepared_->capacity.direct_targets();
+}
 
 Activity::Activity(engine::Runtime &r,
                    int p,
@@ -62,7 +65,7 @@ Activity::Activity(engine::Runtime &r,
       e_(e),
       k_(k),
       prepared_(prepared),
-      zero_workspace_(std::max({3 * std::size_t(std::max(p, 1)),
+      zero_workspace_(std::max({direct_targets() ? 0 : 3 * std::size_t(std::max(p, 1)),
                                 6 * std::size_t(std::max(g, 1))}),
                       0),
       selected_slots_(
@@ -77,22 +80,26 @@ Activity::Activity(engine::Runtime &r,
   centroids = NativeSet::attach(*root, g);
   tree_.program = &r.program();
   tree_.node = r.program().add_snode_tree(std::move(root), false);
-  particle_flags = allocate(r, PrimitiveType::i32, ParticleStateCount, p);
-  particle_delta = allocate(r, real_type(wide()), 3, p);
+  if (!direct_targets()) {
+    particle_flags = allocate(r, PrimitiveType::i32, ParticleStateCount, p);
+    particle_delta = allocate(r, real_type(wide()), 3, p);
+  }
   group_flags = allocate(r, PrimitiveType::i32, GroupStateCount, g);
   group_delta = allocate(r, real_type(wide()), 6, g);
   particle_offsets = allocate(r, PrimitiveType::i32, 2, p);
   group_offsets = allocate(r, PrimitiveType::i32, 2, g);
-  contact_a_offsets = allocate(r, PrimitiveType::i32, 2, p);
-  contact_b_offsets = allocate(r, PrimitiveType::i32, 2, p);
   const auto links = [&](int n) {
     return std::make_unique<Ndarray>(&r.program(), PrimitiveType::i32,
                                      std::vector<int>{std::max(n, 1)});
   };
   particle_edges = links(e);
   group_edges = links(e);
-  contact_a_edges = links(k);
-  contact_b_edges = links(k);
+  if (!direct_targets()) {
+    contact_a_offsets = allocate(r, PrimitiveType::i32, 2, p);
+    contact_b_offsets = allocate(r, PrimitiveType::i32, 2, p);
+    contact_a_edges = links(k);
+    contact_b_edges = links(k);
+  }
   counters = std::make_unique<Ndarray>(
       &r.program(), PrimitiveType::i64,
       std::vector<int>{transactional() ? TrialCounterCount : CounterCount});
@@ -128,15 +135,17 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
   const auto fv = engine::Param::array(f), iv = engine::Param::array(i32);
   const auto cv = engine::Param::array(PrimitiveType::i64);
   const auto integer = engine::Param::scalar(i32);
+  const bool point = direct_targets();
   {
     IRBuilder b;
-    auto *particles = array(b, 0, f), *groups = array(b, 1, f);
-    auto *ps = array(b, 2, i32), *pd = array(b, 3, f);
-    auto *c = array(b, 5, PrimitiveType::i64, 1), *origin = array(b, 6, f, 1),
-         *selected = array(b, 7, i32, 1);
-    auto *n = scalar(b, 8), *gcount = scalar(b, 9), *all = scalar(b, 10),
-         *invalid = scalar(b, 11), *fcount = scalar(b, 12),
-         *radial = scalar(b, 13);
+    auto *groups = array(b, point ? 0 : 1, f);
+    auto *c = array(b, point ? 1 : 5, PrimitiveType::i64, 1);
+    auto *origin = array(b, point ? 2 : 6, f, 1);
+    auto *selected = array(b, point ? 3 : 7, i32, 1);
+    const int control = point ? 4 : 8;
+    auto *n = scalar(b, control), *gcount = scalar(b, control+1),
+         *all = scalar(b, control+2), *invalid = scalar(b, control+3),
+         *fcount = scalar(b, control+4);
     {
       auto *loop = b.create_range_for(
           b.get_int32(0),
@@ -204,11 +213,13 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
     // A whole-view input change can invalidate every live calculation. The
     // ordinary stable tick has range end zero, not a scan with flag branches.
     {
-      auto *trigger = b.create_logical_or(
-          b.create_logical_or(all, invalid),
-          b.create_logical_and(
+      auto *trigger = b.create_logical_or(all, invalid);
+      if (!point) {
+        auto *radial = scalar(b, 13);
+        trigger = b.create_logical_or(trigger,b.create_logical_and(
               radial,
               b.create_cmp_ne(read(b, origin, {b.get_int32(7)}), real(b, 0))));
+      }
       auto *loop = b.create_range_for(
           b.get_int32(0), b.create_select(trigger, n, b.get_int32(0)), false,
           threads);
@@ -222,10 +233,13 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
                                                                            p)),
             true));
       count(b, c, InvalidatedSlots);
-      auto live = b.get_if_guard(
-          b.create_if(b.create_cmp_gt(read(b, particles, cell(b, kMass, p)),
-                                      real(b, 0))),
-          true);
+      std::optional<IRBuilder::IfGuard> live;
+      if (!point) {
+        auto *particles = array(b, 0, f);
+        live.emplace(b,
+            b.create_if(b.create_cmp_gt(read(b, particles, cell(b, kMass, p)),real(b, 0))),
+            true);
+      }
       particle_activity.activate(b, p);
     }
     {
@@ -247,10 +261,11 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
       centroids.activate(b, g);
     }
     // Motion history is maintained only within the native active traversal.
-    {
+    if (!point) {
       auto *loop = b.create_struct_for(particle_activity.cells, false, threads);
       auto guard = b.get_loop_guard(loop);
       auto *p = b.get_loop_index(loop);
+      auto *ps = array(b, 2, i32), *pd = array(b, 3, f);
       write(b, ps, cell(b, PriorMoving, p), read(b, ps, cell(b, Moving, p)));
       write(b, ps, cell(b, Moving, p), b.get_int32(0));
       for (int axis = 0; axis < 3; ++axis)
@@ -258,12 +273,11 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
     }
     kernels[0] = engine::CompiledKernel(
         r, "activity_begin_" + std::to_string(particle_activity.cells->id),
-        b.extract_ir(),
-        {fa, fa, ia, fa, ia, cv, fv, iv, integer, integer, integer, integer,
-         integer, integer},
+        b.extract_ir(),point ? std::vector<engine::Param>{fa,cv,fv,iv,integer,integer,integer,integer,integer}
+                            : std::vector<engine::Param>{fa,fa,ia,fa,ia,cv,fv,iv,integer,integer,integer,integer,integer,integer},
         engine::MathMode::Strict);
   }
-  {
+  if (!point) {
     IRBuilder b;
     auto *ps = array(b, 0, i32), *c = array(b, 1, PrimitiveType::i64, 1),
          *a_offsets = array(b, 2, i32), *a_order = array(b, 3, i32, 1),
@@ -296,7 +310,7 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
         "activity_contact_touch_" + std::to_string(particle_activity.cells->id),
         b.extract_ir(), {ia, cv, ia, iv, ia, iv, ia}, engine::MathMode::Strict);
   }
-  {
+  if (!point) {
     IRBuilder b;
     auto *ratios = transactional() ? array(b, 10, PrimitiveType::u64, 1) : nullptr;
     auto *particles = array(b, 0, f), *groups = array(b, 1, f),
@@ -367,7 +381,7 @@ std::array<engine::CompiledKernel, 6> Activity::build_kernels(
             transactional()),
         engine::MathMode::Strict);
   }
-  {
+  if (!point) {
     IRBuilder b;
     auto *particles = array(b, 0, f), *groups = array(b, 1, f),
          *edges = array(b, 2, i32), *shares = array(b, 3, PrimitiveType::f32),
@@ -497,8 +511,10 @@ void Activity::reset() {
   const auto zero = [&](Ndarray &a, std::size_t n) {
     engine::upload(a, zero_workspace_.data(), n * sizeof(int));
   };
-  zero(*particle_flags, ParticleStateCount * std::size_t(std::max(p_, 1)));
-  zero(*particle_delta, 3 * std::size_t(std::max(p_, 1)) * (wide() ? 2 : 1));
+  if (!direct_targets()) {
+    zero(*particle_flags, ParticleStateCount * std::size_t(std::max(p_, 1)));
+    zero(*particle_delta, 3 * std::size_t(std::max(p_, 1)) * (wide() ? 2 : 1));
+  }
   zero(*group_flags, GroupStateCount * std::size_t(std::max(g_, 1)));
   zero(*group_delta, 6 * std::size_t(std::max(g_, 1)) * (wide() ? 2 : 1));
   const std::array<std::int64_t, TrialCounterCount> count_zero{};
@@ -604,8 +620,10 @@ void Activity::index(const std::vector<int> &edges,
   };
   one(p_, e_, elive, edges, kEdgeParticle, *particle_offsets, *particle_edges);
   one(g_, e_, elive, edges, kEdgeGroup, *group_offsets, *group_edges);
-  one(p_, k_, klive, contacts, kContactA, *contact_a_offsets, *contact_a_edges);
-  one(p_, k_, klive, contacts, kContactB, *contact_b_offsets, *contact_b_edges);
+  if (!direct_targets()) {
+    one(p_, k_, klive, contacts, kContactA, *contact_a_offsets, *contact_a_edges);
+    one(p_, k_, klive, contacts, kContactB, *contact_b_offsets, *contact_b_edges);
+  }
 }
 
 void Activity::begin(Harness &h,
@@ -616,6 +634,22 @@ void Activity::begin(Harness &h,
   auto &kernel = target ? target->kernel(TickKernel::Begin) : begin_;
   auto call = kernel.invocation(bool(prepared_));
   auto &ctx = call.get();
+  if (direct_targets()) {
+    if (!ctx.prepared) {
+      h.bind(ctx,0,h.group_array_.get(),h.group_values_,{kGroupFieldCount,std::max(g_,1)});
+      ctx.set_arg_ndarray({1},*counters);
+      ctx.set_arg_ndarray({2},*focus);
+      ctx.set_arg_ndarray({3},*selected_slots_array_);
+      if (target) target->redirect(TickKernel::Begin,ctx);
+    }
+    engine::argument_int(ctx,4,p_);
+    engine::argument_int(ctx,5,g_);
+    engine::argument_int(ctx,6,all);
+    engine::argument_int(ctx,7,invalid);
+    engine::argument_int(ctx,8,int(selected_groups_.size()));
+    kernel.launch(ctx);
+    return;
+  }
   if (!ctx.prepared) {
     h.bind(ctx, 0, h.particle_array_.get(), h.particle_values_,
            {kParticleFieldCount, std::max(p_, 1)});

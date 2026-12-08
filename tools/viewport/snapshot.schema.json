@@ -125,7 +125,7 @@
     "particles": {
       "type": "array", "items": {
         "type": "object", "additionalProperties": false,
-        "required": ["id", "definition", "slot", "position", "radius", "mass", "exact_mass", "binding", "level", "exposure", "aggregate", "label"],
+        "required": ["id", "definition", "slot", "position", "exact_mass", "binding", "level", "exposure", "aggregate", "label"],
         "properties": {
           "id": {"type": "string", "minLength": 1},
           "definition": {"type": "string", "minLength": 1},

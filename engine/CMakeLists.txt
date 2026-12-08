@@ -414,6 +414,9 @@ target_link_libraries(record_map_test PRIVATE engine_support)
 add_test(NAME record_map_padded COMMAND record_map_test --records 70 --span 1048576 --cycles 32)
 add_test(NAME record_map_direct COMMAND record_map_test --records 70 --span 1048576 --cycles 32 --direct)
 add_test(NAME record_map_working_set COMMAND record_map_test --records 4096 --span 16777216 --cycles 32)
+add_test(NAME record_map_windowed_batch COMMAND record_map_test --windowed-batch)
+set_tests_properties(record_map_windowed_batch PROPERTIES
+    ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 120)
 set_tests_properties(record_map_padded record_map_direct record_map_working_set PROPERTIES
     ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 300)
 
@@ -678,7 +681,10 @@ if(HCP_WITH_VIEWPORT)
       foreach(path bulk direct)
         add_test(NAME retained_membership_decision_${workers}_${path}
             COMMAND retained_membership_decision_test ${workers} ${path})
-        set_tests_properties(retained_membership_decision_${workers}_${path} PROPERTIES
+        add_test(NAME retained_independent_removal_${workers}_${path}
+            COMMAND retained_membership_decision_test ${workers} ${path} --independent-removal)
+        set_tests_properties(retained_membership_decision_${workers}_${path}
+            retained_independent_removal_${workers}_${path} PROPERTIES
             ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 300)
       endforeach()
     endforeach()

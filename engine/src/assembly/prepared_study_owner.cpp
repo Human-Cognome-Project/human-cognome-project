@@ -83,9 +83,8 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
       }
       try {
         owner->lod_=reserve_unique<PreparedLodWorkspace>(domain,[&](auto *p){
-          ::new(static_cast<void*>(p))PreparedLodWorkspace(*owner,*alternative->source,
-              std::move(other.plan),editable_occurrences,fixed_character,alternative->initially_live,
-              alternative->initial_clones,work);
+          ::new(static_cast<void*>(p))PreparedLodWorkspace(*owner,*alternative,
+              std::move(other.plan),editable_occurrences,fixed_character,work);
         });
         if (owner->lod_->catalogue_edits_) {
           owner->lod_->sides_[0].plan = std::move(owner->plan_);
@@ -267,6 +266,7 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
   const auto rows = associations(authorization,handle).read();
   ActiveReport report;
   report.handle = handle_;
+  report.direct_targets = h_.prepared_storage().capacity.direct_targets();
   report.prepared_generation = generation_;
   report.prepared_completed_tick = h_.prepared_storage().completed_ticks;
   if(lod_)report.prepared_exposure=lod_->exposure();
@@ -306,7 +306,7 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
     mapping.particles.push_back({std::move(occurrence),body.exact_mass,{},{},0,0});
   }
   const auto &s = h_.prepared_storage();
-  if (report.recipe_version == 3) {
+  if (report.recipe_version == 3 || s.capacity.independent_fields()) {
     std::vector<std::string> ids(mapping.capacity);
     for (const auto &body : mapping.particles)
       ids.at(body.occurrence.slot) = std::string(body.occurrence.id);

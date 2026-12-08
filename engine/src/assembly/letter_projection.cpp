@@ -361,12 +361,14 @@ LetterProjection project_recipe(const warm::Bundle &b,const warm::Uuid &study) {
   for (const auto &source : used) {
     const auto &id = source.get();
     const auto &t = *tools.at(id);
-    const auto &g =
-        *std::find_if(b.geometry.begin(), b.geometry.end(),
-                      [&](const auto &v) { return v.object == id; });
-    Definition d{InputText(warm::key(id)), *t.mass, point(g.centroid), {}, {}};
-    for (const auto &s : g.spheres)
-      d.components.push_back({point(s.centre), s.radius});
+    Definition d{InputText(warm::key(id)), *t.mass, {}, {}, {}};
+    const auto geometry = std::find_if(b.geometry.begin(), b.geometry.end(),
+                                      [&](const auto &v) { return v.object == id; });
+    if (geometry != b.geometry.end()) {
+      d.centroid = point(geometry->centroid);
+      for (const auto &s : geometry->spheres)
+        d.components.push_back({point(s.centre), s.radius});
+    }
     for (const auto &p : t.parents)
       d.parents.push_back(
           {InputText(warm::key(p.target.object)), p.ordinal, p.contribution});

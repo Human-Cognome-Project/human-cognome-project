@@ -48,8 +48,10 @@ function resize() {
 let displayReference = [0, 0, 0], shift = [0, 0, 0];
 const offset = () => shift.some(v => v !== 0);
 const place = point => shift.every(v => v === 0) ? point : point.map((v, i) => v + shift[i]);
+let pointRadius = 0.001;
+const displayRadius = particle => particle.radius > 0 ? particle.radius : pointRadius;
 function frame(particles, target = null) {
-  particles = particles.map(p => ({position: place(p.position), radius: p.radius}));
+  particles = particles.map(p => ({position: place(p.position), radius: displayRadius(p)}));
   const bounds = boundsFor(particles), centre = target ?? (particles.length === 1 ? particles[0].position : bounds.centre);
   let radius = 0.001;
   for (const p of particles) radius = Math.max(radius, Math.hypot(...p.position.map((v, i) => v - centre[i])) + (p.radius ?? 0));
@@ -74,8 +76,8 @@ function inspect(p) {
       'Conceptual LoD': p.level, Binding: `${p.binding} · ${binding.role} · ${binding.units} units`,
       Exposure: p.exposure, 'Aggregate context': p.aggregate})) row($('details'), label, value);
     for (const [label, value] of Object.entries(intentDetails(snapshot, p))) row($('details'), label, value);
-    highlight.visible = p.radius !== null && p.radius > 0 && drawn.includes(p);
-    highlight.position.fromArray(place(p.position)); highlight.scale.setScalar(p.radius ?? 0);
+    highlight.visible = drawn.includes(p);
+    highlight.position.fromArray(place(p.position)); highlight.scale.setScalar(displayRadius(p));
   } else highlight.visible = false;
   for (const button of $('objects').children) button.setAttribute('aria-pressed', String(button.dataset.id === p?.id));
   render();
@@ -101,23 +103,25 @@ function updateDisplay() {
   const start = performance.now();
   const result = selectParticles(snapshot, {level: $('level').value, exposure: $('exposure').value, text: $('search').value});
   matched = result.matched; drawn = result.drawable;
+  pointRadius = Math.max(boundsFor(snapshot.particles).radius / 125, 0.0001) *
+    Number($('point-size').value);
   if (mesh) { scene.remove(mesh); mesh.dispose(); mesh = null; }
   if (drawn.length) {
     mesh = new THREE.InstancedMesh(geometry, material, drawn.length);
     const transform = new THREE.Object3D(), colour = new THREE.Color();
     drawn.forEach((p, i) => {
-      transform.position.fromArray(place(p.position)); transform.scale.setScalar(p.radius); transform.updateMatrix();
+      transform.position.fromArray(place(p.position)); transform.scale.setScalar(displayRadius(p)); transform.updateMatrix();
       mesh.setMatrixAt(i, transform.matrix); mesh.setColorAt(i, colour.set(massColour(p.mass, ranges.get(p.level))));
     });
     mesh.computeBoundingSphere(); scene.add(mesh);
   }
   $('counts').textContent = `${snapshot.particles.length} total · ${matched.length} matched · ${drawn.length} drawable`;
-  $('omissions').textContent = `${snapshot.particles.length - matched.length} filtered out · ${result.unavailable} missing extent · ${result.zero} zero radius. Camera culling is separate; no display cap.`;
+  $('omissions').textContent = `${snapshot.particles.length - matched.length} filtered out · ${result.points} point markers`;
   $('objects').replaceChildren();
   for (const p of matched) {
     const button = document.createElement('button'); button.dataset.id = p.id; button.setAttribute('role', 'listitem');
     button.textContent = `${p.label || 'Unlabelled'} · LoD ${p.level}`;
-    const small = document.createElement('small'); small.textContent = `${p.id} · ${p.radius === null ? 'extent unavailable' : p.radius === 0 ? 'zero radius' : p.exposure}`;
+    const small = document.createElement('small'); small.textContent = `${p.id} · ${p.exposure}`;
     button.append(small); button.addEventListener('click', () => inspect(p)); $('objects').append(button);
   }
   // Re-resolve by occurrence ID: a live update supplies new objects for the same identity.
@@ -253,6 +257,7 @@ $('file').addEventListener('change', async event => {
 });
 for (const id of ['level', 'exposure']) $(id).addEventListener('change', updateDisplay);
 $('search').addEventListener('input', updateDisplay);
+$('point-size').addEventListener('input', updateDisplay);
 $('frame-all').addEventListener('click', () => snapshot && frame(matched));
 $('frame-selection').addEventListener('click', () => selection && frame([selection]));
 $('focus').addEventListener('click', () => snapshot && frame(snapshot.particles, place(snapshot.frame.camera_target)));

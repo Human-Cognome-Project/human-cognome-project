@@ -50,21 +50,23 @@ Stmt *plus(IRBuilder &b, Stmt *i, int n) {
 // speculative out-of-bounds reads of either input on CPU and CUDA.
 Stmt *body(IRBuilder &b, ArgLoadStmt *particles, ArgLoadStmt *starts,
            ArgLoadStmt *validation, int f, Stmt *row, DataType type,
-           NumericalProfile profile) {
+           NumericalProfile profile, bool point = false) {
   auto *v = b.create_local_var(type);
   auto *state = read(b, validation, {row});
   auto *branch = b.create_if(b.create_cmp_gt(state, b.get_int32(1)));
   {
     auto guard = b.get_if_guard(branch, true);
+    auto *command = b.create_sub(state, b.get_int32(2));
+    auto *value = read(b, starts, point ? std::vector<Stmt *>{command,b.get_int32(f)}
+                                       : cell(b,f,command));
     b.create_local_store(
         v,
         profile.wide() && f <= kPosZ
             ? detail::publish_position(
                   b,
-                  read(b, starts,
-                       cell(b, f, b.create_sub(state, b.get_int32(2)))),
+                  value,
                   profile.body_fraction_bits)
-            : b.create_cast(read(b, starts, cell(b, f, b.create_sub(state, b.get_int32(2)))), type));
+            : b.create_cast(value,type));
   }
   {
     auto guard = b.get_if_guard(branch, false);
@@ -92,7 +94,8 @@ void finite(IRBuilder &b, ArgLoadStmt *status, Stmt *v, bool wide,
 void Harness::prepare_update_execution() {
   auto &s = *prepared_;
   const auto f = real_type(), i = PrimitiveType::i32;
-  const auto input_type = detail::real_type(profile_.transactional());
+  const bool point = s.capacity.direct_targets();
+  const auto input_type = point ? f : detail::real_type(profile_.transactional());
   const auto fixture = engine::Param::array(input_type, 2);
   const auto fv = engine::Param::array(f), fa = engine::Param::array(f, 2),
              iv = engine::Param::array(i), ia = engine::Param::array(i, 2),
@@ -160,7 +163,7 @@ void Harness::prepare_update_execution() {
             auto *member = read(b, edges, cell(b, kEdgeParticle, first));
             b.create_local_store(anchor[axis],
                                  body(b, particles, starts, v, kPosX + axis,
-                                      member, f, profile_));
+                                      member, f, profile_, point));
           }
         }
         {
@@ -170,7 +173,9 @@ void Harness::prepare_update_execution() {
           auto member_guard = b.get_loop_guard(members);
           auto *edge = read(b, order, {b.get_loop_index(members)});
           auto *member = read(b, edges, cell(b, kEdgeParticle, edge));
-          auto *m = b.create_mul(
+          auto *m = point
+              ? static_cast<Stmt *>(b.create_cast(read(b,ratios,{edge}),f))
+              : b.create_mul(
               body(b, particles, starts, v, kMass, member, f, profile_),
               profile_.transactional()
                   ? detail::source_ratio(b, ratios, edge, std::max(edges_, 1), f)
@@ -190,7 +195,7 @@ void Harness::prepare_update_execution() {
                     b.create_local_load(weighted[axis]),
                     b.create_mul(
                         m, b.create_sub(body(b, particles, starts, v,
-                                             kPosX + axis, member, f, profile_),
+                                             kPosX + axis, member, f, profile_, point),
                                         b.create_local_load(anchor[axis])))));
         }
         auto *m = b.create_local_load(mass);
@@ -272,7 +277,7 @@ void Harness::prepare_update_execution() {
       put(b, out, 14 * gs + 8, real(b, 1));
     }
     put(b, out, 14 * gs, real(b, 0));
-    {
+    if (!point) {
       auto *loop =
           b.create_range_for(b.get_int32(0), b.get_int32(p), false, 1, 0, true);
       auto guard = b.get_loop_guard(loop);
@@ -300,15 +305,16 @@ void Harness::prepare_update_execution() {
   {
     IRBuilder b;
     auto *particles = array(b, 0, f, 2), *groups = array(b, 1, f, 2),
-         *determined = array(b, 2, f), *universal = array(b, 3, f),
-         *ps = array(b, 4, i, 2), *pd = array(b, 5, f, 2),
-         *flags = array(b, 6, i, 2), *gd = array(b, 7, f, 2),
-         *focus = array(b, 8, f), *derived = array(b, 9, f),
-         *v = array(b, 10, i), *starts = array(b, 11, input_type, 2),
-         *dest = array(b, 12, i), *status = array(b, 14, i);
-    auto *radial = b.create_arg_load({13}, i, false, 0);
+         *determined = point ? nullptr : array(b, 2, f),
+         *universal = point ? nullptr : array(b, 3, f),
+         *ps = point ? nullptr : array(b, 4, i, 2),
+         *pd = point ? nullptr : array(b, 5, f, 2),
+         *flags = array(b, point ? 2 : 6, i, 2), *gd = array(b, point ? 3 : 7, f, 2),
+         *focus = array(b, point ? 4 : 8, f), *derived = array(b, point ? 5 : 9, f),
+         *v = array(b, point ? 6 : 10, i), *starts = array(b, point ? 7 : 11, input_type, 2),
+         *dest = array(b, point ? 8 : 12, i);
     auto *hierarchy =
-        live ? static_cast<Stmt *>(b.create_arg_load({15}, i, false, 0))
+        live ? static_cast<Stmt *>(b.create_arg_load({point ? 9 : 15}, i, false, 0))
              : b.get_int32(0);
     {
       auto *loop =
@@ -319,36 +325,43 @@ void Harness::prepare_update_execution() {
       {
         auto retired = b.get_if_guard(
             b.create_if(b.create_cmp_eq(state, b.get_int32(-1))), true);
-        for (int field = 0; field < kParticleFieldCount; ++field)
+        for (int field = 0; field < particle_components_; ++field)
           write(b, particles, cell(b, field, row), real(b, 0));
-        write(b, determined, {row}, real(b, 0));
-        for (int j = 0; j < 2; ++j)
-          write(b, ps, cell(b, j, row), b.get_int32(0));
-        for (int j = 0; j < 3; ++j) write(b, pd, cell(b, j, row), real(b, 0));
+        if (!point) {
+          write(b, determined, {row}, real(b, 0));
+          for (int j = 0; j < 2; ++j)
+            write(b, ps, cell(b, j, row), b.get_int32(0));
+          for (int j = 0; j < 3; ++j) write(b, pd, cell(b, j, row), real(b, 0));
+        }
         activity_->particle_activity.deactivate(b, row);
       }
       {
         auto fresh = b.get_if_guard(
             b.create_if(b.create_cmp_gt(state, b.get_int32(1))), true);
         auto *command = b.create_sub(state, b.get_int32(2));
-        for (int field = 0; field < kForceX; ++field)
+        for (int field = 0; field < (point ? kPositionComponents : kForceX); ++field) {
+          auto *value = read(b, starts, point ? std::vector<Stmt *>{command,b.get_int32(field)}
+                                             : cell(b,field,command));
           write(b, particles, cell(b, field, target),
                 profile_.wide() && field <= kPosZ
                     ? detail::publish_position(
-                          b, read(b, starts, cell(b, field, command)),
+                          b, value,
                           profile_.body_fraction_bits)
-                    : b.create_cast(read(b, starts, cell(b, field, command)), f));
-        auto new_claim = b.get_if_guard(b.create_if(b.create_cmp_lt(
-            read(b,v,{plus(b,row,n)}),b.get_int32(2))),true);
-        for (int field = kForceX; field < kParticleFieldCount; ++field)
-          write(b,particles,cell(b,field,target),
-                b.create_cast(read(b,starts,cell(b,field,command)),f));
-        // Test adapter supplies a validated initial determiner.
-        write(b, determined, {target}, b.create_cast(read(b, starts, cell(b, 11, command)), f));
-        for (int j = 0; j < 2; ++j)
-          write(b, ps, cell(b, j, target), b.get_int32(0));
-        for (int j = 0; j < 3; ++j)
-          write(b, pd, cell(b, j, target), real(b, 0));
+                    : b.create_cast(value, f));
+        }
+        if (!point) {
+          auto new_claim = b.get_if_guard(b.create_if(b.create_cmp_lt(
+              read(b,v,{plus(b,row,n)}),b.get_int32(2))),true);
+          for (int field = kForceX; field < kParticleFieldCount; ++field)
+            write(b,particles,cell(b,field,target),
+                  b.create_cast(read(b,starts,cell(b,field,command)),f));
+          // Test adapter supplies a validated initial determiner.
+          write(b, determined, {target}, b.create_cast(read(b, starts, cell(b, 11, command)), f));
+          for (int j = 0; j < 2; ++j)
+            write(b, ps, cell(b, j, target), b.get_int32(0));
+          for (int j = 0; j < 3; ++j)
+            write(b, pd, cell(b, j, target), real(b, 0));
+        }
         activity_->particle_activity.activate(b, target);
       }
     }
@@ -388,27 +401,30 @@ void Harness::prepare_update_execution() {
     }
     // Rebuild U in actual native record order, after retired rows are zeroed.
     // Keep old U in scratch to decide global radial invalidation.
-    put(b, derived, 14 * gs, get(b, universal, 0));
-    put(b, universal, 0, real(b, 0));
-    {
-      auto *loop =
-          b.create_range_for(b.get_int32(0), b.get_int32(p), false, 1, 0, true);
-      auto guard = b.get_loop_guard(loop);
-      auto *row = b.get_loop_index(loop);
-      auto present = b.get_if_guard(
-          b.create_if(detail::NativeSet{s.particles.bindings().presence}.active(
-              b, row)),
-          true);
-      put(b, universal, 0,
-          b.create_add(get(b, universal, 0),
-                       read(b, particles, cell(b, kMass, row))));
+    Stmt *global = b.get_int32(0);
+    if (!point) {
+      put(b, derived, 14 * gs, get(b, universal, 0));
+      put(b, universal, 0, real(b, 0));
+      {
+        auto *loop =
+            b.create_range_for(b.get_int32(0), b.get_int32(p), false, 1, 0, true);
+        auto guard = b.get_loop_guard(loop);
+        auto *row = b.get_loop_index(loop);
+        auto present = b.get_if_guard(
+            b.create_if(detail::NativeSet{s.particles.bindings().presence}.active(
+                b, row)),
+            true);
+        put(b, universal, 0,
+            b.create_add(get(b, universal, 0),
+                         read(b, particles, cell(b, kMass, row))));
+      }
+      finite(b, array(b,14,i), get(b, universal, 0), profile_.wide());
+      global = b.create_logical_and(
+          b.create_arg_load({13},i,false,0),
+          b.create_logical_or(
+              b.create_cmp_ne(get(b, universal, 0), get(b, derived, 14 * gs)),
+              b.create_cmp_ne(get(b, derived, 14 * gs + 8), real(b, 0))));
     }
-    finite(b, status, get(b, universal, 0), profile_.wide());
-    auto *global = b.create_logical_and(
-        radial,
-        b.create_logical_or(
-            b.create_cmp_ne(get(b, universal, 0), get(b, derived, 14 * gs)),
-            b.create_cmp_ne(get(b, derived, 14 * gs + 8), real(b, 0))));
     {
       auto *loop =
           b.create_range_for(b.get_int32(0), b.get_int32(p), false, threads);
@@ -424,8 +440,9 @@ void Harness::prepare_update_execution() {
     }
     for (int j = 0; j < 11; ++j)
       put(b, focus, j, get(b, derived, 14 * gs + 1 + j));
-    std::vector<engine::Param> commit_parameters{
-        fa, fa, fv, fv, ia, fa, ia, fa, fv, fv, iv, fixture, iv, integer, iv};
+    auto commit_parameters = point
+        ? std::vector<engine::Param>{fa,fa,ia,fa,fv,fv,iv,fixture,iv}
+        : std::vector<engine::Param>{fa,fa,fv,fv,ia,fa,ia,fa,fv,fv,iv,fixture,iv,integer,iv};
     if (live)
       commit_parameters.push_back(integer);
     update_commit_ = engine::CompiledKernel(
@@ -475,7 +492,7 @@ void Harness::launch_update_candidate(bool hierarchy) {
   auto &ctx = call.get();
   if (!ctx.prepared) {
     bind(ctx, 0, particle_array_.get(), particle_values_,
-         {kParticleFieldCount, std::max(particles_, 1)});
+         {particle_components_, std::max(particles_, 1)});
     bind(ctx, 1, group_array_.get(), group_values_,
          {kGroupFieldCount, std::max(groups_, 1)});
     ctx.set_arg_ndarray({2}, *s.candidate_edges_array);
@@ -499,30 +516,35 @@ void Harness::launch_update_candidate(bool hierarchy) {
 }
 void Harness::launch_update_commit(bool hierarchy) {
   auto &s = *prepared_;
+  const bool point = s.capacity.direct_targets();
   auto call = update_commit_.invocation(true);
   auto &ctx = call.get();
   if (!ctx.prepared) {
     bind(ctx, 0, particle_array_.get(), particle_values_,
-         {kParticleFieldCount, std::max(particles_, 1)});
+         {particle_components_, std::max(particles_, 1)});
     bind(ctx, 1, group_array_.get(), group_values_,
          {kGroupFieldCount, std::max(groups_, 1)});
-    auto &d = particles_ ? determined_values_ : empty_determined_values_;
-    bind(ctx, 2, determined_array_.get(), d, {std::max(particles_, 1)});
-    bind(ctx, 3, universal_array_.get(), universal_values_, {1});
-    ctx.set_arg_ndarray({4}, *activity_->particle_flags);
-    ctx.set_arg_ndarray({5}, *activity_->particle_delta);
-    ctx.set_arg_ndarray({6}, *activity_->group_flags);
-    ctx.set_arg_ndarray({7}, *activity_->group_delta);
-    ctx.set_arg_ndarray({8}, *activity_->focus);
-    ctx.set_arg_ndarray({9}, *s.derived_array);
-    ctx.set_arg_ndarray({10}, *s.validation_array);
-    ctx.set_arg_ndarray({11}, *s.new_rows_array);
-    ctx.set_arg_ndarray({12}, *s.destinations_array);
-    ctx.set_arg_ndarray({14}, *s.candidate_status_array);
+    if (!point) {
+      auto &d = particles_ ? determined_values_ : empty_determined_values_;
+      bind(ctx, 2, determined_array_.get(), d, {std::max(particles_, 1)});
+      bind(ctx, 3, universal_array_.get(), universal_values_, {1});
+      ctx.set_arg_ndarray({4}, *activity_->particle_flags);
+      ctx.set_arg_ndarray({5}, *activity_->particle_delta);
+      ctx.set_arg_ndarray({14}, *s.candidate_status_array);
+    }
+    const int first = point ? 2 : 6;
+    ctx.set_arg_ndarray({first}, *activity_->group_flags);
+    ctx.set_arg_ndarray({first+1}, *activity_->group_delta);
+    ctx.set_arg_ndarray({first+2}, *activity_->focus);
+    ctx.set_arg_ndarray({first+3}, *s.derived_array);
+    ctx.set_arg_ndarray({first+4}, *s.validation_array);
+    ctx.set_arg_ndarray({first+5}, *s.new_rows_array);
+    ctx.set_arg_ndarray({first+6}, *s.destinations_array);
   }
-  engine::argument_int(ctx, 13, previous_parameters_.reach_strength != 0);
+  if (!point)
+    engine::argument_int(ctx, 13, previous_parameters_.reach_strength != 0);
   if (s.capacity.limits()[Budget::LiveResponses])
-    engine::argument_int(ctx, 15, hierarchy);
+    engine::argument_int(ctx, point ? 9 : 15, hierarchy);
   update_commit_.launch(ctx);
 }
 
@@ -768,6 +790,7 @@ UpdateResult Harness::update_prepared_impl(
   }
   auto &s = *prepared_;
   const bool independent = s.capacity.independent_fields();
+  const bool point = s.capacity.direct_targets();
   const bool bootstrap = mode == PreparedUpdateMode::BootstrapProjection ||
                          mode == PreparedUpdateMode::BootstrapPreflight ||
                          mode == PreparedUpdateMode::BootstrapCommit;
@@ -778,11 +801,15 @@ UpdateResult Harness::update_prepared_impl(
   answer.generation = s.generation;
   // New starts have a single call lifetime, including rejected batches.
   struct StartsGuard {
-    detail::RealBuffer &rows;
+    detail::PreparedStorage &storage;
     ~StartsGuard() {
-      for (std::size_t i = 0; i < rows.size(); ++i) rows[i] = 0;
+      if (storage.capacity.direct_targets())
+        storage.staged_points = 0;
+      else
+        for (std::size_t i=0;i<storage.new_row_values.size();++i)
+          storage.new_row_values[i] = 0;
     }
-  } starts_guard{s.new_row_values};
+  } starts_guard{s};
   const auto reject = [&](UpdateStatus status) {
     answer.status = status;
     return answer;
@@ -894,7 +921,8 @@ UpdateResult Harness::update_prepared_impl(
         ++candidate.particles;
         break;
       case UpdateOp::ReweightParticle: {
-        if (!composed_commit || !independent || !refresh || !cmd.exact_mass)
+        if (!composed_commit || !independent || !refresh || !cmd.exact_mass ||
+            (point && c>=s.staged_points))
           return reject(UpdateStatus::Unsupported);
         const auto h=cmd.first.handle;
         if (cmd.first.command>=0 || !h.context || h.record<0 || h.record>=p ||
@@ -995,7 +1023,9 @@ UpdateResult Harness::update_prepared_impl(
           (headers[row].record >= 0 && headers[row].address == cmd.address))
         return reject(UpdateStatus::InvalidInput);
     }
-    if (particle && mode == PreparedUpdateMode::FixtureCommit) {
+    if (particle && point && c>=s.staged_points)
+      return reject(UpdateStatus::InvalidInput);
+    if (particle && !point && mode == PreparedUpdateMode::FixtureCommit) {
       for (int field = 0; field < 12; ++field)
         if (!std::isfinite(s.new_row_values[field * std::size_t(bs) + c]) ||
             (profile_.transactional() &&
@@ -1285,7 +1315,7 @@ UpdateResult Harness::update_prepared_impl(
            s.candidate_edges.size() * sizeof(int));
     upload(*s.candidate_shares_array, s.candidate_shares.data(),
            s.candidate_shares.size() * sizeof(float));
-    if (mode == PreparedUpdateMode::FixtureCommit)
+    if (!point && mode == PreparedUpdateMode::FixtureCommit)
       upload(*s.new_rows_array, s.new_row_values.data(),
              s.new_row_values.bytes());
     upload(*s.candidate_offsets_array, offsets, 2 * gs * sizeof(int));
@@ -1455,8 +1485,9 @@ UpdateResult Harness::update_prepared_impl(
              edge_int_data.size() * sizeof(int));
       upload(*edge_float_array_, edge_float_data.data(),
              edge_float_data.size() * sizeof(float));
-      upload(*contact_int_array_, contact_int_data.data(),
-             contact_int_data.size() * sizeof(int));
+      if (!point)
+        upload(*contact_int_array_, contact_int_data.data(),
+               contact_int_data.size() * sizeof(int));
     }
     activity_->index(edge_int_data, contact_int_data);
     answer.index_visits +=

@@ -92,6 +92,7 @@ enum ParticleField {
   kForceZ,
   kParticleFieldCount
 };
+inline constexpr int kPositionComponents = 3;
 
 enum GroupField {
   // Read by the force pass: the centroid as of the end of the previous tick.
@@ -181,6 +182,7 @@ class Harness {
   int particle_count() const {
     return particles_;
   }
+  int particle_components() const { return particle_components_; }
   int group_count() const {
     return groups_;
   }
@@ -261,6 +263,8 @@ class Harness {
                            const Parameters64 &,
                            std::uint64_t tick_work = UINT64_MAX,
                            std::uint64_t geometry_work = UINT64_MAX);
+  // Borrowed completed output, valid until the next mutation of the execution.
+  TickPositionView position_updates(const TickResult &) const;
   PlacementResult query_prepared_placement(std::uint64_t expected_generation,
                                            const UpdateCommand *proposal,
                                            std::size_t command_count,
@@ -514,6 +518,7 @@ class Harness {
   engine::Runtime *runtime_;
   NumericalProfile profile_;
   int particles_;
+  int particle_components_;
   int groups_;
   int edges_;
   int contacts_;

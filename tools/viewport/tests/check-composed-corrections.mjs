@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
-import {parseSnapshot} from '../model.mjs';
+import {pointFrame} from './check-composed-point-frame.mjs';
 
 const [mode, path] = process.argv.slice(2);
 const events = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line));
@@ -17,7 +17,7 @@ const identity = frames[0].observation.capture;
 const near = (actual, expected) => actual.forEach((value, axis) =>
   assert(Math.abs(value - expected[axis]) <= 2e-7 * Math.max(1, Math.abs(value), Math.abs(expected[axis]))));
 for (const event of frames) {
-  const snapshot = parseSnapshot(JSON.stringify(event.observation));
+  const snapshot = pointFrame(event);
   if (mode !== 'composed-cover') assert.equal(event.status, 'ok');
   assert.equal(snapshot.source.kind, 'retained_warm_to_active');
   assert.equal(snapshot.numerics.profile, 'retained_f32');
@@ -98,7 +98,7 @@ if (mode === 'composed-sparse') {
   assert.equal(contribution.ordinal, 1);
   assert.equal(contribution.exact_count, '2');
   assert.deepEqual(particle(residual, root).position, particle(before, b).position);
-  assert.deepEqual(native(residual, root).velocity, native(before, b).velocity);
+  assert.equal(particle(residual, root).exact_mass, particle(before, b).exact_mass);
   assert.deepEqual(exact(childOnly), exact(before));
   assert.equal(childOnly.source_occurrences.some(row => row.id === root), false);
   assert.deepEqual(particle(childOnly, b).position, particle(before, b).position);
@@ -107,8 +107,9 @@ if (mode === 'composed-sparse') {
     assert.deepEqual(particle(event, a).position, particle(before, a).position);
   }
   const mean = (left, right) => left.map((value, i) => (value + right[i]) / 2);
-  near(particle(refolded, root).position, mean(particle(childOnly, a).position, particle(childOnly, b).position));
-  near(native(refolded, root).velocity, mean(native(childOnly, a).velocity, native(childOnly, b).velocity));
+  assert.deepEqual(particle(refolded, root).position,
+    mean(particle(childOnly, a).position, particle(childOnly, b).position).map(Math.fround));
+  assert.equal(particle(refolded, root).exact_mass, '4');
   assert.deepEqual(exact(refolded), new Map([[root, '4']]));
   assert.deepEqual(exact(ticked), exact(refolded));
   assert.deepEqual(ticked.observation.execution.body_records, refolded.observation.execution.body_records);
@@ -154,8 +155,8 @@ if (mode === 'composed-sparse') {
     {id: a, ordinal: 1, exact_share: '1'});
   const mean = (left, right) => left.map((value, i) => (value + right[i]) / 2);
   assert.notDeepEqual(particle(fullTick, first).position, particle(fullTick, second).position);
-  near(particle(folded, a).position, mean(particle(fullTick, first).position, particle(fullTick, second).position));
-  near(native(folded, a).velocity, mean(native(fullTick, first).velocity, native(fullTick, second).velocity));
+  assert.deepEqual(particle(folded, a).position,
+    mean(particle(fullTick, first).position, particle(fullTick, second).position).map(Math.fround));
   assert.equal(particle(folded, a).exact_mass, '2');
   assert.deepEqual(foldedTick.observation.execution.body_records, folded.observation.execution.body_records);
   console.log('Verified the separated same-entry sibling, surviving positive residual and conserved branch centre through disclosure and refold.');

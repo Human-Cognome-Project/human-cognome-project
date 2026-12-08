@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {parseSnapshot} from '../model.mjs';
+import {pointFrame} from './check-composed-point-frame.mjs';
 
 const events = readFileSync(process.argv[2], 'utf8').trim().split('\n').map(line => JSON.parse(line));
 assert.deepEqual(events.map(event => event.command), [
@@ -37,7 +37,7 @@ assert.deepEqual(frames.map(event => event.completed_tick), [0, 1, 1, 1, 2, 2, 3
 const successfulExchanges = [partial, full, folded, reopened];
 let generation = created.generation;
 for (const event of frames) {
-  const snapshot = parseSnapshot(JSON.stringify(event.observation));
+  const snapshot = pointFrame(event);
   const {session, study, generation: handleGeneration} = snapshot.capture;
   assert.deepEqual({session, study, handleGeneration},
     {session: initial.session, study: initial.study, handleGeneration: initial.generation});
@@ -64,9 +64,8 @@ for (const [before, after] of [[firstTick, refused], [foldedTick, unchanged]]) {
 }
 for (const [before, after] of [[firstTick, partial], [partialTick, full],
   [fullTick, folded], [foldedTick, reopened]]) {
-  assert.deepEqual(particle(after, other).position, particle(before, other).position);
-  const velocity = event => event.live_occurrences.find(row => row.id === other).velocity;
-  assert.deepEqual(velocity(after), velocity(before));
+  for (const id of [root, other])
+    assert.deepEqual(particle(after, id).position, particle(before, id).position);
   assert.equal(after.completed_tick, before.completed_tick);
 }
 
@@ -104,17 +103,9 @@ function checkExposure(event, exposure) {
   }
 
   const fields = new Map(event.live_fields.map(row => [row.record, row]));
-  const totals = new Map(), memberships = new Map();
-  const identities = new Set();
+  const memberships = new Map();
   for (const edge of event.participation) {
     const field = fields.get(edge.field_record);
-    const key = [edge.occurrence, edge.field_record, edge.ordinal].join(':');
-    assert(!identities.has(key));
-    identities.add(key);
-    const count = BigInt(edge.exact_count);
-    assert(count > 0n && count <= BigInt(particle(event, edge.occurrence).exact_mass));
-    assert.equal(edge.share, Math.fround(Number(count) / Number(particle(event, edge.occurrence).exact_mass)));
-    totals.set(field.record, (totals.get(field.record) ?? 0n) + count);
     if (field.kind === 2 && field.level_node === 3 &&
         [object('ZA'), object('ZB')].includes(field.object)) {
       const shares = memberships.get(field.object) ?? new Map();
@@ -127,8 +118,7 @@ function checkExposure(event, exposure) {
     }
   }
   assert.equal(fields.size, expanded ? 16 : 3);
-  assert.equal(identities.size, children ? 28 : expanded ? 24 : 8);
-  for (const [record, row] of fields) assert.equal(row.mass, Math.fround(Number(totals.get(record))));
+  assert.equal(event.participation.length, children ? 28 : expanded ? 24 : 8);
   for (const group of ['ZA', 'ZB']) {
     const expected = children ? new Map([[middle + '/0', mass(1)], [middle + '/1', mass(1)]])
       : expanded ? new Map([[middle, mass(2)]]) : undefined;

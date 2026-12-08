@@ -116,13 +116,14 @@ try {
   const synthetic = structuredClone(native);
   delete synthetic.execution; // Fabricated UI values carry no native execution attestation.
   synthetic.capture = {...synthetic.capture, generation: '12345678-1234-1234-1234-123456789abc', label: 'UI validation fixture'};
-  synthetic.particles[0].radius = null; synthetic.particles[1].radius = 0;
+  delete synthetic.particles[0].radius; synthetic.particles[1].radius = 0;
   synthetic.particles[2].mass = null; synthetic.particles[2].exact_mass = '9223372036854775811';
   synthetic.particles[2].label = '<img src=x onerror=alert(1)> "é"\n';
   await load(synthetic); await waitStudy(synthetic.capture.study, synthetic.capture.generation, synthetic.capture.tick);
   current = await state();
-  check(current.drawn.length === native.particles.length - 2, 'missing/zero extent not invented');
-  check((await page.locator('#omissions').textContent()).includes('1 missing extent · 1 zero radius'), 'visible omitted counts');
+  check(current.drawn.length === native.particles.length, 'missing and zero extents display as points');
+  check(current.drawn[0].radius > 0 && current.drawn[1].radius > 0, 'point marker size lives in the viewer');
+  check((await page.locator('#omissions').textContent()).includes('2 point markers'), 'visible point marker count');
   check((await page.locator('#level').inputValue()) === '' && !current.selected, 'generation replacement clears filter/selection');
   await page.locator('#search').fill(synthetic.particles[2].id);
   await page.locator('#objects button').first().click();

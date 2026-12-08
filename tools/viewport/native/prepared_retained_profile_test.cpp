@@ -5,6 +5,7 @@
 #include "field/cascade_source.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <map>
 #include <tuple>
@@ -69,6 +70,164 @@ void composed_budget() {
         retried.generation==edit.expected_generation+1 && retried.claims.particles_peak==4,
         "composed exchange retry failed");
   std::cout << "PASS: composed admission and exchange refused genuine capacity shortfalls and retried\n";
+}
+void point_targets() {
+  using namespace assembly;
+  const auto owner=warm::new_uuid(), epoch=warm::new_uuid();
+  warm::Bundle recipe;
+  recipe.ref={warm::new_uuid(),warm::new_uuid()};
+  recipe.owner=recipe.creator=owner;
+  recipe.recipe_version=3;
+  recipe.nodes={{-1,warm::ScaleRole::Root,1.}};
+  for (int i=0;i<6;++i) {
+    const auto object=letter_fixture::object(letter_fixture::floor_address(3000+i));
+    recipe.tools.push_back({{object,warm::new_uuid()},epoch,"point-target-control",{},1,{},{},owner});
+    if (i<3) {
+      recipe.structural_occurrences.push_back({{std::uint64_t(i+1),{}},object,0});
+      recipe.selections.push_back({std::uint64_t(i+1),warm::Exposure::Aggregate,{}});
+    }
+  }
+  recipe.tools[0].member_of={recipe.tools[3].ref,recipe.tools[4].ref,recipe.tools[5].ref};
+  recipe.tools[1].member_of={recipe.tools[3].ref};
+  auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  for (const auto profile : {field::NumericalProfile::retained(),field::NumericalProfile::trial()}) {
+    ActiveSession session(settings);
+    auto request=viewport::retained_population_submission(source,field::HostPath::CpuDirect,0,{},
+        field::PreparedMotion::DirectTarget,profile);
+    auto &pose=request.restart.emplace();
+    for (const auto &body : request.bindings.bodies)
+      pose.positions.push_back({body.occurrence.source,body.definition,1.,
+          {body.occurrence.source.entry==2 ? 18. : 2.,0.,0.}});
+    const auto admitted=session.submit_prepared(std::move(request),owner);
+    check(admitted.handle.has_value(),"geometry-free point restore failed");
+    const auto &handle=*admitted.handle;
+    const auto before=viewport::observe(session,owner,handle);
+    const auto x=[](const auto &state,std::size_t i) {
+      return state.report.particle_value(state.body_records.at(i).record);
+    };
+    check(before.body_records.size()==3 && x(before,0)==2 && x(before,2)==2 &&
+          before.body_records[0].record!=before.body_records[2].record,
+          "co-located points lost separate claims");
+    const auto &report=before.report;
+    const auto body_scalars=profile.wide() ? report.particles64.size() : report.particles.size();
+    check(body_scalars==std::size_t(field::kPositionComponents)*report.prepared.capacity &&
+          report.determined.empty() && report.determined64.empty(),
+          "ordinary body observation must carry three position lanes");
+    std::uint64_t local_weight=0, remote_weight=0;
+    const std::string_view recipient=before.report.prepared.particles[0].occurrence.id;
+    for (const auto &row : before.report.prepared.participation) {
+      if (row.occurrence!=recipient) continue;
+      const auto centre=before.report.group_value(row.group);
+      check(centre==2 || centre==10,"unexpected terminal point in geometry-free control");
+      (centre==2 ? local_weight : remote_weight)+=row.exact_count;
+    }
+    check(local_weight==3 && remote_weight==1,"coincident target weights were lost");
+    field::Parameters64 parameters;
+    parameters.dt=1;
+    const auto tick=session.tick_prepared(handle,owner,parameters);
+    const auto after=viewport::observe(session,owner,handle);
+    check(tick.status==field::TickStatus::Ok && x(after,0)==4 && x(after,2)==2,
+          "point tick did not publish the weighted average");
+    std::cout << "point_targets,wide=" << profile.wide() << ",xyz=4,coincident_weight=3 PASS\n";
+  }
+}
+void invalid_point_target() {
+  using namespace assembly;
+  const auto owner=warm::new_uuid(), epoch=warm::new_uuid();
+  warm::Bundle recipe;
+  recipe.ref={warm::new_uuid(),warm::new_uuid()};
+  recipe.owner=recipe.creator=owner;
+  recipe.recipe_version=3;
+  recipe.nodes={{-1,warm::ScaleRole::Root,1.}};
+  constexpr int bodies=7, shared=7, first_distant=8;
+  for (int i=0;i<12;++i) {
+    const auto object=letter_fixture::object(letter_fixture::floor_address(3000+i));
+    recipe.tools.push_back({{object,warm::new_uuid()},epoch,"invalid-point-control",
+        {},i==1?2U:1U,{},{},owner});
+    if (i<bodies) {
+      recipe.structural_occurrences.push_back({{std::uint64_t(i+1),{}},object,0});
+      recipe.selections.push_back({std::uint64_t(i+1),warm::Exposure::Aggregate,{}});
+    }
+  }
+  for (int i=0;i<3;++i)
+    recipe.tools[i].member_of={recipe.tools[shared].ref};
+  // Each distant centroid has a finite midpoint. Only body 3 adds all four
+  // distant offsets, overflowing FP32 on X while its other lanes stay finite.
+  for (int i=0;i<4;++i) {
+    recipe.tools[2].member_of.push_back(recipe.tools[first_distant+i].ref);
+    recipe.tools[3+i].member_of={recipe.tools[first_distant+i].ref};
+  }
+  const auto shared_field=warm::key(recipe.tools[shared].ref.object);
+  auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  for (auto path : {field::HostPath::CpuDirect,field::HostPath::BulkCopy}) {
+    engine::InstanceSettings settings;
+    settings.read_environment=false;
+    settings.cpu_threads=2;
+    ActiveSession session(settings);
+    auto request=viewport::retained_population_submission(source,path,0,{},
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+    const std::array<field::FrameAnchor,3> starts{{{0,0,0},{8,4,-4},{20,-4,12}}};
+    auto &restart=request.restart.emplace();
+    for (const auto &body : request.bindings.bodies) {
+      const auto index=body.occurrence.source.entry-1;
+      restart.positions.push_back({body.occurrence.source,body.definition,1.,
+          index<starts.size() ? starts[index] : field::FrameAnchor{std::ldexp(1.f,127),0,0}});
+    }
+    const auto admitted=session.submit_prepared(std::move(request),owner);
+    check(admitted.handle.has_value(),"invalid target control admission failed");
+    const auto &handle=*admitted.handle;
+    const auto prior=viewport::observe(session,owner,handle);
+    const auto &faulting_body=prior.body_records.at(2);
+    const auto first=session.tick_prepared(handle,owner,{});
+    check(first.status==field::TickStatus::Ok && first.completed_ticks==1 &&
+          first.positions && first.positions->invalid==1 && first.positions->changed==6 &&
+          first.positions->validated_xyz_bytes==84 && first.positions->published_xyz_bytes==72 &&
+          first.positions->delivered_bytes==100,"position-local fault blocked completion or miscounted results");
+    const auto updates=session.position_updates(handle,owner,first);
+    bool valid=false, invalid=false;
+    for (std::size_t i=0;i<updates.size();++i) {
+      const auto row=updates.at(i);
+      if (field::detail::same_handle(row.body,prior.body_records[0]))
+        valid=row.xyz==std::optional{std::array{4.5f,0.5f,0.5f}};
+      if (field::detail::same_handle(row.body,faulting_body))
+        invalid=!row.xyz;
+    }
+    check(valid && invalid,"completed batch lost the valid move or the failing identity");
+    const auto after=viewport::observe(session,owner,handle);
+    const auto &r=after.report;
+    for (int axis=0;axis<3;++axis)
+      check(r.particle_value(axis*r.prepared.capacity+after.body_records[2].record)==starts[2][axis],
+            "the entire invalid triple must be retained");
+    const auto field=std::find_if(r.prepared.groups.begin(),r.prepared.groups.end(),
+        [&](const auto &group){ return group.value==shared_field; });
+    check(field!=r.prepared.groups.end(),"shared field absent");
+    const auto slot=std::size_t(field-r.prepared.groups.begin());
+    const auto stride=r.prepared.groups.size();
+    check(r.group_value(slot)==10.375 && r.group_value(stride+slot)==0.375 &&
+          r.group_value(2*stride+slot)==2.375 && r.group_value(3*stride+slot)==4,
+          "centroid did not use valid changes and the invalid member's retained share");
+    const auto second=session.tick_prepared(handle,owner,{});
+    check(second.status==field::TickStatus::Ok && second.completed_ticks==2 &&
+          second.positions && !second.positions->invalid,"second point tick did not complete without faults");
+    // The six unit-weight targets give offset sums of 3*2^126, 10.375 and
+    // -27.625 in FP32. Apply them to C's retained start and round for publication.
+    constexpr std::array recovered_xyz{0x1p125f,-0x1.22aaacp1f,0x1.d95558p2f};
+    const auto recovered=session.position_updates(handle,owner,second);
+    bool woke=false;
+    for (std::size_t i=0;i<recovered.size();++i) {
+      const auto row=recovered.at(i);
+      if (field::detail::same_handle(row.body,faulting_body))
+        woke=row.xyz==std::optional{recovered_xyz};
+    }
+    check(woke,"changed incident fields did not publish the expected recovery for the faulting body");
+    bool stale=false;
+    try { session.position_updates(handle,owner,first); }
+    catch (const std::invalid_argument &) { stale=true; }
+    check(stale,"reused output storage accepted a historical completion");
+  }
 }
 void composed_restart_cover() {
   using namespace assembly;
@@ -244,6 +403,11 @@ void run(int workers, field::HostPath path) {
 }
 int main(int argc, char **argv) {
   try {
+    if (argc==2 && std::string_view(argv[1])=="--point-targets") {
+      point_targets();
+      invalid_point_target();
+      return 0;
+    }
     if (argc==2 && std::string_view(argv[1])=="--composed-budget") {
       composed_budget();
       return 0;

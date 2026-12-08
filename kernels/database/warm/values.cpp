@@ -269,9 +269,10 @@ void validate(const Bundle &b) {
              occurrences.emplace(o.id, o).second,
          "invalid/duplicate occurrence path");
     const auto it = tools.find(key(o.definition));
-    need(it != tools.end() && it->second->mass && *it->second->mass > 0 &&
-             geometry.count(key(o.definition)),
-         "missing live mass/geometry");
+    need(it != tools.end() && it->second->mass && *it->second->mass > 0,
+         "missing live definition mass");
+    if (b.recipe_version == 1)
+      need(geometry.count(key(o.definition)), "missing live geometry");
   };
   if (b.recipe_version == 1)
     for (const auto &o : b.occurrences) {

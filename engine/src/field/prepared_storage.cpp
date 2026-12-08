@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 #include "engine/transfer.h"
 #include "field/centroid_cascade.h"
@@ -27,25 +30,48 @@ std::size_t physical(std::size_t n) {
 }
 PreparedCapacity checked_storage(engine::Runtime &runtime,
                                  const PreparedCapacity &capacity) {
-  if (capacity.command_capacity() > (std::uint64_t{1} << 20))
-    throw std::invalid_argument(
-        "prepared native batch exceeds supported command axis");
   const auto required = PreparedStorage::required_scratch(
-      capacity.limits(), runtime.on_cuda(), capacity.profile(), capacity.hierarchy_mode());
+      capacity.limits(), runtime.on_cuda(), capacity.profile(), capacity.hierarchy_mode(),
+      capacity.motion(),capacity.owned_positions());
   if (required > capacity.limits()[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          capacity.limits()[Budget::ScratchBytes]});
+#if defined(__linux__)
+  // An explicit process limit bounds even the minimum typed host backing.
+  // The address space may contain other allocations as well.
+  rlimit memory{};
+  if (!runtime.on_cuda() && getrlimit(RLIMIT_AS,&memory)==0 && memory.rlim_cur!=RLIM_INFINITY) {
+    const auto workspace=PreparedStorage::workspace_bytes(capacity.limits(),capacity.profile(),
+        capacity.hierarchy_mode(),capacity.motion(),capacity.owned_positions());
+    if (workspace>memory.rlim_cur)
+      throw CapacityError({Budget::ScratchBytes,workspace,memory.rlim_cur});
+  }
+#endif
   return capacity;
 }
 }  // namespace
 
 std::vector<StorageExtent> PreparedStorage::workspace_layout(
-    const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode) {
+    const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
+    bool owned_positions) {
   const PreparedCapacity validate(l, profile, mode, profile.retained_float()
-      ? PreparedMotion::DirectTarget : PreparedMotion::ForceVelocity);
+      ? PreparedMotion::DirectTarget : motion,owned_positions);
+  const bool point = validate.direct_targets();
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
              f = l[Budget::Focus], b = validate.command_capacity();
+  constexpr std::uint64_t axis=INT32_MAX;
+  const auto check_axis=[&](Budget budget,std::uint64_t units,std::uint64_t maximum) {
+    if (units>maximum) throw CapacityError({budget,units,maximum});
+  };
+  // Flat allocation axes and signed offset arithmetic in the native views.
+  check_axis(Budget::ScratchBytes,(2*p+g+e+c)*sizeof(int),axis*sizeof(int));
+  check_axis(Budget::Fields,g,(axis-12)/14);
+  if (l[Budget::LiveResponses]) {
+    check_axis(Budget::CascadeNodes,l[Budget::CascadeNodes],axis/10);
+    check_axis(Budget::CascadeReferences,l[Budget::CascadeReferences],axis/2);
+    check_axis(Budget::LiveResponses,l[Budget::LiveResponses],axis/4);
+  }
   std::vector<StorageExtent> result;
   const auto extent = [&](const char *name, std::size_t n, std::size_t bytes,
                           std::size_t copies) {
@@ -70,7 +96,8 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   extent("resolved-references", b, sizeof(engine::RecordHandle), 1);
   // Sentinels belong to each of the eight separate logical CSR arrays.
   extent("prospective-csr",
-         6 * physical(p) + 2 * physical(g) + 2 * physical(e) + 2 * physical(c),
+         (point ? 2 : 6) * physical(p) + 2 * physical(g) + 2 * physical(e) +
+             (point ? 0 : 2 * physical(c)),
          sizeof(int), 1);
   extent("csr-counts", std::max(p, g), sizeof(int), 1);
   extent("csr-cursors", std::max(p, g), sizeof(int), 1);
@@ -84,21 +111,25 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   extent("candidate-group-order", e, sizeof(int), 1);
   extent("destination-records", p + g, sizeof(int), 2);
   extent("native-claim-inputs", 3 * physical(b), sizeof(int), 1);
-  extent("new-fixture-rows", 12 * physical(b), profile.transactional() ? sizeof(double) : sizeof(float), 2);
+  if (point)
+    extent("admission-positions", kPositionComponents * physical(p), profile.bytes(), 2);
+  else
+    extent("new-fixture-rows", 12 * physical(b), profile.transactional() ? sizeof(double) : sizeof(float), 2);
   extent("candidate-status", 1, sizeof(int), 2);
-  extent("inspection-motion", 3 * physical(p) + 6 * physical(g),
+  extent("inspection-motion", (point ? 0 : 3 * physical(p)) + 6 * physical(g),
          profile.bytes(), 1);
-  extent("inspection-state", 2 * (physical(p) + physical(g)), sizeof(int), 1);
+  extent("inspection-state", 2 * ((point ? 0 : physical(p)) + physical(g)), sizeof(int), 1);
   extent("inspection-focus", 11, profile.bytes(), 1);
   extent("inspection-flags", p + g, sizeof(int), 2);
   extent("inspection-counts", 4, sizeof(std::int64_t), 2);
   extent("activity-reset-zeros",
-         (profile.wide() ? 2 : 1) * std::max(3 * physical(p), 6 * physical(g)),
+         (profile.wide() ? 2 : 1) * std::max(point ? 0 : 3 * physical(p), 6 * physical(g)),
          sizeof(int), 1);
   extent("selected-focus-host", f, sizeof(int),
          2);  // slots and sorted selection, no backend blob copy
-  extent("map-batch-buffers", 3 + 10 * physical(b), sizeof(std::int64_t),
+  extent("map-batch-buffers", 3 + 10 * engine::PreparedRecordMap::transport_rows(b), sizeof(std::int64_t),
          4);  // two maps, host+backend
+  if (b) extent("map-batch-key-validation", b, sizeof(int), 2);
   extent("map-single-command-buffers", 10, sizeof(std::int64_t),
          2);  // two maps, backend only
   if (l[Budget::GeometryWork]) {
@@ -119,16 +150,17 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   if (profile.transactional())
     extent("live-source-ratios-and-cohort-flags", 2 * physical(e) + physical(g),
            sizeof(std::uint64_t), 4);
-  if (!profile.retained_float()) CentroidCascade::append_layout(l, result);
-  LiveHierarchy::append_layout(l, profile, result);
-  TickExecution::append_layout(l, profile, result);
+  if (!point) CentroidCascade::append_layout(l, result);
+  LiveHierarchy::append_layout(validate, result);
+  TickExecution::append_layout(validate, result);
   Placement::append_layout(validate, result);
   return result;
 }
 std::size_t PreparedStorage::workspace_bytes(const BudgetDemand &l,
-                                             NumericalProfile profile, PreparedHierarchyMode mode) {
+    NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
+    bool owned_positions) {
   std::size_t result = 0;
-  for (const auto &entry : workspace_layout(l, profile, mode))
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions))
     add(result, entry.bytes);
   return result;
 }
@@ -139,7 +171,7 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
                                                    bool wide,
                                                    bool live,
                                                    bool ticks,
-                                                   bool placement) {
+                                                   bool placement, bool owned_positions) {
   // Seven Harness signatures: 8+12+11+12+3+12+5 = 63 parameters.
   // Six Activity signatures: 14+10+7+13+1+0 = 45. Two maps, each with
   // mutate/find/batch signatures: 12. Inspection: 2. Total 122, 20 contexts.
@@ -163,12 +195,14 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
                         (cascade && weighted ? 2 : 0) + (wide ? 6 : 0) +
                         (live ? 92 + 2 + 46 + 32 + 6 : 0) + (live && ticks ? 31 : 0) +
                         (ticks ? (live ? 531 : 417) : 0) + (placement ? 101 : 0) +
-                        (placement && live ? 51 + (ticks ? 13 : 0) : 0),
+                        (placement && live ? 51 + (ticks ? 13 : 0) : 0) +
+                        (owned_positions ? 12 : 0),
                     contexts = 22 + (geometry ? 4 : 0) + (cascade ? 2 : 0) +
                                (live ? 7 : 0) + (live && ticks ? 3 : 0) +
                                (ticks ? (live ? 34 : 31) : 0) +
                                (placement ? 9 : 0) +
-                               (placement && live ? 6 + (ticks ? 1 : 0) : 0),
+                               (placement && live ? 6 + (ticks ? 1 : 0) : 0) +
+                               (owned_positions ? 1 : 0),
                     abi_per_arg = 24;
   using Scalar = taichi::lang::LaunchContextBuilder::Prepared::Scalar;
   using Array = taichi::lang::LaunchContextBuilder::ArrayBinding;
@@ -178,9 +212,10 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
                : 0);
 }
 std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
-                                              NumericalProfile profile, PreparedHierarchyMode mode) {
-  auto result = workspace_bytes(l, profile, mode);
-  for (const auto &entry : workspace_layout(l, profile, mode))
+    NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
+    bool owned_positions) {
+  auto result = workspace_bytes(l, profile, mode, motion,owned_positions);
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions))
     if (entry.count > (std::size_t{1} << 30))
       throw std::invalid_argument(
           "prepared typed workspace exceeds supported axis");
@@ -188,7 +223,8 @@ std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
                   cuda, l[Budget::GeometryWork] != 0,
                   l[Budget::CascadeNodes] != 0, l[Budget::CascadeCoverage] != 0,
                   profile.transactional(), l[Budget::LiveResponses] != 0,
-                  l[Budget::TickWork] != 0, l[Budget::PlacementWork] != 0));
+                  l[Budget::TickWork] != 0, l[Budget::PlacementWork] != 0,
+                  owned_positions));
   return result;
 }
 PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
@@ -203,16 +239,19 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
              int(c.command_capacity())) {
   const auto &l = capacity.limits();
   const auto profile = capacity.profile();
+  const bool point = capacity.direct_targets();
   const auto p = physical(l[Budget::Particles]),
              g = physical(l[Budget::Fields]),
              e = physical(l[Budget::Participation]),
              k = physical(l[Budget::Contacts]), f = physical(l[Budget::Focus]),
              b = physical(c.command_capacity());
-  const auto required = required_scratch(l, r.on_cuda(), profile, capacity.hierarchy_mode());
+  const auto required = required_scratch(l, r.on_cuda(), profile, capacity.hierarchy_mode(),
+      capacity.motion(),capacity.owned_positions());
   if (required > l[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          l[Budget::ScratchBytes]});
-  manifest = workspace_layout(l, profile, capacity.hierarchy_mode());
+  manifest = workspace_layout(l, profile, capacity.hierarchy_mode(), capacity.motion(),
+      capacity.owned_positions());
   particle_headers.resize(p);
   prospective_particles.resize(p);
   source_masses.resize(p);
@@ -231,7 +270,7 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   results.resize(b);
   retired.resize(b);
   resolved.resize(b);
-  prospective_csr.resize(6 * p + 2 * g + 2 * e + 2 * k);
+  prospective_csr.resize((point ? 2 : 6) * p + 2 * g + 2 * e + (point ? 0 : 2 * k));
   counts.resize(std::max(p, g));
   cursors.resize(std::max(p, g));
   validation.resize(physical(2 * l[Budget::Particles] + l[Budget::Fields] +
@@ -245,11 +284,11 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   candidate_shares.resize(e);
   if (l[Budget::LiveResponses])
     refresh_origins.resize(e);
-  new_row_values.configure(profile.transactional());
-  new_row_values.resize(12 * b);
-  inspection_state.resize(2 * (p + g));
+  new_row_values.configure(point ? profile.wide() : profile.transactional());
+  new_row_values.resize(point ? kPositionComponents * p : 12 * b);
+  inspection_state.resize(2 * ((point ? 0 : p) + g));
   inspection_motion_values.configure(profile.wide());
-  inspection_motion_values.resize(3 * p + 6 * g);
+  inspection_motion_values.resize((point ? 0 : 3 * p) + 6 * g);
   using namespace taichi::lang;
   const auto array = [&](DataType type, int rows, int n) {
     return std::make_unique<Ndarray>(
@@ -263,8 +302,9 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   destinations_array = array(PrimitiveType::i32, 1, int(destinations.size()));
   candidate_edges_array = array(PrimitiveType::i32, 2, int(e));
   candidate_shares_array = array(PrimitiveType::f32, 1, int(e));
-  new_rows_array = array(
-      profile.transactional() ? PrimitiveType::f64 : PrimitiveType::f32, 12, int(b));
+  new_rows_array = array(new_row_values.wide() ? PrimitiveType::f64 : PrimitiveType::f32,
+                         point ? int(p) : 12,
+                         point ? kPositionComponents : int(b));
   candidate_status_array = array(PrimitiveType::i32, 1, 1);
   candidate_offsets_array = array(PrimitiveType::i32, 2, int(g));
   candidate_order_array = array(PrimitiveType::i32, 1, int(e));

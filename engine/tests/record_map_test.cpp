@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iostream>
 #include <new>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -70,7 +71,75 @@ bool same_handle(const engine::RecordHandle &a, const engine::RecordHandle &b) {
   return a.context == b.context && a.incarnation == b.incarnation &&
          a.address == b.address && a.record == b.record;
 }
+int windowed_batch() {
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  engine::Runtime runtime(settings);
+  const auto window=engine::PreparedRecordMap::transport_rows(8192);
+  const int count=int(window+1);
+  engine::PreparedRecordMap map(runtime,2*count,count+1,count);
+  const auto survivor=map.define(count+1,1);
+  require(survivor.status==RecordStatus::Ok,"could not prepare the surviving record");
+  auto addresses=std::vector<int>(count);
+  std::iota(addresses.begin(),addresses.end(),1);
+  std::vector<int> kinds(count,2);
+  std::vector<engine::RecordResult> answers(count);
+  addresses.back()=addresses.front();
+  require(map.define_batch(addresses.data(),kinds.data(),count,answers.data())==RecordStatus::AlreadyDefined &&
+          map.size()==1 && map.generation()==1,"duplicate between windows changed the map");
+  addresses.back()=survivor.handle.address;
+  require(map.define_batch(addresses.data(),kinds.data(),count,answers.data())==RecordStatus::AlreadyDefined &&
+          map.size()==1 && map.generation()==1 && map.lookup(addresses.front()).status==RecordStatus::NotFound,
+          "late native define refusal published an earlier window");
+  addresses.back()=count;
+  require(map.define_batch(addresses.data(),kinds.data(),count,answers.data())==RecordStatus::Ok &&
+          map.size()==std::size_t(count+1) && map.generation()==2,"define windows did not publish once");
+  std::vector<engine::RecordHandle> handles;
+  for (int i=0;i<count;++i) {
+    const auto &answer=answers[i];
+    require(answer.status==RecordStatus::Ok && answer.handle.address==addresses[i] &&
+            answer.handle.incarnation==std::uint64_t(i+2) && answer.kind==2,
+            "define window reordered claims");
+    handles.push_back(answer.handle);
+  }
+  ++handles.back().incarnation;
+  require(map.release_batch(handles.data(),count,answers.data())==RecordStatus::Stale &&
+          map.size()==std::size_t(count+1) && map.generation()==2 &&
+          same_handle(map.inspect(handles.front()).handle,handles.front()),
+          "late native release refusal retired an earlier window");
+  --handles.back().incarnation;
+  require(map.release_batch(handles.data(),count,answers.data())==RecordStatus::Ok &&
+          map.generation()==3 && map.size()==1 &&
+          same_handle(map.inspect(survivor.handle).handle,survivor.handle),
+          "release windows did not publish once with the survivor intact");
+  std::cout<<"record_map_windows,logical_records="<<count<<",transport_rows="<<window<<" PASS\n";
+  auto stale=map.prepare_growth(4*count,count+2,count+2);
+  require(stale->bindings().record_capacity==count+2 &&
+          map.bindings().record_capacity==count+1 &&
+          map.set_kind(survivor.handle,3).status==RecordStatus::Ok &&
+          !map.publish_growth(*stale),"stale growth replaced a newer committed map");
+  stale.reset();
+  auto growth=map.prepare_growth(4*count,count+2,count+2);
+  require(map.publish_growth(*growth) && !map.publish_growth(*growth) &&
+          growth->bindings().record_capacity==count+1 &&
+          map.bindings().record_capacity==count+2 && map.generation()==4 && map.size()==1,
+          "prepared growth did not publish exactly once");
+  const auto retained=map.inspect(survivor.handle);
+  require(retained.status==RecordStatus::Ok && retained.kind==3 &&
+          same_handle(retained.handle,survivor.handle) &&
+          map.inspect(handles.front()).status==RecordStatus::Stale,
+          "growth changed a live claim or revived a retired claim");
+  const auto added=map.define(2*count,4);
+  require(added.status==RecordStatus::Ok && added.handle.context==survivor.handle.context &&
+          added.handle.incarnation==std::uint64_t(count+2) && map.generation()==5,
+          "grown backing did not admit a fresh address/incarnation");
+  std::cout<<"record_map_growth,stale_prepare_refused=1,old_records="<<count+1
+           <<",new_records="<<count+2<<",survivor_claim_preserved=1 PASS\n";
+  return 0;
+}
 int run(int argc, char **argv) {
+  if (argc==2 && std::string(argv[1])=="--windowed-batch") return windowed_batch();
   int records = 70, span = 1048576, cycles = 32;
   bool cuda = false, direct = false;
   for (int i = 1; i < argc; ++i) {

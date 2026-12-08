@@ -89,6 +89,7 @@ class Activity {
   PreparedStorage *prepared_{};
   bool wide() const;
   bool transactional() const;
+  bool direct_targets() const;
   taichi::lang::Stmt *real(taichi::lang::IRBuilder &b, double x) const {
     return real_constant(b, wide(), x);
   }

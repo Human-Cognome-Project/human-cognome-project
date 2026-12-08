@@ -99,13 +99,18 @@ test('stable independent per-level ranges, equal/unknown handling, zero is known
   assert.equal(massColour(selected.matched[0].mass, ranges.get(0)), colour);
   f.particles[0].mass = 0; assert.equal(rangesFor(f).get(0).min, 0);
 });
-test('filters count missing/zero extent and preserve captured data', () => {
+test('missing and zero extents produce selectable points and preserve captured data', () => {
   const f = fixture(), before = JSON.stringify(f), selected = selectParticles(f);
-  assert.equal(selected.matched.length, 5); assert.equal(selected.drawable.length, 3);
-  assert.equal(selected.zero, 1); assert.equal(selected.unavailable, 1);
+  assert.equal(selected.matched.length, 5); assert.equal(selected.drawable.length, 5);
+  assert.equal(selected.points, 2);
   assert.equal(selectParticles(f, {level: '1'}).matched.length, 1);
   assert.equal(selectParticles(f, {exposure: 'parts'}).matched.length, 0);
   assert.equal(JSON.stringify(f), before);
+  delete f.particles[2].radius;
+  delete f.particles[2].mass;
+  const point = parseSnapshot(JSON.stringify(f)).particles[2];
+  assert.ok(selectParticles(f).drawable.some(p => p.id === point.id));
+  assert.equal(rangesFor(f).get(0).unknown, 1);
 });
 test('large reference remains separate; focus uses current weighted fields', () => {
   const f = fixture(); f.frame.reference = [2 ** 60, 0, 0];
@@ -145,7 +150,7 @@ test('malformed, unsupported and mixed identities are rejected', () => {
   const mutations = [f => f.version = 2, f => f.capture.tick = 3, f => f.capture.tick = '18446744073709551616',
     f => f.capture.phase = 'post_tick', f => f.particles[0].radius = -1, f => f.particles[0].position[0] = Infinity,
     f => f.particles[1].id = f.particles[0].id, f => f.particles[1].slot = 0, f => f.particles[0].id = 'other/0',
-    f => f.particles[0].binding = 99, f => f.particles[0].level = 9, f => delete f.particles[0].radius,
+    f => f.particles[0].binding = 99, f => f.particles[0].level = 9,
     f => f.particles[0].position[0] = 1e100, f => f.particles[0].radius = 0.1];
   for (const mutate of mutations) { const f = fixture(); mutate(f); assert.throws(() => validateSnapshot(f)); }
   assert.throws(() => parseSnapshot('{broken'));
