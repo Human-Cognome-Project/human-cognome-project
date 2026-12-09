@@ -1,0 +1,49 @@
+#pragma once
+
+#include <algorithm>
+#include <stdexcept>
+#include <vector>
+
+#include "taichi/program/ndarray.h"
+#include "taichi/rhi/public_device.h"
+
+namespace field::detail {
+// The prepared layout stores each component contiguously. Growth changes the
+// component stride while the live record numbers stay fixed.
+template<class T>
+void copy_retained_rows(const std::vector<T> &source, std::vector<T> &target,
+                        std::size_t columns = 1) {
+  const auto old_stride = source.size() / columns;
+  const auto stride = target.size() / columns;
+  if (stride < old_stride || source.size() % columns || target.size() % columns)
+    throw std::logic_error("incompatible retained host extents");
+  for (std::size_t column = 0; column < columns; ++column)
+    std::copy_n(source.begin() + column * old_stride, old_stride,
+                target.begin() + column * stride);
+}
+
+inline void copy_retained_array(const taichi::lang::Ndarray &source,
+                                taichi::lang::Ndarray &target) {
+  const auto from = source.get_device_allocation();
+  const auto to = target.get_device_allocation();
+  const auto &old_shape = source.shape;
+  const auto &shape = target.shape;
+  if (!from.device || from.device != to.device || from == to ||
+      source.dtype != target.dtype || old_shape.size() != shape.size() ||
+      old_shape.empty() || old_shape.size() > 2 ||
+      (old_shape.size() == 2 && old_shape.front() != shape.front()) ||
+      old_shape.back() > shape.back())
+    throw std::logic_error("incompatible retained native extents");
+  const auto element = source.get_element_size();
+  const auto old_stride = old_shape.back() * element;
+  const auto stride = shape.back() * element;
+  const auto columns = shape.size() == 2 ? shape.front() : 1;
+  if (stride == old_stride) {
+    from.device->memcpy_internal(to.get_ptr(), from.get_ptr(), columns * stride);
+    return;
+  }
+  for (int column = 0; column < columns; ++column)
+    from.device->memcpy_internal(to.get_ptr(column * stride),
+                                 from.get_ptr(column * old_stride), old_stride);
+}
+}  // namespace field::detail

@@ -63,6 +63,8 @@ class PreparedStorage {
 
   static std::size_t command_workspace_bytes(std::size_t commands);
   PreparedStorage(engine::Runtime &runtime, const PreparedCapacity &capacity);
+  void check_growth_overlap(const PreparedCapacity &) const;
+  void copy_retained_source_from(const PreparedStorage &);
   bool prepare_commands(std::size_t count, BudgetFailure &failure);
   BudgetFailure check(const PreparedCounts &counts, std::size_t batch,
                       bool bootstrap = false) const;

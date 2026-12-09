@@ -14,10 +14,20 @@
 #include <iostream>
 #include <map>
 #include <new>
+#include <numeric>
 #include <string_view>
 
 namespace field::testing {
 struct TickExecutionAccess {
+  static std::unique_ptr<Harness> prepare_growth(const Harness &h, const PreparedCapacity &capacity) {
+    return h.prepare_retained_growth(capacity);
+  }
+  static UpdateResult admit_point(Harness &h, const std::vector<UpdateCommand> &commands,
+                                 const PlacementIntrinsic &body, const LiveRefreshSpec &hierarchy) {
+    const FrameAnchor start{2, -1, 3};
+    return h.stage_current_admission(h.prepared_->generation,commands.data(),commands.size(),&body,1,
+        hierarchy,UINT64_MAX,1,UINT64_MAX,true,false,nullptr,0,nullptr,0,nullptr,0,&start);
+  }
   static std::vector<std::int32_t> evaluated_points(Harness &h, const TickResult &result) {
     const auto count=result.positions->validated_xyz_bytes/(3*sizeof(float));
     if (!count) return {};
@@ -33,6 +43,7 @@ struct TickExecutionAccess {
 
 namespace {
 thread_local std::vector<std::int32_t> *point_evaluations{};
+thread_local field::Harness **tick_harness{};
 struct PointEvaluationCapture {
   explicit PointEvaluationCapture(std::vector<std::int32_t> &rows) { point_evaluations=&rows; }
   ~PointEvaluationCapture() { point_evaluations=nullptr; }
@@ -77,6 +88,7 @@ field::TickResult point_wrap_tick(field::Harness *,std::uint64_t,const field::Pa
 field::TickResult point_wrap_tick(field::Harness *h,std::uint64_t generation,
     const field::Parameters64 &parameters,std::uint64_t tick_work,std::uint64_t geometry_work) {
   auto result=point_real_tick(h,generation,parameters,tick_work,geometry_work);
+  if (tick_harness) *tick_harness = h;
   if (point_evaluations && result.status==field::TickStatus::Ok && result.positions)
     *point_evaluations=field::testing::TickExecutionAccess::evaluated_points(*h,result);
   return result;
@@ -1106,17 +1118,216 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
             << ",owner_work_limit=" << exact.allocation_work
             << ",allocator_requested=" << resolved_bytes << ",allocator_capacity=unknown,smaller_retry=1 PASS\n";
 }
+
+void retained_binding_growth(const engine::InstanceSettings &settings, field::HostPath path) {
+  letter_fixture::Fixture fixture;
+  constexpr auto aggregate = warm::Exposure::Aggregate;
+  auto recipe = normalize_structural_letters(fixture.base,
+      {{1,fixture.ref(fixture.english),aggregate}, {2,fixture.ref(fixture.english),aggregate}});
+  const auto owner = recipe.owner;
+  const auto source = std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(std::move(recipe),owner,false,{}, {},MembershipBasis::ExposedAndOwning));
+  auto request = viewport::retained_population_submission(source,path,0,std::nullopt,
+      field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+  auto limits = request.capacity.limits();
+  limits[Budget::Potential] = 1 << 22;
+  limits[Budget::Batch] = 3;
+  const auto capacity = [&](const auto &shape) {
+    return field::PreparedCapacity(shape,field::NumericalProfile::retained(),
+        field::PreparedHierarchyMode::IndependentFields,field::PreparedMotion::DirectTarget,true);
+  };
+  request.capacity = capacity(limits);
+  ActiveSession session(settings);
+  const auto submitted = session.submit_prepared(std::move(request),owner);
+  if (!submitted.handle)
+    throw std::runtime_error("retained growth fixture refused opening (preparation " +
+        std::to_string(int(submitted.preparation_status)) + ", publication " +
+        std::to_string(int(submitted.publication.status)) + ", budget " +
+        field::budget_name(submitted.failure.budget) + ")");
+  field::Harness *installed = nullptr;
+  tick_harness = &installed;
+  const auto initial = session.tick_prepared(*submitted.handle,owner,{});
+  tick_harness = nullptr;
+  check(initial.status == field::TickStatus::Ok && installed,
+        "retained growth fixture did not tick");
+
+  limits[Budget::Particles] += 3;
+  limits[Budget::Fields] += 4;
+  limits[Budget::Participation] += 7;
+  limits[Budget::CascadeNodes] = limits[Budget::Fields];
+  limits[Budget::CascadeReferences] = limits[Budget::CascadeCoverage] =
+      limits[Budget::LiveResponses] = limits[Budget::Participation];
+  limits[Budget::References] = limits[Budget::Particles] + 3*limits[Budget::Fields] +
+      8*limits[Budget::Participation];
+  limits[Budget::TickWork] = INT64_MAX;
+  auto too_small = limits;
+  too_small[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
+      limits,false,field::NumericalProfile::retained(),field::PreparedHierarchyMode::IndependentFields,
+      field::PreparedMotion::DirectTarget,true);
+  bool refused = false;
+  try {
+    field::testing::TickExecutionAccess::prepare_growth(*installed,capacity(too_small));
+  } catch (const field::CapacityError &error) {
+    const auto &failure = error.failure;
+    refused = failure.budget == Budget::ScratchBytes && failure.required > failure.capacity &&
+        failure.capacity == too_small[Budget::ScratchBytes] && failure.allocation &&
+        std::string_view(failure.allocation) == "retained-growth-overlap";
+  }
+  check(refused && installed->ready() && installed->prepared_storage().generation == initial.generation &&
+        installed->prepared_storage().completed_ticks == initial.completed_ticks,
+        "retained growth overlap refusal changed the installed execution");
+
+  auto staged = field::testing::TickExecutionAccess::prepare_growth(*installed,capacity(limits));
+  const auto compare = [&] {
+    installed->inspect_prepared();
+    staged->inspect_prepared();
+    const auto &old = installed->prepared_storage();
+    const auto &next = staged->prepared_storage();
+    check(old.generation == next.generation && old.completed_ticks == next.completed_ticks &&
+          old.inspection_counts == next.inspection_counts &&
+          old.particles.context() == next.particles.context() && old.fields.context() == next.fields.context() &&
+          old.particles.generation() == next.particles.generation() && old.fields.generation() == next.fields.generation(),
+          "retained growth changed activity, claims or completed tick provenance");
+    const auto compare_prefix = [&](const auto &a, const auto &b, std::size_t columns) {
+      auto old_stride = a.size()/columns, stride = b.size()/columns;
+      for (std::size_t column = 0; column < columns; ++column)
+        check(std::equal(a.begin()+column*old_stride,a.begin()+(column+1)*old_stride,b.begin()+column*stride),
+              "retained growth changed a stored numerical lane");
+    };
+    compare_prefix(installed->particle_data,staged->particle_data,field::kPositionComponents);
+    compare_prefix(installed->group_data,staged->group_data,field::kGroupFieldCount);
+    compare_prefix(old.inspection_state,next.inspection_state,2);
+    const auto verify_activity = [&](std::size_t count, std::size_t offset, std::size_t new_offset) {
+      check(std::equal(old.inspection_flags.begin()+offset,old.inspection_flags.begin()+offset+count,
+                       next.inspection_flags.begin()+new_offset),
+            "retained growth changed a native activity bit");
+    };
+    verify_activity(installed->particle_capacity(),0,0);
+    verify_activity(installed->field_capacity(),installed->particle_capacity(),staged->particle_capacity());
+    check(std::equal(old.particle_headers.begin(),old.particle_headers.end(),
+                     next.particle_headers.begin(),field::detail::same_handle) &&
+          std::equal(old.field_headers.begin(),old.field_headers.end(),
+                     next.field_headers.begin(),field::detail::same_handle) &&
+          std::equal(old.source_masses.begin(),old.source_masses.end(),next.source_masses.begin()) &&
+          std::equal(old.source_counts.begin(),old.source_counts.begin()+old.live.edges,next.source_counts.begin()),
+          "retained growth changed a handle or exact source weight");
+    const auto &prior = installed->inspect_live_responses(UINT64_MAX);
+    const auto &after = staged->inspect_live_responses(UINT64_MAX);
+    check(prior.status == field::CascadeStatus::Ok && after.status == field::CascadeStatus::Ok &&
+          prior.responses && prior.responses == after.responses,
+          "retained growth changed the response inventory");
+    for (std::size_t lane=0; lane<2; ++lane)
+      check(std::equal(prior.fractions.begin()+lane*prior.capacity,
+                       prior.fractions.begin()+lane*prior.capacity+prior.responses,
+                       after.fractions.begin()+lane*after.capacity),
+            "retained growth changed exact response fractions");
+  };
+  compare();
+  const auto control_tick = session.tick_prepared(*submitted.handle,owner,{});
+  const auto staged_tick = staged->tick_prepared(initial.generation,{});
+  if (staged_tick.status != field::TickStatus::Ok || control_tick.status != field::TickStatus::Ok)
+    throw std::runtime_error("retained growth tick refused (control " +
+        std::to_string(int(control_tick.status)) + ", staged " + std::to_string(int(staged_tick.status)) +
+        ", budget " + field::budget_name(staged_tick.failure.budget) + ")");
+  check(staged_tick.completed_ticks == control_tick.completed_ticks &&
+        installed->demand().particles_evaluated == staged->demand().particles_evaluated,
+        "next tick on staged retained bindings diverged");
+  compare();
+  // The ordinary generated admission can now claim a third body while the
+  // original binding stays at two. Use the same exact contribution pattern.
+  const auto &old = installed->prepared_storage();
+  const auto &hierarchy = installed->inspect_live_hierarchy();
+  std::vector<field::UpdateCommand> commands(1);
+  const auto incoming_mass = old.source_masses[old.edges.front().first.record];
+  commands.front().operation = field::UpdateOp::DefineParticle;
+  commands.front().address = 4096;
+  commands.front().exact_mass = incoming_mass;
+  std::vector<field::LiveRefreshNode> nodes;
+  std::vector<field::LiveRefreshContribution> contributions;
+  for (std::size_t i=0; i<hierarchy.node_count; ++i) {
+    auto &node = nodes.emplace_back();
+    static_cast<field::CascadeNode &>(node) = hierarchy.nodes[hierarchy.order[i]];
+    node.cohort_begin = contributions.size();
+    const auto command = commands.size();
+    for (std::size_t row=0; row<old.live.edges; ++row) {
+      const auto &edge = old.edges[row];
+      if (!field::detail::same_handle(edge.second,node.field)) continue;
+      contributions.push_back({field::UpdateRef::existing(edge.first),{old.generation,row,edge.ordinal},-1});
+      if (commands.size()!=command) continue;
+      auto &add = commands.emplace_back();
+      add.operation = field::UpdateOp::InsertParticipation;
+      add.first = field::UpdateRef::pending(0);
+      add.second = field::UpdateRef::existing(node.field);
+      add.position = old.live.edges + command - 1;
+      add.ordinal = edge.ordinal;
+      add.share = edge.share;
+      add.exact_count = old.source_counts[row];
+    }
+    check(commands.size()==command+1,"growth fixture field has no exact source cohort");
+    contributions.push_back({field::UpdateRef::pending(0),{},int(command)});
+    node.cohort_count = contributions.size()-node.cohort_begin;
+  }
+  const field::LiveRefreshSpec refresh{nodes.data(),nodes.size(),nullptr,0,contributions.data(),contributions.size()};
+  const field::PlacementIntrinsic incoming{0,0,double(incoming_mass),0,{1,1,true}};
+  const auto short_edit = field::testing::TickExecutionAccess::admit_point(*installed,commands,incoming,refresh);
+  check(short_edit.status==field::UpdateStatus::CapacityExhausted && short_edit.failure.budget==Budget::Particles &&
+        short_edit.failure.required==3 && short_edit.failure.capacity==2,
+        "third body did not require more physical claims");
+  const auto edit = field::testing::TickExecutionAccess::admit_point(*staged,commands,incoming,refresh);
+  if (edit.status!=field::UpdateStatus::Ok)
+    throw std::runtime_error("grown edit failed (publication " + std::to_string(int(edit.status)) +
+        ", budget " + field::budget_name(edit.failure.budget) +
+        ", required " + std::to_string(edit.failure.required) + ", capacity " + std::to_string(edit.failure.capacity) + ")");
+  staged->inspect_prepared();
+  const auto &grown = staged->prepared_storage();
+  check(std::equal(old.particle_headers.begin(),old.particle_headers.end(),
+                   grown.particle_headers.begin(),field::detail::same_handle) &&
+        std::equal(old.source_counts.begin(),old.source_counts.begin()+old.live.edges,grown.source_counts.begin()),
+        "grown admission changed a surviving claim or exact contribution");
+  for (int axis=0; axis<field::kPositionComponents; ++axis)
+    for (const auto &body : old.particle_headers)
+      check(installed->particle(axis,body.record)==staged->particle(axis,body.record),
+            "grown admission changed surviving XYZ before the tick");
+  const auto edited_tick = staged->tick_prepared(edit.generation,{});
+  check(edit.claims.sampled && edit.claims.particles_before==2 && edit.claims.particles_after==3 &&
+        staged->present_particles()==3 && installed->present_particles()==2 &&
+        installed->prepared_storage().generation==initial.generation &&
+        edited_tick.status==field::TickStatus::Ok && edited_tick.completed_ticks==staged_tick.completed_ticks+1 &&
+        staged->demand().particles_evaluated==3,
+        "grown edit failed to publish a new claim on the staged binding");
+  const auto typed = [](const auto &storage) {
+    const auto layout = field::detail::PreparedStorage::workspace_layout(storage.capacity.limits(),
+        storage.capacity.profile(),storage.capacity.hierarchy_mode(),storage.capacity.motion(),
+        storage.capacity.owned_positions());
+    return std::accumulate(layout.begin(),layout.end(),std::uint64_t{},
+                           [](auto bytes,const auto &entry) { return bytes+entry.bytes; });
+  };
+  const auto old_bytes = typed(installed->prepared_storage());
+  const auto new_bytes = typed(staged->prepared_storage());
+  std::cout << "retained_binding_growth,potential=" << limits[Budget::Potential]
+            << ",opening_bodies=" << installed->particle_capacity() << ",grown_bodies=" << staged->particle_capacity()
+            << ",opening_fields=" << installed->field_capacity() << ",grown_fields=" << staged->field_capacity()
+            << ",opening_rows=" << installed->participation_capacity() << ",grown_rows=" << staged->participation_capacity()
+            << ",opening_typed=" << old_bytes << ",staged_typed_peak=" << old_bytes+new_bytes
+            << ",edit_bodies=" << staged->present_particles() << ",next_tick=" << edited_tick.completed_ticks
+            << ",evaluated=" << staged->demand().particles_evaluated << " PASS\n";
+}
 }
 int main(int argc, char **argv) {
   try {
     const bool removal_only=argc==4 && std::string_view(argv[3])=="--independent-removal";
     const bool exchange_only=argc==4 && std::string_view(argv[3])=="--independent-exchange";
-    if (argc!=3 && !removal_only && !exchange_only) throw std::runtime_error("workers and path required");
+    const bool growth_only=argc==4 && std::string_view(argv[3])=="--retained-binding-growth";
+    if (argc!=3 && !removal_only && !exchange_only && !growth_only) throw std::runtime_error("workers and path required");
     const auto workers = std::stoi(argv[1]);
     const auto path = std::string(argv[2]) == "direct" ? field::HostPath::CpuDirect : field::HostPath::BulkCopy;
     engine::InstanceSettings settings;
     settings.read_environment = false;
     settings.cpu_threads = workers;
+    if (growth_only) {
+      retained_binding_growth(settings,path);
+      return 0;
+    }
     if (removal_only) {
       {
         ActiveSession session(settings);

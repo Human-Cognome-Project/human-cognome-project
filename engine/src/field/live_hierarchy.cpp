@@ -1,5 +1,6 @@
 #include "field/intent_ir.h"
 #include "field/live_hierarchy.h"
+#include "field/retained_growth.h"
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -1155,6 +1156,42 @@ LiveHierarchy::~LiveHierarchy() = default;
 bool LiveHierarchy::installed() const {
   return impl_->bound;
 }
+
+void LiveHierarchy::copy_retained_state_from(const LiveHierarchy &old) {
+  const auto &source = *old.impl_;
+  auto &next = *impl_;
+  old.validate();
+  copy_retained_rows(source.cfg, next.cfg, Columns);
+  copy_retained_rows(source.children, next.children);
+  copy_retained_rows(source.sources, next.sources, 2);
+  copy_retained_rows(source.ratios, next.ratios, 2);
+  copy_retained_rows(source.masks, next.masks);
+  copy_retained_rows(source.coverage, next.coverage);
+  copy_retained_rows(source.influences, next.influences, 4);
+  copy_retained_rows(source.weights, next.weights, 2);
+  copy_retained_rows(source.offsets, next.offsets, 2);
+  copy_retained_rows(source.movement, next.movement);
+  copy_retained_rows(source.owners, next.owners);
+  copy_retained_rows(source.source_headers, next.source_headers);
+  copy_retained_rows(source.inspection.order, next.inspection.order);
+  copy_retained_rows(source.inspection.nodes, next.inspection.nodes);
+  copy_retained_rows(source.inspection.fields, next.inspection.fields);
+
+  // Packet banks, selectors and history belong to the live hierarchy. Copy
+  // installed arrays into the previously bound destinations, leaving refresh
+  // and observation scratch fresh in the staged execution.
+  for (std::size_t i = 0; i < source.owned.size(); ++i)
+    if (source.owned[i]) copy_retained_array(*source.owned[i], *next.owned[i]);
+  next.bound = source.bound;
+  next.generation = source.generation;
+  next.nodes = source.nodes;
+  next.references = source.references;
+  next.responses = source.responses;
+  next.scoped_nibble_rows = source.scoped_nibble_rows;
+  next.inspection.node_count = source.inspection.node_count;
+  validate();
+}
+
 std::uint64_t LiveHierarchy::response_count() const {
   return impl_->responses;
 }

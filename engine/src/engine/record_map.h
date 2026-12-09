@@ -89,6 +89,9 @@ class PreparedRecordMap {
   // On success the Growth object owns the retired layout. Keep it alive
   // until dependent launches have retired their old bindings.
   bool publish_growth(Growth &) noexcept;
+  // Copy the committed claims into a fresh layout whose bindings already
+  // belong to a detached execution. The source remains installed.
+  void copy_live_claims_to(PreparedRecordMap &) const;
   const RecordBindings &bindings() const;
   std::size_t size() const;
   std::uint64_t generation() const;

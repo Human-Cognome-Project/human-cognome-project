@@ -14,6 +14,7 @@
 #include "field/live_hierarchy.h"
 #include "field/tick_execution.h"
 #include "field/placement.h"
+#include "field/retained_growth.h"
 
 namespace field::detail {
 namespace {
@@ -384,6 +385,43 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   engine::upload(*inspection_counts_array, inspection_counts.data(),
                  sizeof(inspection_counts));
 }
+void PreparedStorage::check_growth_overlap(const PreparedCapacity &next) const {
+  auto required = required_scratch_bytes_;
+  add(required, required_scratch(next.limits(), false, next.profile(),
+                                  next.hierarchy_mode(), next.motion(), next.owned_positions()));
+  const auto scratch = next.limits()[Budget::ScratchBytes];
+  if (required > scratch)
+    throw CapacityError({Budget::ScratchBytes, required, scratch, "retained-growth-overlap"});
+  auto typed = typed_workspace_bytes_;
+  add(typed, workspace_bytes(next.limits(), next.profile(), next.hierarchy_mode(),
+                             next.motion(), next.owned_positions()));
+  const auto address_limit = address_space_limit();
+  if (typed > address_limit)
+    throw CapacityError({Budget::ScratchBytes, typed, address_limit, "retained-growth-address-space"});
+}
+
+void PreparedStorage::copy_retained_source_from(const PreparedStorage &old) {
+  old.particles.copy_live_claims_to(particles);
+  old.fields.copy_live_claims_to(fields);
+  copy_retained_rows(old.particle_headers, particle_headers);
+  copy_retained_rows(old.field_headers, field_headers);
+  copy_retained_rows(old.source_masses, source_masses);
+  std::copy_n(old.edges.begin(), old.live.edges, edges.begin());
+  std::copy_n(old.source_counts.begin(), old.live.edges, source_counts.begin());
+  std::copy_n(old.focal.begin(), old.live.focus, focal.begin());
+  // The exact-ratio payload is two E-wide columns and one F-wide column.
+  const auto old_e = old.edges.size(), e = edges.size();
+  std::copy_n(old.live_ratios.begin(), old.live.edges, live_ratios.begin());
+  std::copy_n(old.live_ratios.begin() + old_e, old.live.edges, live_ratios.begin() + e);
+  std::copy_n(old.live_ratios.begin() + 2 * old_e, old.field_headers.size(),
+              live_ratios.begin() + 2 * e);
+  engine::upload(*live_ratios_array, live_ratios.data(), live_ratios.size() * sizeof(std::uint64_t));
+  live = old.live;
+  populated = old.populated;
+  generation = old.generation;
+  completed_ticks = old.completed_ticks;
+}
+
 bool PreparedStorage::prepare_commands(std::size_t count, BudgetFailure &failure) {
   if (count <= commands.size()) return true;
   // The old backing still exists until both replacements are allocated.
