@@ -40,6 +40,7 @@ field::BudgetDemand limits() {
   l[Budget::Fields] = 64;
   l[Budget::Focus] = 64;
   l[Budget::Batch] = 1;
+  l[Budget::OpeningCommands] = 0;  // Opening-sized backing is a retained FP32 option.
   l[Budget::ScratchBytes] = UINT64_C(1)<<30;
   return l;
 }
