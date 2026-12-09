@@ -850,7 +850,9 @@ std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity
   runtime_->synchronize();
 
   auto next = std::make_unique<Harness>(*runtime_, capacity, path_);
+  prepared_->check_growth_overlap(*next->prepared_);
   next->prepared_->copy_retained_source_from(*prepared_);
+  next->tick_execution_->copy_completed_positions_from(*tick_execution_);
   detail::copy_retained_rows(edge_int_data, next->edge_int_data, kEdgeIntFieldCount);
   detail::copy_retained_rows(edge_float_data, next->edge_float_data, kEdgeFloatFieldCount);
   if (path_ == HostPath::BulkCopy) {
@@ -958,29 +960,11 @@ void Harness::prepare_empty_execution() {
     centroid_cascade_ = std::make_unique<detail::CentroidCascade>(*this);
   if (s.capacity.limits()[Budget::TickWork]) {
     tick_execution_.reset(new detail::TickExecution(*this));
-    const auto required = detail::PreparedStorage::required_scratch(
-        s.capacity.limits(), runtime_->on_cuda(), profile_, s.capacity.hierarchy_mode(), s.capacity.motion());
-    const auto native = tick_execution_->native_bytes();
-    if (native > s.capacity.limits()[Budget::ScratchBytes] - required)
-      throw CapacityError({Budget::ScratchBytes, required + native,
-                           s.capacity.limits()[Budget::ScratchBytes]});
-    s.manifest.push_back({"tick-native-metadata-measured", std::size_t(native),
-                          1, 1, std::size_t(native)});
+    s.charge_native_scratch("tick-native-metadata-measured", tick_execution_->native_bytes());
   }
   if (s.capacity.limits()[Budget::PlacementWork]) {
     placement_.reset(new detail::Placement(*this));
-    const auto required = detail::PreparedStorage::required_scratch(
-        s.capacity.limits(), runtime_->on_cuda(), profile_, s.capacity.hierarchy_mode(), s.capacity.motion());
-    const auto native = placement_->native_bytes();
-    const auto tick_native =
-        tick_execution_ ? tick_execution_->native_bytes() : 0;
-    if (native >
-        s.capacity.limits()[Budget::ScratchBytes] - required - tick_native)
-      throw CapacityError({Budget::ScratchBytes,
-                           required + tick_native + native,
-                           s.capacity.limits()[Budget::ScratchBytes]});
-    s.manifest.push_back({"placement-native-metadata-measured",
-                          std::size_t(native), 1, 1, std::size_t(native)});
+    s.charge_native_scratch("placement-native-metadata-measured", placement_->native_bytes());
   }
   if (live_hierarchy_ && tick_execution_ && profile_.wide())
     prepare_rebase_execution();

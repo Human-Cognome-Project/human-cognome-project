@@ -385,19 +385,38 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   engine::upload(*inspection_counts_array, inspection_counts.data(),
                  sizeof(inspection_counts));
 }
-void PreparedStorage::check_growth_overlap(const PreparedCapacity &next) const {
+void PreparedStorage::charge_native_scratch(const char *name, std::size_t bytes) {
   auto required = required_scratch_bytes_;
-  add(required, required_scratch(next.limits(), false, next.profile(),
-                                  next.hierarchy_mode(), next.motion(), next.owned_positions()));
-  const auto scratch = next.limits()[Budget::ScratchBytes];
+  add(required, bytes);
+  const auto scratch = capacity.limits()[Budget::ScratchBytes];
+  if (required > scratch)
+    throw CapacityError({Budget::ScratchBytes, required, scratch});
+  manifest.push_back({name, bytes, 1, 1, bytes});
+  required_scratch_bytes_ = required;
+}
+
+void PreparedStorage::check_growth_scratch(std::size_t next_bytes, std::uint64_t scratch) const {
+  auto required = required_scratch_bytes_;
+  add(required, next_bytes);
   if (required > scratch)
     throw CapacityError({Budget::ScratchBytes, required, scratch, "retained-growth-overlap"});
+}
+
+void PreparedStorage::check_growth_overlap(const PreparedCapacity &next) const {
+  check_growth_scratch(required_scratch(next.limits(), false, next.profile(), next.hierarchy_mode(),
+                                          next.motion(), next.owned_positions()),
+                       next.limits()[Budget::ScratchBytes]);
   auto typed = typed_workspace_bytes_;
   add(typed, workspace_bytes(next.limits(), next.profile(), next.hierarchy_mode(),
                              next.motion(), next.owned_positions()));
   const auto address_limit = address_space_limit();
   if (typed > address_limit)
     throw CapacityError({Budget::ScratchBytes, typed, address_limit, "retained-growth-address-space"});
+}
+
+void PreparedStorage::check_growth_overlap(const PreparedStorage &next) const {
+  // Construction adds measured workspaces to the estimate used at preflight.
+  check_growth_scratch(next.required_scratch_bytes_, next.capacity.limits()[Budget::ScratchBytes]);
 }
 
 void PreparedStorage::copy_retained_source_from(const PreparedStorage &old) {

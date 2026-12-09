@@ -44,6 +44,7 @@ class TickExecution {
   std::uint64_t installed_contact_count() const;
   taichi::lang::Ndarray &admission_array(int) const;
   void finish_admission(const std::array<std::int64_t, 16> &);
+  void copy_completed_positions_from(const TickExecution &);
   friend struct field::testing::TickExecutionAccess;
   friend struct field::testing::PlacementAccess;
   explicit TickExecution(Harness &);

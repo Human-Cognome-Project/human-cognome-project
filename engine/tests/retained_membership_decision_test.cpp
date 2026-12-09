@@ -11,10 +11,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <new>
 #include <numeric>
+#include <optional>
 #include <string_view>
 
 namespace field::testing {
@@ -1041,6 +1043,15 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
           id(advanced,1)==occurrence_text(insert.occurrence) &&
           field::detail::same_handle(advanced.body_records.front(),initial.body_records.back()),
           "zero-hint population did not admit the new copy and tick with the survivor");
+    check(tick.positions && tick.positions->generation==*stable.prepared_generation &&
+          tick.generation==*advanced.prepared_generation,
+          "queued insertion did not retain the completed numerical generation");
+    const auto delivered = session.position_updates(handle,owner,tick);
+    check(delivered.size()==tick.positions->changed+tick.positions->invalid,
+          "queued insertion hid completed position rows from the operator");
+    for (std::size_t i=0; i<delivered.size(); ++i)
+      check(field::detail::same_handle(delivered.at(i).body,stable.body_records.front()),
+            "queued insertion delivered a position for a newly admitted body");
   }
   std::cout << "independent_removal,fixed_refusal=1,zero_slots=1,last_root_refusal=1,next_tick=1 PASS\n";
 }
@@ -1148,8 +1159,25 @@ void retained_binding_growth(const engine::InstanceSettings &settings, field::Ho
   tick_harness = &installed;
   const auto initial = session.tick_prepared(*submitted.handle,owner,{});
   tick_harness = nullptr;
-  check(initial.status == field::TickStatus::Ok && installed,
-        "retained growth fixture did not tick");
+  check(initial.status == field::TickStatus::Ok && installed && initial.positions && initial.positions->changed,
+        "retained growth fixture did not publish changed positions");
+  std::vector<field::TickPositionUpdate> completed;
+  const auto first_output = installed->position_updates(initial);
+  for (std::size_t i=0; i<first_output.size(); ++i) completed.push_back(first_output.at(i));
+  check(completed.size()==initial.positions->changed+initial.positions->invalid,
+        "initial position result row count disagrees with its tick");
+  const auto verify_completed = [&](const field::Harness &h, const field::TickResult &tick) {
+    const auto output = h.position_updates(tick);
+    check(output.size()==completed.size(),"retained growth lost completed position rows");
+    for (std::size_t i=0; i<output.size(); ++i) {
+      const auto row = output.at(i);
+      const auto &before = completed[i];
+      check(field::detail::same_handle(row.body,before.body) &&
+            row.xyz.has_value()==before.xyz.has_value() &&
+            (!row.xyz || std::memcmp(row.xyz->data(),before.xyz->data(),3*sizeof(float))==0),
+            "retained growth changed a completed position identity or XYZ");
+    }
+  };
 
   limits[Budget::Particles] += 3;
   limits[Budget::Fields] += 4;
@@ -1160,16 +1188,38 @@ void retained_binding_growth(const engine::InstanceSettings &settings, field::Ho
   limits[Budget::References] = limits[Budget::Particles] + 3*limits[Budget::Fields] +
       8*limits[Budget::Participation];
   limits[Budget::TickWork] = INT64_MAX;
+  const auto formula = [](const field::PreparedCapacity &c) {
+    return field::detail::PreparedStorage::required_scratch(c.limits(),false,c.profile(),
+        c.hierarchy_mode(),c.motion(),c.owned_positions());
+  };
+  const auto measured = [](const field::detail::PreparedStorage &s) {
+    std::optional<std::size_t> tick, placement;
+    for (const auto &entry : s.manifest) {
+      if (std::string_view(entry.name)=="tick-native-metadata-measured") tick = entry.bytes;
+      if (std::string_view(entry.name)=="placement-native-metadata-measured") placement = entry.bytes;
+    }
+    check(tick && placement,"growth fixture requires both native charge entries");
+    return *tick+*placement;
+  };
+  const auto &installed_storage = installed->prepared_storage();
+  const auto installed_formula = formula(installed_storage.capacity);
+  const auto installed_measured = measured(installed_storage);
+  const auto staged_formula = formula(capacity(limits));
+  auto staged = field::testing::TickExecutionAccess::prepare_growth(*installed,capacity(limits));
+  const auto staged_measured = measured(staged->prepared_storage());
+  staged.reset();
+  const auto combined = installed_formula+staged_formula+installed_measured+staged_measured;
   auto too_small = limits;
-  too_small[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
-      limits,false,field::NumericalProfile::retained(),field::PreparedHierarchyMode::IndependentFields,
-      field::PreparedMotion::DirectTarget,true);
+  too_small[Budget::ScratchBytes] = combined-1;
+  check(too_small[Budget::ScratchBytes]>=installed_formula+installed_measured+staged_formula &&
+        too_small[Budget::ScratchBytes]>=staged_formula+staged_measured,
+        "short overlap budget must admit each binding and pass the preflight estimate");
   bool refused = false;
   try {
     field::testing::TickExecutionAccess::prepare_growth(*installed,capacity(too_small));
   } catch (const field::CapacityError &error) {
     const auto &failure = error.failure;
-    refused = failure.budget == Budget::ScratchBytes && failure.required > failure.capacity &&
+    refused = failure.budget == Budget::ScratchBytes && failure.required == combined &&
         failure.capacity == too_small[Budget::ScratchBytes] && failure.allocation &&
         std::string_view(failure.allocation) == "retained-growth-overlap";
   }
@@ -1177,7 +1227,10 @@ void retained_binding_growth(const engine::InstanceSettings &settings, field::Ho
         installed->prepared_storage().completed_ticks == initial.completed_ticks,
         "retained growth overlap refusal changed the installed execution");
 
-  auto staged = field::testing::TickExecutionAccess::prepare_growth(*installed,capacity(limits));
+  verify_completed(*installed,initial);
+  limits[Budget::ScratchBytes] = combined;
+  staged = field::testing::TickExecutionAccess::prepare_growth(*installed,capacity(limits));
+  verify_completed(*staged,initial);
   const auto compare = [&] {
     installed->inspect_prepared();
     staged->inspect_prepared();
@@ -1222,16 +1275,6 @@ void retained_binding_growth(const engine::InstanceSettings &settings, field::Ho
                        after.fractions.begin()+lane*after.capacity),
             "retained growth changed exact response fractions");
   };
-  compare();
-  const auto control_tick = session.tick_prepared(*submitted.handle,owner,{});
-  const auto staged_tick = staged->tick_prepared(initial.generation,{});
-  if (staged_tick.status != field::TickStatus::Ok || control_tick.status != field::TickStatus::Ok)
-    throw std::runtime_error("retained growth tick refused (control " +
-        std::to_string(int(control_tick.status)) + ", staged " + std::to_string(int(staged_tick.status)) +
-        ", budget " + field::budget_name(staged_tick.failure.budget) + ")");
-  check(staged_tick.completed_ticks == control_tick.completed_ticks &&
-        installed->demand().particles_evaluated == staged->demand().particles_evaluated,
-        "next tick on staged retained bindings diverged");
   compare();
   // The ordinary generated admission can now claim a third body while the
   // original binding stays at two. Use the same exact contribution pattern.
@@ -1288,13 +1331,22 @@ void retained_binding_growth(const engine::InstanceSettings &settings, field::Ho
     for (const auto &body : old.particle_headers)
       check(installed->particle(axis,body.record)==staged->particle(axis,body.record),
             "grown admission changed surviving XYZ before the tick");
+  // A queued insertion advances the delivered tick's generation after the
+  // numerical phase. The position payload still belongs to that earlier phase.
+  auto delivered = initial;
+  delivered.insertion = edit;
+  delivered.generation = edit.generation;
+  verify_completed(*staged,delivered);
   const auto edited_tick = staged->tick_prepared(edit.generation,{});
   check(edit.claims.sampled && edit.claims.particles_before==2 && edit.claims.particles_after==3 &&
         staged->present_particles()==3 && installed->present_particles()==2 &&
         installed->prepared_storage().generation==initial.generation &&
-        edited_tick.status==field::TickStatus::Ok && edited_tick.completed_ticks==staged_tick.completed_ticks+1 &&
+        edited_tick.status==field::TickStatus::Ok && edited_tick.completed_ticks==initial.completed_ticks+1 &&
         staged->demand().particles_evaluated==3,
         "grown edit failed to publish a new claim on the staged binding");
+  const auto installed_tick = session.tick_prepared(*submitted.handle,owner,{});
+  check(installed_tick.status==field::TickStatus::Ok && installed_tick.completed_ticks==initial.completed_ticks+1,
+        "installed execution could not tick after the refused overlap");
   const auto typed = [](const auto &storage) {
     const auto layout = field::detail::PreparedStorage::workspace_layout(storage.capacity.limits(),
         storage.capacity.profile(),storage.capacity.hierarchy_mode(),storage.capacity.motion(),
@@ -1309,6 +1361,10 @@ void retained_binding_growth(const engine::InstanceSettings &settings, field::Ho
             << ",opening_fields=" << installed->field_capacity() << ",grown_fields=" << staged->field_capacity()
             << ",opening_rows=" << installed->participation_capacity() << ",grown_rows=" << staged->participation_capacity()
             << ",opening_typed=" << old_bytes << ",staged_typed_peak=" << old_bytes+new_bytes
+            << ",scratch_formula_pair=" << installed_formula+staged_formula
+            << ",installed_measured=" << installed_measured << ",staged_measured=" << staged_measured
+            << ",scratch_required=" << combined << ",scratch_refused=" << too_small[Budget::ScratchBytes]
+            << ",completed_positions=" << completed.size() << ",positions_after_insertion=" << completed.size()
             << ",edit_bodies=" << staged->present_particles() << ",next_tick=" << edited_tick.completed_ticks
             << ",evaluated=" << staged->demand().particles_evaluated << " PASS\n";
 }

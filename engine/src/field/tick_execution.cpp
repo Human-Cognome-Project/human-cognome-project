@@ -1069,6 +1069,17 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
   return add(add(q.copy_values, q.numerical_work_bound),
              q.selection_work_bound);
 }
+
+void TickExecution::copy_completed_positions_from(const TickExecution &old) {
+  const auto rows = std::size_t(old.position_counts_[0]);
+  if (rows > old.position_output_.size() || rows > position_output_.size())
+    throw std::logic_error("completed positions exceed the staged output extent");
+  // The publish kernel already borrows the destination vector. Preserve its
+  // backing while transferring the compact rows of the completed tick.
+  std::copy_n(old.position_output_.begin(), rows, position_output_.begin());
+  position_counts_ = old.position_counts_;
+}
+
 TickResult TickExecution::tick(std::uint64_t expected,
                                const Parameters64 &p,
                                std::uint64_t tick_limit,
