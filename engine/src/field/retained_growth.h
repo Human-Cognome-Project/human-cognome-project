@@ -4,10 +4,25 @@
 #include <stdexcept>
 #include <vector>
 
+#include "field/prepared_capacity.h"
 #include "taichi/program/ndarray.h"
 #include "taichi/rhi/public_device.h"
 
 namespace field::detail {
+template<class Allocate>
+void allocate_host(const char *name, std::size_t bytes, Allocate allocate) {
+  try {
+    allocate();
+  } catch (const std::bad_alloc &) {
+    throw HostAllocationError(name,bytes);
+  }
+}
+
+template<class T>
+void resize_host(std::vector<T> &storage, std::size_t count, const char *name) {
+  allocate_host(name,count*sizeof(T),[&] { storage.resize(count); });
+}
+
 // The prepared layout stores each component contiguously. Growth changes the
 // component stride while the live record numbers stay fixed.
 template<class T>

@@ -522,26 +522,28 @@ PlacementResult Placement::stage(std::uint64_t expected,
   return attempt(expected, commands, command_count, inputs, body_count, work,
                  cells, false, bootstrap, focus, focus_count);
 }
-PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *commands, std::size_t count,
+PlacementResult Placement::check_starts(const PreparedCapacity &capacity, bool bootstrap,
+    const UpdateCommand *commands, std::size_t count,
     const PlacementIntrinsic *intrinsics, std::size_t bodies, const FrameAnchor *positions,
     std::uint64_t work) {
-  auto &s=*h_.prepared_;
-  const auto &limits=s.capacity.limits();
-  const bool independent=s.capacity.independent_fields();
-  const bool point=s.capacity.direct_targets();
+  const auto &limits=capacity.limits();
+  const bool independent=capacity.independent_fields();
+  const bool point=capacity.direct_targets();
   const bool seed=bootstrap && !positions && independent;
-  const bool fp32=h_.profile_.retained_float();
+  const auto profile=capacity.profile();
+  const bool fp32=profile.retained_float();
   PlacementResult out;
   out.status=PlacementStatus::InvalidInput;
   if (!commands || !intrinsics || (!positions && !seed) || !bodies || bodies>count ||
       count>limits[bootstrap ? Budget::BootstrapCommands : Budget::Batch] ||
       bodies>limits[Budget::Particles]) return out;
-  if ((!seed && h_.profile_.wide() && h_.profile_.body_fraction_bits!=52) || std::fegetround()!=FE_TONEAREST) {
+  if ((!seed && profile.wide() && profile.body_fraction_bits!=52) || std::fegetround()!=FE_TONEAREST) {
     out.status=PlacementStatus::Unsupported;
     return out;
   }
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
-  const auto required=(point ? kPositionComponents*bodies : s.new_row_values.size())+
+  const auto required=(point ? kPositionComponents*bodies :
+      12*std::max(std::uint64_t{1},capacity.initial_command_capacity()))+
       std::uint64_t(bodies)*(8+(independent ? 0 : 4*std::uint64_t(bodies)));
   if (work>limits[Budget::PlacementWork] || required>work) {
     out.status=PlacementStatus::CapacityExhausted;
@@ -573,6 +575,17 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
       if ((in.radius>0 || intrinsics[j].radius>0) && positions[i]==positions[j]) return out;
     }
   }
+  out.status=PlacementStatus::Ok;
+  return out;
+}
+PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *commands, std::size_t count,
+    const PlacementIntrinsic *intrinsics, std::size_t bodies, const FrameAnchor *positions,
+    std::uint64_t work) {
+  auto &s=*h_.prepared_;
+  auto out=check_starts(s.capacity,bootstrap,commands,count,intrinsics,bodies,positions,work);
+  if (out.status!=PlacementStatus::Ok) return out;
+  const bool point=s.capacity.direct_targets();
+  const bool seed=bootstrap && !positions && s.capacity.independent_fields();
   auto &rows=s.new_row_values;
   if (!point)
     std::fill(rows.doubles().begin(),rows.doubles().end(),0.);
@@ -602,7 +615,6 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     h_.ready_=false;
     throw;
   }
-  out.status=PlacementStatus::Ok;
   return out;
 }
 PlacementResult Placement::attempt(std::uint64_t expected,

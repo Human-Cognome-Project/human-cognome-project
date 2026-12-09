@@ -1098,11 +1098,17 @@ PreparedOccurrenceEditResult PreparedStudyOwner::commit_lod(PreparedOccurrenceEd
   const auto tick=harness().prepared_storage().completed_ticks;
   const bool focused_bootstrap=lod_->bootstrapping_ && !lod_->independent_;
   std::unique_ptr<field::Harness> staged;
+  field::BudgetFailure refusal;
   try {
     if (const auto next = lod_growth()) staged = harness().prepare_retained_growth(*next);
   } catch (const field::CapacityError &error) {
+    refusal = error.failure;
+  } catch (const field::HostAllocationError &error) {
+    refusal = error.failure;
+  }
+  if (refusal.exhausted()) {
     out.publication.status = field::UpdateStatus::CapacityExhausted;
-    out.publication.failure = error.failure;
+    out.publication.failure = refusal;
     return out;
   }
   auto &target = staged ? *staged : harness();

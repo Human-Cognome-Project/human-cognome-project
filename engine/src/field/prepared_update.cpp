@@ -694,6 +694,62 @@ UpdateResult Harness::refresh_live_hierarchy(std::uint64_t expected,
                                              std::uint64_t work_limit) {
   return update_prepared_impl(expected, input, count, &spec, work_limit);
 }
+namespace {
+UpdateStatus admission_status(PlacementStatus status) {
+  switch (status) {
+    case PlacementStatus::Ok: return UpdateStatus::Ok;
+    case PlacementStatus::Stale: return UpdateStatus::Stale;
+    case PlacementStatus::Unready: return UpdateStatus::Unready;
+    case PlacementStatus::Unsupported: return UpdateStatus::Unsupported;
+    case PlacementStatus::CapacityExhausted: return UpdateStatus::CapacityExhausted;
+    case PlacementStatus::InvalidNumerics: return UpdateStatus::InvalidNumerics;
+    default: return UpdateStatus::InvalidInput;
+  }
+}
+// Reserve the shared source preflight before its scans and sort. The hierarchy
+// validator subsequently charges its visits and native repair against this budget.
+BudgetFailure reserve_refresh_work(const BudgetDemand &limits, std::size_t count,
+    std::uint64_t work_limit, std::size_t focus_count, bool replace_focus,
+    bool generated_commit, std::uint64_t &reserved) {
+  const auto capacity = limits[Budget::CascadeWork];
+  const auto budget = work_limit == UINT64_MAX ? capacity : work_limit;
+  if (budget > capacity) return {Budget::CascadeWork,budget,capacity};
+  const auto reserve = [&](std::uint64_t items, std::uint64_t per_item) {
+    if (items && per_item > (budget - reserved) / items) return false;
+    reserved += items * per_item;
+    return true;
+  };
+  const auto p = limits[Budget::Particles], g = limits[Budget::Fields],
+             e = limits[Budget::Participation], c = limits[Budget::Contacts];
+  std::uint64_t logarithm = 1;
+  for (auto n = e; n > 1; n >>= 1) ++logarithm;
+  if (!reserve(p + g + e + c + count + 1, 16) ||
+      !reserve(count, 4 * (p + g + limits[Budget::Focus] + 12)) ||
+      !reserve(e + c, 4 * (count + 1)) || !reserve(g, 4 * e) ||
+      !reserve(e, 64 * logarithm) ||
+      (replace_focus && !reserve(focus_count, e + focus_count + 1)) ||
+      (generated_commit && !reserve(p + g + count, 4)))
+    return {Budget::CascadeWork,budget == UINT64_MAX ? budget : budget + 1,budget};
+  return {};
+}
+}  // namespace
+
+UpdateResult Harness::check_insertion_request(const PreparedCapacity &capacity,
+    const UpdateCommand *commands, std::size_t count, const PlacementIntrinsic *intrinsics,
+    std::size_t bodies, const FrameAnchor *starts, std::uint64_t placement_work,
+    std::uint64_t hierarchy_work) const {
+  UpdateResult out;
+  out.generation = prepared_->generation;
+  const auto placement = detail::Placement::check_starts(capacity,false,commands,count,intrinsics,bodies,
+                                                         starts,placement_work);
+  out.status = admission_status(placement.status);
+  out.failure = placement.failure;
+  if (out.status != UpdateStatus::Ok) return out;
+  out.failure = reserve_refresh_work(capacity.limits(),count,hierarchy_work,0,false,false,
+                                     out.structural_visits);
+  if (out.failure.exhausted()) out.status = UpdateStatus::CapacityExhausted;
+  return out;
+}
 UpdateResult Harness::stage_current_admission(
     std::uint64_t expected, const UpdateCommand *commands, std::size_t count,
     const PlacementIntrinsic *intrinsics, std::size_t bodies,
@@ -747,17 +803,8 @@ UpdateResult Harness::stage_current_admission(
                                          bodies, placement_work, placement_cells,
                                          bootstrap, focus, focus_count);
   out.failure = placed.failure;
-  switch (placed.status) {
-    case PlacementStatus::Ok: break;
-    case PlacementStatus::Stale: out.status = UpdateStatus::Stale; return out;
-    case PlacementStatus::Unready: out.status = UpdateStatus::Unready; return out;
-    case PlacementStatus::Unsupported: out.status = UpdateStatus::Unsupported; return out;
-    case PlacementStatus::CapacityExhausted:
-      out.status = UpdateStatus::CapacityExhausted; return out;
-    case PlacementStatus::InvalidNumerics:
-      out.status = UpdateStatus::InvalidNumerics; return out;
-    default: out.status = UpdateStatus::InvalidInput; return out;
-  }
+  out.status = admission_status(placed.status);
+  if (out.status != UpdateStatus::Ok) return out;
   // This mode is never exposed on update/refresh: the immediately preceding
   // successful native producer is its only source of initialized rows.
   auto mode=commit ? PreparedUpdateMode::GeneratedCommit : PreparedUpdateMode::GeneratedPreflight;
@@ -839,39 +886,9 @@ UpdateResult Harness::update_prepared_impl(
   if (count && !input)
     return reject(UpdateStatus::InvalidInput);
   if (refresh) {
-    // Reserve the shared source preflight before its scans and sort. The
-    // hierarchy validator subsequently charges its visits/native repair bound
-    // against this same budget. These are conservative work charges, not FLOPs.
-    const auto capacity = limits[Budget::CascadeWork];
-    const auto budget = work_limit == UINT64_MAX ? capacity : work_limit;
-    if (budget > capacity) {
-      answer.failure = {Budget::CascadeWork, budget, capacity};
-      return reject(UpdateStatus::CapacityExhausted);
-    }
-    std::uint64_t reserved = 0;
-    const auto reserve = [&](std::uint64_t items, std::uint64_t per_item) {
-      if (items && per_item > (budget - reserved) / items)
-        return false;
-      reserved += items * per_item;
-      return true;
-    };
-    const auto P = limits[Budget::Particles], G = limits[Budget::Fields],
-               E = limits[Budget::Participation], C = limits[Budget::Contacts];
-    std::uint64_t logarithm = 1;
-    for (auto n = E; n > 1; n >>= 1)
-      ++logarithm;
-    if (!reserve(P + G + E + C + count + 1, 16) ||
-        !reserve(count, 4 * (P + G + limits[Budget::Focus] + 12)) ||
-        !reserve(E + C, 4 * (count + 1)) || !reserve(G, 4 * E) ||
-        !reserve(E, 64 * logarithm) ||
-        (replace_focus && !reserve(focus_count, E + focus_count + 1)) ||
-        (generated_commit &&
-         !reserve(P + G + count, 4))) {
-      answer.failure = {Budget::CascadeWork,
-                        budget == UINT64_MAX ? budget : budget + 1, budget};
-      return reject(UpdateStatus::CapacityExhausted);
-    }
-    answer.structural_visits = reserved;
+    answer.failure = reserve_refresh_work(limits,count,work_limit,focus_count,
+                                          replace_focus,generated_commit,answer.structural_visits);
+    if (answer.failure.exhausted()) return reject(UpdateStatus::CapacityExhausted);
   }
   try {
     validate_prepared_bindings();

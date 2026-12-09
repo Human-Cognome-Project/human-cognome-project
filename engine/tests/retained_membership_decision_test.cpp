@@ -54,6 +54,7 @@ struct PointEvaluationCapture {
 };
 thread_local double *sync_ms{};
 thread_local std::size_t refused_allocation_bytes{};
+thread_local bool refuse_growth_allocation{};
 struct SyncTiming {
   explicit SyncTiming(double &ms) { sync_ms = &ms; }
   ~SyncTiming() { sync_ms = nullptr; }
@@ -70,6 +71,20 @@ void *wrap_new(std::size_t bytes) {
     throw std::bad_alloc();
   }
   return real_new(bytes);
+}
+
+std::unique_ptr<field::Harness> real_growth(const field::Harness *,const field::PreparedCapacity &)
+    __asm__("__real__ZNK5field7Harness23prepare_retained_growthERKNS_16PreparedCapacityE");
+std::unique_ptr<field::Harness> wrap_growth(const field::Harness *,const field::PreparedCapacity &)
+    __asm__("__wrap__ZNK5field7Harness23prepare_retained_growthERKNS_16PreparedCapacityE");
+std::unique_ptr<field::Harness> wrap_growth(const field::Harness *h,const field::PreparedCapacity &capacity) {
+  if (!std::exchange(refuse_growth_allocation,false)) return real_growth(h,capacity);
+  refused_allocation_bytes=capacity.limits()[field::Budget::Participation] *
+                          sizeof(field::detail::RelationshipHeader);
+  struct Reset {
+    ~Reset() { refused_allocation_bytes=0; }
+  } reset;
+  return real_growth(h,capacity);
 }
 
 void real_synchronize(engine::Runtime *) __asm__("__real__ZN6engine7Runtime11synchronizeEv");
@@ -1380,16 +1395,35 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
   const auto owner = recipe.owner;
   const auto source = std::make_shared<const ActiveAssembly>(
       ActiveAssembly::assemble(std::move(recipe),owner,false,{}, {},MembershipBasis::ExposedAndOwning));
-  const std::vector<std::uint64_t> exposed{1,2};
-  for (const bool short_overlap : {false,true}) {
+  const auto exact = [](const auto &state) {
+    std::map<std::pair<std::string,int>,std::uint64_t> result;
+    for (const auto &row : state.report.prepared.participation)
+      result.emplace(std::pair{row.occurrence,row.group},row.exact_count);
+    return result;
+  };
+  const auto check_allocation = [](const field::UpdateResult &result) {
+    const auto &failure=result.failure;
+    check(!refuse_growth_allocation && result.status==field::UpdateStatus::CapacityExhausted &&
+          failure.budget==Budget::HostAllocationBytes && failure.allocation &&
+          std::string_view(failure.allocation)=="participation-headers" &&
+          failure.required_known && failure.required>0 && !failure.capacity_known,
+          "staged host allocation failure did not retain the exact allocation");
+  };
+  enum class Case { Growth, Spare, ScratchRefusal, InsertionAllocation, ExchangeAllocation };
+  for (const auto test : {Case::Growth,Case::Spare,Case::ScratchRefusal,
+                          Case::InsertionAllocation,Case::ExchangeAllocation}) {
+    const bool exchange=test==Case::ExchangeAllocation;
+    const std::vector<std::uint64_t> exposed=exchange ? std::vector<std::uint64_t>{1,2,3}
+                                                     : std::vector<std::uint64_t>{1,2};
     ActiveSession session(settings);
     auto request = viewport::retained_population_submission(source,path,0,aggregate,
         field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},&exposed);
-    check(request.opening_extent && request.opening_extent->particles==2 &&
-          request.opening_extent->fields==2 && request.opening_extent->participation==4 &&
-          request.capacity.limits()[Budget::Particles]>2,
+    check(request.opening_extent && request.opening_extent->particles==exposed.size() &&
+          (exchange || (request.opening_extent->fields==2 && request.opening_extent->participation==4 &&
+                        request.capacity.limits()[Budget::Particles]>2)),
           "retained planner did not separate the opening exposure from the catalogue");
-    if (short_overlap) {
+    if (test==Case::Spare) request.opening_extent=PreparedResidentExtent{3,2,6};
+    if (test==Case::ScratchRefusal) {
       auto limits = request.capacity.limits();
       limits[Budget::ScratchBytes] = 32*1024*1024;  // One bound execution fits this fixture.
       request.capacity = field::PreparedCapacity(limits,request.capacity.profile(),
@@ -1397,7 +1431,7 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
     }
     auto &pose = request.restart.emplace();
     for (const auto &body : request.bindings.bodies) {
-      if (body.occurrence.source.entry==3) continue;
+      if (!exchange && body.occurrence.source.entry==3) continue;
       const auto x=double(body.occurrence.source.entry-1);
       pose.positions.push_back({body.occurrence.source,body.definition,
           request.bindings.layout.at(body.node).units,{2*x,4*x,-2*x}});
@@ -1411,14 +1445,53 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
     const auto &handle = *submitted.handle;
     const auto observe = [&] { return viewport::observe(session,owner,handle); };
     const auto before = observe();
-    check(before.report.prepared.capacity==2 && before.native_participation_rows==4,
+    if (exchange) {
+      PreparedLodEdit edit{parts,*before.prepared_generation};
+      refuse_growth_allocation=true;
+      const auto refused=session.lod_prepared(handle,owner,edit);
+      check_allocation(refused.publication);
+      const auto after=observe();
+      check(after.tick==before.tick && after.prepared_generation==before.prepared_generation &&
+            after.report.prepared_exposure==before.report.prepared_exposure &&
+            std::equal(before.body_records.begin(),before.body_records.end(),
+                       after.body_records.begin(),after.body_records.end(),field::detail::same_handle) &&
+            exact(after)==exact(before),"failed detached allocation changed the installed exposure");
+      PreparedOccurrenceEdit remove{{source->study(),{3,{}}},false};
+      remove.expected_generation=*after.prepared_generation;
+      check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Ok &&
+            session.tick_prepared(handle,owner,{}).status==field::TickStatus::Ok,
+            "smaller edit failed after refusing an exposure exchange");
+      std::cout << "retained_exchange_allocation_refusal,required=" << refused.publication.failure.required
+                << ",smaller_retry=1 PASS\n";
+      continue;
+    }
+    check(before.report.prepared.capacity==(test==Case::Spare ? 3 : 2) && before.native_participation_rows==4,
           "operator opened with backing for the folded branch");
 
     PreparedOccurrenceEdit insert{{source->study(),{4,{}}},true};
     insert.expected_generation = *before.prepared_generation;
     insert.clone_from = OccurrenceKey{source->study(),{1,{}}};
     insert.insertion_point = field::FrameAnchor{10,0,0};
+    insert.placement_work=0;
+    const auto rejected=session.edit_prepared(handle,owner,insert);
+    const auto preserved=observe();
+    const auto &failure=rejected.publication.failure;
+    check(!rejected.queued && rejected.publication.status==field::UpdateStatus::CapacityExhausted &&
+          failure.budget==Budget::PlacementWork && failure.required==11 && failure.capacity==0 &&
+          preserved.tick==before.tick && preserved.prepared_generation==before.prepared_generation &&
+          exact(preserved)==exact(before),"invalid placement request occupied the pending slot");
+    insert.placement_work=UINT64_MAX;
+    insert.hierarchy_work=0;
+    const auto hierarchy_rejected=session.edit_prepared(handle,owner,insert);
+    check(!hierarchy_rejected.queued && hierarchy_rejected.publication.status==field::UpdateStatus::CapacityExhausted &&
+          hierarchy_rejected.publication.failure.budget==Budget::CascadeWork &&
+          hierarchy_rejected.publication.failure.capacity==0,"invalid hierarchy work occupied the pending slot");
+    insert.hierarchy_work=UINT64_MAX;
     check(session.edit_prepared(handle,owner,insert).queued,"owner did not queue the requested growth");
+    if (test==Case::Growth || test==Case::Spare)
+      std::cout << "retained_insertion_preflight,spare=" << (test==Case::Spare)
+                << ",placement_required=11,placement_capacity=0,same_tick_retry=1 PASS\n";
+    refuse_growth_allocation=test==Case::InsertionAllocation;
     const auto first = session.tick_prepared(handle,owner,{});
     check(first.status==field::TickStatus::Ok && first.completed_ticks==1 && first.positions &&
           first.positions->changed==2 && first.insertion,
@@ -1435,22 +1508,22 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
     const auto after = observe();
     check(std::equal(before.body_records.begin(),before.body_records.end(),after.body_records.begin(),
                      field::detail::same_handle),"growth changed a surviving native claim");
-    const auto exact = [](const auto &state) {
-      std::map<std::pair<std::string,int>,std::uint64_t> result;
-      for (const auto &row : state.report.prepared.participation)
-        result.emplace(std::pair{row.occurrence,row.group},row.exact_count);
-      return result;
-    };
     const auto original = exact(before), current = exact(after);
     for (const auto &[key,count] : original)
       check(current.at(key)==count,"queued growth changed a surviving exact contribution");
-    if (short_overlap) {
+    if (test==Case::ScratchRefusal || test==Case::InsertionAllocation) {
       const auto &refusal = first.insertion->failure;
-      check(first.insertion->status==field::UpdateStatus::CapacityExhausted &&
-            refusal.budget==Budget::ScratchBytes && refusal.allocation &&
-            std::string_view(refusal.allocation)=="retained-growth-overlap" &&
-            after.prepared_generation==before.prepared_generation && after.report.prepared.capacity==2 &&
-            after.body_records.size()==2 && after.native_participation_rows==4,
+      if (test==Case::InsertionAllocation) {
+        check_allocation(*first.insertion);
+        check(refusal.required==6*sizeof(field::detail::RelationshipHeader),
+              "insertion allocation refusal reported the wrong byte count");
+      } else
+        check(first.insertion->status==field::UpdateStatus::CapacityExhausted &&
+              refusal.budget==Budget::ScratchBytes && refusal.allocation &&
+              std::string_view(refusal.allocation)=="retained-growth-overlap",
+              "staged workspace overlap did not report its scratch budget");
+      check(after.prepared_generation==before.prepared_generation && after.report.prepared.capacity==2 &&
+            after.body_records.size()==2 && current==original,
             "refused growth replaced the installed binding");
       PreparedOccurrenceEdit remove{{source->study(),{1,{}}},false};
       remove.expected_generation=*after.prepared_generation;
@@ -1462,8 +1535,8 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
       check(retry.status==field::TickStatus::Ok && retry.insertion &&
             retry.insertion->status==field::UpdateStatus::Ok && observe().body_records.size()==2,
             "smaller insertion failed on the surviving binding");
-      std::cout << "retained_owner_growth_refusal,required=" << refusal.required
-                << ",capacity=" << refusal.capacity << ",smaller_retry=1 PASS\n";
+      std::cout << "retained_owner_growth_refusal,budget=" << field::budget_name(refusal.budget)
+                << ",required=" << refusal.required << ",smaller_retry=1 PASS\n";
     } else {
       check(first.insertion->status==field::UpdateStatus::Ok &&
             *after.prepared_generation==*before.prepared_generation+1 && after.report.prepared.capacity==3 &&

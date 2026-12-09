@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <stdexcept>
 
 #include "field/numerical_profile.h"
@@ -54,6 +55,7 @@ struct BudgetFailure {
   std::uint64_t required{0}, capacity{0};
   const char *allocation{};
   bool capacity_known{true};
+  bool required_known{true};
   bool exhausted() const {
     return budget != Budget::Count;
   }
@@ -64,6 +66,14 @@ class CapacityError final : public std::invalid_argument {
   explicit CapacityError(BudgetFailure failure)
       : std::invalid_argument(budget_name(failure.budget)), failure(failure) {
   }
+  const BudgetFailure failure;
+};
+class HostAllocationError final : public std::bad_alloc {
+ public:
+  explicit HostAllocationError(const char *allocation) noexcept
+      : failure{Budget::HostAllocationBytes,0,0,allocation,false,false} {}
+  HostAllocationError(const char *allocation, std::size_t bytes) noexcept
+      : failure{Budget::HostAllocationBytes,bytes,0,allocation,false} {}
   const BudgetFailure failure;
 };
 struct DenseShape {

@@ -690,6 +690,7 @@ if(HCP_WITH_VIEWPORT)
         "-Wl,--wrap=_ZN6engine7Runtime11synchronizeEv"
         "-Wl,--wrap=_ZN5field6detail13LiveHierarchy7installEmRKNS_19WeightedCascadeSpecEm"
         "-Wl,--wrap=_ZN5field6detail13LiveHierarchy14commit_refreshERNS_12UpdateResultE"
+        "-Wl,--wrap=_ZNK5field7Harness23prepare_retained_growthERKNS_16PreparedCapacityE"
         "-Wl,--wrap=_ZN5field7Harness13tick_preparedEmRKNS_12Parameters64Emm")
     foreach(workers 1 2)
       foreach(path bulk direct)

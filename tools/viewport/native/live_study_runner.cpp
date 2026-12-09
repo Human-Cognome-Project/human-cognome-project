@@ -67,7 +67,8 @@ Json insertion_stage(const field::UpdateResult &stage, double elapsed_ms) {
       {"repair_fields",stage.repair_fields},{"repair_visits",stage.repair_visits}};
 }
 Json budget_failure(const field::BudgetFailure &failure) {
-  Json out{{"budget",field::budget_name(failure.budget)},{"required",failure.required},
+  Json out{{"budget",field::budget_name(failure.budget)},
+           {"required",failure.required_known ? Json(failure.required) : Json(nullptr)},
            {"capacity",failure.capacity_known ? Json(failure.capacity) : Json(nullptr)}};
   if (failure.allocation) out["allocation"] = failure.allocation;
   return out;

@@ -505,13 +505,9 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
       const auto preflight_started=Clock::now();
       try {
         insertion.growth = lod_growth();
-        if (insertion.growth) {
-          // Check the requested shape before queuing. Construct and validate
-          // against the completed tick when the edit is due to publish.
+        out.publication=stage_insertion(harness(),insertion,false);
+        if (insertion.growth && out.publication.status == field::UpdateStatus::Ok)
           harness().prepared_storage().check_growth_overlap(*insertion.growth);
-        } else {
-          out.publication=stage_insertion(harness(),insertion,false);
-        }
       } catch (const field::CapacityError &error) {
         out.publication.status = field::UpdateStatus::CapacityExhausted;
         out.publication.failure = error.failure;
@@ -550,6 +546,11 @@ field::UpdateResult PreparedStudyOwner::stage_insertion(field::Harness &target, 
   const auto &commands=lod_ ? lod_->commands_ : edits_->commands_;
   const auto &intrinsics=lod_ ? lod_->intrinsics_ : edits_->incoming_intrinsics_;
   const auto &starts=lod_ ? lod_->starts_ : edits_->starts_;
+  // The detached binding is built from the completed tick. Validate the
+  // request against its future extent before occupying the pending slot.
+  if (pending.growth && !commit)
+    return target.check_insertion_request(*pending.growth,commands.data(),commands.size(),
+        intrinsics.data(),intrinsics.size(),starts.data(),pending.placement_work,pending.hierarchy_work);
   const auto hierarchy=lod_ ? lod_->hierarchy() : edits_->hierarchy();
   return target.stage_current_admission(generation_,commands.data(),commands.size(),
       intrinsics.data(),intrinsics.size(),hierarchy,
@@ -562,13 +563,19 @@ field::UpdateResult PreparedStudyOwner::complete_insertion() {
   const auto pending = *pending_insertion_;
   pending_insertion_.reset();
   std::unique_ptr<field::Harness> staged;
+  field::BudgetFailure refusal;
   try {
     if (pending.growth) staged = harness().prepare_retained_growth(*pending.growth);
   } catch (const field::CapacityError &error) {
+    refusal = error.failure;
+  } catch (const field::HostAllocationError &error) {
+    refusal = error.failure;
+  }
+  if (refusal.exhausted()) {
     field::UpdateResult result;
     result.generation = generation_;
     result.status = field::UpdateStatus::CapacityExhausted;
-    result.failure = error.failure;
+    result.failure = refusal;
     return result;
   }
   auto &target = staged ? *staged : harness();
