@@ -41,6 +41,10 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
     throw std::invalid_argument("direct targets require a transactional independent-field tick");
   if (limits[Budget::BootstrapCommands] > (std::uint64_t{1} << 30))
     throw CapacityError({Budget::BootstrapCommands,limits[Budget::BootstrapCommands],std::uint64_t{1}<<30});
+  if (limits[Budget::OpeningCommands] &&
+      (!profile_.retained_float() ||
+       limits[Budget::OpeningCommands] > limits[Budget::BootstrapCommands]))
+    throw std::invalid_argument("invalid retained opening command capacity");
   if (limits[Budget::GeometryWork] > std::uint64_t(INT64_MAX))
     throw std::invalid_argument(
         "geometry work exceeds signed native counter range");
@@ -95,6 +99,15 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
 }
 std::uint64_t PreparedCapacity::command_capacity() const {
   return std::max(limits_[Budget::Batch], limits_[Budget::BootstrapCommands]);
+}
+std::uint64_t PreparedCapacity::initial_command_capacity() const {
+  if (!profile_.retained_float()) return command_capacity();
+  const auto opening = limits_[Budget::OpeningCommands];
+  return opening ? opening : limits_[Budget::BootstrapCommands];
+}
+std::uint64_t PreparedCapacity::record_batch_capacity(Budget records) const {
+  return profile_.retained_float() ? std::min(command_capacity(), limits_[records])
+                                   : command_capacity();
 }
 BudgetFailure PreparedCapacity::check(const BudgetDemand &demand) const {
   for (std::size_t i = 0; i < demand.values.size(); ++i)
@@ -162,6 +175,7 @@ const char *budget_name(Budget budget) {
                              "placement-work",
                              "placement-cells",
                              "bootstrap-commands",
+                             "opening-commands",
                              "none"};
   const auto i = static_cast<std::size_t>(budget);
   return names[i <= static_cast<std::size_t>(Budget::Count)

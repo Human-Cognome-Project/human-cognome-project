@@ -879,12 +879,14 @@ UpdateResult Harness::update_prepared_impl(
     ready_ = false;
     throw;
   }
+  if (!s.prepare_commands(count, answer.failure))
+    return reject(UpdateStatus::CapacityExhausted);
   std::copy_n(input, count, s.commands.begin());
   const int p = particles_, g = groups_, n = p + g, es = std::max(edges_, 1),
             gs = std::max(groups_, 1),
             bs = int(std::max(s.capacity.command_capacity(), std::uint64_t{1}));
   std::fill(s.validation.begin(), s.validation.end(), 0);
-  std::fill(s.resolved.begin(), s.resolved.end(), RecordHandle{});
+  std::fill_n(s.resolved.begin(), count, RecordHandle{});
   std::copy(s.particle_headers.begin(), s.particle_headers.end(),
             s.prospective_particles.begin());
   std::copy(s.source_masses.begin(), s.source_masses.end(),

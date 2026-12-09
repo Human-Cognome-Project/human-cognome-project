@@ -5,6 +5,7 @@
 #include "field/cascade_source.h"
 #include <algorithm>
 #include <climits>
+#include <new>
 #include <stdexcept>
 #include <type_traits>
 
@@ -233,7 +234,10 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const PreparedL
   reserve(next_bodies_,slots,w);
   reserve(o.bodies_,slots,w);reserve(o.fields_,fields,w);reserve(next_fields_,fields,w);reserve(field_commands_,fields,w);
   reserve(outgoing_,slots,w);reserve(intrinsics_,slots,w);reserve(groups_,slots,w);
-  reserve(commands_,limits[field::Budget::Batch],w);reserve(nodes_,limits[field::Budget::CascadeNodes],w);
+  const auto &capacity = o.h_.prepared_storage().capacity;
+  reserve(commands_, capacity.profile().retained_float() ? capacity.initial_command_capacity()
+                                                         : limits[field::Budget::Batch], w);
+  reserve(nodes_,limits[field::Budget::CascadeNodes],w);
   reserve(children_,limits[field::Budget::CascadeLinks],w);reserve(contributions_,limits[field::Budget::CascadeReferences],w);
   if (catalogue_edits_) {
     const auto &fine = *sides_[1].plan;
@@ -549,10 +553,27 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   };
   const auto insert = [&](const UpdateCommand &command) {
     w.charge(sizeof(command));
-    if (commands_.size()==commands_.capacity()) {
+    const auto &capacity = s.capacity;
+    const bool grow = capacity.profile().retained_float();
+    const auto budget = bootstrapping_ && grow ? field::Budget::BootstrapCommands : field::Budget::Batch;
+    const auto limit = grow ? capacity.limits()[budget] : commands_.capacity();
+    if (commands_.size() >= limit) {
       out.status = field::UpdateStatus::CapacityExhausted;
-      out.failure = {field::Budget::Batch,commands_.size()+1,commands_.capacity()};
+      out.failure = {budget, commands_.size() + 1, limit};
       return false;
+    }
+    if (commands_.size() == commands_.capacity()) {
+      const auto next = std::min<std::uint64_t>(limit, commands_.size() * 2 + 1);
+      w.elements(commands_.size(), sizeof(UpdateCommand));
+      try {
+        reserve(commands_, next, w);
+      } catch (const ReservationStop &) {
+        out.status = field::UpdateStatus::CapacityExhausted;
+        return false;
+      } catch (const std::bad_alloc &) {
+        out.status = field::UpdateStatus::CapacityExhausted;
+        return false;
+      }
     }
     commands_.push_back(command);
     return true;

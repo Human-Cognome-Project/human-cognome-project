@@ -35,6 +35,7 @@ struct CompletedState {
   std::size_t numeric_copy_bytes{};
   // Native storage inventory, excluding unused binding allowance.
   std::size_t reserved_native_bytes{};
+  std::size_t command_workspace_slots{};
   std::size_t native_participation_rows{};
   // Requested readback API payloads, not measured PCIe/driver traffic.
   std::size_t requested_readback_bytes{};

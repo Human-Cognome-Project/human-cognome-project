@@ -119,6 +119,7 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
       if (std::string_view(extent.name) != "unused-binding-reserve")
         out.reserved_native_bytes += extent.bytes;
     out.native_participation_rows = s.live.edges;
+    out.command_workspace_slots = s.commands.size();
   }
   const auto primary_before = h.timings().download_bytes;
   h.inspect_prepared();  // Synchronizes and reads this execution, including

@@ -163,6 +163,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       result["observation_timing"]={{"capture_ms",std::chrono::duration<double,std::milli>(
                                          display_started-capture_started).count()},
           {"provenance_ms",std::chrono::duration<double,std::milli>(LiveClock::now()-display_started).count()}};
+      result["reservation"]["command_workspace_slots"] = state.command_workspace_slots;
+      result["reservation"]["native_inventory_bytes"] = state.reserved_native_bytes;
     }
     context.source["parameters"]["dt"]=parameters.dt;
     context.source["last_tick_dt"]=last_tick_dt ? Json(*last_tick_dt) : Json(nullptr);
@@ -188,7 +190,6 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         roots.insert(item.second.aggregate);
       result["admission"]["admitted_roots"] = roots.size();
       result["admission"]["participation"] = state.native_participation_rows;
-      result["reservation"]["native_inventory_bytes"] = state.reserved_native_bytes;
     }
     if (byte_focus)
       result["focus"]={{"kind","parent"},{"object",warm::key(source->shared_recipe().focal_fields.front().object)}};
