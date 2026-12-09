@@ -401,14 +401,21 @@ bool PreparedStorage::prepare_commands(std::size_t count, BudgetFailure &failure
     failure = {Budget::ScratchBytes, workspace, address_limit};
     return false;
   }
+  std::vector<UpdateCommand> next_commands;
+  std::vector<engine::RecordHandle> next_resolved;
+  auto allocation = "prepared-update-commands";
+  auto requested = count * sizeof(UpdateCommand);
   try {
-    std::vector<UpdateCommand> next_commands(count);
-    std::vector<engine::RecordHandle> next_resolved(count);
-    commands.swap(next_commands);
-    resolved.swap(next_resolved);
+    next_commands.resize(count);
+    allocation = "prepared-update-resolved-handles";
+    requested = count * sizeof(engine::RecordHandle);
+    next_resolved.resize(count);
   } catch (const std::bad_alloc &) {
+    failure = {Budget::HostAllocationBytes, requested, 0, allocation, false};
     return false;
   }
+  commands.swap(next_commands);
+  resolved.swap(next_resolved);
   for (auto &extent : manifest) {
     const std::string_view name = extent.name;
     if (name != "batch-commands" && name != "resolved-references") continue;

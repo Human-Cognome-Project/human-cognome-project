@@ -536,6 +536,10 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   const auto &plan = *side.plan;
   const auto spec = plan.hierarchy();
   const auto &current_fields = field_sources();
+  const bool size_commands = s.capacity.profile().retained_float();
+  const auto command_budget = bootstrapping_ && size_commands
+      ? field::Budget::BootstrapCommands : field::Budget::Batch;
+  const auto command_limit = size_commands ? s.capacity.limits()[command_budget] : commands_.capacity();
   const auto range = [&](std::size_t root, std::size_t side) {
     const auto &group = fixed_groups_[root];
     return side ? std::pair{group.incoming_begin,group.incoming_count}
@@ -553,28 +557,12 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   };
   const auto insert = [&](const UpdateCommand &command) {
     w.charge(sizeof(command));
-    const auto &capacity = s.capacity;
-    const bool grow = capacity.profile().retained_float();
-    const auto budget = bootstrapping_ && grow ? field::Budget::BootstrapCommands : field::Budget::Batch;
-    const auto limit = grow ? capacity.limits()[budget] : commands_.capacity();
-    if (commands_.size() >= limit) {
+    if (commands_.size() >= command_limit) {
       out.status = field::UpdateStatus::CapacityExhausted;
-      out.failure = {budget, commands_.size() + 1, limit};
+      out.failure = {command_budget, commands_.size() + 1, command_limit};
       return false;
     }
-    if (commands_.size() == commands_.capacity()) {
-      const auto next = std::min<std::uint64_t>(limit, commands_.size() * 2 + 1);
-      w.elements(commands_.size(), sizeof(UpdateCommand));
-      try {
-        reserve(commands_, next, w);
-      } catch (const ReservationStop &) {
-        out.status = field::UpdateStatus::CapacityExhausted;
-        return false;
-      } catch (const std::bad_alloc &) {
-        out.status = field::UpdateStatus::CapacityExhausted;
-        return false;
-      }
-    }
+    need(commands_.size() < commands_.capacity());
     commands_.push_back(command);
     return true;
   };
@@ -621,17 +609,101 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
         return slot<fixed_groups_.size();
       })==std::ptrdiff_t(fixed_groups_.size());
   field_indices_.assign(plan.fields().size(),complete ? -2 : -1);
+
+  if (independent_) {
+    const auto fields=s.capacity.limits()[field::Budget::Fields];
+    w.elements(fields,2*sizeof(int));
+    current_field_addresses_.assign(fields,-1);
+    current_field_records_.assign(fields,-1);
+    for (std::size_t i=0;i<field_ordinals_.size();++i) {
+      w.charge(1);
+      const auto address=sides_[side_].field_addresses[field_ordinals_[i]];
+      current_field_addresses_[address]=int(i);
+    }
+  }
+
+  const auto root_for = [&](std::size_t slot) {
+    return new_identity_ && slot==selected_ ? source_template_ : templates_[slot];
+  };
+  const auto is_fresh = [&](std::size_t slot) {
+    return bootstrapping_ || changing_ || (adding_ && slot==selected_);
+  };
+  const auto mark_fields = [&](std::size_t body) {
+    visit_edges(body,[&](const auto &edge) {
+      field_indices_[edge.field]=-2;
+      return true;
+    });
+  };
+  std::size_t required_commands = 0;
+  if (size_commands) {
+    // Every retained body and incidence has a template span. Count fresh
+    // spans, retired rows and the field difference before reserving a batch.
+    required_commands = outgoing_.size();
+    for (const auto slot : next_) {
+      w.charge(1);
+      const auto [begin, width] = range(root_for(slot), target_);
+      if (is_fresh(slot))
+        required_commands += width + side.edge_offsets[begin + width] - side.edge_offsets[begin];
+      if (!complete)
+        for (auto body = begin; body < begin + width; ++body)
+          mark_fields(body);
+    }
+    if (changing_) required_commands += s.live.edges;
+    else if (!outgoing_.empty()) {
+      for (std::size_t row = 0; row < s.live.edges; ++row) {
+        w.charge(1);
+        required_commands += retires(s.edges[row].first, w);
+      }
+    }
+    auto field_changes = field_ordinals_.size();
+    for (std::size_t i = 0; i < field_indices_.size(); ++i) {
+      w.charge(1);
+      if (field_indices_[i] != -2) continue;
+      if (current_field_addresses_[side.field_addresses[i]] >= 0) --field_changes;
+      else ++field_changes;
+    }
+    required_commands += field_changes;
+    if (required_commands > command_limit) {
+      out.status = field::UpdateStatus::CapacityExhausted;
+      out.failure = {command_budget, required_commands, command_limit};
+      return out;
+    }
+    if (required_commands > commands_.capacity()) {
+      constexpr auto allocation = "retained-edit-commands";
+      try {
+        reserve(commands_, required_commands, w);
+      } catch (const ReservationStop &) {
+        const auto &domain = *o.domain_;
+        const auto &failed = domain.result();
+        out.status = field::UpdateStatus::CapacityExhausted;
+        if (failed.status == ReservationStatus::WorkExhausted)
+          out.failure = {field::Budget::OwnerAllocationWork, failed.required_work,
+                         domain.budget().allocation_work, allocation};
+        else
+          out.failure = {field::Budget::OwnerMetadataBytes,
+                         failed.status == ReservationStatus::Overflow ? UINT64_MAX : failed.required_bytes,
+                         domain.budget().bytes, allocation};
+        return out;
+      } catch (const std::bad_alloc &) {
+        out.status = field::UpdateStatus::CapacityExhausted;
+        out.failure = {field::Budget::HostAllocationBytes, required_commands * sizeof(UpdateCommand),
+                       0, allocation, false};
+        return out;
+      }
+    }
+  }
+
   std::size_t retired_begin = 0;
   for (const auto slot : next_) {
     w.charge(1);
-    const auto root = new_identity_ && slot==selected_ ? source_template_ : templates_[slot];
+    const auto root = root_for(slot);
     const auto [begin,width] = range(root,target_);
     if (width>next_bodies_.capacity()-next_bodies_.size()) {
       out.status = field::UpdateStatus::CapacityExhausted;
       out.failure = {field::Budget::Particles,next_bodies_.size()+width,next_bodies_.capacity()};
       return out;
     }
-    const bool fresh = bootstrapping_ || changing_ || (adding_ && slot==selected_);
+    const bool fresh = is_fresh(slot);
     if (changing_) {
       const auto retired_count = range(root,side_).second;
       groups_.push_back({retired_begin,retired_count,intrinsics_.size(),width});
@@ -666,24 +738,10 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
         live_templates_.push_back({index,fresh ? UpdateRef::pending(int(intrinsics_.back().command))
                                                 : UpdateRef::existing(next_bodies_.back())});
       }
-      if (!complete) visit_edges(index,[&](const auto &edge) {
-        field_indices_[edge.field]=-2;
-        return true;
-      });
+      if (!complete && !size_commands) mark_fields(index);
     }
   }
 
-  if (independent_) {
-    const auto fields=s.capacity.limits()[field::Budget::Fields];
-    w.elements(fields,2*sizeof(int));
-    current_field_addresses_.assign(fields,-1);
-    current_field_records_.assign(fields,-1);
-    for (std::size_t i=0;i<field_ordinals_.size();++i) {
-      w.charge(1);
-      const auto address=sides_[side_].field_addresses[field_ordinals_[i]];
-      current_field_addresses_[address]=int(i);
-    }
-  }
   for (std::size_t i=0; i<plan.fields().size(); ++i) {
     w.charge(1);
     if (field_indices_[i]!=-2) continue;
@@ -769,6 +827,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
       return insert(command);
     })) return out;
   }
+  if (size_commands) need(commands_.size() == required_commands);
   if (independent_) return build_independent_refresh(o,edge_begin,w);
 
   const auto field_for = [&](int command) {

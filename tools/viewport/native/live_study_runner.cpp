@@ -67,6 +67,12 @@ Json insertion_stage(const field::UpdateResult &stage, double elapsed_ms) {
       {"hierarchy_nodes",stage.hierarchy_nodes},{"responses",stage.responses},
       {"repair_fields",stage.repair_fields},{"repair_visits",stage.repair_visits}};
 }
+Json budget_failure(const field::BudgetFailure &failure) {
+  Json out{{"budget",field::budget_name(failure.budget)},{"required",failure.required},
+           {"capacity",failure.capacity_known ? Json(failure.capacity) : Json(nullptr)}};
+  if (failure.allocation) out["allocation"] = failure.allocation;
+  return out;
+}
 }
 
 void write_live_event(const LiveStudyInput &input, const Json &event) {
@@ -436,7 +442,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         }
         Json event{{"command",command},{"requested_exposure",argument},{"status",status(p.status)},
           {"native_claims",std::move(claims)},{"preparation_work",result.preparation.charged},
-          {"failure",{{"budget",field::budget_name(p.failure.budget)},{"required",p.failure.required},{"capacity",p.failure.capacity}}}};
+          {"failure",budget_failure(p.failure)}};
         if (independent) event["exchange"]={{"outgoing_record_visits",p.exchange_record_visits},
             {"placement_synchronizations",p.placement_synchronizations},{"synchronizations",p.synchronizations},
             {"elapsed_ms",std::chrono::duration<double,std::milli>(LiveClock::now()-started).count()}};
@@ -464,8 +470,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             const auto &published=*result.insertion;
             auto stage=insertion_stage(published,result.insertion_publication_ms);
             stage["tick"]=result.completed_ticks;
-            stage["failure"]={{"budget",field::budget_name(published.failure.budget)},
-                {"required",published.failure.required},{"capacity",published.failure.capacity}};
+            stage["failure"]=budget_failure(published.failure);
             insertions.push_back(std::move(stage));
             if (published.status!=field::UpdateStatus::Ok) rejected=true;
           }
@@ -521,8 +526,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             {"preparation",{{"status",int(result.preparation.status)},{"work",result.preparation.charged},
                 {"next_required",result.preparation.next_required},{"elapsed_ms",result.preparation_ms}}},
             {"preflight",insertion_stage(publication,result.preflight_ms)},
-            {"failure",{{"budget",field::budget_name(publication.failure.budget)},
-                {"required",publication.failure.required},{"capacity",publication.failure.capacity}}}});
+            {"failure",budget_failure(publication.failure)}});
       } else if ((command == "add" || command == "remove") && !argument.empty()) {
         const auto entry=viewport::parse_count("entry",argument,0,UINT64_MAX);
         assembly::PreparedOccurrenceEdit edit{{source->study(),{entry,{}}},command == "add"};
@@ -553,17 +557,19 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           claims["particles"]={{"before",c.particles_before},{"peak",c.particles_peak},{"after",c.particles_after}};
           claims["fields"]={{"before",c.fields_before},{"peak",c.fields_peak},{"after",c.fields_after}};
         }
-        emit({{"command",command},{"entry",entry},{"status",status(code)},
+        Json event{{"command",command},{"entry",entry},{"status",status(code)},
           {"queued",result.queued},
           {"native_claims",std::move(claims)},
           {"preparation_status",int(result.preparation.status)},
-          {"preparation_work",result.preparation.charged}});
+          {"preparation_work",result.preparation.charged}};
+        if (result.publication.failure.exhausted())
+          event["failure"]=budget_failure(result.publication.failure);
+        emit(std::move(event));
       } else throw UsageError("expected dt [X], run [MS], pause, observe, list, insert ENTRY TEMPLATE [X Y Z], add ENTRY [TEMPLATE_ENTRY], add ENTRY DEFINITION REVISION, remove ENTRY, lod aggregate|parts, tick [N [GEOMETRY_WORK]], save FILE, load FILE or quit");
     } catch (const field::CapacityError &error) {
       rejected=true;
       emit({{"command",command},{"status","capacity_exhausted"},
-          {"failure",{{"budget",field::budget_name(error.failure.budget)},
-                      {"required",error.failure.required},{"capacity",error.failure.capacity}}}});
+          {"failure",budget_failure(error.failure)}});
     } catch (const UsageError &error) {
       rejected=true; emit({{"command",command},{"status","invalid_input"},{"message",error.what()}});
     }

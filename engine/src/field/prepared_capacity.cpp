@@ -176,6 +176,9 @@ const char *budget_name(Budget budget) {
                              "placement-cells",
                              "bootstrap-commands",
                              "opening-commands",
+                             "owner-metadata-bytes",
+                             "owner-allocation-work",
+                             "host-allocation-bytes",
                              "none"};
   const auto i = static_cast<std::size_t>(budget);
   return names[i <= static_cast<std::size_t>(Budget::Count)

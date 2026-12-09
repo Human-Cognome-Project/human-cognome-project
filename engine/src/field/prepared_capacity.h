@@ -33,6 +33,9 @@ enum class Budget {
   PlacementCells,   // Simultaneously unresolved interval boxes.
   BootstrapCommands,  // Complete initial transaction, independent of Batch.
   OpeningCommands,  // Optional host backing width for the current retained exposure.
+  OwnerMetadataBytes,
+  OwnerAllocationWork,
+  HostAllocationBytes,
   Count
 };
 struct BudgetDemand {
@@ -48,6 +51,8 @@ struct BudgetDemand {
 struct BudgetFailure {
   Budget budget{Budget::Count};
   std::uint64_t required{0}, capacity{0};
+  const char *allocation{};
+  bool capacity_known{true};
   bool exhausted() const {
     return budget != Budget::Count;
   }

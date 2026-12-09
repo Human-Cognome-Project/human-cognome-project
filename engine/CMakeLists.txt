@@ -686,6 +686,7 @@ if(HCP_WITH_VIEWPORT)
     target_link_libraries(retained_membership_decision_test PRIVATE viewport_snapshot)
     target_compile_options(retained_membership_decision_test PRIVATE -Wall -Wextra -Werror)
     target_link_options(retained_membership_decision_test PRIVATE
+        "-Wl,--wrap=_Znwm"
         "-Wl,--wrap=_ZN6engine7Runtime11synchronizeEv"
         "-Wl,--wrap=_ZN5field6detail13LiveHierarchy7installEmRKNS_19WeightedCascadeSpecEm"
         "-Wl,--wrap=_ZN5field6detail13LiveHierarchy14commit_refreshERNS_12UpdateResultE"

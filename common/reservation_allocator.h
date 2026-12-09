@@ -17,6 +17,7 @@ struct ReservationStop {};
 class ReservationDomain {
  public:
   explicit ReservationDomain(ReservationBudget budget) : budget_(budget) {}
+  const ReservationBudget &budget() const { return budget_; }
   const ReservationResult &result() const { return result_; }
   void before(std::uint64_t count, std::uint64_t size) {
     if (count > UINT64_MAX/size) stop(ReservationStatus::Overflow,0,0);
