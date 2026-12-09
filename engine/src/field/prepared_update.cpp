@@ -736,8 +736,8 @@ BudgetFailure reserve_refresh_work(const BudgetDemand &limits, std::size_t count
 
 UpdateResult Harness::check_insertion_request(const PreparedCapacity &capacity,
     const UpdateCommand *commands, std::size_t count, const PlacementIntrinsic *intrinsics,
-    std::size_t bodies, const FrameAnchor *starts, std::uint64_t placement_work,
-    std::uint64_t hierarchy_work) const {
+    std::size_t bodies, const FrameAnchor *starts, const LiveRefreshSpec &hierarchy,
+    std::uint64_t placement_work, std::uint64_t hierarchy_work) const {
   UpdateResult out;
   out.generation = prepared_->generation;
   const auto placement = detail::Placement::check_starts(capacity,false,commands,count,intrinsics,bodies,
@@ -745,8 +745,14 @@ UpdateResult Harness::check_insertion_request(const PreparedCapacity &capacity,
   out.status = admission_status(placement.status);
   out.failure = placement.failure;
   if (out.status != UpdateStatus::Ok) return out;
-  out.failure = reserve_refresh_work(capacity.limits(),count,hierarchy_work,0,false,false,
+  out.failure = reserve_refresh_work(capacity.limits(),count,hierarchy_work,0,false,true,
                                      out.structural_visits);
+  if (!out.failure.exhausted()) {
+    const auto required = out.structural_visits +
+        detail::LiveHierarchy::minimum_independent_refresh_work(capacity,hierarchy,count);
+    const auto budget = hierarchy_work == UINT64_MAX ? capacity.limits()[Budget::CascadeWork] : hierarchy_work;
+    if (required > budget) out.failure = {Budget::CascadeWork,required,budget};
+  }
   if (out.failure.exhausted()) out.status = UpdateStatus::CapacityExhausted;
   return out;
 }

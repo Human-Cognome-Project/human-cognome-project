@@ -32,6 +32,14 @@ enum Config {
   Complement,
   Columns
 };
+enum RefreshPlan {
+  PriorSlot,
+  Repair,
+  LogicalOrder,
+  Present,
+  PacketChanged,
+  PlanRows
+};
 enum Count {
   Errors,
   Visits,
@@ -374,7 +382,7 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   add("refresh-sources", 2 * s, sizeof(int));
   add("refresh-source-ratios", 2 * s, sizeof(std::uint64_t));
   add("refresh-masks", h, sizeof(std::uint64_t));
-  add("refresh-plan", 5 * h, sizeof(int));
+  add("refresh-plan", PlanRows * h, sizeof(int));
   add("refresh-ranks", h, sizeof(int), 1);
   add("refresh-node-identities", 2 * h, sizeof(CascadeNode), 1);
   add("refresh-source-identities", s, sizeof(CascadeSourceRow), 1);
@@ -430,7 +438,7 @@ struct LiveHierarchy::Impl {
           offsets(2 * std::max(a.P, 1)),
           movement(std::max(a.G, 1)),
           owners(std::max(a.G, 1), -1),
-          plan(5 * a.H),
+          plan(PlanRows * a.H),
           rank(a.H),
           ratios(2 * a.S),
           masks(a.H),

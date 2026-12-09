@@ -1,14 +1,13 @@
 // Private implementation fragment of live_hierarchy.cpp. All numerical work
 // stays in prepared native kernels; host tables describe source/ownership only.
 namespace {
-enum RefreshPlan {
-  PriorSlot,
-  Repair,
-  LogicalOrder,
-  Present,
-  PacketChanged,
-  PlanRows
-};
+std::uint64_t refresh_clear_work(std::uint64_t slots, std::uint64_t fields) {
+  return (int(Columns) + int(PlanRows) + 1) * slots + 2 * physical(fields);
+}
+std::uint64_t refresh_native_work(std::uint64_t slots, std::uint64_t nodes,
+                                  std::uint64_t bodies, std::uint64_t fields) {
+  return 24 * nodes + 32 * slots + 4 * (bodies + fields);
+}
 struct RefreshReject {
   UpdateStatus status;
   BudgetFailure failure{};
@@ -421,6 +420,22 @@ const std::vector<int> &LiveHierarchy::child_links() const {
   return impl_->children;
 }
 
+std::uint64_t LiveHierarchy::minimum_independent_refresh_work(const PreparedCapacity &capacity,
+    const LiveRefreshSpec &spec, std::size_t commands) {
+  const auto &limits = capacity.limits();
+  const auto slots = physical(limits[Budget::CascadeNodes]);
+  const auto bodies = limits[Budget::Particles], fields = limits[Budget::Fields];
+  // The identity, source, completeness and parent passes each visit every
+  // supplied node. The identity pass also compares to every earlier node.
+  std::uint64_t visits = 4 * spec.node_count;
+  for (std::size_t i = 0; i < spec.node_count; ++i)
+    visits += i + spec.nodes[i].cohort_count;
+  // Even unused body, field and packet slots are visited, as are all commands.
+  visits += fields + bodies * (1 + slots) + slots + commands;
+  return refresh_clear_work(slots,fields) + visits +
+         refresh_native_work(slots,spec.node_count,bodies,fields);
+}
+
 UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
                                             const PreparedCounts &candidate,
                                             const int *group_begins,
@@ -472,8 +487,7 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
         !spec.nodes || (spec.child_count && !spec.children) ||
         (spec.contribution_count && !spec.contributions))
       reject(UpdateStatus::InvalidInput);
-    charge(r.cfg.size() + r.plan.size() + r.owners.size() + r.movement.size() +
-           r.rank.size());
+    charge(refresh_clear_work(a.H,a.G));
     std::fill(r.cfg.begin(), r.cfg.end(), 0);
     std::fill_n(r.cfg.begin(), a.H, -1);
     std::fill(r.plan.begin(), r.plan.end(), 0);
@@ -974,8 +988,8 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
       exhaust(Budget::References, peak, limits[Budget::References]);
     // Charge complete native candidate/copy/focus/U/commit/invalidation loops
     // before dispatch, including unchanged snapshots and unused slot cleanup.
-    charge(24 * spec.node_count + 32 * a.H + 8 * out.repair_visits +
-           4 * std::uint64_t(a.P + a.G) + candidate.focus * 8);
+    charge(refresh_native_work(a.H,spec.node_count,a.P,a.G) +
+           8 * out.repair_visits + candidate.focus * 8);
     r.count = spec.node_count;
     r.responses = nr;
     r.scoped_nibble_rows = spec.scoped_nibble_rows;

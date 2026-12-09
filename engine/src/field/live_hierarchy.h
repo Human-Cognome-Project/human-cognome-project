@@ -123,6 +123,8 @@ class LiveHierarchy {
   friend class TickExecution;
   friend class Placement;
   friend class AdmissionContacts;
+  static std::uint64_t minimum_independent_refresh_work(const PreparedCapacity &,
+      const LiveRefreshSpec &, std::size_t commands);
   std::uint64_t refresh_reference_peak() const;
   friend struct field::testing::LiveHierarchyAccess;
   std::uint64_t node_count() const;

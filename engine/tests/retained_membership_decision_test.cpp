@@ -1486,6 +1486,25 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
     check(!hierarchy_rejected.queued && hierarchy_rejected.publication.status==field::UpdateStatus::CapacityExhausted &&
           hierarchy_rejected.publication.failure.budget==Budget::CascadeWork &&
           hierarchy_rejected.publication.failure.capacity==0,"invalid hierarchy work occupied the pending slot");
+    if (test==Case::Growth || test==Case::Spare) {
+      // 1,740 fits the source preflight alone. 1,772 includes its commit charge,
+      // and 1,900 still falls short after the mandatory hierarchy work.
+      for (const auto budget : {1740u,1772u,1900u}) {
+        insert.hierarchy_work=budget;
+        const auto refused=session.edit_prepared(handle,owner,insert);
+        const auto &work=refused.publication.failure;
+        const auto unchanged=observe();
+        check(!refused.queued && refused.publication.status==field::UpdateStatus::CapacityExhausted &&
+              work.budget==Budget::CascadeWork && work.capacity==budget && work.required>budget &&
+              unchanged.tick==before.tick && unchanged.prepared_generation==before.prepared_generation &&
+              exact(unchanged)==exact(before) &&
+              std::equal(before.body_records.begin(),before.body_records.end(),
+                         unchanged.body_records.begin(),unchanged.body_records.end(),field::detail::same_handle),
+              "positive hierarchy budget queued an insertion that could never publish");
+        std::cout << "retained_insertion_hierarchy_preflight,spare=" << (test==Case::Spare)
+                  << ",required=" << work.required << ",capacity=" << work.capacity << " PASS\n";
+      }
+    }
     insert.hierarchy_work=UINT64_MAX;
     check(session.edit_prepared(handle,owner,insert).queued,"owner did not queue the requested growth");
     if (test==Case::Growth || test==Case::Spare)

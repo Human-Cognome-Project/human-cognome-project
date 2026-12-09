@@ -546,12 +546,16 @@ field::UpdateResult PreparedStudyOwner::stage_insertion(field::Harness &target, 
   const auto &commands=lod_ ? lod_->commands_ : edits_->commands_;
   const auto &intrinsics=lod_ ? lod_->intrinsics_ : edits_->incoming_intrinsics_;
   const auto &starts=lod_ ? lod_->starts_ : edits_->starts_;
-  // The detached binding is built from the completed tick. Validate the
-  // request against its future extent before occupying the pending slot.
-  if (pending.growth && !commit)
-    return target.check_insertion_request(*pending.growth,commands.data(),commands.size(),
-        intrinsics.data(),intrinsics.size(),starts.data(),pending.placement_work,pending.hierarchy_work);
   const auto hierarchy=lod_ ? lod_->hierarchy() : edits_->hierarchy();
+  const auto &resident=target.prepared_storage().capacity;
+  if (!commit && resident.profile().retained_float()) {
+    // Check mandatory commit work before queueing. With growth, the remaining
+    // native validation runs on the detached binding built from the completed tick.
+    const auto &capacity=pending.growth ? *pending.growth : resident;
+    auto checked=target.check_insertion_request(capacity,commands.data(),commands.size(),
+        intrinsics.data(),intrinsics.size(),starts.data(),hierarchy,pending.placement_work,pending.hierarchy_work);
+    if (pending.growth || checked.status!=field::UpdateStatus::Ok) return checked;
+  }
   return target.stage_current_admission(generation_,commands.data(),commands.size(),
       intrinsics.data(),intrinsics.size(),hierarchy,
       pending.placement_work,pending.placement_cells,pending.hierarchy_work,commit,false,nullptr,0,

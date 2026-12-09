@@ -465,7 +465,8 @@ class Harness {
   // against the same prospective source and publishes it with the first hierarchy.
   UpdateResult check_insertion_request(const PreparedCapacity &,
       const UpdateCommand *, std::size_t, const PlacementIntrinsic *, std::size_t,
-      const FrameAnchor *, std::uint64_t placement_work, std::uint64_t hierarchy_work) const;
+      const FrameAnchor *, const LiveRefreshSpec &, std::uint64_t placement_work,
+      std::uint64_t hierarchy_work) const;
   UpdateResult stage_current_admission(std::uint64_t,
                                         const UpdateCommand *, std::size_t,
                                         const PlacementIntrinsic *, std::size_t,
