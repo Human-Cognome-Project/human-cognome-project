@@ -88,6 +88,7 @@ struct LiveHierarchyAccess;
 namespace detail {
 struct StorageExtent;
 struct PreparedCounts;
+struct PreparedSourceStorage;
 struct NativeSet;
 class LiveHierarchy {
  public:
@@ -113,7 +114,8 @@ class LiveHierarchy {
                                std::size_t commands,
                                bool source_changed,
                                UpdateResult &,
-                               std::uint64_t work_limit);
+                               std::uint64_t work_limit,
+                               PreparedSourceStorage *detached_source = nullptr);
   bool stage_refresh(UpdateResult &);
   void commit_refresh(UpdateResult &);
   void finish_refresh(std::uint64_t generation);
@@ -123,8 +125,6 @@ class LiveHierarchy {
   friend class TickExecution;
   friend class Placement;
   friend class AdmissionContacts;
-  static std::uint64_t minimum_independent_refresh_work(const PreparedCapacity &,
-      const LiveRefreshSpec &, std::size_t commands);
   std::uint64_t refresh_reference_peak() const;
   friend struct field::testing::LiveHierarchyAccess;
   std::uint64_t node_count() const;

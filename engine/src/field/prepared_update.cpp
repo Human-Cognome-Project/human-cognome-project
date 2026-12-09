@@ -737,7 +737,7 @@ BudgetFailure reserve_refresh_work(const BudgetDemand &limits, std::size_t count
 UpdateResult Harness::check_insertion_request(const PreparedCapacity &capacity,
     const UpdateCommand *commands, std::size_t count, const PlacementIntrinsic *intrinsics,
     std::size_t bodies, const FrameAnchor *starts, const LiveRefreshSpec &hierarchy,
-    std::uint64_t placement_work, std::uint64_t hierarchy_work) const {
+    std::uint64_t placement_work, std::uint64_t hierarchy_work) {
   UpdateResult out;
   out.generation = prepared_->generation;
   const auto placement = detail::Placement::check_starts(capacity,false,commands,count,intrinsics,bodies,
@@ -745,15 +745,29 @@ UpdateResult Harness::check_insertion_request(const PreparedCapacity &capacity,
   out.status = admission_status(placement.status);
   out.failure = placement.failure;
   if (out.status != UpdateStatus::Ok) return out;
+  if (&capacity == &prepared_->capacity) {
+    prepared_->staged_points = bodies;
+    return update_prepared_impl(out.generation,commands,count,&hierarchy,hierarchy_work,
+        nullptr,PreparedUpdateMode::InsertionPreflight);
+  }
+
+  // Refuse an exhausted source reservation before allocating candidate scratch.
   out.failure = reserve_refresh_work(capacity.limits(),count,hierarchy_work,0,false,true,
                                      out.structural_visits);
-  if (!out.failure.exhausted()) {
-    const auto required = out.structural_visits +
-        detail::LiveHierarchy::minimum_independent_refresh_work(capacity,hierarchy,count);
-    const auto budget = hierarchy_work == UINT64_MAX ? capacity.limits()[Budget::CascadeWork] : hierarchy_work;
-    if (required > budget) out.failure = {Budget::CascadeWork,required,budget};
+  out.status = UpdateStatus::CapacityExhausted;
+  if (out.failure.exhausted()) return out;
+  try {
+    prepared_->check_growth_overlap(capacity);
+    detail::PreparedSourceStorage candidate(capacity,true);
+    candidate.copy_retained_ledger_from(*prepared_);
+    candidate.staged_points = bodies;
+    return update_prepared_impl(out.generation,commands,count,&hierarchy,hierarchy_work,
+        nullptr,PreparedUpdateMode::InsertionPreflight,nullptr,0,&candidate);
+  } catch (const HostAllocationError &error) {
+    out.failure = error.failure;
+  } catch (const std::bad_alloc &) {
+    out.failure = {Budget::HostAllocationBytes,0,0,"retained-insertion-preflight",false,false};
   }
-  if (out.failure.exhausted()) out.status = UpdateStatus::CapacityExhausted;
   return out;
 }
 UpdateResult Harness::stage_current_admission(
@@ -835,13 +849,15 @@ UpdateResult Harness::update_prepared_impl(
     const LiveRefreshSpec *refresh,
     std::uint64_t work_limit,
     detail::SourceProjection *projection,
-    PreparedUpdateMode mode, const UpdateRef *focus, std::size_t focus_count) {
+    PreparedUpdateMode mode, const UpdateRef *focus, std::size_t focus_count,
+    detail::PreparedSourceStorage *detached_source) {
   UpdateResult answer;
   if (!prepared_ || !ready_) {
     answer.status = UpdateStatus::Unready;
     return answer;
   }
-  auto &s = *prepared_;
+  auto &s = detached_source ? *detached_source : *prepared_;
+  const bool insertion_preflight = mode == PreparedUpdateMode::InsertionPreflight;
   const bool independent = s.capacity.independent_fields();
   const bool point = s.capacity.direct_targets();
   const bool bootstrap = mode == PreparedUpdateMode::BootstrapProjection ||
@@ -849,12 +865,12 @@ UpdateResult Harness::update_prepared_impl(
                          mode == PreparedUpdateMode::BootstrapCommit;
   const bool replace_focus = bootstrap || (independent && focus);
   const bool composed_commit = mode == PreparedUpdateMode::ComposedCommit;
-  const bool generated_commit = composed_commit || mode == PreparedUpdateMode::GeneratedCommit ||
+  const bool generated_commit = insertion_preflight || composed_commit || mode == PreparedUpdateMode::GeneratedCommit ||
                                 mode == PreparedUpdateMode::BootstrapCommit;
   answer.generation = s.generation;
   // New starts have a single call lifetime, including rejected batches.
   struct StartsGuard {
-    detail::PreparedStorage &storage;
+    detail::PreparedSourceStorage &storage;
     ~StartsGuard() {
       if (storage.capacity.direct_targets())
         storage.staged_points = 0;
@@ -902,11 +918,14 @@ UpdateResult Harness::update_prepared_impl(
     ready_ = false;
     throw;
   }
-  if (!s.prepare_commands(count, answer.failure))
+  if (detached_source && count > s.commands.size())
+    throw std::logic_error("retained insertion command scratch was not reserved");
+  if (!detached_source && !prepared_->prepare_commands(count, answer.failure))
     return reject(UpdateStatus::CapacityExhausted);
   std::copy_n(input, count, s.commands.begin());
-  const int p = particles_, g = groups_, n = p + g, es = std::max(edges_, 1),
-            gs = std::max(groups_, 1),
+  const int p = int(limits[Budget::Particles]), g = int(limits[Budget::Fields]), n = p + g,
+            edges = int(limits[Budget::Participation]), es = std::max(edges, 1),
+            gs = std::max(g, 1),
             bs = int(std::max(s.capacity.command_capacity(), std::uint64_t{1}));
   std::fill(s.validation.begin(), s.validation.end(), 0);
   std::fill_n(s.resolved.begin(), count, RecordHandle{});
@@ -996,7 +1015,7 @@ UpdateResult Harness::update_prepared_impl(
       case UpdateOp::RemoveContact: {
         const bool edge = cmd.operation != UpdateOp::RemoveContact;
         const auto live = edge ? s.live.edges : s.live.contacts;
-        const int offset = 2 * p + g + (edge ? 0 : edges_);
+        const int offset = 2 * p + g + (edge ? 0 : edges);
         if (cmd.generation != s.generation || cmd.row >= live)
           return reject(UpdateStatus::Stale);
         if (s.validation[offset + cmd.row])
@@ -1097,7 +1116,7 @@ UpdateResult Harness::update_prepared_impl(
     const auto final = edge ? candidate.edges : candidate.contacts;
     const auto insert =
         edge ? UpdateOp::InsertParticipation : UpdateOp::InsertContact;
-    const int offset = 2 * p + g + (edge ? 0 : edges_);
+    const int offset = 2 * p + g + (edge ? 0 : edges);
     for (std::size_t c = 0; c < count; ++c)
       if (s.commands[c].operation == insert && s.commands[c].position >= final)
         return false;
@@ -1314,15 +1333,17 @@ UpdateResult Harness::update_prepared_impl(
   answer.index_visits += 2 * candidate.edges + g;
   if (refresh) {
     const auto status = live_hierarchy_->prepare_refresh(
-        *refresh, candidate, offsets, offsets + gs, count, changed, answer, work_limit);
+        *refresh, candidate, offsets, offsets + gs, count, changed, answer, work_limit, detached_source);
     if (status != UpdateStatus::Ok)
       return reject(status);
     if (s.generation == UINT64_MAX) {
-      ready_ = false;
+      if (!insertion_preflight) ready_ = false;
       return reject(UpdateStatus::Unready);
     }
   }
+  if (insertion_preflight) return reject(UpdateStatus::Ok);
   try {
+    auto &s = *prepared_;
     if (refresh) {
       runtime_->synchronize();  // Drain every old packet reader before staging.
       ++answer.synchronizations;

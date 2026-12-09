@@ -420,22 +420,6 @@ const std::vector<int> &LiveHierarchy::child_links() const {
   return impl_->children;
 }
 
-std::uint64_t LiveHierarchy::minimum_independent_refresh_work(const PreparedCapacity &capacity,
-    const LiveRefreshSpec &spec, std::size_t commands) {
-  const auto &limits = capacity.limits();
-  const auto slots = physical(limits[Budget::CascadeNodes]);
-  const auto bodies = limits[Budget::Particles], fields = limits[Budget::Fields];
-  // The identity, source, completeness and parent passes each visit every
-  // supplied node. The identity pass also compares to every earlier node.
-  std::uint64_t visits = 4 * spec.node_count;
-  for (std::size_t i = 0; i < spec.node_count; ++i)
-    visits += i + spec.nodes[i].cohort_count;
-  // Even unused body, field and packet slots are visited, as are all commands.
-  visits += fields + bodies * (1 + slots) + slots + commands;
-  return refresh_clear_work(slots,fields) + visits +
-         refresh_native_work(slots,spec.node_count,bodies,fields);
-}
-
 UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
                                             const PreparedCounts &candidate,
                                             const int *group_begins,
@@ -443,10 +427,25 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
                                             std::size_t commands,
                                             bool changed,
                                             UpdateResult &out,
-                                            std::uint64_t work_limit) {
-  auto &a = *impl_;
+                                            std::uint64_t work_limit,
+                                            PreparedSourceStorage *detached_source) {
+  auto &installed = *impl_;
+  if (detached_source) {
+    Impl candidate_layout(installed.h,detached_source->capacity,true);
+    candidate_layout.copy_retained_ledger_from(installed);
+    return candidate_layout.plan_refresh(*detached_source,spec,candidate,
+        group_begins,group_ends,commands,changed,out,work_limit);
+  }
+  return installed.plan_refresh(*installed.h.prepared_,spec,candidate,
+      group_begins,group_ends,commands,changed,out,work_limit);
+}
+
+UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
+    const LiveRefreshSpec &spec, const PreparedCounts &candidate,
+    const int *group_begins, const int *group_ends, std::size_t commands,
+    bool changed, UpdateResult &out, std::uint64_t work_limit) {
+  auto &a = *this;
   auto &r = *a.refresh;
-  auto &s = *a.h.prepared_;
   const auto &limits = s.capacity.limits();
   const bool scoped_responses = s.capacity.scoped_responses();
   const bool editable_scopes = s.capacity.editable_scopes();

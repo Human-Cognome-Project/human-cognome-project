@@ -1410,6 +1410,7 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
           "staged host allocation failure did not retain the exact allocation");
   };
   enum class Case { Growth, Spare, ScratchRefusal, InsertionAllocation, ExchangeAllocation };
+  std::uint64_t exact_hierarchy_work = 0;
   for (const auto test : {Case::Growth,Case::Spare,Case::ScratchRefusal,
                           Case::InsertionAllocation,Case::ExchangeAllocation}) {
     const bool exchange=test==Case::ExchangeAllocation;
@@ -1486,31 +1487,54 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
     check(!hierarchy_rejected.queued && hierarchy_rejected.publication.status==field::UpdateStatus::CapacityExhausted &&
           hierarchy_rejected.publication.failure.budget==Budget::CascadeWork &&
           hierarchy_rejected.publication.failure.capacity==0,"invalid hierarchy work occupied the pending slot");
+    const auto check_work_refusal = [&](const PreparedOccurrenceEditResult &refused, std::uint64_t budget) {
+      const auto &work=refused.publication.failure;
+      const auto unchanged=observe();
+      check(!refused.queued && refused.publication.status==field::UpdateStatus::CapacityExhausted &&
+            work.budget==Budget::CascadeWork && work.capacity==budget && work.required>budget &&
+            unchanged.tick==before.tick && unchanged.prepared_generation==before.prepared_generation &&
+            exact(unchanged)==exact(before) &&
+            std::equal(before.body_records.begin(),before.body_records.end(),
+                       unchanged.body_records.begin(),unchanged.body_records.end(),field::detail::same_handle),
+            "positive hierarchy budget queued an insertion that could never publish");
+      return work.required;
+    };
+    std::uint64_t next_work = 0;
     if (test==Case::Growth || test==Case::Spare) {
-      // 1,740 fits the source preflight alone. 1,772 includes its commit charge,
-      // and 1,900 still falls short after the mandatory hierarchy work.
-      for (const auto budget : {1740u,1772u,1900u}) {
+      // The previous 1,971-unit estimate omits work on the candidate ledger.
+      for (const auto budget : {1740u,1772u,1900u,1971u,2016u}) {
         insert.hierarchy_work=budget;
         const auto refused=session.edit_prepared(handle,owner,insert);
-        const auto &work=refused.publication.failure;
-        const auto unchanged=observe();
-        check(!refused.queued && refused.publication.status==field::UpdateStatus::CapacityExhausted &&
-              work.budget==Budget::CascadeWork && work.capacity==budget && work.required>budget &&
-              unchanged.tick==before.tick && unchanged.prepared_generation==before.prepared_generation &&
-              exact(unchanged)==exact(before) &&
-              std::equal(before.body_records.begin(),before.body_records.end(),
-                         unchanged.body_records.begin(),unchanged.body_records.end(),field::detail::same_handle),
-              "positive hierarchy budget queued an insertion that could never publish");
+        next_work=check_work_refusal(refused,budget);
         std::cout << "retained_insertion_hierarchy_preflight,spare=" << (test==Case::Spare)
-                  << ",required=" << work.required << ",capacity=" << work.capacity << " PASS\n";
+                  << ",required=" << next_work << ",capacity=" << budget << " PASS\n";
       }
     }
-    insert.hierarchy_work=UINT64_MAX;
-    check(session.edit_prepared(handle,owner,insert).queued,"owner did not queue the requested growth");
-    if (test==Case::Growth || test==Case::Spare)
-      std::cout << "retained_insertion_preflight,spare=" << (test==Case::Spare)
-                << ",placement_required=11,placement_capacity=0,same_tick_retry=1 PASS\n";
+    // Walk the charge boundaries on the proposed extent. Require the same
+    // threshold with pre-existing spare backing, then publish at equality.
+    if (test==Case::Growth || test==Case::Spare) {
+      insert.hierarchy_work=(test==Case::Growth ? next_work : exact_hierarchy_work)-1;
+      next_work=check_work_refusal(session.edit_prepared(handle,owner,insert),insert.hierarchy_work);
+    }
+    insert.hierarchy_work=next_work ? next_work : UINT64_MAX;
     refuse_growth_allocation=test==Case::InsertionAllocation;
+    auto queued=session.edit_prepared(handle,owner,insert);
+    if (test==Case::Growth)
+      while (!queued.queued) {
+        insert.hierarchy_work=check_work_refusal(queued,insert.hierarchy_work);
+        queued=session.edit_prepared(handle,owner,insert);
+      }
+    check(queued.queued && refuse_growth_allocation==(test==Case::InsertionAllocation),
+          "owner did not queue the request before constructing a replacement");
+    if (test==Case::Growth) exact_hierarchy_work=insert.hierarchy_work;
+    if (test==Case::Growth || test==Case::Spare) {
+      check(queued.publication.structural_visits==exact_hierarchy_work &&
+            !queued.publication.upload_bytes && !queued.publication.readback_bytes &&
+            !queued.publication.synchronizations,"queue preflight used a different work boundary or native binding");
+      std::cout << "retained_insertion_preflight,spare=" << (test==Case::Spare)
+                << ",placement_required=11,placement_capacity=0,hierarchy_work=" << exact_hierarchy_work
+                << ",same_tick_retry=1 PASS\n";
+    }
     const auto first = session.tick_prepared(handle,owner,{});
     check(first.status==field::TickStatus::Ok && first.completed_ticks==1 && first.positions &&
           first.positions->changed==2 && first.insertion,
@@ -1567,6 +1591,22 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
       std::cout << "retained_owner_growth,opening_bodies=2,opening_fields=2,opening_rows=4,edit_bodies=3,edit_rows=6"
                 << ",opening_manifest=" << before.reserved_native_bytes << ",edit_manifest=" << after.reserved_native_bytes
                 << ",delivered_positions=2,next_tick_evaluated=3 PASS\n";
+      if (test==Case::Growth) {
+        PreparedOccurrenceEdit folded{{source->study(),{3,{}}},true};
+        folded.expected_generation=*after.prepared_generation;
+        folded.insertion_point=field::FrameAnchor{20,0,0};
+        const auto field_growth=session.edit_prepared(handle,owner,folded);
+        check(field_growth.queued && !field_growth.publication.upload_bytes,
+              "opening the folded root did not pass detached source preflight");
+        const auto published=session.tick_prepared(handle,owner,{});
+        const auto with_folded=observe();
+        check(published.status==field::TickStatus::Ok && published.insertion &&
+              published.insertion->status==field::UpdateStatus::Ok &&
+              with_folded.body_records.size()==4 && with_folded.comparisons.size()>after.comparisons.size(),
+              "detached preflight failed to grow the field ledger extent");
+        std::cout << "retained_insertion_field_growth,fields_before=" << after.comparisons.size()
+                  << ",fields_after=" << with_folded.comparisons.size() << " PASS\n";
+      }
     }
   }
 }

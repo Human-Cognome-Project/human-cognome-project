@@ -506,8 +506,6 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
       try {
         insertion.growth = lod_growth();
         out.publication=stage_insertion(harness(),insertion,false);
-        if (insertion.growth && out.publication.status == field::UpdateStatus::Ok)
-          harness().prepared_storage().check_growth_overlap(*insertion.growth);
       } catch (const field::CapacityError &error) {
         out.publication.status = field::UpdateStatus::CapacityExhausted;
         out.publication.failure = error.failure;
@@ -549,12 +547,11 @@ field::UpdateResult PreparedStudyOwner::stage_insertion(field::Harness &target, 
   const auto hierarchy=lod_ ? lod_->hierarchy() : edits_->hierarchy();
   const auto &resident=target.prepared_storage().capacity;
   if (!commit && resident.profile().retained_float()) {
-    // Check mandatory commit work before queueing. With growth, the remaining
-    // native validation runs on the detached binding built from the completed tick.
+    // Validate the candidate ledger before queueing. Numerical validation
+    // uses the completed tick's binding and positions at publication.
     const auto &capacity=pending.growth ? *pending.growth : resident;
-    auto checked=target.check_insertion_request(capacity,commands.data(),commands.size(),
+    return target.check_insertion_request(capacity,commands.data(),commands.size(),
         intrinsics.data(),intrinsics.size(),starts.data(),hierarchy,pending.placement_work,pending.hierarchy_work);
-    if (pending.growth || checked.status!=field::UpdateStatus::Ok) return checked;
   }
   return target.stage_current_admission(generation_,commands.data(),commands.size(),
       intrinsics.data(),intrinsics.size(),hierarchy,

@@ -31,6 +31,7 @@ namespace field {
 namespace detail {
 class Activity;
 class PreparedStorage;
+struct PreparedSourceStorage;
 class CentroidCascade;
 class LiveHierarchy;
 class TickExecution;
@@ -458,7 +459,7 @@ class Harness {
                                       const engine::RecordHandle *, std::size_t,
                                       std::uint64_t work = UINT64_MAX);
   enum class PreparedUpdateMode {
-    FixtureCommit, GeneratedPreflight, GeneratedCommit, ComposedCommit,
+    FixtureCommit, GeneratedPreflight, GeneratedCommit, ComposedCommit, InsertionPreflight,
     BootstrapProjection, BootstrapPreflight, BootstrapCommit
   };
   // Private admission boundary. Initial admission requires an explicit selection
@@ -466,7 +467,7 @@ class Harness {
   UpdateResult check_insertion_request(const PreparedCapacity &,
       const UpdateCommand *, std::size_t, const PlacementIntrinsic *, std::size_t,
       const FrameAnchor *, const LiveRefreshSpec &, std::uint64_t placement_work,
-      std::uint64_t hierarchy_work) const;
+      std::uint64_t hierarchy_work);
   UpdateResult stage_current_admission(std::uint64_t,
                                         const UpdateCommand *, std::size_t,
                                         const PlacementIntrinsic *, std::size_t,
@@ -491,7 +492,8 @@ class Harness {
                                     detail::SourceProjection * = nullptr,
                                     PreparedUpdateMode = PreparedUpdateMode::FixtureCommit,
                                     const UpdateRef *focus = nullptr,
-                                    std::size_t focus_count = 0);
+                                    std::size_t focus_count = 0,
+                                    detail::PreparedSourceStorage *detached_source = nullptr);
   void validate_prepared_bindings() const;
   // Stage resized retained bindings with the current committed state. The
   // caller owns publication and must keep the source alive until then.

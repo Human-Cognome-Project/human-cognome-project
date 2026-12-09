@@ -452,17 +452,17 @@ struct LiveHierarchy::Impl {
   };
   std::unique_ptr<Refresh> refresh;
   engine::CompiledKernel force_kernel, poll_kernel, command_kernel;
-  explicit Impl(Harness &owner)
+  Impl(Harness &owner, const PreparedCapacity &capacity, bool source_only = false)
       : h(owner),
-        H(int(physical(h.prepared_->capacity.limits()[Budget::CascadeNodes]))),
+        H(int(physical(capacity.limits()[Budget::CascadeNodes]))),
         S(int(physical(
-            h.prepared_->capacity.limits()[Budget::CascadeReferences]))),
+            capacity.limits()[Budget::CascadeReferences]))),
         U(int(
-            physical(h.prepared_->capacity.limits()[Budget::CascadeCoverage]))),
-        R(int(physical(h.prepared_->capacity.limits()[Budget::LiveResponses]))),
-        P(h.particles_),
-        G(h.groups_),
-        L(int(physical(h.prepared_->capacity.limits()[Budget::CascadeLinks]))),
+            physical(capacity.limits()[Budget::CascadeCoverage]))),
+        R(int(physical(capacity.limits()[Budget::LiveResponses]))),
+        P(int(capacity.limits()[Budget::Particles])),
+        G(int(capacity.limits()[Budget::Fields])),
+        L(int(physical(capacity.limits()[Budget::CascadeLinks]))),
         cfg(Columns * H),
         children(L),
         sources(2 * S),
@@ -475,6 +475,13 @@ struct LiveHierarchy::Impl {
         masks(H),
         weights(2 * R),
         source_headers(S) {
+    inspection.nodes.resize(H);
+    inspection.order.resize(H);
+    inspection.fields.resize(H);
+    if (source_only) {
+      refresh = std::make_unique<Refresh>(*this);
+      return;
+    }
 #ifdef HCP_WITH_CUDA_QUALIFICATION
     if (h.runtime_->on_cuda()) {
       const auto device = engine::bound_cuda_device();
@@ -484,8 +491,6 @@ struct LiveHierarchy::Impl {
           device.compute_capability_minor == 1;
     }
 #endif
-    inspection.nodes.resize(H);
-    inspection.order.resize(H);
     if (h.profile_.wide()) {
       inspection.slots.resize(8 * H);
       inspection.previous.resize(4 * H);
@@ -494,7 +499,6 @@ struct LiveHierarchy::Impl {
       inspection.previous32.resize(4 * H);
     }
     inspection.selectors.resize(H);
-    inspection.fields.resize(H);
     inspection.visits.resize(2 * H);
     response_inspection.values.resize(std::size_t(10) * R);
     response_inspection.identities.resize(std::size_t(4) * R);
@@ -571,6 +575,10 @@ struct LiveHierarchy::Impl {
   std::array<engine::CompiledKernel, 3> build_kernels(NativeSet, NativeSet,
       bool owned_positions = false);
   void prepare_refresh_execution();
+  void copy_retained_ledger_from(const Impl &);
+  UpdateStatus plan_refresh(PreparedSourceStorage &, const LiveRefreshSpec &, const PreparedCounts &,
+      const int *group_begins, const int *group_ends, std::size_t commands, bool changed,
+      UpdateResult &, std::uint64_t work_limit);
   void prepare_response_observation();
   void prepare_intent_observation();
   void observe_intent(double gravity, int count) {
@@ -1158,45 +1166,49 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
   return kernels;
 }
 
-LiveHierarchy::LiveHierarchy(Harness &h) : impl_(std::make_unique<Impl>(h)) {
+LiveHierarchy::LiveHierarchy(Harness &h) : impl_(std::make_unique<Impl>(h,h.prepared_->capacity)) {
 }
 LiveHierarchy::~LiveHierarchy() = default;
 bool LiveHierarchy::installed() const {
   return impl_->bound;
 }
 
+void LiveHierarchy::Impl::copy_retained_ledger_from(const Impl &source) {
+  copy_retained_rows(source.cfg, cfg, Columns);
+  copy_retained_rows(source.children, children);
+  copy_retained_rows(source.sources, sources, 2);
+  copy_retained_rows(source.ratios, ratios, 2);
+  copy_retained_rows(source.masks, masks);
+  copy_retained_rows(source.coverage, coverage);
+  copy_retained_rows(source.influences, influences, 4);
+  copy_retained_rows(source.weights, weights, 2);
+  copy_retained_rows(source.offsets, offsets, 2);
+  copy_retained_rows(source.movement, movement);
+  copy_retained_rows(source.owners, owners);
+  copy_retained_rows(source.source_headers, source_headers);
+  copy_retained_rows(source.inspection.order, inspection.order);
+  copy_retained_rows(source.inspection.nodes, inspection.nodes);
+  copy_retained_rows(source.inspection.fields, inspection.fields);
+
+  bound = source.bound;
+  generation = source.generation;
+  nodes = source.nodes;
+  references = source.references;
+  responses = source.responses;
+  scoped_nibble_rows = source.scoped_nibble_rows;
+  inspection.node_count = source.inspection.node_count;
+}
+
 void LiveHierarchy::copy_retained_state_from(const LiveHierarchy &old) {
   const auto &source = *old.impl_;
   auto &next = *impl_;
   old.validate();
-  copy_retained_rows(source.cfg, next.cfg, Columns);
-  copy_retained_rows(source.children, next.children);
-  copy_retained_rows(source.sources, next.sources, 2);
-  copy_retained_rows(source.ratios, next.ratios, 2);
-  copy_retained_rows(source.masks, next.masks);
-  copy_retained_rows(source.coverage, next.coverage);
-  copy_retained_rows(source.influences, next.influences, 4);
-  copy_retained_rows(source.weights, next.weights, 2);
-  copy_retained_rows(source.offsets, next.offsets, 2);
-  copy_retained_rows(source.movement, next.movement);
-  copy_retained_rows(source.owners, next.owners);
-  copy_retained_rows(source.source_headers, next.source_headers);
-  copy_retained_rows(source.inspection.order, next.inspection.order);
-  copy_retained_rows(source.inspection.nodes, next.inspection.nodes);
-  copy_retained_rows(source.inspection.fields, next.inspection.fields);
-
+  next.copy_retained_ledger_from(source);
   // Packet banks, selectors and history belong to the live hierarchy. Copy
   // installed arrays into the previously bound destinations, leaving refresh
   // and observation scratch fresh in the staged execution.
   for (std::size_t i = 0; i < source.owned.size(); ++i)
     if (source.owned[i]) copy_retained_array(*source.owned[i], *next.owned[i]);
-  next.bound = source.bound;
-  next.generation = source.generation;
-  next.nodes = source.nodes;
-  next.references = source.references;
-  next.responses = source.responses;
-  next.scoped_nibble_rows = source.scoped_nibble_rows;
-  next.inspection.node_count = source.inspection.node_count;
   validate();
 }
 
