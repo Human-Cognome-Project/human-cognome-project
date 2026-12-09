@@ -545,9 +545,10 @@ double retained_population_units(const warm::Node &node) {
 
 namespace {
 struct RetainedPopulationPlan {
+  using Field = std::tuple<assembly::GroupKind,warm::ObjectKey,int,assembly::FieldUse>;
   struct Extent { std::uint64_t bodies{}, rows{}; };
   assembly::detail::AdmissionBindings binding;
-  std::set<std::tuple<assembly::GroupKind,warm::ObjectKey,int,assembly::FieldUse>> fields;
+  std::set<Field> fields, opening_fields;
   std::map<std::uint64_t,Extent> root_sizes;
   std::uint64_t edges{}, max_insert_bodies{}, max_insert_rows{}, max_insert_commands{};
   std::uint64_t bootstrap_commands() const { return binding.bodies.size()+fields.size()+edges; }
@@ -581,12 +582,16 @@ RetainedPopulationPlan::Extent current_extent(const RetainedPopulationPlan &plan
 }
 
 RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &source,
-    bool size_insertion) {
+    bool size_insertion, const std::set<std::uint64_t> *opening_roots) {
   using namespace assembly;
   using field::Budget;
   const auto &recipe=source.shared_recipe();
   const bool composed = recipe.recipe_version == 3;
   RetainedPopulationPlan plan;
+  const auto add_field = [&](std::uint64_t entry, RetainedPopulationPlan::Field field) {
+    if (opening_roots && opening_roots->count(entry)) plan.opening_fields.insert(field);
+    plan.fields.insert(std::move(field));
+  };
   auto &binding=plan.binding;
   binding.source = {source.owner(),source.study(),source.generation(),recipe.ref};
   for (const auto &node : recipe.nodes)
@@ -632,8 +637,8 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
   auto &insertions=plan.root_sizes;
   for (std::size_t i=0; i<memberships.contribution_count(); ++i) {
     const auto member = memberships.contribution(i);
-    plan.fields.emplace(member.kind,member.target.object,
-        composed ? levels.at(member.occurrence.source) : -1,FieldUse::Ordinary);
+    add_field(member.occurrence.source.entry, {member.kind, member.target.object,
+        composed ? levels.at(member.occurrence.source) : -1, FieldUse::Ordinary});
     if (size_insertion) ++insertions[member.occurrence.source.entry].rows;
   }
   if (composed) return plan;
@@ -643,9 +648,9 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
     const auto i = definitions.at(row.definition);
     const auto &definition = recipe.tools[i];
     body(row.id,definition.ref,row.node,*definition.mass);
-    plan.fields.emplace(GroupKind::SiblingDefinition,row.definition,-1,FieldUse::Ordinary);
+    add_field(row.id.entry, {GroupKind::SiblingDefinition, row.definition, -1, FieldUse::Ordinary});
     for (const auto &parent : definition.parents)
-      plan.fields.emplace(GroupKind::ParentValue,parent.target.object,-1,FieldUse::Ordinary);
+      add_field(row.id.entry, {GroupKind::ParentValue, parent.target.object, -1, FieldUse::Ordinary});
     plan.edges+=1+definition.parents.size();
     if (size_insertion) {
       auto &insertion=insertions[row.id.entry];
@@ -685,6 +690,13 @@ assembly::PreparedStudySubmission retained_population_submission(
     throw warm::Error("retained clone roster requires a uniform exposure");
   std::shared_ptr<const ActiveAssembly> parts;
   std::optional<RetainedPopulationPlan> alternate;
+  std::set<std::uint64_t> opening_roots;
+  const bool filter_opening = profile.retained_float() && initially_live;
+  if (filter_opening) {
+    opening_roots.insert(initially_live->begin(), initially_live->end());
+    for (const auto &clone : initial_clones) opening_roots.insert(clone.template_entry);
+  }
+  const bool opens_parts = initial_exposure == warm::Exposure::Parts;
   if (initial_exposure) {
     const auto first=source->shared_recipe().selections.front().entry;
     if (source->exposure(first)==warm::Exposure::Parts) {
@@ -693,9 +705,10 @@ assembly::PreparedStudySubmission retained_population_submission(
     } else {
       parts=std::make_shared<const ActiveAssembly>(source->expose_all(warm::Exposure::Parts));
     }
-    alternate=retained_population_plan(*parts,true);
+    alternate=retained_population_plan(*parts,true, filter_opening && opens_parts ? &opening_roots : nullptr);
   }
-  auto primary=retained_population_plan(*source,alternate.has_value() || insertion_slots!=0);
+  auto primary=retained_population_plan(*source,alternate.has_value() || insertion_slots!=0,
+      filter_opening && !opens_parts ? &opening_roots : nullptr);
   const auto &recipe=source->shared_recipe();
   auto reserved_particles=add_extent(Budget::Particles,primary.binding.bodies.size(),
       reserve_extent(Budget::Particles,insertion_slots,primary.max_insert_bodies));
@@ -703,6 +716,7 @@ assembly::PreparedStudySubmission retained_population_submission(
       reserve_extent(Budget::Participation,insertion_slots,primary.max_insert_rows));
   auto potential=reserved_particles;
   auto commands=primary.bootstrap_commands();
+  auto opening_commands = commands;
   auto batch=primary.max_insert_commands;
   std::vector<std::uint64_t> live_roots;
   if (alternate) {
@@ -710,9 +724,10 @@ assembly::PreparedStudySubmission retained_population_submission(
     const auto parts_live=current_extent(*alternate,initial_clones,initially_live);
     const auto &opening=*initial_exposure==warm::Exposure::Parts ? parts_live : aggregate_live;
     const auto &opening_plan=*initial_exposure==warm::Exposure::Parts ? *alternate : primary;
-    commands=std::max({commands,alternate->bootstrap_commands(),
-        add_extent(Budget::BootstrapCommands,opening_plan.fields.size(),
-            add_extent(Budget::BootstrapCommands,opening.bodies,opening.rows))});
+    opening_commands = add_extent(Budget::BootstrapCommands,
+        filter_opening ? opening_plan.opening_fields.size() : opening_plan.fields.size(),
+        add_extent(Budget::BootstrapCommands, opening.bodies, opening.rows));
+    commands = std::max({commands, alternate->bootstrap_commands(), opening_commands});
     const auto free_hint=insertion_slots>initial_clones.size() ? insertion_slots-initial_clones.size() : 0;
     const auto provision=[&](const auto &plan,const auto &live) {
       // Both complete template plans must still fit even when a restart has
@@ -820,6 +835,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   limits[Budget::References] = references;
   limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
   limits[Budget::BootstrapCommands] = commands;
+  if (profile.retained_float()) limits[Budget::OpeningCommands] = opening_commands;
   limits[Budget::Batch] = batch;
   limits[Budget::PlacementWork] = 64*(reserved_rows+reserved_particles);
   if (alternate || composed) {
@@ -838,6 +854,12 @@ assembly::PreparedStudySubmission retained_population_submission(
   constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
       limits,false,profile,mode,motion,profile.retained_float()) + 256*1024*1024;
+  const auto command_limit = std::max(batch, commands);
+  if (profile.retained_float() && command_limit > opening_commands) {
+    // During growth, the previous and requested host arrays briefly coexist.
+    limits[Budget::ScratchBytes] += field::detail::PreparedStorage::command_workspace_bytes(
+        command_limit + (command_limit - std::max<std::uint64_t>(opening_commands, 1)));
+  }
   const auto metadata_bytes = 2*1024*1024 + 2048*(reserved_rows+recipe.tools.size());
   PreparedStudySubmission request{std::move(source),std::move(primary.binding),
       field::PreparedCapacity(limits,profile,mode,motion),

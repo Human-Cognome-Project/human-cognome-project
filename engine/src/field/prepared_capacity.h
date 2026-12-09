@@ -32,6 +32,10 @@ enum class Budget {
   PlacementWork,    // Validated source staging, occupancy and bounded search.
   PlacementCells,   // Simultaneously unresolved interval boxes.
   BootstrapCommands,  // Complete initial transaction, independent of Batch.
+  OpeningCommands,  // Optional host backing width for the current retained exposure.
+  OwnerMetadataBytes,
+  OwnerAllocationWork,
+  HostAllocationBytes,
   Count
 };
 struct BudgetDemand {
@@ -47,6 +51,8 @@ struct BudgetDemand {
 struct BudgetFailure {
   Budget budget{Budget::Count};
   std::uint64_t required{0}, capacity{0};
+  const char *allocation{};
+  bool capacity_known{true};
   bool exhausted() const {
     return budget != Budget::Count;
   }
@@ -100,8 +106,10 @@ class PreparedCapacity {
     return limits_;
   }
   BudgetFailure check(const BudgetDemand &demand) const;
-  // Shared preallocated command backing; this does not widen ordinary Batch.
+  // Logical width shared by bootstrap and edit transactions.
   std::uint64_t command_capacity() const;
+  std::uint64_t initial_command_capacity() const;
+  std::uint64_t record_batch_capacity(Budget records) const;
   // The existing Harness/Activity array families at fixed capacity strides.
   // Native masks/map metadata, host mirrors, prospective indexes, reference
   // buffers and batch scratch require separate actual backing measurements.

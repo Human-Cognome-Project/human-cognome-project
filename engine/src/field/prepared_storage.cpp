@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <limits>
+#include <new>
 #include <stdexcept>
+#include <string_view>
 #if defined(__linux__)
 #include <sys/resource.h>
 #endif
@@ -28,6 +30,14 @@ void add(std::size_t &sum, std::size_t value) {
 std::size_t physical(std::size_t n) {
   return std::max(n, std::size_t{1});
 }
+std::uint64_t address_space_limit() {
+#if defined(__linux__)
+  rlimit memory{};
+  if (getrlimit(RLIMIT_AS, &memory) == 0 && memory.rlim_cur != RLIM_INFINITY)
+    return memory.rlim_cur;
+#endif
+  return UINT64_MAX;
+}
 PreparedCapacity checked_storage(engine::Runtime &runtime,
                                  const PreparedCapacity &capacity) {
   const auto required = PreparedStorage::required_scratch(
@@ -36,17 +46,15 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
   if (required > capacity.limits()[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          capacity.limits()[Budget::ScratchBytes]});
-#if defined(__linux__)
   // An explicit process limit bounds even the minimum typed host backing.
   // The address space may contain other allocations as well.
-  rlimit memory{};
-  if (!runtime.on_cuda() && getrlimit(RLIMIT_AS,&memory)==0 && memory.rlim_cur!=RLIM_INFINITY) {
+  if (!runtime.on_cuda()) {
+    const auto limit = address_space_limit();
     const auto workspace=PreparedStorage::workspace_bytes(capacity.limits(),capacity.profile(),
         capacity.hierarchy_mode(),capacity.motion(),capacity.owned_positions());
-    if (workspace>memory.rlim_cur)
-      throw CapacityError({Budget::ScratchBytes,workspace,memory.rlim_cur});
+    if (workspace > limit)
+      throw CapacityError({Budget::ScratchBytes, workspace, limit});
   }
-#endif
   return capacity;
 }
 }  // namespace
@@ -59,7 +67,10 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   const bool point = validate.direct_targets();
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
-             f = l[Budget::Focus], b = validate.command_capacity();
+             f = l[Budget::Focus], b = validate.initial_command_capacity();
+  const auto particle_batch = validate.record_batch_capacity(Budget::Particles);
+  const auto field_batch = validate.record_batch_capacity(Budget::Fields);
+  const auto claims = std::max(particle_batch, field_batch);
   constexpr std::uint64_t axis=INT32_MAX;
   const auto check_axis=[&](Budget budget,std::uint64_t units,std::uint64_t maximum) {
     if (units>maximum) throw CapacityError({budget,units,maximum});
@@ -91,8 +102,8 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   extent("prospective-focus-control", 1,
          sizeof(taichi::lang::Ndarray) + 4 * sizeof(int), 1);
   extent("batch-commands", b, sizeof(UpdateCommand), 1);
-  extent("batch-results", b, sizeof(engine::RecordResult), 1);
-  extent("retired-references", b, sizeof(engine::RecordHandle), 1);
+  extent("batch-results", claims, sizeof(engine::RecordResult), 1);
+  extent("retired-references", claims, sizeof(engine::RecordHandle), 1);
   extent("resolved-references", b, sizeof(engine::RecordHandle), 1);
   // Sentinels belong to each of the eight separate logical CSR arrays.
   extent("prospective-csr",
@@ -110,7 +121,7 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   extent("candidate-group-offsets", 2 * physical(g), sizeof(int), 1);
   extent("candidate-group-order", e, sizeof(int), 1);
   extent("destination-records", p + g, sizeof(int), 2);
-  extent("native-claim-inputs", 3 * physical(b), sizeof(int), 1);
+  extent("native-claim-inputs", 3 * physical(claims), sizeof(int), 1);
   if (point)
     extent("admission-positions", kPositionComponents * physical(p), profile.bytes(), 2);
   else
@@ -127,9 +138,11 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
          sizeof(int), 1);
   extent("selected-focus-host", f, sizeof(int),
          2);  // slots and sorted selection, no backend blob copy
-  extent("map-batch-buffers", 3 + 10 * engine::PreparedRecordMap::transport_rows(b), sizeof(std::int64_t),
-         4);  // two maps, host+backend
-  if (b) extent("map-batch-key-validation", b, sizeof(int), 2);
+  const auto transport = engine::PreparedRecordMap::transport_rows(particle_batch) +
+                         engine::PreparedRecordMap::transport_rows(field_batch);
+  extent("map-batch-buffers", 6 + 10 * transport, sizeof(std::int64_t), 2);
+  if (particle_batch + field_batch)
+    extent("map-batch-key-validation", particle_batch + field_batch, sizeof(int), 1);
   extent("map-single-command-buffers", 10, sizeof(std::int64_t),
          2);  // two maps, backend only
   if (l[Budget::GeometryWork]) {
@@ -163,6 +176,9 @@ std::size_t PreparedStorage::workspace_bytes(const BudgetDemand &l,
   for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions))
     add(result, entry.bytes);
   return result;
+}
+std::size_t PreparedStorage::command_workspace_bytes(std::size_t count) {
+  return multiply(count, sizeof(UpdateCommand) + sizeof(engine::RecordHandle));
 }
 std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
                                                    bool geometry,
@@ -232,11 +248,11 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
       particles(r,
                 int(c.limits()[Budget::Potential]),
                 int(c.limits()[Budget::Particles]),
-                int(c.command_capacity())),
+                int(c.record_batch_capacity(Budget::Particles))),
       fields(r,
              int(physical(c.limits()[Budget::Fields])),
              int(c.limits()[Budget::Fields]),
-             int(c.command_capacity())) {
+             int(c.record_batch_capacity(Budget::Fields))) {
   const auto &l = capacity.limits();
   const auto profile = capacity.profile();
   const bool point = capacity.direct_targets();
@@ -244,7 +260,9 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
              g = physical(l[Budget::Fields]),
              e = physical(l[Budget::Participation]),
              k = physical(l[Budget::Contacts]), f = physical(l[Budget::Focus]),
-             b = physical(c.command_capacity());
+             b = physical(c.initial_command_capacity());
+  const auto claims = physical(std::max(c.record_batch_capacity(Budget::Particles),
+                                       c.record_batch_capacity(Budget::Fields)));
   const auto required = required_scratch(l, r.on_cuda(), profile, capacity.hierarchy_mode(),
       capacity.motion(),capacity.owned_positions());
   if (required > l[Budget::ScratchBytes])
@@ -252,6 +270,8 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
                          l[Budget::ScratchBytes]});
   manifest = workspace_layout(l, profile, capacity.hierarchy_mode(), capacity.motion(),
       capacity.owned_positions());
+  required_scratch_bytes_ = required;
+  for (const auto &entry : manifest) add(typed_workspace_bytes_, entry.bytes);
   particle_headers.resize(p);
   prospective_particles.resize(p);
   source_masses.resize(p);
@@ -267,8 +287,8 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   focal.resize(f);
   candidate_focus.resize(f);
   commands.resize(b);
-  results.resize(b);
-  retired.resize(b);
+  results.resize(claims);
+  retired.resize(claims);
   resolved.resize(b);
   prospective_csr.resize((point ? 2 : 6) * p + 2 * g + 2 * e + (point ? 0 : 2 * k));
   counts.resize(std::max(p, g));
@@ -277,9 +297,9 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
                              l[Budget::Participation] + l[Budget::Contacts]));
   inspection_flags.resize(physical(l[Budget::Particles] + l[Budget::Fields]));
   destinations.resize(physical(l[Budget::Particles] + l[Budget::Fields]));
-  claim_addresses.resize(b);
-  claim_kinds.resize(b);
-  command_indexes.resize(b);
+  claim_addresses.resize(claims);
+  claim_kinds.resize(claims);
+  command_indexes.resize(claims);
   candidate_edges.resize(2 * e);
   candidate_shares.resize(e);
   if (l[Budget::LiveResponses])
@@ -363,6 +383,49 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
                  inspection_flags.size() * sizeof(int));
   engine::upload(*inspection_counts_array, inspection_counts.data(),
                  sizeof(inspection_counts));
+}
+bool PreparedStorage::prepare_commands(std::size_t count, BudgetFailure &failure) {
+  if (count <= commands.size()) return true;
+  // The old backing still exists until both replacements are allocated.
+  const auto bytes = command_workspace_bytes(count);
+  auto required = required_scratch_bytes_;
+  add(required, bytes);
+  if (required > capacity.limits()[Budget::ScratchBytes]) {
+    failure = {Budget::ScratchBytes, required, capacity.limits()[Budget::ScratchBytes]};
+    return false;
+  }
+  const auto address_limit = address_space_limit();
+  auto workspace = typed_workspace_bytes_;
+  add(workspace, bytes);
+  if (workspace > address_limit) {
+    failure = {Budget::ScratchBytes, workspace, address_limit};
+    return false;
+  }
+  std::vector<UpdateCommand> next_commands;
+  std::vector<engine::RecordHandle> next_resolved;
+  auto allocation = "prepared-update-commands";
+  auto requested = count * sizeof(UpdateCommand);
+  try {
+    next_commands.resize(count);
+    allocation = "prepared-update-resolved-handles";
+    requested = count * sizeof(engine::RecordHandle);
+    next_resolved.resize(count);
+  } catch (const std::bad_alloc &) {
+    failure = {Budget::HostAllocationBytes, requested, 0, allocation, false};
+    return false;
+  }
+  commands.swap(next_commands);
+  resolved.swap(next_resolved);
+  for (auto &extent : manifest) {
+    const std::string_view name = extent.name;
+    if (name != "batch-commands" && name != "resolved-references") continue;
+    const auto increase = (count - extent.count) * extent.element_bytes;
+    extent.count = count;
+    extent.bytes += increase;
+    typed_workspace_bytes_ += increase;
+    required_scratch_bytes_ += increase;
+  }
+  return true;
 }
 BudgetFailure PreparedStorage::check(const PreparedCounts &n,
                                      std::size_t batch, bool bootstrap) const {

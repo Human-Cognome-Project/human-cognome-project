@@ -9,9 +9,11 @@
 #include "field/cascade_source.h"
 #include "field/tick_execution.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <new>
 #include <string_view>
 
 namespace field::testing {
@@ -37,6 +39,33 @@ struct PointEvaluationCapture {
   PointEvaluationCapture(const PointEvaluationCapture &)=delete;
   PointEvaluationCapture &operator=(const PointEvaluationCapture &)=delete;
 };
+thread_local double *sync_ms{};
+thread_local std::size_t refused_allocation_bytes{};
+struct SyncTiming {
+  explicit SyncTiming(double &ms) { sync_ms = &ms; }
+  ~SyncTiming() { sync_ms = nullptr; }
+  SyncTiming(const SyncTiming &) = delete;
+  SyncTiming &operator=(const SyncTiming &) = delete;
+};
+}
+
+void *real_new(std::size_t) __asm__("__real__Znwm");
+void *wrap_new(std::size_t) __asm__("__wrap__Znwm");
+void *wrap_new(std::size_t bytes) {
+  if (refused_allocation_bytes && bytes == refused_allocation_bytes) {
+    refused_allocation_bytes = 0;
+    throw std::bad_alloc();
+  }
+  return real_new(bytes);
+}
+
+void real_synchronize(engine::Runtime *) __asm__("__real__ZN6engine7Runtime11synchronizeEv");
+void wrap_synchronize(engine::Runtime *) __asm__("__wrap__ZN6engine7Runtime11synchronizeEv");
+void wrap_synchronize(engine::Runtime *runtime) {
+  if (!sync_ms) return real_synchronize(runtime);
+  const auto started = std::chrono::steady_clock::now();
+  real_synchronize(runtime);
+  *sync_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }
 
 field::TickResult point_real_tick(field::Harness *,std::uint64_t,const field::Parameters64 &,
@@ -812,6 +841,9 @@ void point_invalidation(ActiveSession &session,const warm::Uuid &owner,
       check(demand.target_rows==2*expected.size() && !demand.centroid_reduction_edges &&
             !demand.centroids_recomputed && !demand.particles_moved,
             "point invalidation changed response or centroid work");
+      std::cout << "retained_point_tick,dt=" << dt << ",transition=" << invalidates
+                << ",slots=" << report.prepared.capacity << ",exposed=" << demand.particles_exposed
+                << ",evaluated=" << demand.particles_evaluated << ",tick_ms=" << demand.tick_ms << '\n';
       check(current.prepared.participation.size()==2,"point invalidation changed participation");
       double max_mass=0;
       for (const auto &edge : current.prepared.participation) {
@@ -833,29 +865,35 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
   constexpr auto parts=warm::Exposure::Parts, aggregate=warm::Exposure::Aggregate;
   for (const bool fixed : {true,false}) {
     auto recipe=normalize_structural_letters(fixture.base,
-        {{1,fixture.ref(fixture.english),parts},{2,fixture.ref(fixture.accented),parts}});
+        {{1,fixture.ref(fixture.english),parts},{2,fixture.ref(fixture.accented),parts},
+         {3,fixture.ref(fixture.french),parts}});
     const auto owner=recipe.owner;
     const auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(
         std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
+    const std::vector<std::uint64_t> live{1,2};
     auto request=viewport::retained_population_submission(source,path,0,aggregate,
-        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},&live);
+    const auto opening = request.capacity.limits()[Budget::OpeningCommands];
+    const auto potential = request.capacity.limits()[Budget::Potential];
     if (fixed) {
       request.editable_occurrences=false;
       const std::vector<PreparedRootClone> clones{{10,1},{11,1}};
       const auto restored=viewport::retained_population_submission(source,path,0,aggregate,
-          field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),clones);
+          field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),clones,&live);
       const auto hinted=viewport::retained_population_submission(source,path,2,aggregate,
-          field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+          field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},&live);
       const auto actual=restored.capacity.limits()[Budget::Particles];
-      check(actual==request.capacity.limits()[Budget::Particles]+4 &&
+      check(actual>request.capacity.limits()[Budget::Particles] &&
             actual<hinted.capacity.limits()[Budget::Particles] &&
             restored.lod_alternative->initial_clones.size()==2,
             "restored planning used the largest template for saved copies");
     } else {
       auto &pose=request.restart.emplace();
-      for (const auto &body : request.bindings.bodies)
+      for (const auto &body : request.bindings.bodies) {
+        if (body.occurrence.source.entry==3) continue;
         pose.positions.push_back({body.occurrence.source,body.definition,
             request.bindings.layout.at(body.node).units,{0.,0.,0.}});
+      }
     }
     const auto submitted=session.submit_prepared(std::move(request),owner);
     if (!submitted.handle)
@@ -878,10 +916,22 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
     };
     check(initial.body_records.size()==2 && id(initial,0)==first && id(initial,1)==second,
           "wrong zero-slot starting population");
+    const auto opening_used = initial.body_records.size() + initial.comparisons.size() + initial.native_participation_rows;
+    if (initial.command_workspace_slots != opening || opening != opening_used)
+      throw std::runtime_error("folded definitions enlarged the opening command workspace (backing " +
+          std::to_string(initial.command_workspace_slots) + ", planned " + std::to_string(opening) +
+          ", used " + std::to_string(opening_used) + ", fields " + std::to_string(initial.comparisons.size()) +
+          ", rows " + std::to_string(initial.native_participation_rows) + ")");
 
     PreparedOccurrenceEdit remove{{source->study(),{1,{}}},false};
     remove.expected_generation=*initial.prepared_generation;
-    const auto result=session.edit_prepared(handle,owner,remove);
+    const auto started = std::chrono::steady_clock::now();
+    double edit_sync_ms = 0;
+    const auto result = [&] {
+      SyncTiming timing(edit_sync_ms);
+      return session.edit_prepared(handle,owner,remove);
+    }();
+    const auto edit_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     const auto after=observe();
     if (fixed) {
       check(result.publication.status==field::UpdateStatus::Unsupported &&
@@ -890,6 +940,29 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
             std::equal(initial.body_records.begin(),initial.body_records.end(),
                        after.body_records.begin(),field::detail::same_handle),
             "fixed population changed after removal refusal");
+      PreparedLodEdit exchange{parts,*after.prepared_generation};
+      const auto exchange_started = std::chrono::steady_clock::now();
+      double exchange_sync_ms = 0;
+      const auto changed = [&] {
+        SyncTiming timing(exchange_sync_ms);
+        return session.lod_prepared(handle,owner,exchange).publication;
+      }();
+      const auto exchange_ms = std::chrono::duration<double,std::milli>(
+          std::chrono::steady_clock::now()-exchange_started).count();
+      const auto expanded=observe();
+      check(changed.status==field::UpdateStatus::Ok && expanded.report.prepared_exposure==parts &&
+            expanded.command_workspace_slots > initial.command_workspace_slots &&
+            expanded.reserved_native_bytes > initial.reserved_native_bytes,
+            "explicit exchange did not grow command backing for the requested transaction");
+      check(session.tick_prepared(handle,owner,{}).status==field::TickStatus::Ok,
+            "tick failed after command workspace growth");
+      std::cout << "retained_exchange,open_commands=" << initial.command_workspace_slots
+                << ",expanded_commands=" << expanded.command_workspace_slots
+                << ",open_bytes=" << initial.reserved_native_bytes
+                << ",expanded_bytes=" << expanded.reserved_native_bytes
+                << ",synchronizations=" << changed.synchronizations
+                << ",synchronization_ms=" << exchange_sync_ms
+                << ",elapsed_ms=" << exchange_ms << '\n';
       continue;
     }
     check(result.publication.status==field::UpdateStatus::Ok && after.tick==initial.tick &&
@@ -898,6 +971,39 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
           field::detail::same_handle(after.body_records.front(),initial.body_records.back()),
           "zero-slot removal did not preserve the surviving root");
     check(initial.body_records.front().record==0,"point removal needs a hole at record 0");
+    const auto survivor = after.body_records.front().record;
+    for (std::size_t axis=0; axis<3; ++axis) {
+      const auto i = axis * after.report.prepared.capacity + survivor;
+      check(after.report.particle_value(i)==initial.report.particle_value(i),
+            "single removal changed survivor XYZ");
+    }
+    const auto contributions = [&](const auto &state) {
+      std::map<int,std::uint64_t> rows;
+      for (const auto &row : state.report.prepared.participation)
+        if (row.occurrence==second) rows.emplace(row.group,row.exact_count);
+      return rows;
+    };
+    check(!contributions(initial).empty() && contributions(initial)==contributions(after),
+          "single removal changed survivor exact participation");
+    check(after.command_workspace_slots == initial.command_workspace_slots &&
+          after.reserved_native_bytes == initial.reserved_native_bytes,
+          "single removal reserved backing for a possible whole exchange");
+    std::cout << "retained_open_edit,potential=" << potential
+              << ",open_bodies=" << initial.body_records.size()
+              << ",open_fields=" << initial.comparisons.size()
+              << ",open_rows=" << initial.native_participation_rows
+              << ",open_commands=" << initial.command_workspace_slots
+              << ",open_bytes=" << initial.reserved_native_bytes
+              << ",edit_bodies=" << after.body_records.size()
+              << ",edit_fields=" << after.comparisons.size()
+              << ",edit_rows=" << after.native_participation_rows
+              << ",removal_commands=" << 1 + initial.native_participation_rows - after.native_participation_rows +
+                   initial.comparisons.size() - after.comparisons.size()
+              << ",edit_commands=" << after.command_workspace_slots
+              << ",edit_bytes=" << after.reserved_native_bytes
+              << ",edit_synchronizations=" << result.publication.synchronizations
+              << ",edit_synchronization_ms=" << edit_sync_ms
+              << ",edit_ms=" << edit_ms << '\n';
     point_invalidation(session,owner,handle,after);
     const auto stable=observe();
 
@@ -926,6 +1032,80 @@ void independent_removal(ActiveSession &session, field::HostPath path) {
   }
   std::cout << "independent_removal,fixed_refusal=1,zero_slots=1,last_root_refusal=1,next_tick=1 PASS\n";
 }
+
+void command_growth_limits(const engine::InstanceSettings &settings, field::HostPath path) {
+  letter_fixture::Fixture fixture;
+  constexpr auto parts=warm::Exposure::Parts, aggregate=warm::Exposure::Aggregate;
+  auto recipe=normalize_structural_letters(fixture.base,
+      {{1,fixture.ref(fixture.english),parts},{2,fixture.ref(fixture.accented),parts}});
+  const auto owner=recipe.owner;
+  const auto source=std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
+  struct Measurement {
+    std::size_t slots{};
+    std::uint64_t allocation_work{};
+  };
+  const auto run = [&](std::uint64_t work, std::size_t fail_bytes,
+                       Budget expected, std::uint64_t expected_required) -> Measurement {
+    auto request=viewport::retained_population_submission(source,path,0,aggregate,
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+    const auto byte_limit=request.resources->budget().bytes;
+    auto resources=std::make_shared<ReservationDomain>(ReservationBudget{byte_limit,work});
+    request.resources=resources;
+    ActiveSession session(settings);
+    const auto submitted=session.submit_prepared(std::move(request),owner);
+    check(submitted.handle.has_value(),"command budget control failed to open");
+    const auto &handle=*submitted.handle;
+    const auto observe=[&] { return viewport::observe(session,owner,handle); };
+    const auto before=observe();
+    PreparedLodEdit edit{parts,*before.prepared_generation};
+    refused_allocation_bytes=fail_bytes;
+    const auto updated=session.lod_prepared(handle,owner,edit).publication;
+    const auto injection_remaining=refused_allocation_bytes;
+    refused_allocation_bytes=0;
+    check(!injection_remaining,"allocator fault did not reach the requested byte count");
+    const auto after=observe();
+    if (expected==Budget::Count) {
+      check(updated.status==field::UpdateStatus::Ok &&
+            after.report.prepared_exposure==parts &&
+            after.command_workspace_slots > before.command_workspace_slots,
+            "exact command transaction refused");
+      return {after.command_workspace_slots,resources->result().charged_work};
+    }
+
+    const auto &failure=updated.failure;
+    check(updated.status==field::UpdateStatus::CapacityExhausted && failure.budget==expected &&
+          failure.required==expected_required && failure.allocation &&
+          std::string_view(failure.allocation)==(fail_bytes ? "prepared-update-resolved-handles" : "retained-edit-commands") &&
+          (fail_bytes ? !failure.capacity_known : failure.capacity_known && failure.capacity==work),
+          "command allocation refusal did not identify its resource and required amount");
+    check(after.prepared_generation==before.prepared_generation && after.tick==before.tick &&
+          after.report.prepared_exposure==aggregate &&
+          after.command_workspace_slots==before.command_workspace_slots &&
+          after.report.particles==before.report.particles && after.report.groups==before.report.groups &&
+          std::equal(before.body_records.begin(),before.body_records.end(),
+                     after.body_records.begin(),after.body_records.end(),field::detail::same_handle),
+          "command allocation refusal changed the installed execution");
+    PreparedOccurrenceEdit remove{{source->study(),{1,{}}},false};
+    remove.expected_generation=*after.prepared_generation;
+    check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Ok,
+          "smaller edit could not reuse the live execution after command refusal");
+    const auto edited=observe();
+    check(edited.body_records.size()==1 &&
+          field::detail::same_handle(edited.body_records.front(),before.body_records.back()) &&
+          session.tick_prepared(handle,owner,{}).status==field::TickStatus::Ok,
+          "smaller retry lost the surviving claim or could not tick");
+    return {};
+  };
+  const auto exact=run(UINT64_MAX,0,Budget::Count,0);
+  run(exact.allocation_work,0,Budget::Count,0);
+  run(exact.allocation_work-1,0,Budget::OwnerAllocationWork,exact.allocation_work);
+  const auto resolved_bytes=exact.slots*sizeof(engine::RecordHandle);
+  run(UINT64_MAX,resolved_bytes,Budget::HostAllocationBytes,resolved_bytes);
+  std::cout << "command_growth_limits,commands=" << exact.slots
+            << ",owner_work_limit=" << exact.allocation_work
+            << ",allocator_requested=" << resolved_bytes << ",allocator_capacity=unknown,smaller_retry=1 PASS\n";
+}
 }
 int main(int argc, char **argv) {
   try {
@@ -938,8 +1118,11 @@ int main(int argc, char **argv) {
     settings.read_environment = false;
     settings.cpu_threads = workers;
     if (removal_only) {
-      ActiveSession session(settings);
-      independent_removal(session,path);
+      {
+        ActiveSession session(settings);
+        independent_removal(session,path);
+      }
+      command_growth_limits(settings,path);
       return 0;
     }
     if (exchange_only) {

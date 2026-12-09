@@ -61,7 +61,9 @@ class PreparedStorage {
                                       PreparedMotion motion = PreparedMotion::ForceVelocity,
                                       bool owned_positions = false);
 
+  static std::size_t command_workspace_bytes(std::size_t commands);
   PreparedStorage(engine::Runtime &runtime, const PreparedCapacity &capacity);
+  bool prepare_commands(std::size_t count, BudgetFailure &failure);
   BudgetFailure check(const PreparedCounts &counts, std::size_t batch,
                       bool bootstrap = false) const;
   bool prepare_ratios(bool prospective, std::size_t count,
@@ -138,5 +140,9 @@ class PreparedStorage {
   GeometryResult geometry_last;
   std::uint64_t geometry_query{0};
   bool geometry_valid{false};
+
+ private:
+  std::size_t typed_workspace_bytes_{};
+  std::size_t required_scratch_bytes_{};
 };
 }  // namespace field::detail
