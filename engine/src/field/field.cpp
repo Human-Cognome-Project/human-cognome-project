@@ -16,6 +16,7 @@
 #include "field/prepared_storage.h"
 #include "field/tick_execution.h"
 #include "field/placement.h"
+#include "field/retained_growth.h"
 
 namespace field {
 namespace {
@@ -831,6 +832,52 @@ void Harness::validate_prepared_bindings() const {
     throw std::logic_error("prepared host buffers changed identity or shape");
 }
 
+std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity &capacity) const {
+  if (!ready_ || !prepared_ || !prepared_->populated || !live_hierarchy_ ||
+      !live_hierarchy_->installed() || !profile_.retained_float() ||
+      !capacity.profile().retained_float() ||
+      prepared_->capacity.owned_positions() != capacity.owned_positions() ||
+      capacity.limits()[Budget::Potential] != prepared_->capacity.limits()[Budget::Potential])
+    throw std::invalid_argument("growth requires a ready retained execution with the same address extent");
+  const auto &old = prepared_->capacity.limits();
+  for (auto dimension : {Budget::Particles, Budget::Fields, Budget::Participation, Budget::Focus,
+                         Budget::CascadeNodes, Budget::CascadeLinks, Budget::CascadeReferences,
+                         Budget::CascadeCoverage, Budget::LiveResponses})
+    if (capacity.limits()[dimension] < old[dimension])
+      throw std::invalid_argument("retained growth cannot reduce the resident extent");
+  prepared_->check_growth_overlap(capacity);
+  validate_prepared_bindings();
+  runtime_->synchronize();
+
+  auto next = std::make_unique<Harness>(*runtime_, capacity, path_);
+  prepared_->check_growth_overlap(*next->prepared_);
+  next->prepared_->copy_retained_source_from(*prepared_);
+  next->tick_execution_->copy_completed_positions_from(*tick_execution_);
+  detail::copy_retained_rows(edge_int_data, next->edge_int_data, kEdgeIntFieldCount);
+  detail::copy_retained_rows(edge_float_data, next->edge_float_data, kEdgeFloatFieldCount);
+  if (path_ == HostPath::BulkCopy) {
+    detail::copy_retained_array(*particle_array_, *next->particle_array_);
+    detail::copy_retained_array(*group_array_, *next->group_array_);
+    detail::copy_retained_array(*edge_int_array_, *next->edge_int_array_);
+    detail::copy_retained_array(*edge_float_array_, *next->edge_float_array_);
+  } else {
+    detail::copy_retained_rows(particle_values_.legacy(), next->particle_values_.legacy(),
+                               kPositionComponents);
+    detail::copy_retained_rows(group_values_.legacy(), next->group_values_.legacy(), kGroupFieldCount);
+  }
+  next->activity_->copy_retained_state_from(*activity_);
+  next->live_hierarchy_->copy_retained_state_from(*live_hierarchy_);
+  next->frame_anchor_ = frame_anchor_;
+  next->mode_ = mode_;
+  next->invalidated_ = invalidated_;
+  next->previous_parameters_ = previous_parameters_;
+  next->exposed_ = exposed_;
+  next->exposed_fields_ = exposed_fields_;
+  next->demand_ = demand_;
+  runtime_->synchronize();
+  return next;
+}
+
 void Harness::prepare_empty_execution() {
   auto &s = *prepared_;
   prepared_host_addresses_ = {
@@ -913,29 +960,11 @@ void Harness::prepare_empty_execution() {
     centroid_cascade_ = std::make_unique<detail::CentroidCascade>(*this);
   if (s.capacity.limits()[Budget::TickWork]) {
     tick_execution_.reset(new detail::TickExecution(*this));
-    const auto required = detail::PreparedStorage::required_scratch(
-        s.capacity.limits(), runtime_->on_cuda(), profile_, s.capacity.hierarchy_mode(), s.capacity.motion());
-    const auto native = tick_execution_->native_bytes();
-    if (native > s.capacity.limits()[Budget::ScratchBytes] - required)
-      throw CapacityError({Budget::ScratchBytes, required + native,
-                           s.capacity.limits()[Budget::ScratchBytes]});
-    s.manifest.push_back({"tick-native-metadata-measured", std::size_t(native),
-                          1, 1, std::size_t(native)});
+    s.charge_native_scratch("tick-native-metadata-measured", tick_execution_->native_bytes());
   }
   if (s.capacity.limits()[Budget::PlacementWork]) {
     placement_.reset(new detail::Placement(*this));
-    const auto required = detail::PreparedStorage::required_scratch(
-        s.capacity.limits(), runtime_->on_cuda(), profile_, s.capacity.hierarchy_mode(), s.capacity.motion());
-    const auto native = placement_->native_bytes();
-    const auto tick_native =
-        tick_execution_ ? tick_execution_->native_bytes() : 0;
-    if (native >
-        s.capacity.limits()[Budget::ScratchBytes] - required - tick_native)
-      throw CapacityError({Budget::ScratchBytes,
-                           required + tick_native + native,
-                           s.capacity.limits()[Budget::ScratchBytes]});
-    s.manifest.push_back({"placement-native-metadata-measured",
-                          std::size_t(native), 1, 1, std::size_t(native)});
+    s.charge_native_scratch("placement-native-metadata-measured", placement_->native_bytes());
   }
   if (live_hierarchy_ && tick_execution_ && profile_.wide())
     prepare_rebase_execution();

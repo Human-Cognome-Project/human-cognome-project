@@ -1,4 +1,5 @@
 #include "field/activity.h"
+#include "field/retained_growth.h"
 #include "field/tick_execution.h"
 
 #include <algorithm>
@@ -573,6 +574,41 @@ void Activity::set_frame_anchor(const FrameAnchor &anchor) {
     fixed_origin_[axis] = static_cast<float>(-anchor[axis]);
   }
 }
+
+void Activity::copy_retained_state_from(const Activity &old) {
+  set_focus(old.selected_groups_);
+  fixed_origin_ = old.fixed_origin_;
+  fixed_origin64_ = old.fixed_origin64_;
+  for (const auto &[source, target] : {
+           std::pair{old.group_flags.get(), group_flags.get()},
+           std::pair{old.group_delta.get(), group_delta.get()},
+           std::pair{old.counters.get(), counters.get()},
+           std::pair{old.focus.get(), focus.get()},
+           std::pair{old.particle_offsets.get(), particle_offsets.get()},
+           std::pair{old.particle_edges.get(), particle_edges.get()},
+           std::pair{old.group_offsets.get(), group_offsets.get()},
+           std::pair{old.group_edges.get(), group_edges.get()}})
+    copy_retained_array(*source, *target);
+
+  IRBuilder b;
+  const auto copy_selection = [&](NativeSet source, NativeSet target, int count) {
+    // Native bit activation can share a pointer block across different rows.
+    auto *loop = b.create_range_for(b.get_int32(0), b.get_int32(count), false, 1, 0, true);
+    auto body = b.get_loop_guard(loop);
+    auto *index = b.get_loop_index(loop);
+    auto active = b.get_if_guard(b.create_if(source.active(b, index)), true);
+    target.activate(b, index);
+  };
+  copy_selection(old.particle_activity, particle_activity, old.p_);
+  copy_selection(old.centroids, centroids, old.g_);
+  engine::CompiledKernel transfer(runtime_,
+      "retained_activity_growth_" + std::to_string(particle_activity.cells->id),
+      b.extract_ir(), {});
+  auto launch = transfer.make_context();
+  transfer.launch(launch);
+  runtime_.synchronize();
+}
+
 void Activity::index(const std::vector<int> &edges,
                      const std::vector<int> &contacts) {
   const auto build = [&](int nodes, int capacity, int links,

@@ -82,8 +82,10 @@ class Activity {
       contact_b_offsets, contact_b_edges;
 
  private:
+  friend class field::Harness;
   friend class TickExecution;
   friend class Placement;
+  void copy_retained_state_from(const Activity &);
   engine::Runtime &runtime_;
   int p_, g_, e_, k_;
   PreparedStorage *prepared_{};

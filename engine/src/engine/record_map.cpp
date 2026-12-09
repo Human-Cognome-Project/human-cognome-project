@@ -622,6 +622,22 @@ bool PreparedRecordMap::publish_growth(Growth &growth) noexcept {
   return true;
 }
 
+void PreparedRecordMap::copy_live_claims_to(PreparedRecordMap &target) const {
+  const auto &source = *impl_;
+  auto &next = *target.impl_;
+  if (&next == &source || &next.runtime != &source.runtime ||
+      !source.usable || !next.usable || next.live || next.serial || next.committed ||
+      next.binding.potential_capacity < source.binding.potential_capacity ||
+      next.binding.record_capacity < source.binding.record_capacity)
+    throw std::invalid_argument("claim copy requires a fresh map with sufficient extent");
+  try {
+    next.copy_claims_from(source);
+  } catch (...) {
+    next.usable = false;
+    throw;
+  }
+}
+
 std::size_t PreparedRecordMap::transport_rows(std::size_t logical_batch) {
   constexpr std::size_t window=4096;
   return std::clamp<std::size_t>(logical_batch,1,window);

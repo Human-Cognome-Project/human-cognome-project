@@ -489,6 +489,9 @@ class Harness {
                                     const UpdateRef *focus = nullptr,
                                     std::size_t focus_count = 0);
   void validate_prepared_bindings() const;
+  // Stage resized retained bindings with the current committed state. The
+  // caller owns publication and must keep the source alive until then.
+  std::unique_ptr<Harness> prepare_retained_growth(const PreparedCapacity &) const;
   static std::size_t offset(int f, int count, int i) {
     return std::size_t(f) * std::size_t(count) + std::size_t(i);
   }
