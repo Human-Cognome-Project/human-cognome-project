@@ -70,7 +70,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const PreparedL
      pending_fields_(ReservationAllocator<int>(o.domain_.get())),
      field_cursors_(ReservationAllocator<std::size_t>(o.domain_.get())),
      live_templates_(ReservationAllocator<LiveTemplate>(o.domain_.get())),
-     independent_(o.h_.prepared_storage().capacity.independent_fields()),
+     independent_(o.harness().prepared_storage().capacity.independent_fields()),
      catalogue_edits_(independent_ || !alternative.initially_live.empty()),bootstrapping_(catalogue_edits_),
      fixed_presence_(!editable),independent_edits_(alternative.independent_edits) {
   const auto &initially_live=alternative.initially_live;
@@ -128,7 +128,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const PreparedL
              (a.commands()[old_field.command].address==b.commands()[new_field.command].address));
       }
   } else need(a.occurrences().size()==b.occurrences().size());
-  const auto &limits=o.h_.prepared_storage().capacity.limits();
+  const auto &limits=o.catalogue_capacity().limits();
   const auto slots=limits[field::Budget::Particles],fields=limits[field::Budget::Fields];
   need(slots && (fixed_presence_ || catalogue_edits_ || slots<=limits[field::Budget::Potential]/2));
   need(o.source_->projection_.exposure(a.occurrences()[0].occurrence.entry)==warm::Exposure::Aggregate);
@@ -181,7 +181,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const PreparedL
          focus_b.command==hierarchy.nodes[hierarchy.node_count-1].field_command);
   } else {
     const auto &focus_a = focused(a), &focus_b = focused(b);
-    const auto kind = o.h_.prepared_storage().capacity.separate_membership_roots()
+    const auto kind = o.harness().prepared_storage().capacity.separate_membership_roots()
         ? GroupKind::ParentValue : GroupKind::Membership;
     need(focus_a.field.kind==kind && same(focus_a.field,focus_b.field) &&
          a.commands()[focus_a.command].address==b.commands()[focus_b.command].address);
@@ -234,7 +234,7 @@ PreparedLodWorkspace::PreparedLodWorkspace(PreparedStudyOwner &o,const PreparedL
   reserve(next_bodies_,slots,w);
   reserve(o.bodies_,slots,w);reserve(o.fields_,fields,w);reserve(next_fields_,fields,w);reserve(field_commands_,fields,w);
   reserve(outgoing_,slots,w);reserve(intrinsics_,slots,w);reserve(groups_,slots,w);
-  const auto &capacity = o.h_.prepared_storage().capacity;
+  const auto &capacity = o.harness().prepared_storage().capacity;
   reserve(commands_, capacity.profile().retained_float() ? capacity.initial_command_capacity()
                                                          : limits[field::Budget::Batch], w);
   reserve(nodes_,limits[field::Budget::CascadeNodes],w);
@@ -379,7 +379,7 @@ field::UpdateResult PreparedLodWorkspace::presence(const PreparedStudyOwner &o,c
     }
     if (selected_==catalogue_.size()) {
       out.status=field::UpdateStatus::CapacityExhausted;
-      const auto &limits=o.h_.prepared_storage().capacity.limits();
+      const auto &limits=o.harness().prepared_storage().capacity.limits();
       const auto roots=catalogue_.size()+1;
       const auto addresses=roots*address_stride_;
       out.failure=independent_ && addresses>limits[field::Budget::Potential]
@@ -424,7 +424,7 @@ field::UpdateResult PreparedLodWorkspace::exposure(const PreparedStudyOwner &o,c
 }
 field::UpdateResult PreparedLodWorkspace::build(const PreparedStudyOwner &o,PreparationWork &w) {
   using field::UpdateOp;using field::UpdateRef;
-  const auto &s=o.h_.prepared_storage();field::UpdateResult out;out.generation=s.generation;
+  const auto &s=o.harness().prepared_storage();field::UpdateResult out;out.generation=s.generation;
   const auto &p=*sides_[target_].plan;
   commands_.clear();intrinsics_.clear();groups_.clear();outgoing_.clear();next_.clear();next_bodies_.clear();
   next_fields_.clear();field_commands_.clear();nodes_.clear();children_.clear();contributions_.clear();
@@ -530,7 +530,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   using field::UpdateOp;
   using field::UpdateRef;
   field::UpdateResult out;
-  const auto &s = o.h_.prepared_storage();
+  const auto &s = o.harness().prepared_storage();
   out.generation = s.generation;
   const auto &side = sides_[target_];
   const auto &plan = *side.plan;
@@ -539,7 +539,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   const bool size_commands = s.capacity.profile().retained_float();
   const auto command_budget = bootstrapping_ && size_commands
       ? field::Budget::BootstrapCommands : field::Budget::Batch;
-  const auto command_limit = size_commands ? s.capacity.limits()[command_budget] : commands_.capacity();
+  const auto command_limit = size_commands ? o.catalogue_capacity().limits()[command_budget] : commands_.capacity();
   const auto range = [&](std::size_t root, std::size_t side) {
     const auto &group = fixed_groups_[root];
     return side ? std::pair{group.incoming_begin,group.incoming_count}
@@ -574,6 +574,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   nodes_.clear();children_.clear();contributions_.clear();
   live_templates_.clear();
   pending_fields_.clear();
+  incoming_fields_ = 0;
   scoped_rows_ = false;
   w.elements(catalogue_.size(),sizeof(std::size_t));
   offsets_.assign(catalogue_.size(),SIZE_MAX);
@@ -611,7 +612,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
   field_indices_.assign(plan.fields().size(),complete ? -2 : -1);
 
   if (independent_) {
-    const auto fields=s.capacity.limits()[field::Budget::Fields];
+    const auto fields=o.catalogue_capacity().limits()[field::Budget::Fields];
     w.elements(fields,2*sizeof(int));
     current_field_addresses_.assign(fields,-1);
     current_field_records_.assign(fields,-1);
@@ -767,6 +768,7 @@ field::UpdateResult PreparedLodWorkspace::build_catalogue(const PreparedStudyOwn
       next_fields_.push_back({});
       field_commands_.push_back(int(commands_.size()));
       auto command=plan.commands()[field.command];
+      ++incoming_fields_;
       if (independent_) {
         command.address=side.field_addresses[i];
         pending_fields_.push_back(int(i));
@@ -973,8 +975,8 @@ bool PreparedLodWorkspace::retires(const engine::RecordHandle &claim,Preparation
 field::UpdateResult PreparedLodWorkspace::build_independent_refresh(const PreparedStudyOwner &o,
     std::size_t edge_begin,PreparationWork &w) {
   using field::UpdateRef;
-  const auto &s=o.h_.prepared_storage();
-  const auto limit=s.capacity.limits()[field::Budget::CascadeReferences];
+  const auto &s=o.harness().prepared_storage();
+  const auto limit=o.catalogue_capacity().limits()[field::Budget::CascadeReferences];
   const auto &side=sides_[target_];
   const auto spec=side.plan->hierarchy();
   field::UpdateResult out;
@@ -1039,8 +1041,7 @@ field::UpdateResult PreparedLodWorkspace::build_independent_refresh(const Prepar
 }
 
 field::LiveRefreshSpec PreparedLodWorkspace::hierarchy() const {return {nodes_.data(),nodes_.size(),children_.data(),children_.size(),contributions_.data(),contributions_.size(),scoped_rows_};}
-void PreparedLodWorkspace::publish(PreparedStudyOwner &o) {
-  const auto &s=o.h_.prepared_storage();
+void PreparedLodWorkspace::publish(PreparedStudyOwner &o, const field::detail::PreparedStorage &s) {
   for(std::size_t i=0;i<intrinsics_.size();++i) {
     const auto command=intrinsics_[i].command;const auto claim=s.resolved.at(command);
     need(claim.context==s.particles.context() && claim.incarnation && claim.record>=0 &&
@@ -1065,32 +1066,72 @@ void PreparedLodWorkspace::publish(PreparedStudyOwner &o) {
   }
   live_.swap(next_);o.bodies_.swap(next_bodies_);o.fields_.swap(next_fields_);side_=target_;
 }
+
+std::optional<field::PreparedCapacity> PreparedStudyOwner::lod_growth() const {
+  using field::Budget;
+  if (!catalogue_capacity_ || !lod_ || lod_->bootstrapping_) return std::nullopt;
+  const auto &storage = harness().prepared_storage();
+  const auto &current = storage.capacity.limits();
+  const auto &limit = catalogue_capacity().limits();
+  // Incoming claims coexist with outgoing claims. The installed and proposed
+  // participation ledgers already have separate arrays in each binding.
+  const auto p = storage.live.particles + lod_->intrinsics_.size();
+  const auto f = storage.live.fields + lod_->incoming_fields_;
+  const auto e = lod_->contributions_.size();
+  for (const auto &[kind, count] : {std::pair{Budget::Particles,p},
+                                   std::pair{Budget::Fields,f},
+                                   std::pair{Budget::Participation,e}})
+    if (count > limit[kind]) throw field::CapacityError({kind,count,limit[kind]});
+  if (p <= current[Budget::Particles] && f <= current[Budget::Fields] && e <= current[Budget::Participation])
+    return std::nullopt;
+  // Include the complete edit batch when constructing the detached binding
+  // so it will not need another command allocation during overlap.
+  return storage.capacity.with_retained_extent(std::max<std::uint64_t>(p,current[Budget::Particles]),
+      std::max<std::uint64_t>(f,current[Budget::Fields]),
+      std::max<std::uint64_t>(e,current[Budget::Participation]),lod_->commands_.size());
+}
+
 PreparedOccurrenceEditResult PreparedStudyOwner::commit_lod(PreparedOccurrenceEditResult out,
     std::uint64_t placement_work,std::uint64_t cells,std::uint64_t hierarchy_work,
     const field::FrameAnchor *restart) {
   if(out.publication.status!=field::UpdateStatus::Ok)return out;
-  const auto tick=h_.prepared_storage().completed_ticks;
+  const auto tick=harness().prepared_storage().completed_ticks;
   const bool focused_bootstrap=lod_->bootstrapping_ && !lod_->independent_;
+  std::unique_ptr<field::Harness> staged;
   try {
-    if(!lod_->intrinsics_.empty())out.publication=h_.stage_current_admission(generation_,lod_->commands_.data(),lod_->commands_.size(),
+    if (const auto next = lod_growth()) staged = harness().prepare_retained_growth(*next);
+  } catch (const field::CapacityError &error) {
+    out.publication.status = field::UpdateStatus::CapacityExhausted;
+    out.publication.failure = error.failure;
+    return out;
+  }
+  auto &target = staged ? *staged : harness();
+  try {
+    if(!lod_->intrinsics_.empty())out.publication=target.stage_current_admission(generation_,lod_->commands_.data(),lod_->commands_.size(),
         lod_->intrinsics_.data(),lod_->intrinsics_.size(),lod_->hierarchy(),placement_work,cells,hierarchy_work,true,lod_->bootstrapping_,
         focused_bootstrap ? &lod_->bootstrap_focus_ : nullptr,focused_bootstrap ? 1 : 0,
         lod_->changing_?lod_->outgoing_.data():nullptr,lod_->changing_?lod_->outgoing_.size():0,
         lod_->changing_?lod_->groups_.data():nullptr,lod_->changing_?lod_->groups_.size():0,restart);
-    else out.publication=h_.refresh_live_hierarchy(generation_,lod_->commands_.data(),lod_->commands_.size(),lod_->hierarchy(),hierarchy_work);
+    else out.publication=target.refresh_live_hierarchy(generation_,lod_->commands_.data(),lod_->commands_.size(),lod_->hierarchy(),hierarchy_work);
     if(out.publication.status==field::UpdateStatus::Ok) {
-      if(h_.prepared_storage().failure_point==7)throw std::runtime_error("injected failure before whole-field mapping publication");
-      if(h_.prepared_storage().completed_ticks!=tick || h_.prepared_storage().generation!=out.publication.generation)
+      const auto &storage = target.prepared_storage();
+      if(storage.failure_point==7)throw std::runtime_error("injected failure before whole-field mapping publication");
+      if(storage.completed_ticks!=tick || storage.generation!=out.publication.generation)
         throw std::runtime_error("inconsistent whole-field commit");
-      lod_->publish(*this);generation_=out.publication.generation;
+      lod_->publish(*this,storage);
+      if (staged) installed_->swap(staged);
+      generation_=out.publication.generation;
       if (lod_->bootstrapping_) {
         lod_->bootstrapping_ = false;
         phase_ = PreparedOwnerPhase::Published;
       }
       if(!ready())throw std::runtime_error("unpublished whole-field mapping");
     }
-    if(!h_.ready())phase_=PreparedOwnerPhase::Failed;
-  }catch(...){h_.ready_=false;phase_=PreparedOwnerPhase::Failed;throw;}
+    if(!harness().ready())phase_=PreparedOwnerPhase::Failed;
+  } catch (...) {
+    if (&target == &harness()) { harness().ready_=false; phase_=PreparedOwnerPhase::Failed; }
+    throw;
+  }
   return out;
 }
 PreparedOccurrenceEditResult PreparedStudyOwner::edit_lod_presence(const PreparedOccurrenceEdit &r) {

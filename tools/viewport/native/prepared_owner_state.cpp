@@ -14,7 +14,7 @@ struct PreparedOwnerAccess {
       std::optional<IntentRequest> request, std::optional<ResponseRequest> responses) {
     if (request && (!std::isfinite(request->gravity) || request->gravity < 0))
       throw std::invalid_argument("viewport: invalid diagnostic gravity");
-    auto &h = owner.h_;
+    auto &h = owner.harness();
     auto report = owner.report_metadata(authorization,handle);
     const auto &bodies = owner.bodies(authorization,handle);
     auto binding = viewport::bind(h,std::move(report));

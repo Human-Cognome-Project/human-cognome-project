@@ -251,7 +251,7 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
                 int(c.limits()[Budget::Particles]),
                 int(c.record_batch_capacity(Budget::Particles))),
       fields(r,
-             int(physical(c.limits()[Budget::Fields])),
+             int(physical(c.field_potential())),
              int(c.limits()[Budget::Fields]),
              int(c.record_batch_capacity(Budget::Fields))) {
   const auto &l = capacity.limits();

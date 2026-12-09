@@ -58,7 +58,7 @@ PreparedOccurrenceWorkspace::PreparedOccurrenceWorkspace(PreparedStudyOwner &own
       contributions_(ReservationAllocator<field::LiveRefreshContribution>(owner.domain_.get())) {
   const auto &plan = *owner.plan_;
   const auto count = plan.occurrences().size();
-  const auto &capacity = owner.h_.prepared_storage().capacity;
+  const auto &capacity = owner.harness().prepared_storage().capacity;
   const auto &limits = capacity.limits();
   const auto slots=limits[field::Budget::Particles];
   parts_=capacity.independent_fields() &&
@@ -189,7 +189,7 @@ void PreparedOccurrenceWorkspace::stage_source(const PreparedStudyOwner &owner,
 field::UpdateResult PreparedOccurrenceWorkspace::select_occurrence(const PreparedStudyOwner &owner,
     const PreparedOccurrenceEdit &request, PreparationWork &work, std::size_t &outgoing_at) {
   field::UpdateResult result;
-  const auto &s=owner.h_.prepared_storage();
+  const auto &s=owner.harness().prepared_storage();
   result.generation=s.generation;
   std::size_t selected = catalogue_.size();
   for (std::size_t i=0; i<catalogue_.size(); ++i) {
@@ -261,7 +261,7 @@ field::UpdateResult PreparedOccurrenceWorkspace::select_occurrence(const Prepare
 field::UpdateResult PreparedOccurrenceWorkspace::select_parts(const PreparedStudyOwner &owner,
     const PreparedOccurrenceEdit &request, PreparationWork &work) {
   field::UpdateResult result;
-  const auto &s=owner.h_.prepared_storage();
+  const auto &s=owner.harness().prepared_storage();
   result.generation=s.generation;
   const auto &target=request.occurrence.source;
   if (!request.present || !target.path.empty() || request.definition_pin ||
@@ -313,7 +313,7 @@ field::UpdateResult PreparedOccurrenceWorkspace::prepare(const PreparedStudyOwne
     const PreparedOccurrenceEdit &request, PreparationWork &work) {
   using field::UpdateCommand; using field::UpdateOp; using field::UpdateRef;
   field::UpdateResult result;
-  const auto &s=owner.h_.prepared_storage();
+  const auto &s=owner.harness().prepared_storage();
   result.generation=s.generation;
   if (request.expected_generation!=s.generation) { result.status=field::UpdateStatus::Stale; return result; }
   if (!work.equal(request.occurrence.study,owner.source_->study())) return result;
@@ -444,7 +444,7 @@ field::LiveRefreshSpec PreparedOccurrenceWorkspace::hierarchy() const {
           contributions_.data(),contributions_.size()};
 }
 void PreparedOccurrenceWorkspace::publish(PreparedStudyOwner &owner) {
-  const auto &s=owner.h_.prepared_storage();
+  const auto &s=owner.harness().prepared_storage();
   const auto previous_bodies=owner.bodies_.size();
   for (std::size_t i=0; i<incoming_.size(); ++i) {
     const auto &body=incoming_[i];
@@ -473,9 +473,9 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
     const ExecutionHandle &handle, const PreparedOccurrenceEdit &request) {
   authorize(authorization,handle);
   PreparedOccurrenceEditResult out;
-  out.publication.generation=h_.prepared_storage().generation;
+  out.publication.generation=harness().prepared_storage().generation;
   if (!ready()) { out.publication.status=field::UpdateStatus::Unready; return out; }
-  const bool independent = h_.prepared_storage().capacity.independent_fields();
+  const bool independent = harness().prepared_storage().capacity.independent_fields();
   if (request.insertion_point.has_value() != (independent && request.present) ||
       (independent && (pending_insertion_ || (!request.present && !lod_)))) {
     out.publication.status=field::UpdateStatus::Unsupported;
@@ -498,12 +498,24 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
   out.preparation=work.result();
   out.preparation_ms=elapsed(preparation_started);
   if (out.publication.status != field::UpdateStatus::Ok) return out;
-  const auto tick=h_.prepared_storage().completed_ticks;
+  const auto tick=harness().prepared_storage().completed_ticks;
   try {
     if (independent) {
-      const PendingInsertion insertion{request.placement_work,request.placement_cells,request.hierarchy_work};
+      PendingInsertion insertion{request.placement_work,request.placement_cells,request.hierarchy_work};
       const auto preflight_started=Clock::now();
-      out.publication=stage_insertion(insertion,false);
+      try {
+        insertion.growth = lod_growth();
+        if (insertion.growth) {
+          // Check the requested shape before queuing. Construct and validate
+          // against the completed tick when the edit is due to publish.
+          harness().prepared_storage().check_growth_overlap(*insertion.growth);
+        } else {
+          out.publication=stage_insertion(harness(),insertion,false);
+        }
+      } catch (const field::CapacityError &error) {
+        out.publication.status = field::UpdateStatus::CapacityExhausted;
+        out.publication.failure = error.failure;
+      }
       out.preflight_ms=elapsed(preflight_started);
       if (out.publication.status == field::UpdateStatus::Ok) {
         pending_insertion_ = insertion;
@@ -512,52 +524,70 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
       return out;
     }
     if (edits_->adding_)
-      out.publication=h_.stage_current_admission(generation_,edits_->commands_.data(),edits_->commands_.size(),
+      out.publication=harness().stage_current_admission(generation_,edits_->commands_.data(),edits_->commands_.size(),
           edits_->incoming_intrinsics_.data(),edits_->incoming_intrinsics_.size(),edits_->hierarchy(),
           request.placement_work,request.placement_cells,
           request.hierarchy_work,true);
     else
-      out.publication=h_.refresh_live_hierarchy(generation_,edits_->commands_.data(),edits_->commands_.size(),
+      out.publication=harness().refresh_live_hierarchy(generation_,edits_->commands_.data(),edits_->commands_.size(),
           edits_->hierarchy(),request.hierarchy_work);
     if (out.publication.status == field::UpdateStatus::Ok) {
-      if (h_.prepared_storage().completed_ticks != tick ||
-          h_.prepared_storage().generation != out.publication.generation)
+      if (harness().prepared_storage().completed_ticks != tick ||
+          harness().prepared_storage().generation != out.publication.generation)
         throw std::runtime_error("editable owner: inconsistent committed edit");
       edits_->publish(*this);
       generation_=out.publication.generation;
       if (!ready()) throw std::runtime_error("editable owner: stale published mapping");
     }
-    if (!h_.ready()) phase_=PreparedOwnerPhase::Failed;
+    if (!harness().ready()) phase_=PreparedOwnerPhase::Failed;
   } catch (...) {
-    h_.ready_=false; phase_=PreparedOwnerPhase::Failed; throw;
+    harness().ready_=false; phase_=PreparedOwnerPhase::Failed; throw;
   }
   return out;
 }
 
-field::UpdateResult PreparedStudyOwner::stage_insertion(const PendingInsertion &pending, bool commit) {
+field::UpdateResult PreparedStudyOwner::stage_insertion(field::Harness &target, const PendingInsertion &pending, bool commit) {
   const auto &commands=lod_ ? lod_->commands_ : edits_->commands_;
   const auto &intrinsics=lod_ ? lod_->intrinsics_ : edits_->incoming_intrinsics_;
   const auto &starts=lod_ ? lod_->starts_ : edits_->starts_;
   const auto hierarchy=lod_ ? lod_->hierarchy() : edits_->hierarchy();
-  return h_.stage_current_admission(generation_,commands.data(),commands.size(),
+  return target.stage_current_admission(generation_,commands.data(),commands.size(),
       intrinsics.data(),intrinsics.size(),hierarchy,
       pending.placement_work,pending.placement_cells,pending.hierarchy_work,commit,false,nullptr,0,
       nullptr,0,nullptr,0,starts.data());
 }
 
 field::UpdateResult PreparedStudyOwner::complete_insertion() {
-  const auto tick=h_.prepared_storage().completed_ticks;
-  auto result=stage_insertion(*pending_insertion_,true);
+  const auto tick=harness().prepared_storage().completed_ticks;
+  const auto pending = *pending_insertion_;
   pending_insertion_.reset();
-  if (result.status == field::UpdateStatus::Ok) {
-    if (h_.prepared_storage().completed_ticks != tick ||
-        h_.prepared_storage().generation != result.generation)
-      throw std::runtime_error("prepared owner: inconsistent insertion publication");
-    if (lod_) lod_->publish(*this);
-    else edits_->publish(*this);
-    generation_=result.generation;
-    if (!ready()) throw std::runtime_error("prepared owner: stale inserted mapping");
+  std::unique_ptr<field::Harness> staged;
+  try {
+    if (pending.growth) staged = harness().prepare_retained_growth(*pending.growth);
+  } catch (const field::CapacityError &error) {
+    field::UpdateResult result;
+    result.generation = generation_;
+    result.status = field::UpdateStatus::CapacityExhausted;
+    result.failure = error.failure;
+    return result;
   }
-  return result;
+  auto &target = staged ? *staged : harness();
+  try {
+    auto result=stage_insertion(target,pending,true);
+    if (result.status == field::UpdateStatus::Ok) {
+      const auto &storage = target.prepared_storage();
+      if (storage.completed_ticks != tick || storage.generation != result.generation)
+        throw std::runtime_error("prepared owner: inconsistent insertion publication");
+      if (lod_) lod_->publish(*this,storage);
+      else edits_->publish(*this);
+      if (staged) installed_->swap(staged);
+      generation_=result.generation;
+      if (!ready()) throw std::runtime_error("prepared owner: stale inserted mapping");
+    }
+    return result;
+  } catch (...) {
+    if (&target == &harness()) { harness().ready_=false; phase_=PreparedOwnerPhase::Failed; }
+    throw;
+  }
 }
 }  // namespace assembly::detail

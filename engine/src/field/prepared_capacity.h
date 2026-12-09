@@ -36,6 +36,7 @@ enum class Budget {
   OwnerMetadataBytes,
   OwnerAllocationWork,
   HostAllocationBytes,
+  FieldPotential,  // Optional retained field address extent, independent of record slots.
   Count
 };
 struct BudgetDemand {
@@ -110,6 +111,9 @@ class PreparedCapacity {
   std::uint64_t command_capacity() const;
   std::uint64_t initial_command_capacity() const;
   std::uint64_t record_batch_capacity(Budget records) const;
+  std::uint64_t field_potential() const;
+  PreparedCapacity with_retained_extent(std::uint64_t particles, std::uint64_t fields,
+      std::uint64_t participation, std::uint64_t commands = 0) const;
   // The existing Harness/Activity array families at fixed capacity strides.
   // Native masks/map metadata, host mirrors, prospective indexes, reference
   // buffers and batch scratch require separate actual backing measurements.

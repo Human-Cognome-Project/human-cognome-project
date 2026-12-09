@@ -1015,7 +1015,7 @@ UpdateResult Harness::update_prepared_impl(
     auto &headers = particle ? s.prospective_particles : s.prospective_fields;
     const int offset = particle ? 0 : p, end = particle ? p : g;
     const auto potential =
-        particle ? limits[Budget::Potential] : limits[Budget::Fields];
+        particle ? limits[Budget::Potential] : s.capacity.field_potential();
     if (cmd.address < 0 || std::uint64_t(cmd.address) >= potential ||
         cmd.kind < 1 || cmd.kind > 255)
       return reject(UpdateStatus::InvalidInput);

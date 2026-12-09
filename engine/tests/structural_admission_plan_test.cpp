@@ -34,7 +34,9 @@ auto domain(ReservationBudget b = {UINT64_MAX,UINT64_MAX}) {
 }
 field::BudgetDemand limits() {
   field::BudgetDemand l;
-  for (auto &v : l.values) v = 10000;
+  // Default the trial allowances through bootstrap. Retained-only extents
+  // and allocation diagnostics do not supply trial admission capacity.
+  std::fill_n(l.values.begin(),static_cast<std::size_t>(Budget::BootstrapCommands)+1,10000);
   l[Budget::Potential] = 256;
   l[Budget::Particles] = 128;
   l[Budget::Fields] = 64;

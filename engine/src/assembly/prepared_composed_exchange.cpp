@@ -137,7 +137,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     return out;
   }
 
-  auto &s=h_.prepared_storage();
+  auto &s=harness().prepared_storage();
   const auto &limits=s.capacity.limits();
   auto *domain=domain_.get();
   const auto started=Clock::now();
@@ -452,7 +452,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     out.preparation_ms=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
     const auto tick=s.completed_ticks;
     committing=true;
-    out.publication=h_.stage_current_admission(generation_,commands.data(),commands.size(),
+    out.publication=harness().stage_current_admission(generation_,commands.data(),commands.size(),
         intrinsics.data(),intrinsics.size(),hierarchy,request.placement_work,1,
         request.hierarchy_work,true,false,focus.empty()?&empty_focus:focus.data(),focus.size(),
         anchors.empty()?nullptr:anchors.data(),anchors.size(),
@@ -484,22 +484,22 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       generation_=out.publication.generation;
       require_mapping(ready());
     }
-    if (!h_.ready()) phase_=PreparedOwnerPhase::Failed;
+    if (!harness().ready()) phase_=PreparedOwnerPhase::Failed;
   } catch (const PreparationStop &stop) {
     out.preparation=stop.result;
   } catch (const ReservationStop &) {
-    if (committing) { h_.ready_=false; phase_=PreparedOwnerPhase::Failed; throw; }
+    if (committing) { harness().ready_=false; phase_=PreparedOwnerPhase::Failed; throw; }
     out.publication.status=UpdateStatus::CapacityExhausted;
     out.preparation=work.result();
   } catch (const std::bad_alloc &) {
-    if (committing) { h_.ready_=false; phase_=PreparedOwnerPhase::Failed; throw; }
+    if (committing) { harness().ready_=false; phase_=PreparedOwnerPhase::Failed; throw; }
     out.publication.status=UpdateStatus::CapacityExhausted;
     out.preparation=work.result();
   } catch (const warm::Error &) {
-    if (committing) { h_.ready_=false; phase_=PreparedOwnerPhase::Failed; throw; }
+    if (committing) { harness().ready_=false; phase_=PreparedOwnerPhase::Failed; throw; }
     out.preparation=work.result();
   } catch (...) {
-    if (committing) { h_.ready_=false; phase_=PreparedOwnerPhase::Failed; }
+    if (committing) { harness().ready_=false; phase_=PreparedOwnerPhase::Failed; }
     throw;
   }
   return out;

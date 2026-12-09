@@ -35,7 +35,7 @@ class PreparedLodWorkspace {
   field::UpdateResult build_independent_refresh(const PreparedStudyOwner &, std::size_t edge_begin,
                                                 PreparationWork &);
   bool retires(const engine::RecordHandle &, PreparationWork &) const;
-  void publish(PreparedStudyOwner &);
+  void publish(PreparedStudyOwner &, const field::detail::PreparedStorage &);
   field::LiveRefreshSpec hierarchy() const;
   const auto &field_sources() const { return sides_[side_].plan->fields(); }
   const auto &body_sources() const {
@@ -70,6 +70,7 @@ class PreparedLodWorkspace {
   ReservedVector<LiveTemplate> live_templates_;
   field::UpdateRef bootstrap_focus_;
   std::size_t side_{}, target_{}, selected_{}, source_template_{}, path_capacity_{}, address_stride_{};
+  std::size_t incoming_fields_{};
   const bool independent_, catalogue_edits_;
   bool bootstrapping_{};
   const bool fixed_presence_;

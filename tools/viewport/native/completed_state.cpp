@@ -114,11 +114,14 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
   out.prepared_generation = s.generation;
   out.tick = s.completed_ticks;
   if (s.capacity.independent_fields()) {
-    out.reserved_native_bytes = s.capacity.numerical_bytes();
+    out.typed_workspace_bytes = s.typed_workspace_bytes();
+    out.numerical_array_bytes = s.capacity.numerical_bytes();
+    out.reserved_native_bytes = out.numerical_array_bytes;
     for (const auto &extent : s.manifest)
       if (std::string_view(extent.name) != "unused-binding-reserve")
         out.reserved_native_bytes += extent.bytes;
     out.native_participation_rows = s.live.edges;
+    out.participation_capacity = h.participation_capacity();
     out.command_workspace_slots = s.commands.size();
   }
   const auto primary_before = h.timings().download_bytes;

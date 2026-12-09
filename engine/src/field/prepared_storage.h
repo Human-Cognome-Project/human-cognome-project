@@ -68,6 +68,7 @@ class PreparedStorage {
   void check_growth_overlap(const PreparedStorage &) const;
   void copy_retained_source_from(const PreparedStorage &);
   bool prepare_commands(std::size_t count, BudgetFailure &failure);
+  std::size_t typed_workspace_bytes() const { return typed_workspace_bytes_; }
   BudgetFailure check(const PreparedCounts &counts, std::size_t batch,
                       bool bootstrap = false) const;
   bool prepare_ratios(bool prospective, std::size_t count,

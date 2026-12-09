@@ -26,6 +26,9 @@ struct PreparedRestart {
   field::FrameAnchor frame{};
   std::vector<PreparedRestartPosition> positions;
 };
+struct PreparedResidentExtent {
+  std::uint64_t particles, fields, participation;
+};
 // Explicit setup for shared prepared studies. Layout roles, units and
 // model/resource choices are supplied. The session creates the native layout
 // from the declared nodes and owns its pointers.
@@ -47,6 +50,9 @@ struct PreparedStudySubmission {
   std::uint64_t plan_work{UINT64_MAX}, metadata_work{UINT64_MAX};
   std::uint64_t placement_work{UINT64_MAX}, placement_cells{UINT64_MAX}, hierarchy_work{UINT64_MAX};
   std::optional<PreparedRestart> restart{};
+  // Physical backing for the initial retained exposure. Capacity still bounds
+  // the catalogue templates and the logical edit workspace.
+  std::optional<PreparedResidentExtent> opening_extent{};
 };
 struct PreparedSubmissionResult {
   // Present only after native publication and active-session publication succeed.

@@ -1072,6 +1072,7 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
                        Budget expected, std::uint64_t expected_required) -> Measurement {
     auto request=viewport::retained_population_submission(source,path,0,aggregate,
         field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+    request.opening_extent.reset();  // Exercise command-only growth on the installed binding.
     const auto byte_limit=request.resources->budget().bytes;
     auto resources=std::make_shared<ReservationDomain>(ReservationBudget{byte_limit,work});
     request.resources=resources;
@@ -1368,6 +1369,115 @@ void retained_binding_growth(const engine::InstanceSettings &settings, field::Ho
             << ",edit_bodies=" << staged->present_particles() << ",next_tick=" << edited_tick.completed_ticks
             << ",evaluated=" << staged->demand().particles_evaluated << " PASS\n";
 }
+
+void retained_owner_growth(const engine::InstanceSettings &settings, field::HostPath path) {
+  letter_fixture::Fixture fixture;
+  constexpr auto aggregate = warm::Exposure::Aggregate;
+  constexpr auto parts = warm::Exposure::Parts;
+  auto recipe = normalize_structural_letters(fixture.base,
+      {{1,fixture.ref(fixture.english),parts}, {2,fixture.ref(fixture.english),parts},
+       {3,fixture.ref(fixture.accented),parts}});
+  const auto owner = recipe.owner;
+  const auto source = std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(std::move(recipe),owner,false,{}, {},MembershipBasis::ExposedAndOwning));
+  const std::vector<std::uint64_t> exposed{1,2};
+  for (const bool short_overlap : {false,true}) {
+    ActiveSession session(settings);
+    auto request = viewport::retained_population_submission(source,path,0,aggregate,
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},&exposed);
+    check(request.opening_extent && request.opening_extent->particles==2 &&
+          request.opening_extent->fields==2 && request.opening_extent->participation==4 &&
+          request.capacity.limits()[Budget::Particles]>2,
+          "retained planner did not separate the opening exposure from the catalogue");
+    if (short_overlap) {
+      auto limits = request.capacity.limits();
+      limits[Budget::ScratchBytes] = 32*1024*1024;  // One bound execution fits this fixture.
+      request.capacity = field::PreparedCapacity(limits,request.capacity.profile(),
+          request.capacity.hierarchy_mode(),request.capacity.motion());
+    }
+    auto &pose = request.restart.emplace();
+    for (const auto &body : request.bindings.bodies) {
+      if (body.occurrence.source.entry==3) continue;
+      const auto x=double(body.occurrence.source.entry-1);
+      pose.positions.push_back({body.occurrence.source,body.definition,
+          request.bindings.layout.at(body.node).units,{2*x,4*x,-2*x}});
+    }
+    const auto submitted = session.submit_prepared(std::move(request),owner);
+    if (!submitted.handle)
+      throw std::runtime_error("exposure-sized owner fixture refused opening (preparation " +
+          std::to_string(int(submitted.preparation_status)) + ", publication " +
+          std::to_string(int(submitted.publication.status)) + ", budget " +
+          field::budget_name(submitted.failure.budget) + ")");
+    const auto &handle = *submitted.handle;
+    const auto observe = [&] { return viewport::observe(session,owner,handle); };
+    const auto before = observe();
+    check(before.report.prepared.capacity==2 && before.native_participation_rows==4,
+          "operator opened with backing for the folded branch");
+
+    PreparedOccurrenceEdit insert{{source->study(),{4,{}}},true};
+    insert.expected_generation = *before.prepared_generation;
+    insert.clone_from = OccurrenceKey{source->study(),{1,{}}};
+    insert.insertion_point = field::FrameAnchor{10,0,0};
+    check(session.edit_prepared(handle,owner,insert).queued,"owner did not queue the requested growth");
+    const auto first = session.tick_prepared(handle,owner,{});
+    check(first.status==field::TickStatus::Ok && first.completed_ticks==1 && first.positions &&
+          first.positions->changed==2 && first.insertion,
+          "growth interfered with the completed numerical tick");
+    const auto delivered = session.position_updates(handle,owner,first);
+    check(delivered.size()==2,"queued growth lost completed position rows");
+    for (std::size_t i=0; i<delivered.size(); ++i) {
+      const auto row=delivered.at(i);
+      check(row.xyz==std::optional{std::array{1.f,2.f,-1.f}} &&
+            std::any_of(before.body_records.begin(),before.body_records.end(),[&](const auto &body) {
+              return field::detail::same_handle(body,row.body);
+            }),"queued growth delivered a changed position for the wrong claim");
+    }
+    const auto after = observe();
+    check(std::equal(before.body_records.begin(),before.body_records.end(),after.body_records.begin(),
+                     field::detail::same_handle),"growth changed a surviving native claim");
+    const auto exact = [](const auto &state) {
+      std::map<std::pair<std::string,int>,std::uint64_t> result;
+      for (const auto &row : state.report.prepared.participation)
+        result.emplace(std::pair{row.occurrence,row.group},row.exact_count);
+      return result;
+    };
+    const auto original = exact(before), current = exact(after);
+    for (const auto &[key,count] : original)
+      check(current.at(key)==count,"queued growth changed a surviving exact contribution");
+    if (short_overlap) {
+      const auto &refusal = first.insertion->failure;
+      check(first.insertion->status==field::UpdateStatus::CapacityExhausted &&
+            refusal.budget==Budget::ScratchBytes && refusal.allocation &&
+            std::string_view(refusal.allocation)=="retained-growth-overlap" &&
+            after.prepared_generation==before.prepared_generation && after.report.prepared.capacity==2 &&
+            after.body_records.size()==2 && after.native_participation_rows==4,
+            "refused growth replaced the installed binding");
+      PreparedOccurrenceEdit remove{{source->study(),{1,{}}},false};
+      remove.expected_generation=*after.prepared_generation;
+      check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Ok,
+            "smaller retained edit failed after growth refusal");
+      insert.expected_generation=*observe().prepared_generation;
+      check(session.edit_prepared(handle,owner,insert).queued,"smaller insertion did not queue after refusal");
+      const auto retry=session.tick_prepared(handle,owner,{});
+      check(retry.status==field::TickStatus::Ok && retry.insertion &&
+            retry.insertion->status==field::UpdateStatus::Ok && observe().body_records.size()==2,
+            "smaller insertion failed on the surviving binding");
+      std::cout << "retained_owner_growth_refusal,required=" << refusal.required
+                << ",capacity=" << refusal.capacity << ",smaller_retry=1 PASS\n";
+    } else {
+      check(first.insertion->status==field::UpdateStatus::Ok &&
+            *after.prepared_generation==*before.prepared_generation+1 && after.report.prepared.capacity==3 &&
+            after.body_records.size()==3 && after.native_participation_rows==6,
+            "the owner did not publish the exact grown resident extent");
+      const auto next=session.tick_prepared(handle,owner,{});
+      check(next.status==field::TickStatus::Ok && observe().report.demand.particles_evaluated==3,
+            "the tick after insertion did not use the grown binding");
+      std::cout << "retained_owner_growth,opening_bodies=2,opening_fields=2,opening_rows=4,edit_bodies=3,edit_rows=6"
+                << ",opening_manifest=" << before.reserved_native_bytes << ",edit_manifest=" << after.reserved_native_bytes
+                << ",delivered_positions=2,next_tick_evaluated=3 PASS\n";
+    }
+  }
+}
 }
 int main(int argc, char **argv) {
   try {
@@ -1382,6 +1492,7 @@ int main(int argc, char **argv) {
     settings.cpu_threads = workers;
     if (growth_only) {
       retained_binding_growth(settings,path);
+      retained_owner_growth(settings,path);
       return 0;
     }
     if (removal_only) {

@@ -2,7 +2,6 @@
 #include "live_restart.h"
 #include "capture_options.h"
 #include "assembly/prepared_occurrence_edit.h"
-#include "field/prepared_storage.h"
 #include <iostream>
 #include <map>
 #include <set>
@@ -93,10 +92,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const bool catalogue_edits=!independent && request.lod_alternative && !request.lod_alternative->initially_live.empty();
   const bool byte_focus=request.capacity.separate_membership_roots();
   auto limits=request.capacity.limits();
-  const auto reserved_workspace = independent ? field::detail::PreparedStorage::workspace_bytes(
-      limits,request.capacity.profile(),request.capacity.hierarchy_mode(),request.capacity.motion(),
-      request.capacity.profile().retained_float()) : 0;
-  const auto reserved_numerical = independent ? request.capacity.numerical_bytes() : 0;
+  const auto requested_bodies = request.opening_extent ? request.opening_extent->particles
+                                                        : limits[field::Budget::Particles];
   auto resources=request.resources;
   std::optional<std::uint64_t> insertion_slots;
   if (independent) insertion_slots=input.insertion_slots;
@@ -115,7 +112,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           {"status",failure.exhausted() ? "capacity_exhausted" : status(submitted.publication.status)},
           {"preparation_status",int(submitted.preparation_status)},
           {"requested_roots",source->shared_recipe().selections.size()},
-          {"requested_bodies",limits[field::Budget::Particles]},{"native_startup_ms",startup_ms}};
+          {"requested_bodies",requested_bodies},{"native_startup_ms",startup_ms}};
       if (failure.exhausted())
         rejected["failure"]={{"budget",field::budget_name(failure.budget)},
             {"required",failure.required},{"capacity",failure.capacity}};
@@ -171,6 +168,13 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           {"provenance_ms",std::chrono::duration<double,std::milli>(LiveClock::now()-display_started).count()}};
       result["reservation"]["command_workspace_slots"] = state.command_workspace_slots;
       result["reservation"]["native_inventory_bytes"] = state.reserved_native_bytes;
+      result["reservation"]["typed_workspace_bytes"] = state.typed_workspace_bytes;
+      result["reservation"]["numerical_array_bytes"] = state.numerical_array_bytes;
+      auto &capacities = result["capacities"];
+      capacities["particles"] = state.report.prepared.capacity;
+      capacities["fields"] = state.report.prepared.groups.size();
+      capacities["participation"] = state.participation_capacity;
+      capacities["potential_addresses"] = limits[field::Budget::Potential];
     }
     context.source["parameters"]["dt"]=parameters.dt;
     context.source["last_tick_dt"]=last_tick_dt ? Json(*last_tick_dt) : Json(nullptr);
@@ -276,7 +280,6 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       {"batch",limits[field::Budget::Batch]},{"scratch_bytes",limits[field::Budget::ScratchBytes]}}}};
   if (independent) {
     const auto &publication = submitted.publication;
-    created["capacities"]["potential_addresses"]=limits[field::Budget::Potential];
     created["native_startup_ms"] = startup_ms;
     created["admission"]={{"requested_roots",source->shared_recipe().selections.size()},
         {"admitted_bodies",publication.claims.particles_after},{"fields",publication.claims.fields_after},
@@ -286,8 +289,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     created["admission"]["owner_metadata_setup_work"]=submitted.metadata_work.charged;
     created["native_claims"]={{"sampled",publication.claims.sampled},
         {"particles_peak",publication.claims.particles_peak},{"fields_peak",publication.claims.fields_peak}};
-    created["reservation"]={{"typed_workspace_bytes",reserved_workspace},
-        {"numerical_array_bytes",reserved_numerical},{"scratch_allowance_bytes",limits[field::Budget::ScratchBytes]},
+    created["reservation"]={{"scratch_allowance_bytes",limits[field::Budget::ScratchBytes]},
         {"descriptor_index_bytes",submitted.descriptor_index_bytes},
         {"tick_work_limit",limits[field::Budget::TickWork]}};
   }

@@ -28,7 +28,7 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
     const std::shared_ptr<const ActiveAssembly> &source, const warm::Uuid &session,
     const AdmissionBindings &bindings, const std::shared_ptr<ReservationDomain> &domain,
     std::uint64_t plan_allowance, std::uint64_t metadata_allowance, bool editable_occurrences,
-    const PreparedLodAlternative *alternative) {
+    const PreparedLodAlternative *alternative, const field::PreparedCapacity *catalogue) {
   PreparedOwnerResult out;
   PreparationWork work(metadata_allowance);
   try {
@@ -53,14 +53,14 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
       out.reservation = domain->result();
       return out;
     }
-    auto prepared = StructuralAdmissionPlan::build(*source,bindings,
-        h.prepared_storage().capacity,domain,plan_allowance);
+    const auto &plan_capacity = catalogue ? *catalogue : h.prepared_storage().capacity;
+    auto prepared = StructuralAdmissionPlan::build(*source,bindings,plan_capacity,domain,plan_allowance);
     out.plan_work = prepared.work;
     out.failure = prepared.failure;
     out.status = prepared.status;
     if (!prepared.plan) { out.reservation = domain->result(); out.metadata_work = work.result(); return out; }
     auto owner = reserve_unique<PreparedStudyOwner>(domain,[&](auto *p) {
-      ::new (static_cast<void *>(p)) PreparedStudyOwner(h,source,std::move(prepared.plan),domain);
+      ::new (static_cast<void *>(p)) PreparedStudyOwner(h,source,std::move(prepared.plan),domain,catalogue);
     });
     owner->reserve_metadata(session,bindings,work);
     if (alternative) {
@@ -68,7 +68,7 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
         owner.reset();out.status=AdmissionPlanStatus::InvalidInput;out.metadata_work=work.result();out.reservation=domain->result();return out;
       }
       auto other=StructuralAdmissionPlan::build(*alternative->source,alternative->bindings,
-          h.prepared_storage().capacity,domain,plan_allowance-prepared.work.charged);
+          plan_capacity,domain,plan_allowance-prepared.work.charged);
       out.plan_work=other.work;
       if(out.plan_work.charged<=UINT64_MAX-prepared.work.charged)out.plan_work.charged+=prepared.work.charged;
       if(out.plan_work.next_required) {
@@ -137,8 +137,10 @@ PreparedOwnerResult PreparedStudyOwner::prepare(field::Harness &h,
 
 PreparedStudyOwner::PreparedStudyOwner(field::Harness &h,
     const std::shared_ptr<const ActiveAssembly> &source,
-    ReservedUnique<StructuralAdmissionPlan> plan, const std::shared_ptr<ReservationDomain> &domain)
-    : h_(h), domain_(domain), source_(source), plan_(std::move(plan)), handle_(empty_handle(domain)),
+    ReservedUnique<StructuralAdmissionPlan> plan, const std::shared_ptr<ReservationDomain> &domain,
+    const field::PreparedCapacity *catalogue)
+    : borrowed_(&h), catalogue_capacity_(catalogue ? std::optional{*catalogue} : std::nullopt),
+      domain_(domain), source_(source), plan_(std::move(plan)), handle_(empty_handle(domain)),
       bodies_(ReservationAllocator<engine::RecordHandle>(domain.get())),
       fields_(ReservationAllocator<engine::RecordHandle>(domain.get())),
       scales_(ReservationAllocator<ScaleBinding>(domain.get())),
@@ -150,6 +152,10 @@ PreparedStudyOwner::PreparedStudyOwner(field::Harness &h,
       initial_ticks_(h.prepared_storage().completed_ticks) {}
 
 PreparedStudyOwner::~PreparedStudyOwner() = default;
+
+const field::PreparedCapacity &PreparedStudyOwner::catalogue_capacity() const {
+  return catalogue_capacity_ ? *catalogue_capacity_ : harness().prepared_storage().capacity;
+}
 
 std::size_t PreparedStudyOwner::pinned_template(
     const ReservedVector<AdmissionOccurrenceCommand> &declared, std::size_t preferred,
@@ -199,8 +205,8 @@ void PreparedStudyOwner::authorize(const warm::Uuid &owner, const ExecutionHandl
     throw warm::Stale("prepared owner: stale or foreign logical handle");
 }
 bool PreparedStudyOwner::ready() const {
-  if (phase_ != PreparedOwnerPhase::Published || !h_.ready()) return false;
-  const auto &s = h_.prepared_storage();
+  if (phase_ != PreparedOwnerPhase::Published || !harness().ready()) return false;
+  const auto &s = harness().prepared_storage();
   const auto *selection = lod_ ? lod_->body_selection() : edits_ ? &edits_->live_ : nullptr;
   const auto *field_selection = lod_ ? lod_->field_selection() : nullptr;
   if (plan_ || (selection ? selection->size() : lod_ ? lod_->body_sources().size()
@@ -247,18 +253,18 @@ PreparedStudyOwner::AssociationRows PreparedStudyOwner::AssociationView::read() 
   // All lifetime/currentness checks precede loaning semantic rows/native ledger.
   // ready() retains full context/incarnation/address/record validation.
   if (generation_ != owner_->generation_ || !owner_->ready() ||
-      tick_ != owner_->h_.prepared_storage().completed_ticks)
+      tick_ != owner_->harness().prepared_storage().completed_ticks)
     throw warm::Stale("prepared owner: stale association view");
   return {*owner_->source_,{owner_->lod_ ? owner_->lod_->body_sources() : owner_->edits_ ? owner_->edits_->catalogue_ : owner_->occurrences_,
                           owner_->lod_ ? owner_->lod_->body_selection() : owner_->edits_ ? &owner_->edits_->live_ : nullptr},
           {owner_->lod_ ? owner_->lod_->field_sources() : owner_->field_sources_,
            owner_->lod_ ? owner_->lod_->field_selection() : nullptr},owner_->bodies_,owner_->fields_,
-          owner_->scales_,owner_->h_.prepared_storage().source_masses};
+          owner_->scales_,owner_->harness().prepared_storage().source_masses};
 }
 PreparedStudyOwner::AssociationView PreparedStudyOwner::associations(const warm::Uuid &owner,
     const ExecutionHandle &handle) const {
   require_published(owner,handle);
-  return AssociationView(*this,h_.prepared_storage().completed_ticks);
+  return AssociationView(*this,harness().prepared_storage().completed_ticks);
 }
 
 ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization,
@@ -266,9 +272,9 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
   const auto rows = associations(authorization,handle).read();
   ActiveReport report;
   report.handle = handle_;
-  report.direct_targets = h_.prepared_storage().capacity.direct_targets();
+  report.direct_targets = harness().prepared_storage().capacity.direct_targets();
   report.prepared_generation = generation_;
-  report.prepared_completed_tick = h_.prepared_storage().completed_ticks;
+  report.prepared_completed_tick = harness().prepared_storage().completed_ticks;
   if(lod_)report.prepared_exposure=lod_->exposure();
   if (lod_ && lod_->independent_) {
     const auto &declared=lod_->sides_[0].plan->occurrences();
@@ -287,9 +293,9 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
     for (const auto &origin : report.origins)
       reported_origins.insert(occurrence_text(origin.occurrence,report.recipe_version));
   auto &mapping = report.prepared;
-  mapping.capacity = h_.particle_capacity();
+  mapping.capacity = harness().particle_capacity();
   mapping.scales.assign(rows.scales.begin(),rows.scales.end());
-  mapping.groups.resize(h_.field_capacity());
+  mapping.groups.resize(harness().field_capacity());
   for (std::size_t i=0; i<rows.field_sources.size(); ++i) {
     const auto field = rows.field(i);
     mapping.groups.at(field.claim.record) = {field.source.field.kind,
@@ -306,7 +312,7 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
         InputText(warm::key(entry.definition.object)),body.claim.record,entry.node,{},{}};
     mapping.particles.push_back({std::move(occurrence),body.exact_mass,{},{},0,0});
   }
-  const auto &s = h_.prepared_storage();
+  const auto &s = harness().prepared_storage();
   if (report.recipe_version == 3 || s.capacity.independent_fields()) {
     std::vector<std::string> ids(mapping.capacity);
     for (const auto &body : mapping.particles)
@@ -325,18 +331,18 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
 ActiveReport PreparedStudyOwner::report(const warm::Uuid &authorization,
     const ExecutionHandle &handle) {
   auto out = report_metadata(authorization,handle);
-  h_.inspect_prepared();
-  out.frame_anchor = h_.frame_anchor();
-  out.demand = h_.demand();
-  out.numerical_profile = h_.numerical_profile();
+  harness().inspect_prepared();
+  out.frame_anchor = harness().frame_anchor();
+  out.demand = harness().demand();
+  out.numerical_profile = harness().numerical_profile();
   if (out.numerical_profile.wide()) {
-    out.particles64 = h_.particles64();
-    out.groups64 = h_.groups64();
-    out.determined64 = h_.determined64();
+    out.particles64 = harness().particles64();
+    out.groups64 = harness().groups64();
+    out.determined64 = harness().determined64();
   } else {
-    out.particles = h_.particle_data;
-    out.groups = h_.group_data;
-    out.determined = h_.determined();
+    out.particles = harness().particle_data;
+    out.groups = harness().group_data;
+    out.determined = harness().determined();
   }
   require_published(authorization,handle);
   return out;
@@ -347,9 +353,9 @@ field::UpdateResult PreparedStudyOwner::bootstrap(const warm::Uuid &owner,
     std::uint64_t cells, std::uint64_t hierarchy_work, const PreparedRestart *restart) {
   authorize(owner,handle);
   field::UpdateResult result;
-  const auto &s = h_.prepared_storage();
+  const auto &s = harness().prepared_storage();
   result.generation = s.generation;
-  if (phase_ == PreparedOwnerPhase::Failed || !h_.ready()) {
+  if (phase_ == PreparedOwnerPhase::Failed || !harness().ready()) {
     result.status = field::UpdateStatus::Unready; return result;
   }
   if (s.particles.context() != context_ || s.generation != generation_) {
@@ -359,10 +365,10 @@ field::UpdateResult PreparedStudyOwner::bootstrap(const warm::Uuid &owner,
     result.status = ready() ? field::UpdateStatus::NoChange : field::UpdateStatus::Stale;
     return result;
   }
-  if (!empty(h_) || s.completed_ticks != initial_ticks_) return result;
+  if (!empty(harness()) || s.completed_ticks != initial_ticks_) return result;
   ReservedVector<field::FrameAnchor> positions{ReservationAllocator<field::FrameAnchor>(domain_.get())};
   const auto bind_positions=[&](std::size_t count,const auto &source_row) {
-    if (restart->frame!=h_.frame_anchor() || restart->positions.size()!=count)
+    if (restart->frame!=harness().frame_anchor() || restart->positions.size()!=count)
       return field::UpdateStatus::InvalidInput;
     try {
       positions.reserve(count);
@@ -403,17 +409,17 @@ field::UpdateResult PreparedStudyOwner::bootstrap(const warm::Uuid &owner,
   const auto &intrinsics = plan_->intrinsics();
   const auto &focus = plan_->focus();
   try {
-    result = h_.stage_current_admission(generation_,commands.data(),commands.size(),
+    result = harness().stage_current_admission(generation_,commands.data(),commands.size(),
         intrinsics.data(),intrinsics.size(),plan_->hierarchy(),placement_work,cells,hierarchy_work,
         true,true,focus.data(),focus.size(),nullptr,0,nullptr,0,
         restart ? positions.data() : nullptr);
     if (result.status != field::UpdateStatus::Ok) {
-      if (!h_.ready()) phase_ = PreparedOwnerPhase::Failed;
+      if (!harness().ready()) phase_ = PreparedOwnerPhase::Failed;
       return result;
     }
     // Native claims/source/numerics/hierarchy/focus/contacts committed together.
     // No callbacks, copies of keys, allocation or ordinary refusal remain here.
-    if (!s.populated || !h_.live_hierarchy_installed() || s.generation != result.generation ||
+    if (!s.populated || !harness().live_hierarchy_installed() || s.generation != result.generation ||
         s.completed_ticks != initial_ticks_ || s.live.particles != bodies_.size() ||
         s.live.fields != fields_.size())
       throw std::runtime_error("prepared owner: incomplete committed bootstrap");
@@ -452,7 +458,7 @@ field::UpdateResult PreparedStudyOwner::bootstrap(const warm::Uuid &owner,
     phase_ = PreparedOwnerPhase::Published; // The only map visibility boundary.
     return result;
   } catch (...) {
-    h_.ready_ = false;
+    harness().ready_ = false;
     phase_ = PreparedOwnerPhase::Failed;
     throw;
   }
@@ -462,29 +468,30 @@ field::TickResult PreparedStudyOwner::tick(const warm::Uuid &owner,
     std::uint64_t tick_work, std::uint64_t geometry_work) {
   authorize(owner,handle);
   if (!ready()) { field::TickResult out; out.status = field::TickStatus::Unready; return out; }
+  field::TickResult result;
   try {
-    auto result = h_.tick_prepared(generation_,parameters,tick_work,geometry_work);
+    result = harness().tick_prepared(generation_,parameters,tick_work,geometry_work);
     if (result.status == field::TickStatus::Ok) {
-      if (result.context != context_ || result.generation != h_.prepared_storage().generation)
+      if (result.context != context_ || result.generation != harness().prepared_storage().generation)
         throw std::runtime_error("prepared owner: inconsistent completed tick identity");
       // Contact coverage is native source state: a successful candidate tick
       // can advance its generation while preserving occurrence/field handles.
       generation_ = result.generation;
       if (!ready()) throw std::runtime_error("prepared owner: stale maps after completed tick");
-      // The exclusive owner still holds N's boundary. Refresh against its
-      // completed positions so the new packets are read by N+1.
-      if (pending_insertion_) {
-        const auto started=std::chrono::steady_clock::now();
-        result.insertion=complete_insertion();
-        result.insertion_publication_ms=
-            std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
-        result.generation=generation_;
-      }
     }
-    if (!h_.ready()) phase_ = PreparedOwnerPhase::Failed;
-    return result;
   } catch (...) {
-    h_.ready_ = false; phase_ = PreparedOwnerPhase::Failed; throw;
+    harness().ready_ = false; phase_ = PreparedOwnerPhase::Failed; throw;
   }
+  // The exclusive owner still holds N's boundary. Refresh against its
+  // completed positions so the new packets are read by N+1.
+  if (result.status == field::TickStatus::Ok && pending_insertion_) {
+    const auto started=std::chrono::steady_clock::now();
+    result.insertion=complete_insertion();
+    result.insertion_publication_ms=
+        std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+    result.generation=generation_;
+  }
+  if (!harness().ready()) phase_ = PreparedOwnerPhase::Failed;
+  return result;
 }
 }

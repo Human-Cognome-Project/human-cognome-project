@@ -718,15 +718,17 @@ assembly::PreparedStudySubmission retained_population_submission(
   auto commands=primary.bootstrap_commands();
   auto opening_commands = commands;
   auto batch=primary.max_insert_commands;
+  std::optional<PreparedResidentExtent> opening_extent;
   std::vector<std::uint64_t> live_roots;
   if (alternate) {
     const auto aggregate_live=current_extent(primary,initial_clones,initially_live);
     const auto parts_live=current_extent(*alternate,initial_clones,initially_live);
     const auto &opening=*initial_exposure==warm::Exposure::Parts ? parts_live : aggregate_live;
     const auto &opening_plan=*initial_exposure==warm::Exposure::Parts ? *alternate : primary;
-    opening_commands = add_extent(Budget::BootstrapCommands,
-        filter_opening ? opening_plan.opening_fields.size() : opening_plan.fields.size(),
+    const auto opening_fields = filter_opening ? opening_plan.opening_fields.size() : opening_plan.fields.size();
+    opening_commands = add_extent(Budget::BootstrapCommands,opening_fields,
         add_extent(Budget::BootstrapCommands, opening.bodies, opening.rows));
+    if (profile.retained_float()) opening_extent = {opening.bodies,opening_fields,opening.rows};
     commands = std::max({commands, alternate->bootstrap_commands(), opening_commands});
     const auto free_hint=insertion_slots>initial_clones.size() ? insertion_slots-initial_clones.size() : 0;
     const auto provision=[&](const auto &plan,const auto &live) {
@@ -866,6 +868,7 @@ assembly::PreparedStudySubmission retained_population_submission(
       std::make_shared<detail::ReservationDomain>(
           detail::ReservationBudget{metadata_bytes,metadata_bytes})};
   request.path = path;
+  request.opening_extent = opening_extent;
   request.editable_occurrences = alternate.has_value() || insertion_slots != 0;
   if (alternate) {
     request.lod_alternative=PreparedLodAlternative{std::move(parts),std::move(alternate->binding),
