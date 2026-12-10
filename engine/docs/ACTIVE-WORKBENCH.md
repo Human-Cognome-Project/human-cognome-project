@@ -28,12 +28,12 @@ partial and full expansion, and refolding while the other stays folded.
 Fresh v3 admission uses the retained CPU operator and independent native
 fields. The session builds the declared native nodes and validates their
 supplied units. Each field is qualified by the conceptual level that
-introduces its space binding. The native ledger uses the projected exact
-represented masses, parent ordinals and membership counts. A fully represented
-parent remains in the source identities with zero residual mass. The native
-particle records contain the positive represented shares. V3 live branch
-exchange and checkpoint restart follow under
-[#511](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511).
+introduces its space binding. The native ledger records exact source shares,
+parent ordinals and membership counts. With the organizer bindings in #543, an
+active parent keeps its particle at zero residual mass and uses its declared
+receiving mass. Its occurrence-scoped field reduces the disclosed members.
+Compatible same-level membership fields can credit the organizer for the
+covered shares. [Organizer review](https://github.com/Human-Cognome-Project/human-cognome-project/pull/543) · [Branch exchange and restart](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511)
 
 ### Qualify the full retained catalogue through Warm v3
 

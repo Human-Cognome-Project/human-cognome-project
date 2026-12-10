@@ -92,8 +92,10 @@ EOF
     ;;
 esac
 status=0
+responses=()
+if [[ "$mode" = composed-native ]]; then responses=(--response-work-limit 100000); fi
 "$@" "$package/viewport_live_study" --retained --paused --threads 2 --direct \
-  --dt 0.000001 --commands "$evidence/commands.txt" > "$evidence/events.jsonl" || status=$?
+  --dt 0.000001 "${responses[@]}" --commands "$evidence/commands.txt" > "$evidence/events.jsonl" || status=$?
 if [[ "$mode" = composed-native ]]; then
   test "$status" = 0
   "$@" "$package/viewport_retained_capture_check" --composed-admission "$evidence/events.jsonl"

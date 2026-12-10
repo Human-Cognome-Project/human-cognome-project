@@ -38,14 +38,19 @@ try {
   const loaded = readEvents(receiverPath);
   const save = produced.filter(event => event.command === 'save')[Number(saveIndex)];
   const id = save.live_occurrences[0].id;
-  for (const event of [save, loaded.find(row => row.command === 'create'), loaded.find(row => row.command === 'tick')]) {
+  const captured = [save, loaded.find(row => row.command === 'create'), loaded.find(row => row.command === 'tick')];
+  for (const event of captured)
     delete event.observation.particles.find(row => row.id === id).exact_mass;
-    delete event.source_occurrences.find(row => row.id === id).represented_mass;
-  }
   writeEvents(mutatedProducer, produced);
   writeEvents(mutatedReceiver, loaded);
   expectRejected(mutatedProducer, mutatedReceiver, /invalid snapshot exact mass/);
-  console.log('Rejected duplicate native claims and missing exact masses in V5 replay controls.');
+
+  const incomplete = readEvents(receiverPath);
+  const opened = incomplete.find(row => row.command === 'create');
+  delete opened.source_occurrences.find(row => row.id === id).represented_mass;
+  writeEvents(mutatedReceiver, incomplete);
+  expectRejected(producerPath, mutatedReceiver, /invalid source residual mass/);
+  console.log('Rejected duplicate native claims, missing receiving masses and missing residual masses in V5 replay controls.');
 } finally {
   rmSync(temporary, {recursive: true, force: true});
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync, readdirSync} from 'node:fs';
 import {dirname, join} from 'node:path';
+import {composedFieldKey} from './check-composed-point-frame.mjs';
 
 const [checkpoint, producerPath, receiverPath, saveIndex = '0'] = process.argv.slice(2);
 const events = file => readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
@@ -51,6 +52,7 @@ assert.equal(manifest.rollup.memberships, 'represented-composition');
 assert.deepEqual(manifest.catalogue, manifest.recipe);
 
 const pointRecords = !Object.hasOwn(producer.observation.particles[0], 'radius');
+const declaredReceivingMass = producer.source_occurrences.some(row => Object.hasOwn(row, 'exact_mass'));
 const claims = event => event.live_occurrences.map(({id, context, incarnation, address, record}) =>
   ({id, context, incarnation, address, record}));
 function unique(rows, key, description) {
@@ -89,9 +91,13 @@ for (const event of [producer, restored, ticked]) {
     assert(particle, 'live occurrence is missing its snapshot particle');
     assert(Number.isInteger(row.record) && row.record >= 0, 'invalid live occurrence record');
     assert.equal(particle.slot, row.record);
-    const sourceMass = sources.get(row.id)?.represented_mass;
+    const source = sources.get(row.id);
+    const sourceMass = declaredReceivingMass ? source?.exact_mass : source?.represented_mass;
     assert(positiveExactMass(particle.exact_mass), 'invalid snapshot exact mass');
-    assert(positiveExactMass(sourceMass), 'invalid source represented mass');
+    assert(positiveExactMass(sourceMass), 'invalid source receiving mass');
+    const residual = source.represented_mass;
+    assert((residual === '0' || positiveExactMass(residual)) &&
+      BigInt(residual) <= BigInt(sourceMass), 'invalid source residual mass');
     assert.equal(particle.exact_mass, sourceMass);
     assert.deepEqual(records.get(row.record), {
       context: String(row.context), incarnation: String(row.incarnation), address: row.address, record: row.record,
@@ -170,9 +176,8 @@ const expectedParts = producer.source_occurrences
   .map(row => [row.id, row.node]);
 assert.deepEqual(parts.map(row => JSON.stringify(row)).sort(), expectedParts.map(row => JSON.stringify(row)).sort());
 
-const fieldKey = row => JSON.stringify([row.kind, row.object, row.level_node]);
 function participation(event) {
-  const fields = new Map(event.live_fields.map(row => [row.record, fieldKey(row)]));
+  const fields = new Map(event.live_fields.map(row => [row.record, composedFieldKey(row)]));
   return event.participation.map(row => {
     assert(fields.has(row.field_record));
     return JSON.stringify([row.occurrence, fields.get(row.field_record), row.ordinal, row.exact_count, row.share]);
@@ -180,10 +185,10 @@ function participation(event) {
 }
 assert.deepEqual(participation(restored), participation(producer));
 assert.deepEqual(participation(ticked), participation(restored));
-const oldFields = new Map(producer.live_fields.map(row => [fieldKey(row), row]));
+const oldFields = new Map(producer.live_fields.map(row => [composedFieldKey(row), row]));
 assert.equal(restored.live_fields.length, oldFields.size);
 for (const field of restored.live_fields) {
-  const before = oldFields.get(fieldKey(field));
+  const before = oldFields.get(composedFieldKey(field));
   assert.equal(field.mass, before.mass);
   field.position.forEach((value, axis) =>
     assert(Math.abs(value - before.position[axis]) <= 2e-7 * Math.max(1, Math.abs(value), Math.abs(before.position[axis]))));

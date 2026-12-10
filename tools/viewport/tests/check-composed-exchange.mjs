@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {pointFrame} from './check-composed-point-frame.mjs';
+import {pointFrame, preferredMembers} from './check-composed-point-frame.mjs';
 
 const events = readFileSync(process.argv[2], 'utf8').trim().split('\n').map(line => JSON.parse(line));
 assert.deepEqual(events.map(event => event.command), [
@@ -17,7 +17,10 @@ assert.equal(released.releases, 1);
 const initial = created.observation.capture;
 const root = initial.study + '/18446744073709551615';
 const other = initial.study + '/7';
-const middle = root + '/0/0/0/0/0';
+const branch = Array.from({length: 7}, (_, depth) => root + '/0'.repeat(depth));
+const middle = branch[5];
+const sibling = root + '/1';
+const secondLeaf = middle + '/1';
 const share = 9007199254740993n;
 const mass = units => String(BigInt(units) * share);
 const object = suffix => '00000000-0000-0000-0000-000000000000/00.00.00.00.' + suffix;
@@ -73,22 +76,28 @@ function checkExposure(event, exposure) {
   const expanded = exposure !== 'folded';
   const children = exposure === 'full';
   const sources = new Map(event.source_occurrences.map(row => [row.id, row]));
-  assert.equal(sources.size, children ? 10 : expanded ? 8 : 2);
-  assert.equal(event.live_occurrences.length, children ? 7 : expanded ? 6 : 2);
+  const expectedMasses = new Map([[root, [8,8]], [other, [8,8]]]);
+  if (expanded) {
+    expectedMasses.set(sibling, [4,4]);
+    [[2,4], [0,2], [2,2], [0,2], [children ? 0 : 2,2]].forEach((pair, index) =>
+      expectedMasses.set(branch[index+1], pair));
+  }
+  if (children) {
+    expectedMasses.set(branch[6], [1,1]);
+    expectedMasses.set(secondLeaf, [1,1]);
+  }
+  assert.deepEqual(new Map([...sources].map(([id, source]) => [id, [source.represented_mass, source.exact_mass]])),
+    new Map([...expectedMasses].map(([id, pair]) => [id, pair.map(mass)])));
   assert.deepEqual(sources.get(root), originalRoot);
   assert.equal(particle(event, root).exposure, expanded ? 'parts' : 'aggregate');
   assert.equal(particle(event, root).exact_mass, mass(8));
   for (const p of event.observation.particles) {
-    assert.equal(p.exact_mass, sources.get(p.id).represented_mass);
     assert.equal(p.exposure, expanded && p.id !== other ? 'parts' : 'aggregate');
   }
   if (expanded) {
     assert.deepEqual(sources.get(root + '/0').parent, {id: root, ordinal: 0, exact_share: mass(4)});
     assert.deepEqual(sources.get(root + '/1').parent, {id: root, ordinal: 1, exact_share: mass(4)});
     assert.equal(sources.get(root + '/1').revision, sources.get(root + '/0').revision);
-    assert.equal(sources.get(root + '/0/0').represented_mass, '0');
-    assert.equal(sources.get(root + '/0/0/0/0').represented_mass, '0');
-    assert.equal(sources.get(middle).represented_mass, children ? '0' : mass(2));
     assert.deepEqual(sources.get(middle).parent,
       {id: root + '/0/0/0/0', ordinal: 0, exact_share: mass(2)});
     assert.equal(sources.get(middle).units, 47.25);
@@ -103,27 +112,32 @@ function checkExposure(event, exposure) {
   }
 
   const fields = new Map(event.live_fields.map(row => [row.record, row]));
-  const memberships = new Map();
+  const group = (suffix, level) => {
+    const record = event.live_fields.find(f => f.kind === 2 && f.level_node === level &&
+      f.object === object(suffix))?.record;
+    return new Map(event.participation.filter(row => row.field_record === record)
+      .map(row => [row.occurrence, row.exact_count]));
+  };
   for (const edge of event.participation) {
     const field = fields.get(edge.field_record);
-    if (field.kind === 2 && field.level_node === 3 &&
-        [object('ZA'), object('ZB')].includes(field.object)) {
-      const shares = memberships.get(field.object) ?? new Map();
-      shares.set(edge.occurrence, edge.exact_count);
-      memberships.set(field.object, shares);
-    }
-    if (edge.occurrence === root + '/0' && field.kind === 1) {
+    if (edge.occurrence === branch[1] && field.kind === 1 && !field.organizer) {
       assert.equal(edge.ordinal, 1);
       assert.equal(edge.exact_count, mass(2));
     }
   }
-  assert.equal(fields.size, expanded ? 16 : 3);
-  assert.equal(event.participation.length, children ? 28 : expanded ? 24 : 8);
-  for (const group of ['ZA', 'ZB']) {
-    const expected = children ? new Map([[middle + '/0', mass(1)], [middle + '/1', mass(1)]])
-      : expanded ? new Map([[middle, mass(2)]]) : undefined;
-    assert.deepEqual(memberships.get(object(group)), expected);
+  const preferred = new Map();
+  if (expanded) {
+    preferred.set(root, [[branch[1],0,mass(4)], [sibling,1,mass(4)]]);
+    for (let i=1; i<5; i++) preferred.set(branch[i], [[branch[i+1],0,mass(2)]]);
   }
+  if (children) preferred.set(middle, [[branch[6],0,mass(1)], [secondLeaf,1,mass(1)]]);
+  assert.deepEqual(preferredMembers(event), preferred);
+  assert.equal(fields.size, children ? 22 : expanded ? 21 : 3);
+  assert.equal(event.participation.length, children ? 32 : expanded ? 29 : 8);
+  for (const suffix of ['ZA', 'ZB'])
+    assert.deepEqual(group(suffix, 3), new Map(expanded ? [[middle, mass(2)]] : []));
+  assert.deepEqual(group('Z8', 1), new Map(expanded ? [[branch[1], mass(4)]] : []));
+  assert.deepEqual(group('Z8', 3), new Map(expanded ? [[branch[4], mass(2)]] : []));
   const focus = event.observation.frame.focal_fields;
   assert.deepEqual(focus.map(field => field.level_node), expanded ? [0, 1, 3, 5] : [0]);
   assert(focus.every(field => field.value === object('Z8')));
