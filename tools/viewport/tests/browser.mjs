@@ -96,11 +96,16 @@ try {
   check(JSON.stringify((await state()).camera.target) !== JSON.stringify(beforePan.target), 'pan changes camera target');
   const beforeZoom = (await state()).camera;
   await page.mouse.wheel(0, -120);
-  check(JSON.stringify((await state()).camera.position) !== JSON.stringify(beforeZoom.position), 'zoom changes camera distance');
+  await page.waitForFunction(({position}) => window.HCPViewport.inspect().camera.position.some((v, i) => v !== position[i]), beforeZoom);
+  const distance = ({position, target}) => Math.hypot(...position.map((v, i) => v - target[i]));
+  const zoomDistance = distance(beforeZoom) * 0.95 ** 1.2;
+  check(Math.abs(distance((await state()).camera) - zoomDistance) < 1e-10, 'wheel keeps the exact zoom destination');
+  await page.waitForFunction(expected => Math.abs(window.HCPViewport.inspect().displayed_distance - expected) < 1e-10, zoomDistance);
   await page.locator('#focus').click();
   check(cameraPoint((await state()).camera.target, native.frame.camera_target), 'study focus uses captured target');
   check(digest(JSON.stringify((await state()).snapshot)) === before, 'camera and filters preserve captured model');
   await page.locator('#frame-all').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
   current = await state();
   const candidate = current.drawn.find(p => p.screen.z > -1 && p.screen.z < 1 && p.screen.y > canvas.y + 70 && p.screen.y < canvas.y + canvas.height - 90);
   assert.ok(candidate, 'visible marker for picking');
@@ -168,7 +173,11 @@ try {
   await page.mouse.down({button: 'right'});
   await page.mouse.move(centreX - 63, centreY + 24, {steps: 3}); await page.mouse.up({button: 'right'});
   await page.mouse.wheel(0, -120);
-  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await page.waitForFunction(() => {
+    const {camera, displayed_distance} = window.HCPViewport.inspect();
+    const desired = Math.hypot(...camera.position.map((v, i) => v - camera.target[i]));
+    return Math.abs(displayed_distance - desired) < 1e-10;
+  });
   const moved = await state();
   const [nearer, farther] = [...moved.drawn].sort((a, b) => a.screen.z - b.screen.z);
   await pick(nearer);
@@ -464,6 +473,33 @@ try {
   intentFixture.intent.work_required = '0';
   await load(intentFixture); await page.locator('#objects button').first().click();
   check((await page.locator('#details').textContent()).includes('Observation unavailable'), 'legacy unavailability displayed separately from refusal and absence');
+
+  const wheelPage = await context.newPage();
+  wheelPage.on('pageerror', e => errors.push(e.message));
+  await wheelPage.clock.install();
+  await openViewport(wheelPage);
+  await wheelPage.locator('#file').setInputFiles(snapshotPath);
+  await wheelPage.waitForFunction(() => window.HCPViewport.inspect().snapshot);
+  await wheelPage.clock.pauseAt(await wheelPage.evaluate(() => Date.now() + 1000));
+  const initial = (await wheelPage.evaluate(() => window.HCPViewport.inspect())).displayed_distance;
+  const sendWheel = deltaY => wheelPage.evaluate(deltaY => document.querySelector('canvas').dispatchEvent(
+    new WheelEvent('wheel', {deltaY, cancelable: true, bubbles: true})), deltaY);
+  await sendWheel(-120);
+  await wheelPage.clock.runFor(32);
+  let eased = await wheelPage.evaluate(() => window.HCPViewport.inspect());
+  const destination = initial * 0.95 ** 1.2;
+  check(Math.abs(eased.displayed_distance - Math.sqrt(initial * destination)) < 1e-10,
+    'the first wheel frame shows the intermediate zoom ratio');
+  await sendWheel(120);
+  await wheelPage.clock.runFor(32);
+  const reversed = await wheelPage.evaluate(() => window.HCPViewport.inspect());
+  check(reversed.displayed_distance > eased.displayed_distance && reversed.displayed_distance < initial,
+    'a reverse wheel event starts from the displayed distance');
+  await wheelPage.clock.runFor(150);
+  eased = await wheelPage.evaluate(() => window.HCPViewport.inspect());
+  check(Math.abs(eased.displayed_distance - initial) < 1e-10, 'the wheel burst settles to the exact destination');
+  await wheelPage.close();
+
   check(errors.length === 0, 'no browser exceptions'); check(externalRequests.length === 0, 'no network requests');
   const evidence = {checks, browser: browser.version(), transport: inMemory ? 'in-memory exact page assets, offline browser context' : 'file://, offline browser context',
     direct_file_navigation: inMemory ? 'unexecuted here: managed Chromium blocks file:// navigation' : 'passed',

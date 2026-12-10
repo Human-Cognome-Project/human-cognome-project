@@ -7,9 +7,12 @@ const $ = id => document.getElementById(id);
 const space = $('space');
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 1, 0.001, 10000);
+const displayedCamera = new THREE.PerspectiveCamera();
 camera.position.set(5, 4, 7);
 let renderer, controls, snapshot = null, ranges, mesh, drawn = [], selection = null, matched = [];
 let parseMs = 0, buildMs = 0, renderMs = 0, renderQueued = false, loadSerial = 0;
+let wheelStart = null, wheelFactor = null, wheelSettle = 0;
+const wheelSettleMs = 110;
 const geometry = new THREE.PlaneGeometry(2, 2);
 function billboard(material) {
   material.onBeforeCompile = shader => {
@@ -52,10 +55,33 @@ function render() {
   requestAnimationFrame(() => {
     renderQueued = false;
     const start = performance.now();
-    renderer.render(scene, camera);
+    displayedCamera.copy(camera, false);
+    if (wheelFactor !== null)
+      displayedCamera.position.sub(controls.target).multiplyScalar(wheelFactor).add(controls.target);
+    renderer.render(scene, displayedCamera);
     renderMs = performance.now() - start;
     metrics();
   });
+}
+function clearWheel() {
+  clearTimeout(wheelSettle);
+  wheelFactor = null;
+}
+function finishWheel(event) {
+  const before = wheelStart;
+  wheelStart = null;
+  if (!event.defaultPrevented || !event.deltaY || !(before > 0)) return;
+  const after = camera.position.distanceTo(controls.target);
+  if (!(after > 0) || after === before) return;
+  const from = (wheelFactor !== null && displayedCamera.position.distanceTo(controls.target)) || before;
+  // Take half the change in zoom ratio on the next draw. A burst shares one final draw.
+  wheelFactor = Math.sqrt(from / after);
+  clearTimeout(wheelSettle);
+  wheelSettle = setTimeout(() => {
+    wheelFactor = null;
+    render();
+  }, wheelSettleMs);
+  render();
 }
 function resize() {
   if (!renderer) return;
@@ -71,6 +97,7 @@ const place = point => shift.every(v => v === 0) ? point : point.map((v, i) => v
 let pointRadius = 0.001;
 const displayRadius = particle => particle.radius > 0 ? particle.radius : pointRadius;
 function frame(particles, target = null) {
+  clearWheel();
   particles = particles.map(p => ({position: place(p.position), radius: displayRadius(p)}));
   const bounds = boundsFor(particles), centre = target ?? (particles.length === 1 ? particles[0].position : bounds.centre);
   let radius = 0.001;
@@ -290,7 +317,14 @@ try {
   renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.outputColorSpace = THREE.SRGBColorSpace;
   space.prepend(renderer.domElement); controls = new OrbitControls(camera, renderer.domElement);
-  controls.addEventListener('change', render); new ResizeObserver(resize).observe(space); resize();
+  controls.addEventListener('change', () => {
+    if (wheelStart === null && wheelFactor !== null) clearWheel();
+    render();
+  });
+  renderer.domElement.addEventListener('wheel', () => { wheelStart = camera.position.distanceTo(controls.target); },
+    {capture: true, passive: true});
+  renderer.domElement.addEventListener('wheel', finishWheel, {passive: true});
+  new ResizeObserver(resize).observe(space); resize();
   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2(), centre = new THREE.Vector3();
   let down;
   renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
@@ -298,14 +332,14 @@ try {
     if (!snapshot || !mesh || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || e.button !== 0) return;
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1);
-    raycaster.setFromCamera(pointer, camera);
-    const direction = raycaster.ray.direction.transformDirection(camera.matrixWorldInverse);
-    let nearest = camera.far, hit = null;
+    raycaster.setFromCamera(pointer, displayedCamera);
+    const direction = raycaster.ray.direction.transformDirection(displayedCamera.matrixWorldInverse);
+    let nearest = displayedCamera.far, hit = null;
     for (let i = 0; i < drawn.length; ++i) {
       mesh.getMatrixAt(i, markerMatrix);
-      centre.setFromMatrixPosition(markerMatrix).applyMatrix4(camera.matrixWorldInverse);
+      centre.setFromMatrixPosition(markerMatrix).applyMatrix4(displayedCamera.matrixWorldInverse);
       const depth = -centre.z;
-      if (depth < camera.near || depth > nearest) continue;
+      if (depth < displayedCamera.near || depth > nearest) continue;
       // Intersect the same camera-facing square that the shader draws.
       const t = centre.z / direction.z, radius = markerMatrix.elements[0];
       if (Math.abs(direction.x * t - centre.x) <= radius && Math.abs(direction.y * t - centre.y) <= radius) {
@@ -323,12 +357,13 @@ window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snap
     const position = new THREE.Vector3(), scale = new THREE.Vector3(), rotation = new THREE.Quaternion();
     matrix.decompose(position, rotation, scale);
     const colour = new THREE.Color(); mesh.getColorAt(i, colour);
-    const projected = position.clone().project(camera), rect = renderer.domElement.getBoundingClientRect();
+    const projected = position.clone().project(displayedCamera), rect = renderer.domElement.getBoundingClientRect();
     return {id: p.id, position: position.toArray(), radius: scale.x, colour: '#' + colour.getHexString(THREE.SRGBColorSpace),
       screen: {x: rect.left + (projected.x + 1) * rect.width / 2, y: rect.top + (1 - projected.y) * rect.height / 2, z: projected.z}};
   }), selected: selection?.id ?? null, ranges: ranges ? [...ranges] : [],
   outline: highlight.visible ? {position: highlight.position.toArray(), radius: highlight.scale.x} : null,
   triangles: renderer?.info.render.triangles ?? 0,
+  displayed_distance: controls ? displayedCamera.position.distanceTo(controls.target) : null,
   camera: {position: camera.position.toArray(), target: controls?.target.toArray()}, display: {reference: [...displayReference], shift: [...shift]},
   metrics: {parse_ms: parseMs, build_ms: buildMs, render_submit_ms: renderMs},
   watch: {supported: canWatch, secure: isSecureContext, mode: $('mode').textContent, active: !!watch, paused: watch?.paused ?? null,

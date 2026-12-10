@@ -59,6 +59,8 @@ permitted to open the page; this tool does not change browser policies.
 
 - Drag to orbit, right-drag to pan, scroll to zoom. **Frame all** fits the
   filter-matched objects; **Frame selection** fits one selected object.
+  Wheel zoom eases between camera distances while retaining the wheel's
+  zoom gain and destination.
   **Study focus** centres the camera on the capture-time focal centroid.
   Camera actions never change the study's selected focal fields or LoD.
 - Click a marker or use the searchable object list to inspect an occurrence,
