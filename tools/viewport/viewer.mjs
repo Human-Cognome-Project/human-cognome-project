@@ -10,10 +10,30 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.001, 10000);
 camera.position.set(5, 4, 7);
 let renderer, controls, snapshot = null, ranges, mesh, drawn = [], selection = null, matched = [];
 let parseMs = 0, buildMs = 0, renderMs = 0, renderQueued = false, loadSerial = 0;
-const geometry = new THREE.SphereGeometry(1, 32, 24);
-const material = new THREE.MeshBasicMaterial({color: 0xffffff});
-// A separate wire selection indicator adds no particle and carries no mass.
-const highlight = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({color: 0xffffff, wireframe: true, transparent: true, opacity: 0.35}));
+const geometry = new THREE.PlaneGeometry(2, 2);
+function billboard(material) {
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
+      #ifdef USE_INSTANCING
+        vec4 mvPosition = modelViewMatrix * instanceMatrix[3];
+        float radius = instanceMatrix[0].x;
+      #else
+        vec4 mvPosition = modelViewMatrix[3];
+        float radius = length(modelViewMatrix[0].xyz);
+      #endif
+      mvPosition.xy += position.xy * radius;
+      gl_Position = projectionMatrix * mvPosition;
+    `);
+  };
+  return material;
+}
+const material = billboard(new THREE.MeshBasicMaterial({color: 0xffffff}));
+const outline = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(
+  [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+const highlight = new THREE.LineLoop(outline, billboard(new THREE.LineBasicMaterial({
+  color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false
+})));
+const markerMatrix = new THREE.Matrix4();
 highlight.visible = false;
 scene.add(highlight);
 function error(message = '') { $('error').textContent = message; $('error').hidden = !message; }
@@ -76,8 +96,13 @@ function inspect(p) {
       'Conceptual LoD': p.level, Binding: `${p.binding} · ${binding.role} · ${binding.units} units`,
       Exposure: p.exposure, 'Aggregate context': p.aggregate})) row($('details'), label, value);
     for (const [label, value] of Object.entries(intentDetails(snapshot, p))) row($('details'), label, value);
-    highlight.visible = drawn.includes(p);
-    highlight.position.fromArray(place(p.position)); highlight.scale.setScalar(displayRadius(p));
+    const index = drawn.indexOf(p);
+    highlight.visible = index >= 0;
+    if (highlight.visible) {
+      mesh.getMatrixAt(index, markerMatrix);
+      highlight.position.setFromMatrixPosition(markerMatrix);
+      highlight.scale.setScalar(markerMatrix.elements[0]);
+    }
   } else highlight.visible = false;
   for (const button of $('objects').children) button.setAttribute('aria-pressed', String(button.dataset.id === p?.id));
   render();
@@ -266,14 +291,29 @@ try {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.outputColorSpace = THREE.SRGBColorSpace;
   space.prepend(renderer.domElement); controls = new OrbitControls(camera, renderer.domElement);
   controls.addEventListener('change', render); new ResizeObserver(resize).observe(space); resize();
-  const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2(); let down;
+  const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2(), centre = new THREE.Vector3();
+  let down;
   renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   renderer.domElement.addEventListener('pointerup', e => {
     if (!snapshot || !mesh || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || e.button !== 0) return;
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1);
-    raycaster.setFromCamera(pointer, camera); const hit = raycaster.intersectObject(mesh)[0];
-    inspect(hit ? drawn[hit.instanceId] : null);
+    raycaster.setFromCamera(pointer, camera);
+    const direction = raycaster.ray.direction.transformDirection(camera.matrixWorldInverse);
+    let nearest = camera.far, hit = null;
+    for (let i = 0; i < drawn.length; ++i) {
+      mesh.getMatrixAt(i, markerMatrix);
+      centre.setFromMatrixPosition(markerMatrix).applyMatrix4(camera.matrixWorldInverse);
+      const depth = -centre.z;
+      if (depth < camera.near || depth > nearest) continue;
+      // Intersect the same camera-facing square that the shader draws.
+      const t = centre.z / direction.z, radius = markerMatrix.elements[0];
+      if (Math.abs(direction.x * t - centre.x) <= radius && Math.abs(direction.y * t - centre.y) <= radius) {
+        nearest = depth;
+        hit = drawn[i];
+      }
+    }
+    inspect(hit);
   });
 } catch (e) { error(`WebGL could not start: ${e.message}`); }
 // Read-only diagnostics, plus a test-only watchWith that polls a supplied object; no engine or network access.
@@ -287,6 +327,8 @@ window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snap
     return {id: p.id, position: position.toArray(), radius: scale.x, colour: '#' + colour.getHexString(THREE.SRGBColorSpace),
       screen: {x: rect.left + (projected.x + 1) * rect.width / 2, y: rect.top + (1 - projected.y) * rect.height / 2, z: projected.z}};
   }), selected: selection?.id ?? null, ranges: ranges ? [...ranges] : [],
+  outline: highlight.visible ? {position: highlight.position.toArray(), radius: highlight.scale.x} : null,
+  triangles: renderer?.info.render.triangles ?? 0,
   camera: {position: camera.position.toArray(), target: controls?.target.toArray()}, display: {reference: [...displayReference], shift: [...shift]},
   metrics: {parse_ms: parseMs, build_ms: buildMs, render_submit_ms: renderMs},
   watch: {supported: canWatch, secure: isSecureContext, mode: $('mode').textContent, active: !!watch, paused: watch?.paused ?? null,

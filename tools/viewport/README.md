@@ -61,7 +61,7 @@ permitted to open the page; this tool does not change browser policies.
   filter-matched objects; **Frame selection** fits one selected object.
   **Study focus** centres the camera on the capture-time focal centroid.
   Camera actions never change the study's selected focal fields or LoD.
-- Click a sphere or use the searchable object list to inspect an occurrence,
+- Click a marker or use the searchable object list to inspect an occurrence,
   scoped definition, local position, actual radius, both masses and its explicit
   conceptual/exposure binding. The list also reaches occluded and zero-radius
   objects. Capture metadata has its own scroll area.
@@ -69,10 +69,10 @@ permitted to open the page; this tool does not change browser policies.
   captured conceptual level. Filtering preserves the original ranges and
   legends. Equal masses use the midpoint colour. Unavailable mass is grey and
   excluded from the range; zero mass is a known value.
-- Sphere radius comes directly from the model. Missing and zero radii receive
-  no substitute sphere and have distinct visible undrawn counts. Colours are
-  unlit so the legend and sphere colours have the same mapping. Selection adds
-  a wire indicator at the same reported radius.
+- Each camera-facing square is centred at the captured position and its side
+  equals the model diameter. Missing and zero radii use the adjustable fallback
+  marker. Marks are unlit and depth tested. Clicking overlapping markers selects
+  the visible one, and the outline follows its displayed square.
 - Counts distinguish total, filter-matched and drawable objects, missing
   extent and zero radius. Camera clipping/occlusion is separate. There is no
   subsampling or imposed particle-count cap; capacity has only been tested at
@@ -174,7 +174,7 @@ initializes without a usable CUDA device fails before prepared submission.
   it behave exactly like opening a new file: the generation is replaced,
   selection and filters are cleared and the camera frames it.
 - **Colour is relative within each update.** Mass ranges and legends are
-  computed per capture, as for any opened file, so a sphere's colour compares
+  computed per capture, as for any opened file, so a marker's colour compares
   it only with the same level of that capture. Colours can shift between
   updates as the masses change; read the legend values, not the hue alone.
 - **Bad or missing files.** If `latest.json` is malformed, unsupported or
@@ -357,12 +357,11 @@ the default browser test and the separate viewport CI workflow exercise it
 where allowed. No browser policy was changed.
 
 The browser checks real instance positions/radii/colours, stable legends,
-filter counts, camera invariance, object-list and sphere selection, generation
+filter counts, camera invariance, object-list and marker selection, generation
 replacement, malformed/unsupported files and synthetic unavailable/zero/large
 integer/escaped-label cases. Synthetic cases establish UI behavior only.
-Watch-mode checks (52 additional, 125 in all) feed the retained tick 0 and 8
-captures (123 under `HCP_VIEWPORT_IN_MEMORY=1`, which skips the direct-file and
-local-storage checks), and clearly labelled mutated UI fixtures, through a page-side
+Watch-mode checks feed the retained tick 0 and 8 captures and clearly labelled
+mutated UI fixtures through a page-side
 folder source: same-study camera/filter/selection preservation, updated values
 and per-capture colours, invalid/unsupported/missing files with recovery,
 unchanged files not re-read, interval and its minimum, pause/resume, stop,
