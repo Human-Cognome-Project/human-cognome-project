@@ -204,9 +204,10 @@ function replaceSnapshot(next, keep = false) {
   legends(); updateDisplay(); if (!keep) frame(snapshot.particles);
   ui();
 }
-// Live watching: the page only looks at a user-chosen folder's latest.json at its own interval.
-// Each poll re-resolves the name, so the native writer's atomic rename replacement is always seen whole.
+// Both sources re-resolve latest.json on each poll and keep the last coherent capture.
 const pollKey = 'hcp-viewport-poll-ms', canWatch = typeof window.showDirectoryPicker === 'function';
+const hosted = location.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(location.hostname) &&
+  new URLSearchParams(location.search).has('live');
 let watch = null, ticker = 0;
 const store = {get: () => { try { return localStorage.getItem(pollKey); } catch { return null; } },
   set: v => { try { localStorage.setItem(pollKey, String(v)); } catch { /* optional convenience */ } }};
@@ -217,7 +218,7 @@ function ui() {
   $('mode').textContent = mode; $('mode').dataset.mode = mode;
   $('pause').disabled = $('stop').disabled = !w; $('pause').textContent = w?.paused ? 'Resume' : 'Pause';
   $('live-status').replaceChildren();
-  if (w) for (const [label, value] of Object.entries({Folder: w.name, State: mode,
+  if (w) for (const [label, value] of Object.entries({[w.http ? 'Source URL' : 'Folder']: w.name, State: mode,
     'Latest file': w.missing ? 'latest.json not found; waiting' : w.checks ? 'latest.json' : 'Not yet checked',
     'Applied tick': w.last ? `${w.last.capture.tick} · ${w.last.capture.phase}` : 'None yet',
     'Last change': w.changedAt ? new Date(w.changedAt).toLocaleTimeString() : 'None yet',
@@ -236,13 +237,13 @@ async function poll(w) {
   let stamped = false;
   try {
     let file;
-    try { file = await (await w.src.getFileHandle('latest.json')).getFile(); w.missing = false; }
+    try { file = await w.read(w.stamp); w.missing = false; }
     catch (e) { if (e?.name !== 'NotFoundError') throw e; w.missing = true; w.error = null; w.stamp = null; w.racing = 0; if (watch === w) error(); return; }
-    if (fileStamp(file) === w.stamp) { w.racing = 0; return; }
+    if (!file) { w.racing = 0; return; }
     const text = await file.text();
     w.racing = 0;
     if (watch !== w || w.paused) return;
-    w.stamp = fileStamp(file); stamped = true;
+    w.stamp = file.stamp; stamped = true;
     const start = performance.now(), next = parseSnapshot(text), elapsed = performance.now() - start;
     if (!renderer) throw new Error('WebGL renderer is unavailable.');
     // The displayed capture is the baseline, so a (re)started watch of the same session and study keeps the person's frame.
@@ -267,10 +268,24 @@ function stopWatch() {
   if (!watch) return;
   clearTimeout(watch.timer); clearInterval(ticker); watch = null; error(); ui();
 }
-// source: anything with getFileHandle(name) -> {getFile()}; the picker's directory handle in normal use.
-function startWatch(source, name) {
+function readDirectory(source) {
+  return async previous => {
+    const file = await (await source.getFileHandle('latest.json')).getFile();
+    const stamp = fileStamp(file);
+    return stamp === previous ? null : {stamp, text: () => file.text()};
+  };
+}
+async function readHttp(previous) {
+  const headers = previous === null ? {} : {'If-None-Match': previous};
+  const response = await fetch('latest.json', {headers, cache: 'no-store', credentials: 'omit', mode: 'same-origin'});
+  if (response.status === 304) return null;
+  if (response.status === 404) throw new DOMException('Waiting for latest.json', 'NotFoundError');
+  if (!response.ok) throw new Error(`HTTP ${response.status} reading the live snapshot`);
+  return {stamp: response.headers.get('ETag'), text: () => response.text()};
+}
+function startWatch(read, name, http = false) {
   stopWatch(); ticker = setInterval(ui, 1000);
-  const w = watch = {src: source, name, interval: pollInterval($('interval').value), paused: false, busy: false, racing: 0, timer: 0,
+  const w = watch = {read, name, http, interval: pollInterval($('interval').value), paused: false, busy: false, racing: 0, timer: 0,
     stamp: null, last: null, checks: 0, applied: 0, changedAt: 0, checkedAt: 0, missing: false, error: null};
   error(); ui(); poll(w);
 }
@@ -286,8 +301,13 @@ $('pause').addEventListener('click', () => {
   if (!watch.paused) poll(watch); else ui();
 });
 $('stop').addEventListener('click', stopWatch);
-if (canWatch) $('watch').addEventListener('click', async () => {
-  try { const dir = await window.showDirectoryPicker({mode: 'read'}); startWatch(dir, dir.name); }
+const watchHttp = () => startWatch(readHttp, location.origin, true);
+if (hosted) {
+  $('watch').textContent = 'Watch live feed';
+  $('live-note').textContent = 'This page checks for completed snapshots at the interval below.';
+  $('watch').addEventListener('click', watchHttp);
+} else if (canWatch) $('watch').addEventListener('click', async () => {
+  try { const dir = await window.showDirectoryPicker({mode: 'read'}); startWatch(readDirectory(dir), dir.name); }
   catch (e) { if (e?.name !== 'AbortError') error(`Could not watch folder: ${e.message}`); }
 });
 else {
@@ -350,6 +370,7 @@ try {
     inspect(hit);
   });
 } catch (e) { error(`WebGL could not start: ${e.message}`); }
+if (hosted && renderer) watchHttp();
 // Read-only diagnostics, plus a test-only watchWith that polls a supplied object; no engine or network access.
 window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snapshot) : null,
   matched: matched.map(p => p.id), drawn: drawn.map((p, i) => {
@@ -371,4 +392,4 @@ window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snap
   renderer: renderer?.getContext().getParameter(renderer.getContext().VERSION) ?? null}),
   // Test-only: browser automation cannot operate the native folder picker, so it supplies a source object
   // with the same getFileHandle(name) -> {getFile()} shape. Only the supplied object is read; no engine access.
-  watchWith: (source, name = 'test source') => startWatch(source, name)};
+  watchWith: (source, name = 'test source') => startWatch(readDirectory(source), name)};

@@ -96,6 +96,30 @@ aggregates, 0.125 otherwise. The native preparation performs its existing unit
 conversion; the viewer uses the resulting radii. The example establishes real
 report integration, not a claim about natural language coherence or settling.
 
+### Open a live capture at a localhost URL
+
+Build the standalone loopback viewer with CMake on Linux or in WSL.
+Pass the output directory of a running or paused `viewport_live_study`
+started with `--watch-dir`.
+
+```sh
+cmake -S tools/viewport -B /tmp/hcp-viewport-serve -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/hcp-viewport-serve
+/tmp/hcp-viewport-serve/viewport_serve /path/to/capture-folder
+```
+
+Paste the printed `http://127.0.0.1:PORT/?live` URL into a WebGL2-capable
+browser on the same desktop. The server chooses the port when it starts.
+The page opens the latest completed snapshot immediately and keeps following
+updates at the configured interval. It preserves the camera, filters and
+selected occurrence on updates from the same session and study.
+
+The server reads the bundled viewer and the directory's `latest.json` over
+loopback. In WSL, use the printed URL in Windows through localhost forwarding.
+**Open snapshot** still opens a saved capture. Use **Watch live feed** to return
+to HTTP polling. Stop the server with Ctrl+C in its terminal. The study has
+its own controls and lifecycle.
+
 ### Watch a running capture
 
 **Accepted and merged in #159 on 2026-10-21.** A running native capture can write
