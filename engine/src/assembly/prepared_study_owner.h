@@ -121,6 +121,7 @@ class PreparedStudyOwner {
   ReservedVector<engine::RecordHandle> bodies_, fields_;
   ReservedVector<ScaleBinding> scales_; // Pointer-free reporting metadata.
   ReservedVector<AdmissionLayout> composed_layout_; // Borrows session-owned nodes.
+  bool composed_organizers_{};
   ReservedVector<FieldKey> composed_focus_;
   // Moved from the private plan after all native claim checks. No key copy or
   // allocation at publication. Original command ordinals are historical only;

@@ -30,6 +30,7 @@ void require_mapping(bool valid) {
 // Split the declared branch into disjoint masses. Undeclared children remain
 // in their nearest declared whole. Each parcel contributes once per exposed
 // conceptual level, through its deepest represented occurrence on that level.
+// A new organizer can also sample the complete declared construction it leads.
 struct ConstructionParcel {
   int parent{-1},level{};
   std::size_t before{},after{};
@@ -42,7 +43,7 @@ using Transfers=std::map<TransferKey,std::uint64_t,std::less<>,ReservationAlloca
 Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entry,
     const ReservedVector<AdmissionOccurrenceCommand> &before,
     const ReservedVector<AdmissionOccurrenceCommand> &after,
-    std::size_t level_count,ReservationDomain *domain,PreparationWork &work) {
+    std::size_t level_count,bool organizers,ReservationDomain *domain,PreparationWork &work) {
   const auto &rows=ProjectionAccess::rows(projection);
   const auto begin=std::lower_bound(rows.begin(),rows.end(),entry,[&](const auto &row,auto value) {
     work.charge(1);
@@ -96,7 +97,9 @@ Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entr
     for (int at=int(i);at>=0;at=parcels[at].parent) {
       work.charge(1);
       const auto &slice=parcels[at];
-      if (slice.after==after.size() || new_levels[slice.level]) continue;
+      // Organizer claims carry their complete construction for placement.
+      // The exact source ledger accounts separately for each residual parcel.
+      if (slice.after==after.size() || (!organizers && new_levels[slice.level])) continue;
       new_levels[slice.level]=1;
       // Prefer a transferred share on the receiving level. A new level
       // borrows the same parcel's represented state at its construction parent.
@@ -215,17 +218,20 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     bindings.source={owner,next->study(),next->generation(),recipe.ref};
     bindings.layout.assign(composed_layout_.begin(),composed_layout_.end());
     bindings.focus.assign(composed_focus_.begin(),composed_focus_.end());
+    bindings.composed_organizers=composed_organizers_;
     for (std::size_t i=0;i<next->projected_occurrence_count();++i) {
       work.charge(1);
       auto row=next->projected_occurrence(i);
-      if (!row.active || !row.composition->represented_mass) continue;
+      if (!row.active || (!composed_organizers_ && !row.composition->represented_mass)) continue;
       const auto definition=std::find_if(recipe.tools.begin(),recipe.tools.end(),[&](const auto &tool) {
         return work.equal(tool.ref,row.definition);
       });
       require_mapping(definition!=recipe.tools.end());
       const auto geometry=std::uint64_t(definition-recipe.tools.begin())+1;
+      const auto &composition=*row.composition;
+      const auto mass=composed_organizers_ ? composition.exact_mass : composition.represented_mass;
       bindings.bodies.push_back({std::move(row.key),std::move(row.definition),row.node,3,
-          int(bindings.bodies.size()),double(row.composition->represented_mass),{geometry,1,true}});
+          int(bindings.bodies.size()),double(mass),{geometry,1,true}});
     }
     auto planned=StructuralAdmissionPlan::build(*next,bindings,s.capacity,domain_,
         request.preparation_work-work.result().charged);
@@ -262,10 +268,12 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     auto body_refs=table<UpdateRef>(domain,work,P);
     auto field_refs=table<UpdateRef>(domain,work,F);
     auto old_selected=table<unsigned char>(domain,work,s.particle_headers.size());
+    auto old_body_indexes=table<std::size_t>(domain,work,spec.frame_count ? s.particle_headers.size() : 0);
     auto kept_bodies=table<unsigned char>(domain,work,bodies_.size());
     auto field_indexes=table<int>(domain,work,s.field_headers.size());
     auto addresses=table<int>(domain,work,F);
     old_selected.resize(s.particle_headers.size());
+    if (spec.frame_count) old_body_indexes.resize(s.particle_headers.size(),P);
     kept_bodies.resize(bodies_.size());
     field_indexes.resize(s.field_headers.size(),-1);
     for (std::size_t i=0;i<bodies_.size();++i) {
@@ -291,7 +299,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     };
     std::size_t particle_address=0,field_address=0;
     const auto transfers=branch_transfers(source_->projection_,request.entry,occurrences_,
-        plan.occurrences(),scales_.size(),domain,work);
+        plan.occurrences(),scales_.size(),composed_organizers_,domain,work);
     auto anchors=table<Handle>(domain,work,transfers.size());
     auto weights=table<std::uint64_t>(domain,work,transfers.size());
     auto groups=table<field::PlacementExchangeGroup>(domain,work,P);
@@ -320,10 +328,11 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
         const auto claim=bodies_[j];
         require_mapping(at->node==row.node && work.equal(at->definition,row.definition));
         kept_bodies[j]=1;
+        if (spec.frame_count) old_body_indexes[claim.record]=i;
         next_bodies.push_back(claim);
         body_refs.push_back(UpdateRef::existing(claim));
         const bool same_donor=first==last || (first->first.second==j && std::next(first)==last);
-        if (same_donor && s.source_masses[claim.record]==*command.exact_mass)
+        if ((composed_organizers_ || same_donor) && s.source_masses[claim.record]==*command.exact_mass)
           continue;
         command.operation=UpdateOp::ReweightParticle;
         command.first=body_refs.back();
@@ -351,7 +360,8 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       const auto at=std::find_if(field_sources_.begin(),field_sources_.end(),[&](const auto &candidate) {
         work.charge(1);
         const auto &a=candidate.field,&b=row.field;
-        return a.kind==b.kind && a.level_node==b.level_node && a.use==b.use && work.equal(a.object,b.object);
+        return a.kind==b.kind && a.level_node==b.level_node && a.use==b.use &&
+            a.organizer==b.organizer && work.equal(a.object,b.object);
       });
       if (at!=field_sources_.end()) {
         const auto claim=fields_[at-field_sources_.begin()];
@@ -389,6 +399,16 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     using Contribution=field::LiveRefreshContribution;
     auto nodes=table<field::LiveRefreshNode>(domain,work,F);
     auto contributions=table<Contribution>(domain,work,spec.contribution_count);
+    auto frames=table<field::LiveRefreshFrame>(domain,work,spec.frame_count);
+    auto frame_fields=table<std::size_t>(domain,work,spec.frame_count ? P : 0);
+    if (spec.frame_count) {
+      frame_fields.resize(P,F);
+      for (std::size_t i=0;i<spec.frame_count;++i) {
+        work.charge(1);
+        const auto &frame=spec.frames[i];
+        frame_fields.at(spec.contributions[frame.contribution].occurrence.command)=frame.member_node;
+      }
+    }
     auto cursors=table<std::size_t>(domain,work,F);
     for (std::size_t i=0;i<F;++i) {
       auto node=spec.nodes[i];
@@ -399,11 +419,13 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       nodes.push_back(node);
     }
     contributions.resize(spec.contribution_count);
-    const auto append=[&](std::size_t field,const Contribution &row) {
+    const auto append=[&](std::size_t field,const Contribution &row,std::size_t body) {
       work.charge(sizeof(Contribution));
       const auto &node=nodes.at(field);
       auto &cursor=cursors[field];
       require_mapping(cursor<node.cohort_begin+node.cohort_count);
+      if (spec.frame_count && frame_fields.at(body)==field)
+        frames.push_back({field,cursor});
       contributions[cursor++]=row;
     };
     // The native ledger retains unedited rows in their original order.
@@ -415,7 +437,8 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       if (!old_selected[edge.first.record]) {
         const auto field=field_indexes[edge.second.record];
         require_mapping(field>=0);
-        append(field,{UpdateRef::existing(edge.first),{generation_,i,edge.ordinal},-1});
+        const auto body=spec.frame_count ? old_body_indexes[edge.first.record] : 0;
+        append(field,{UpdateRef::existing(edge.first),{generation_,i,edge.ordinal},-1},body);
         ++position;
       } else {
         field::UpdateCommand command;
@@ -435,19 +458,32 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       command.first=body_refs[body];
       command.second=field_refs[field];
       command.position=position++;
-      append(field,{command.first,{},int(commands.size())});
+      append(field,{command.first,{},int(commands.size())},body);
       commands.push_back(command);
     }
-    require_mapping(position==spec.contribution_count);
+    require_mapping(position==spec.contribution_count && frames.size()==spec.frame_count);
     for (std::size_t i=0;i<F;++i)
       require_mapping(cursors[i]==nodes[i].cohort_begin+nodes[i].cohort_count);
     if (!capacity(field::Budget::Batch,commands.size())) return out;
 
     auto focus=table<UpdateRef>(domain,work,plan.focus().size());
     for (auto ref : plan.focus()) focus.push_back(field_refs.at(std::size_t(ref.command)-P));
+    auto organizers=table<field::LiveRefreshOrganizer>(domain,work,spec.organizer_count);
+    for (std::size_t i=0;i<spec.organizer_count;++i) {
+      auto row=spec.organizers[i];
+      row.particle=body_refs.at(row.particle.command);
+      organizers.push_back(row);
+    }
+    auto recipients=table<field::LiveRefreshRecipient>(domain,work,spec.recipient_count);
+    for (std::size_t i=0;i<spec.recipient_count;++i) {
+      auto row=spec.recipients[i];
+      row.particle=body_refs.at(row.particle.command);
+      recipients.push_back(row);
+    }
     const UpdateRef empty_focus{};
     const field::LiveRefreshSpec hierarchy{nodes.data(),nodes.size(),nullptr,0,
-        contributions.data(),contributions.size()};
+        contributions.data(),contributions.size(),false,organizers.data(),organizers.size(),
+        frames.data(),frames.size(),recipients.data(),recipients.size()};
     out.preparation=work.result();
     out.preparation_ms=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
     const auto tick=s.completed_ticks;

@@ -549,9 +549,12 @@ struct RetainedPopulationPlan {
   struct Extent { std::uint64_t bodies{}, rows{}; };
   assembly::detail::AdmissionBindings binding;
   std::set<Field> fields, opening_fields;
+  std::set<warm::OccurrenceId> organizers;
   std::map<std::uint64_t,Extent> root_sizes;
   std::uint64_t edges{}, max_insert_bodies{}, max_insert_rows{}, max_insert_commands{};
-  std::uint64_t bootstrap_commands() const { return binding.bodies.size()+fields.size()+edges; }
+  std::uint64_t bootstrap_commands() const {
+    return binding.bodies.size()+fields.size()+organizers.size()+edges;
+  }
 };
 
 std::uint64_t add_extent(field::Budget budget,std::uint64_t a,std::uint64_t b) {
@@ -582,7 +585,7 @@ RetainedPopulationPlan::Extent current_extent(const RetainedPopulationPlan &plan
 }
 
 RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &source,
-    bool size_insertion, const std::set<std::uint64_t> *opening_roots) {
+    bool size_insertion, const std::set<std::uint64_t> *opening_roots,bool organizers=false) {
   using namespace assembly;
   using field::Budget;
   const auto &recipe=source.shared_recipe();
@@ -594,6 +597,7 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
   };
   auto &binding=plan.binding;
   binding.source = {source.owner(),source.study(),source.generation(),recipe.ref};
+  binding.composed_organizers=organizers;
   for (const auto &node : recipe.nodes)
     binding.layout.push_back({{nullptr,node.parent,static_cast<ScaleRole>(node.role)},
         retained_population_units(node)});
@@ -617,14 +621,27 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
         binding.focus.push_back({static_cast<GroupKind>(f.kind),f.object});
     for (std::size_t i=0;i<source.projected_occurrence_count();++i) {
       const auto row=source.projected_occurrence(i);
-      const auto &binding=*row.composition;
-      if (!row.active || !binding.represented_mass) continue;
-      body(row.key.source,row.definition,row.node,binding.represented_mass);
-      levels.emplace(row.key.source,binding.level_node);
-      plan.fields.emplace(GroupKind::SiblingDefinition,row.definition.object,binding.level_node,
-                          source.composed_definition_use(row.definition,binding.level_node));
+      const auto &composition=*row.composition;
+      if (!row.active || (!organizers && !composition.represented_mass)) continue;
+      body(row.key.source,row.definition,row.node,
+           organizers ? composition.exact_mass : composition.represented_mass);
+      levels.emplace(row.key.source,composition.level_node);
+      if (composition.represented_mass) {
+        plan.fields.emplace(GroupKind::SiblingDefinition,row.definition.object,composition.level_node,
+                            source.composed_definition_use(row.definition,composition.level_node));
+        ++plan.edges;
+      }
+      if (organizers) {
+        auto parent=row.key.source;
+        while (!parent.path.empty()) {
+          parent.path.pop_back();
+          if (!levels.count(parent)) continue;
+          plan.organizers.insert(std::move(parent));
+          ++plan.edges;
+          break;
+        }
+      }
     }
-    plan.edges=binding.bodies.size();
     for (std::size_t i=0;i<source.projected_parent_count();++i)
       if (const auto parent=source.composed_parent_field(i)) {
         const auto &field=parent->field;
@@ -674,7 +691,7 @@ assembly::PreparedStudySubmission retained_population_submission(
     std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure,
     field::PreparedMotion motion, field::NumericalProfile profile,
     const std::vector<assembly::PreparedRootClone> &initial_clones,
-    const std::vector<std::uint64_t> *initially_live) {
+    const std::vector<std::uint64_t> *initially_live,bool composed_organizers) {
   using namespace assembly;
   using field::Budget;
   constexpr std::uint64_t address_axis = 1u<<30;
@@ -684,6 +701,9 @@ assembly::PreparedStudySubmission retained_population_submission(
   if (initial_clones.size()>address_axis)
     throw field::CapacityError({Budget::Potential,initial_clones.size(),address_axis});
   const bool composed = source->shared_recipe().recipe_version == 3;
+  if (composed_organizers &&
+      (!composed || !profile.retained_float() || motion!=field::PreparedMotion::DirectTarget))
+    throw warm::Error("composed organizers require retained FP32 direct targets");
   if (composed && (initial_exposure || insertion_slots || !source->shared_recipe().contacts.empty()))
     throw warm::Error("composed admission requires a contact-free declared selection");
   if (!initial_exposure && (initially_live || !initial_clones.empty()))
@@ -708,7 +728,7 @@ assembly::PreparedStudySubmission retained_population_submission(
     alternate=retained_population_plan(*parts,true, filter_opening && opens_parts ? &opening_roots : nullptr);
   }
   auto primary=retained_population_plan(*source,alternate.has_value() || insertion_slots!=0,
-      filter_opening && !opens_parts ? &opening_roots : nullptr);
+      filter_opening && !opens_parts ? &opening_roots : nullptr,composed_organizers);
   const auto &recipe=source->shared_recipe();
   auto reserved_particles=add_extent(Budget::Particles,primary.binding.bodies.size(),
       reserve_extent(Budget::Particles,insertion_slots,primary.max_insert_bodies));
@@ -760,6 +780,7 @@ assembly::PreparedStudySubmission retained_population_submission(
     }
   }
   std::uint64_t groups=primary.fields.size();
+  std::uint64_t reserved_frames=0, reserved_organizers=0, maximum_frame_depth=0;
   if (composed) {
     // Claims overlap until publication. A surviving occurrence or field
     // keeps its claim, so peak occupancy fits the union of declarations.
@@ -768,11 +789,12 @@ assembly::PreparedStudySubmission retained_population_submission(
       tools.emplace(tool.ref.object,&tool);
     using Field=std::tuple<GroupKind,warm::ObjectKey,int,FieldUse>;
     struct Entry {
-      std::uint64_t bodies{}, edges{};
+      std::uint64_t bodies{}, edges{}, organizers{};
       std::set<Field> fields;
     };
     std::map<std::uint64_t,Entry> entries;
     std::set<Field> fields;
+    std::set<warm::OccurrenceId> organizer_occurrences;
     std::map<warm::OccurrenceId,int> levels;
     reserved_edges=0;
     const auto add=[&](Entry &entry,GroupKind kind,const warm::ObjectKey &object,int level,
@@ -791,6 +813,14 @@ assembly::PreparedStudySubmission retained_population_submission(
       auto &entry=entries[row.key.source.entry];
       ++entry.bodies;
       levels.emplace(row.key.source,level);
+      if (composed_organizers && row.composition->parent) {
+        ++reserved_frames;
+        ++reserved_edges;
+        ++entry.edges;
+        maximum_frame_depth=std::max<std::uint64_t>(maximum_frame_depth,row.key.source.path.size());
+        if (organizer_occurrences.insert(row.composition->parent->occurrence.source).second)
+          ++entry.organizers;
+      }
       add(entry,GroupKind::SiblingDefinition,row.definition.object,level,
           source->composed_definition_use(row.definition,level));
       for (const auto &parent : tool.parents)
@@ -804,13 +834,14 @@ assembly::PreparedStudySubmission retained_population_submission(
       add(entries.at(id.entry),member.kind,member.target.object,levels.at(id));
     }
     reserved_particles=potential=recipe.structural_occurrences.size();
-    groups=fields.size();
+    reserved_organizers=organizer_occurrences.size();
+    groups=add_extent(Budget::Fields,fields.size(),reserved_organizers);
     commands=reserved_particles+groups+reserved_edges;
     // A batch can remove and insert the edited entry's ledgers. All other
     // entries retain their claims and participation.
     for (const auto &[entry,extent] : entries) {
       (void)entry;
-      batch=std::max(batch,extent.bodies+extent.fields.size()+2*extent.edges);
+      batch=std::max(batch,extent.bodies+extent.fields.size()+extent.organizers+2*extent.edges);
     }
   }
   if (potential>address_axis) throw field::CapacityError({Budget::Potential,potential,address_axis});
@@ -823,7 +854,8 @@ assembly::PreparedStudySubmission retained_population_submission(
       ? std::max(2*(reserved_particles+groups),reserved_particles+3*groups)
       : 2*(reserved_particles+groups);
   const auto references=add_extent(Budget::References,reference_headers,
-      reserve_extent(Budget::References,8,reserved_edges));
+      add_extent(Budget::References,reserve_extent(Budget::References,8,reserved_edges),
+          4*reserved_organizers+2*reserved_frames));
   constexpr std::uint64_t max_references = 1<<30;
   if (references>max_references)
     throw field::CapacityError({Budget::References,references,max_references});
@@ -832,8 +864,10 @@ assembly::PreparedStudySubmission retained_population_submission(
   limits[Budget::Particles] = reserved_particles;
   limits[Budget::Fields] = limits[Budget::CascadeNodes] = groups;
   if (composed && !primary.binding.focus.empty()) limits[Budget::Focus] = groups;
-  limits[Budget::Participation] = limits[Budget::CascadeCoverage] =
-      limits[Budget::CascadeReferences] = limits[Budget::LiveResponses] = reserved_edges;
+  limits[Budget::Participation] = limits[Budget::CascadeReferences] = reserved_edges;
+  limits[Budget::CascadeCoverage] = limits[Budget::LiveResponses] =
+      add_extent(Budget::LiveResponses,reserved_edges,reserved_organizers);
+  limits[Budget::CascadeLinks]=reserved_frames;
   limits[Budget::References] = references;
   limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
   limits[Budget::BootstrapCommands] = commands;
@@ -852,7 +886,17 @@ assembly::PreparedStudySubmission retained_population_submission(
   };
   limits[Budget::CascadeWork] = square_work(Budget::CascadeWork,reserved_rows+1,reserved_rows+1);
   limits[Budget::TickWork] = add_extent(Budget::TickWork,
-      square_work(Budget::TickWork,reserved_edges,reserved_edges+1),512*(reserved_rows+1));
+      square_work(Budget::TickWork,limits[Budget::CascadeCoverage],limits[Budget::LiveResponses]+1),
+      512*(reserved_rows+1));
+  if (reserved_frames) {
+    std::uint64_t search_steps=1;
+    for (auto width=reserved_frames;width;width>>=1) ++search_steps;
+    const auto lookups=reserve_extent(Budget::TickWork,reserved_particles,maximum_frame_depth+1)+
+        limits[Budget::CascadeCoverage];
+    const auto visits=reserve_extent(Budget::TickWork,lookups,8*(search_steps+1));
+    limits[Budget::TickWork]=add_extent(Budget::TickWork,limits[Budget::TickWork],
+        add_extent(Budget::TickWork,visits,32*reserved_particles));
+  }
   constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
       limits,false,profile,mode,motion,profile.retained_float()) + 256*1024*1024;

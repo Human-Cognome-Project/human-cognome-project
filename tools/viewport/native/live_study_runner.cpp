@@ -228,6 +228,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         if (composed) {
           item["level_node"]=group.level_node;
           if (!group.use.empty()) item["use"]=group.use;
+          if (!group.organizer.empty()) item["organizer"]=group.organizer;
         }
         result["live_fields"].push_back(std::move(item));
       }
@@ -249,7 +250,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         Json entry{{"id",assembly::occurrence_text(row.key,recipe_version)},
             {"definition",warm::key(row.definition.object)},{"revision",row.definition.revision.str()},
             {"node",row.node},{"level_node",binding.level_node},{"units",binding.units},
-            {"represented_mass",std::to_string(binding.represented_mass)}};
+            {"represented_mass",std::to_string(binding.represented_mass)},
+            {"exact_mass",std::to_string(binding.exact_mass)}};
         if (binding.parent) entry["parent"]={{"id",assembly::occurrence_text(binding.parent->occurrence,recipe_version)},
             {"ordinal",binding.parent->ordinal},{"exact_share",std::to_string(binding.parent->share)}};
         result["source_occurrences"].push_back(std::move(entry));
@@ -311,6 +313,12 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     created["reservation"]={{"scratch_allowance_bytes",limits[field::Budget::ScratchBytes]},
         {"descriptor_index_bytes",submitted.descriptor_index_bytes},
         {"tick_work_limit",limits[field::Budget::TickWork]}};
+    if (composed) {
+      auto &capacities=created["capacities"];
+      capacities["coverage"]=limits[field::Budget::CascadeCoverage];
+      capacities["responses"]=limits[field::Budget::LiveResponses];
+      capacities["frame_links"]=limits[field::Budget::CascadeLinks];
+    }
   }
   if (physical_mass) created["physical_mass_per_occurrence"] = *physical_mass;
   if (source_mass) created["exact_source_mass_per_occurrence"] = *source_mass;

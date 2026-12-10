@@ -27,6 +27,7 @@ struct Group {
   std::string value;
   int level_node{-1};
   std::string use{};
+  std::string organizer{};
 };
 struct Participation {
   std::string occurrence;

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <map>
 #include <new>
+#include <tuple>
 
 namespace assembly::detail {
 namespace {
@@ -24,7 +25,8 @@ std::uint64_t sum(std::uint64_t a, std::uint64_t b) {
 }
 bool same_field(const FieldKey &a, const FieldKey &b, PreparationWork &w) {
   w.charge(1);
-  return a.kind == b.kind && a.level_node == b.level_node && a.use == b.use && w.equal(a.object,b.object);
+  return a.kind == b.kind && a.level_node == b.level_node && a.use == b.use &&
+      a.organizer == b.organizer && w.equal(a.object,b.object);
 }
 warm::ObjectKey copy_object(const warm::ObjectKey &key,
     const std::shared_ptr<ReservationDomain> &domain, PreparationWork &w) {
@@ -95,7 +97,10 @@ StructuralAdmissionPlan::StructuralAdmissionPlan(const std::shared_ptr<Reservati
       focus_(ReservationAllocator<field::UpdateRef>(domain.get())),
       nodes_(ReservationAllocator<field::LiveRefreshNode>(domain.get())),
       children_(ReservationAllocator<int>(domain.get())),
-      contributions_(ReservationAllocator<field::LiveRefreshContribution>(domain.get())) {}
+      contributions_(ReservationAllocator<field::LiveRefreshContribution>(domain.get())),
+      organizers_(ReservationAllocator<field::LiveRefreshOrganizer>(domain.get())),
+      frames_(ReservationAllocator<field::LiveRefreshFrame>(domain.get())),
+      recipients_(ReservationAllocator<field::LiveRefreshRecipient>(domain.get())) {}
 
 AdmissionPlanResult StructuralAdmissionPlan::build(const ActiveAssembly &assembly,
     const AdmissionBindings &bindings, const field::PreparedCapacity &capacity,
@@ -142,6 +147,10 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   const bool composed = recipe.recipe_version == 3;
   const auto &limits = capacity.limits();
   const bool independent = capacity.independent_fields();
+  const bool organizers = b.composed_organizers;
+  need(!organizers || (composed && independent && capacity.profile().retained_float() &&
+                       capacity.direct_targets() && capacity.owned_positions()),
+       AdmissionPlanStatus::Unsupported);
   const auto cap = [&](Budget kind, std::uint64_t required) {
     w.charge(1);
     if (required > limits[kind])
@@ -221,6 +230,9 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   const auto represented = [&](std::size_t index,const warm::Tool &definition) {
     return composed ? ProjectionAccess::composition(p,index).represented_mass : *definition.mass;
   };
+  const auto exact_mass = [&](std::size_t index,const warm::Tool &definition) {
+    return organizers ? *definition.mass : represented(index,definition);
+  };
   const auto visit_parent_shares = [&](std::size_t index,const warm::Tool &definition,const auto &emit) {
     std::uint64_t total=0;
     if (!composed) {
@@ -251,15 +263,38 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   ReservedVector<std::size_t> ordered{ReservationAllocator<std::size_t>(domain_.get())};
   reserve(ordered,b.bodies.size(),w);
   std::uint64_t edges = 0;
+  const auto no_parent = p.occurrence_count();
+  ReservedVector<std::size_t> frame_parent{ReservationAllocator<std::size_t>(domain_.get())};
+  ReservedVector<std::uint64_t> member_mass{ReservationAllocator<std::uint64_t>(domain_.get())};
+  std::uint64_t frame_count = 0, organizer_count = 0;
+  if (organizers) {
+    reserve(frame_parent,p.occurrence_count(),w);
+    reserve(member_mass,p.occurrence_count(),w);
+    frame_parent.resize(p.occurrence_count(),no_parent);
+    member_mass.resize(p.occurrence_count());
+  }
   for (std::size_t index=0;index<p.occurrence_count();++index) {
     const auto &o=ProjectionAccess::row(p,index);
     w.charge(1);
     if (!o.active) continue;
     const auto *definition=ProjectionAccess::resolve(p,index,&w); need(definition);
-    if (!represented(index,*definition)) continue;
+    const auto residual=represented(index,*definition);
+    if (!organizers && !residual) continue;
     need(ordered.size() < b.bodies.size());
     ordered.push_back(index);
-    edges = sum(edges,composed ? 1 : sum(1,definition->parents.size()));
+    edges = sum(edges,composed ? std::uint64_t(residual != 0) : sum(1,definition->parents.size()));
+    if (organizers) {
+      for (auto parent=ProjectionAccess::composition(p,index).parent; parent;
+           parent=ProjectionAccess::composition(p,*parent).parent) {
+        w.charge(1);
+        if (!ProjectionAccess::row(p,*parent).active) continue;
+        frame_parent[index]=*parent;
+        organizer_count+=member_mass[*parent]==0;
+        member_mass[*parent]=sum(member_mass[*parent],*definition->mass);
+        ++frame_count;
+        break;
+      }
+    }
     if (composed && assembly.has_composed_field_formulas())
       visit_parent_shares(index,*definition,[&](const auto &,auto,auto,FieldUse) {edges=sum(edges,1);});
     if (separate_memberships) {
@@ -341,16 +376,61 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     need(total == *character.mass);
     edges = sum(edges,ordered.size());
   }
-  edges = sum(edges,assembly.memberships_.contributions_.size());
+  std::optional<MembershipFields> organizer_memberships;
+  if (frame_count)
+    organizer_memberships.emplace(MembershipFields::collect(p,false,domain_,&w,
+        MembershipBasis::OwningLetter,true));
+  const auto &members=organizer_memberships ? *organizer_memberships : assembly.memberships_;
+  using MembershipKey=std::pair<std::size_t,std::uint32_t>;
+  using MembershipCount=std::pair<const MembershipKey,std::uint64_t>;
+  std::map<MembershipKey,std::uint64_t,std::less<>,ReservationAllocator<MembershipCount>>
+      membership_sources(std::less<>{},ReservationAllocator<MembershipCount>(domain_.get()));
+  struct ContextualShare { MembershipKey key; std::uint64_t count; };
+  ReservedVector<ContextualShare> contextual{ReservationAllocator<ContextualShare>(domain_.get())};
+  if (frame_count) {
+    for (const auto &member : members.contributions_) {
+      w.charge(sizeof(MembershipCount));
+      need(membership_sources.try_emplace({location(member.occurrence),member.target_index},0).second);
+    }
+    reserve(contextual,members.contributions_.size(),w);
+    for (const auto &member : members.contributions_) {
+      if (!member.count) continue;
+      const auto body=location(member.occurrence);
+      auto source=body;
+      // Every residual share has one source in each contextual field. A
+      // same-level ancestor can summarize it when it belongs to that field.
+      for (auto at=frame_parent[body]; at!=no_parent && level(at)==level(body); at=frame_parent[at]) {
+        w.charge(1);
+        if (membership_sources.count({at,member.target_index})) source=at;
+      }
+      auto &count=membership_sources.at({source,member.target_index});
+      count=sum(count,member.count);
+      if (source!=body) contextual.push_back({{body,member.target_index},member.count});
+    }
+    for (const auto &[key,count] : membership_sources) {
+      w.charge(1);
+      edges=sum(edges,count!=0);
+    }
+    edges=sum(edges,frame_count);
+  } else {
+    edges = sum(edges,members.contributions_.size());
+  }
   cap(Budget::Participation,edges); cap(Budget::Contacts,recipe.contacts.size());
   // The pinned source owns these keys throughout preparation. Assign field
   // addresses in key order so body and packet record order cannot affect them.
-  struct SourceField { GroupKind kind; const warm::ObjectKey *object; int level; FieldUse use; };
+  struct SourceField {
+    GroupKind kind;
+    const warm::ObjectKey *object;
+    int level;
+    FieldUse use;
+    std::optional<std::size_t> organizer{};
+  };
   const auto less = [&w](const SourceField &a, const SourceField &c) {
     w.charge(1);
     if (a.kind != c.kind) return a.kind < c.kind;
     if (a.level != c.level) return a.level < c.level;
     if (a.use != c.use) return a.use < c.use;
+    if (a.organizer != c.organizer) return a.organizer < c.organizer;
     w.copy_key(*a.object); w.copy_key(*c.object);
     return *a.object < *c.object;
   };
@@ -361,9 +441,10 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       derived(less,ReservationAllocator<FieldEntry>(domain_.get()));
   if (independent) {
     const auto add = [&](GroupKind kind,const warm::ObjectKey &object,int at_level,
-                         FieldUse use=FieldUse::Ordinary) {
+                         FieldUse use=FieldUse::Ordinary,
+                         std::optional<std::size_t> organizer=std::nullopt) {
       w.charge(1);
-      const SourceField key{composed_field_kind(kind,use),&object,at_level,use};
+      const SourceField key{composed_field_kind(kind,use),&object,at_level,use,organizer};
       const auto at = derived.lower_bound(key);
       if (at != derived.end() && !less(key,at->first)) {
         at->second.source_kinds|=source_bit(kind);
@@ -377,14 +458,18 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       const auto *definition = ProjectionAccess::resolve(p,index,&w);
       need(definition);
       const auto at_level = level(index);
-      add(GroupKind::SiblingDefinition,definition->ref.object,at_level,definition_use(index,*definition));
+      if (represented(index,*definition))
+        add(GroupKind::SiblingDefinition,definition->ref.object,at_level,definition_use(index,*definition));
+      if (frame_count && member_mass[index])
+        add(GroupKind::ParentValue,definition->ref.object,at_level,definition_use(index,*definition),index);
       visit_parent_shares(index,*definition,[&](const auto &object,auto,auto,FieldUse use) {
         add(GroupKind::ParentValue,object,at_level,use);
       });
     }
-    for (const auto &member : assembly.memberships_.contributions_) {
-      need(member.target_index < assembly.memberships_.targets_.size());
-      add(member.kind,assembly.memberships_.targets_[member.target_index].object,
+    for (const auto &member : members.contributions_) {
+      if (!member.count) continue;
+      need(member.target_index < members.targets_.size());
+      add(member.kind,members.targets_[member.target_index].object,
           composed ? level(location(member.occurrence)) : -1);
     }
   }
@@ -402,6 +487,9 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   reserve(focus_,composed && !b.focus.empty() ? field_count : b.focus.size(),w);
   reserve(nodes_,independent ? field_count : b.comparisons.size(),w);
   reserve(contributions_,edges,w);
+  reserve(organizers_,organizer_count,w);
+  reserve(frames_,frame_count,w);
+  reserve(recipients_,contextual.size(),w);
   for (const auto *id : {&b.source.owner,&b.source.study,&b.source.generation,
                         &b.source.recipe.selection,&b.source.recipe.revision}) w.copy_key(*id);
   source_ = b.source; // All destinations already have domain-attached allocators.
@@ -453,7 +541,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     }
     UpdateCommand c; c.operation = UpdateOp::DefineParticle;
     c.kind = input->kind; c.address = input->address;
-    c.exact_mass = represented(ordered[i],definition);
+    c.exact_mass = exact_mass(ordered[i],definition);
     need(!composed || input->mass == double(*c.exact_mass));
     const int command = append(c);
     w.charge(sizeof(field::PlacementIntrinsic));
@@ -465,16 +553,17 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   }
   const auto define_field = [&](GroupKind kind, const warm::ObjectKey &key,
                                 int native_kind,int address,int at_level,
-                                FieldUse use=FieldUse::Ordinary) {
+                                FieldUse use=FieldUse::Ordinary,
+                                std::optional<std::size_t> organizer=std::nullopt) {
     UpdateCommand c; c.operation = UpdateOp::DefineField; c.kind = native_kind; c.address = address;
     const int command = append(c);
     auto object = copy_object(key,domain_,w);
     w.charge(sizeof(AdmissionFieldCommand));
-    fields_.push_back({{kind,std::move(object),at_level,use},command});
+    fields_.push_back({{kind,std::move(object),at_level,use,organizer},command});
   };
   for (auto &[key,binding] : derived) {
     binding.index = int(fields_.size());
-    define_field(key.kind,*key.object,1,binding.index,key.level,key.use);
+    define_field(key.kind,*key.object,1,binding.index,key.level,key.use,key.organizer);
   }
   for (std::size_t i=0; i<b.fields.size(); ++i) {
     w.charge(1); const auto &f = b.fields[i];
@@ -487,9 +576,10 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     define_field(f.field.kind,f.field.object,f.kind,f.address,-1);
   }
   const auto field_index = [&](GroupKind kind,const warm::ObjectKey &object,int at_level=-1,
-                               FieldUse use=FieldUse::Ordinary) {
+                               FieldUse use=FieldUse::Ordinary,
+                               std::optional<std::size_t> organizer=std::nullopt) {
     if (independent) {
-      const auto at = derived.find({composed_field_kind(kind,use),&object,at_level,use});
+      const auto at = derived.find({composed_field_kind(kind,use),&object,at_level,use,organizer});
       need(at != derived.end());
       return std::size_t(at->second.index);
     }
@@ -500,6 +590,39 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     throw Refusal{AdmissionPlanStatus::InvalidInput};
   };
   std::uint64_t position = 0;
+  const auto insert = [&](std::size_t body,std::size_t field,std::uint64_t count,std::uint64_t ordinal) {
+    const auto mass=*commands_[body].exact_mass;
+    need(count && count <= mass);
+    UpdateCommand c; c.operation = UpdateOp::InsertParticipation;
+    c.first = UpdateRef::pending(int(body)); c.second = UpdateRef::pending(fields_[field].command);
+    c.position = position++; c.ordinal = ordinal; c.exact_count = count;
+    c.share = float(double(count)/double(mass));
+    return append(c);
+  };
+  ReservedVector<std::size_t> body_index{ReservationAllocator<std::size_t>(domain_.get())};
+  ReservedVector<std::size_t> member_fields{ReservationAllocator<std::size_t>(domain_.get())};
+  ReservedVector<int> frame_commands{ReservationAllocator<int>(domain_.get())};
+  if (frame_count) {
+    reserve(body_index,p.occurrence_count(),w);
+    reserve(member_fields,p.occurrence_count(),w);
+    reserve(frame_commands,frame_count,w);
+    body_index.resize(p.occurrence_count(),ordered.size());
+    member_fields.resize(p.occurrence_count(),field_count);
+    for (std::size_t i=0; i<ordered.size(); ++i) {
+      const auto index=ordered[i];
+      w.charge(1);
+      body_index[index]=i;
+      if (!member_mass[index]) continue;
+      const auto &definition=ProjectionAccess::tool(p,index,&w);
+      const auto f=field_index(GroupKind::ParentValue,definition.ref.object,level(index),
+          definition_use(index,definition),index);
+      member_fields[index]=f;
+      need(member_mass[index]<=*commands_[i].exact_mass);
+      organizers_.push_back({f,UpdateRef::pending(int(i)),member_mass[index]});
+    }
+    std::sort(organizers_.begin(),organizers_.end(),
+        [&](const auto &a,const auto &b) { w.charge(1); return a.member_node<b.member_node; });
+  }
   for (std::size_t i=0; i<ordered.size(); ++i) {
     const auto &o = ProjectionAccess::row(p,ordered[i]);
     const auto *resolved=ProjectionAccess::resolve(p,ordered[i],&w); need(resolved);
@@ -508,15 +631,10 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     const auto at_level = level(ordered[i]);
     const auto edge = [&](GroupKind kind, const warm::ObjectKey &object,
                           std::uint64_t count,std::uint64_t ordinal,FieldUse use=FieldUse::Ordinary) {
-      const auto f = field_index(kind,object,at_level,use);
-      need(count && count <= source_mass);
-      UpdateCommand c; c.operation = UpdateOp::InsertParticipation;
-      c.first = UpdateRef::pending(int(i)); c.second = UpdateRef::pending(fields_[f].command);
-      c.position = position++; c.ordinal = ordinal; c.exact_count = count;
-      c.share = float(double(count)/double(source_mass));
-      append(c);
+      insert(i,field_index(kind,object,at_level,use),count,ordinal);
     };
-    edge(GroupKind::SiblingDefinition,t.ref.object,source_mass,0,definition_use(ordered[i],t));
+    if (source_mass)
+      edge(GroupKind::SiblingDefinition,t.ref.object,source_mass,0,definition_use(ordered[i],t));
     const auto parent_mass=visit_parent_shares(ordered[i],t,[&](const auto &object,auto count,auto ordinal,FieldUse use) {
       w.charge(1); edge(GroupKind::ParentValue,object,count,ordinal,use);
     });
@@ -532,11 +650,25 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       edge(GroupKind::ParentValue,o.byte->character.object,*t.mass,o.byte->character_ordinal);
       edge(GroupKind::SiblingDefinition,endpoint_rollup->ref.object,*t.mass,o.byte->character_ordinal);
     }
-    for (const auto &m : assembly.memberships_.contributions_) {
+    if (frame_count) {
+      const auto index=ordered[i];
+      if (frame_parent[index]!=no_parent)
+        frame_commands.push_back(insert(i,member_fields[frame_parent[index]],*t.mass,o.source.path.back()));
+      auto at=membership_sources.lower_bound({index,0});
+      for (;at!=membership_sources.end() && at->first.first==index;++at) {
+        w.charge(1);
+        if (!at->second) continue;
+        const auto &target=members.targets_.at(at->first.second);
+        tool(target);
+        edge(GroupKind::Membership,target.object,at->second,0);
+      }
+      continue;
+    }
+    for (const auto &m : members.contributions_) {
       w.charge(1);
       w.charge(1);
-      need(m.target_index<assembly.memberships_.targets_.size());
-      const auto &target=assembly.memberships_.targets_[m.target_index];
+      need(m.target_index<members.targets_.size());
+      const auto &target=members.targets_[m.target_index];
       if (w.equal(m.occurrence,o.source)) {
         need(m.count == source_mass);
         // Retain the prior object-association validation charge. The pin now
@@ -550,6 +682,15 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     }
   }
   need(position == edges);
+  for (const auto &share : contextual) {
+    const auto [body,target]=share.key;
+    const auto field=field_index(GroupKind::Membership,members.targets_[target].object,level(body));
+    recipients_.push_back({field,UpdateRef::pending(int(body_index[body])),share.count});
+  }
+  std::sort(recipients_.begin(),recipients_.end(),[&](const auto &a,const auto &b) {
+    w.charge(1);
+    return std::tie(a.node,a.particle.command)<std::tie(b.node,b.particle.command);
+  });
   const auto occurrence_index = [&](const warm::OccurrenceId &key) {
     for (std::size_t i=0; i<occurrences_.size(); ++i) {
       // Preserve the prior full-key validation charge for this scan even
@@ -613,7 +754,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
         std::optional<FieldUse> matched_use;
         for (const auto &[source,field] : derived) {
           w.charge(1);
-          if (!(field.source_kinds & source_bit(key.kind)) || !w.equal(*source.object,key.object)) continue;
+          if (source.organizer || !(field.source_kinds & source_bit(key.kind)) ||
+              !w.equal(*source.object,key.object)) continue;
           // An untyped focal request cannot determine which of two declared
           // uses to follow. Omit that observation until an exact role is chosen.
           if (matched_use && *matched_use!=source.use) {
@@ -633,7 +775,9 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   if (independent) {
     cap(Budget::CascadeLevels,1);
     cap(Budget::CascadeReferences,edges);
-    cap(Budget::LiveResponses,edges);
+    cap(Budget::CascadeLinks,frame_count);
+    const auto receiving_only=sum(organizer_count,recipients_.size());
+    cap(Budget::LiveResponses,sum(edges,receiving_only));
     ReservedVector<std::size_t> cursor{ReservationAllocator<std::size_t>(domain_.get())};
     reserve(cursor,field_count,w);
     cursor.resize(field_count);
@@ -663,10 +807,31 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       nodes_.push_back(node);
     }
     contributions_.resize(edges);
+    auto frame=frame_commands.begin();
     for (std::size_t i=first_edge; i<first_edge+edges; ++i) {
       w.charge(sizeof(field::LiveRefreshContribution));
       const auto &edge = commands_[i];
-      contributions_[cursor[index_of(edge)]++] = {edge.first,{},int(i)};
+      const auto field=index_of(edge);
+      const auto row=cursor[field]++;
+      contributions_[row] = {edge.first,{},int(i)};
+      if (frame!=frame_commands.end() && std::size_t(*frame)==i) {
+        frames_.push_back({field,row});
+        ++frame;
+      }
+    }
+    need(frame==frame_commands.end());
+    if (frame_count) {
+      auto coverage=receiving_only;
+      for (const auto &node : nodes_) {
+        int last=-1;
+        for (auto i=node.cohort_begin;i<node.cohort_begin+node.cohort_count;++i) {
+          w.charge(1);
+          const auto body=contributions_[i].occurrence.command;
+          coverage=sum(coverage,body!=last);
+          last=body;
+        }
+      }
+      cap(Budget::CascadeCoverage,coverage);
     }
     select_focus();
     return;

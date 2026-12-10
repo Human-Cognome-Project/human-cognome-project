@@ -2,6 +2,7 @@
 #include "assembly/prepared_occurrence_workspace.h"
 #include "assembly/prepared_lod_workspace.h"
 #include "assembly/prepared_submission.h"
+#include "assembly/projection_access.h"
 #include "field/cascade_source.h"
 #include <chrono>
 #include <new>
@@ -183,6 +184,7 @@ void PreparedStudyOwner::reserve_metadata(const warm::Uuid &session,
   work.elements(bindings.layout.size(),sizeof(ScaleBinding));
   scales_.reserve(bindings.layout.size());
   if (source_->shared_recipe().recipe_version == 3) {
+    composed_organizers_=bindings.composed_organizers;
     work.elements(bindings.layout.size(),sizeof(AdmissionLayout));
     composed_layout_.assign(bindings.layout.begin(),bindings.layout.end());
     work.elements(bindings.focus.size(),sizeof(FieldKey));
@@ -298,9 +300,13 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
   mapping.groups.resize(harness().field_capacity());
   for (std::size_t i=0; i<rows.field_sources.size(); ++i) {
     const auto field = rows.field(i);
-    mapping.groups.at(field.claim.record) = {field.source.field.kind,
-        warm::key(field.source.field.object),field.source.field.level_node,
-        std::string(source_->composed_use_name(field.source.field.use))};
+    const auto &key=field.source.field;
+    auto &group=mapping.groups.at(field.claim.record);
+    group={key.kind,warm::key(key.object),key.level_node,std::string(source_->composed_use_name(key.use))};
+    if (key.organizer) {
+      const auto &occurrence=ProjectionAccess::row(source_->projection_,*key.organizer);
+      group.organizer=occurrence_text(source_->study(),occurrence.source,report.recipe_version);
+    }
   }
   for (std::size_t i=0; i<rows.occurrences.size(); ++i) {
     const auto body = rows.body(i);

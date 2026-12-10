@@ -812,7 +812,7 @@ ProjectedOccurrence LetterProjection::occurrence(std::size_t index) const {
       parent.emplace(ConstructionParent{std::move(key),ordinal,edge.contribution});
     }
     composition.emplace(ComposedBinding{std::move(parent),binding.level_node,
-                                        *recipe().nodes[row.node].units,binding.represented_mass});
+        *recipe().nodes[row.node].units,binding.represented_mass,*tool->mass});
   }
   return {{std::move(study),std::move(value.source)},std::move(definition),value.slot,value.node,value.active,
       std::move(byte),std::move(value.complete_character),std::move(composition)};

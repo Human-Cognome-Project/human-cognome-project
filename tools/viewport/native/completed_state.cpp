@@ -36,7 +36,8 @@ const char *backend(taichi::Arch arch) {
 }
 const char *response_kind(field::LiveResponseKind kind) {
   switch (kind) {
-    case field::LiveResponseKind::Local: return "local";
+    case field::LiveResponseKind::Local:
+    case field::LiveResponseKind::ContextualTarget: return "local";
     case field::LiveResponseKind::Inherited: return "inherited";
     case field::LiveResponseKind::ScopedInherited: return "scoped_inherited";
     case field::LiveResponseKind::PreferredPoint: return "preferred_point";

@@ -26,7 +26,7 @@ struct LiveHierarchyInspection {
   std::vector<int> order;
   std::size_t node_count{};
 };
-enum class LiveResponseKind { Local, Inherited, ScopedInherited, PreferredPoint };
+enum class LiveResponseKind { Local, Inherited, ScopedInherited, PreferredPoint, ContextualTarget };
 // Synchronized extraction, not combined intent or a motion decision. Values
 // are borrowed until the next synchronized operation on this Harness.
 struct LiveResponseInspection {
@@ -71,6 +71,12 @@ struct LiveRefreshFrame {
   // uses the organizer as its frame. Contextual target rows retain their weights.
   std::size_t contribution{};
 };
+struct LiveRefreshRecipient {
+  std::size_t node{};
+  UpdateRef particle;
+  // A contextual receiving share whose source is represented by another row.
+  std::uint64_t receiving_count{};
+};
 // Existing fields use CascadeNode::field. A pending owner instead names a
 // DefineField command and leaves field empty.
 struct LiveRefreshNode : CascadeNode {
@@ -97,6 +103,9 @@ struct LiveRefreshSpec {
   std::size_t organizer_count{};
   const LiveRefreshFrame *frames{};
   std::size_t frame_count{};
+  // Independent retained fields, in nondecreasing node order.
+  const LiveRefreshRecipient *recipients{};
+  std::size_t recipient_count{};
 };
 class Harness;
 namespace testing {

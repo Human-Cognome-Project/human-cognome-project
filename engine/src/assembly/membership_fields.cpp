@@ -100,7 +100,7 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
 }
 MembershipFields MembershipFields::collect(const LetterProjection &projection, bool alternatives,
     const std::shared_ptr<detail::ReservationDomain> &domain, detail::PreparationWork *meter,
-    MembershipBasis basis) {
+    MembershipBasis basis, bool include_zero_residual) {
   detail::PreparationWork standalone(UINT64_MAX);
   auto &work = meter ? *meter : standalone;
   work.charge(1);
@@ -202,7 +202,7 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
     need(live.mass && *live.mass > 0, "membership: unknown live mass");
     const auto count = composed && !alternatives
         ? detail::ProjectionAccess::composition(projection,i).represented_mass : *live.mass;
-    if (!count) continue;
+    if (!count && !include_zero_residual) continue;
     const auto append = [&](const warm::ObjectKey &group) {
       work.charge(1);
       work.copy_key(o.source);
