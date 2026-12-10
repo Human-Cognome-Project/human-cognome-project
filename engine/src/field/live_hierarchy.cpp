@@ -256,8 +256,8 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     auto rows = b.get_loop_guard(refs);
     auto *ref = b.get_loop_index(refs);
     const auto target = packet(b, a, read(b, a.influences, cell(b, 1, ref)));
-    // These local rows carry exact represented mass over exact body mass.
-    // Use the numerator directly and keep every ordered share, even at zero displacement.
+    // Use the exact receiving numerator for both membership and preferred points.
+    // Each ordered share participates even at zero displacement.
     auto *share = b.create_cast(read(b, a.weights, cell(b, 0, ref)), type);
     b.create_local_store(weight, b.create_add(b.create_local_load(weight), share));
     for (int axis = 0; axis < 3; ++axis) {
@@ -317,8 +317,19 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
                                     read(b, a.offsets, cell(b, 1, body)), false, 1, 0, true);
     auto rows = b.get_loop_guard(refs);
-    auto *node = read(b, a.influences, cell(b, 1, b.get_loop_index(refs)));
-    dirty_fields.activate(b, read(b, a.cfg, cell(b, Field, node)));
+    auto *ref = b.get_loop_index(refs);
+    const auto invalidate_source = [&] {
+      auto *node = read(b, a.influences, cell(b, 1, ref));
+      dirty_fields.activate(b, read(b, a.cfg, cell(b, Field, node)));
+    };
+    if (profile.retained_float()) {
+      auto *kind = read(b, a.influences, cell(b, 3, ref));
+      auto source = b.get_if_guard(b.create_if(b.create_cmp_eq(kind,
+          b.get_int32(int(LiveResponseKind::Local)))), true);
+      invalidate_source();
+    } else {
+      invalidate_source();
+    }
     count(b, a.activity, AdjacencyVisits);
   }
   {
@@ -750,7 +761,8 @@ void LiveHierarchy::Impl::prepare_response_observation() {
     auto *node = read(b, a.influences, cell(b, 1, ref));
     auto *parent = read(b, a.influences, cell(b, 2, ref));
     auto *kind = read(b, a.influences, cell(b, 3, ref));
-    auto *inherited = scoped_responses ? b.create_cmp_ne(kind,b.get_int32(0)) : kind;
+    auto *inherited = point ? b.get_int32(0) :
+        scoped_responses ? b.create_cmp_ne(kind,b.get_int32(0)) : kind;
     auto *scoped = scoped_responses
         ? b.create_cmp_eq(kind,b.get_int32(int(LiveResponseKind::ScopedInherited))) : nullptr;
     auto child = packet(b, a, node), ancestor = packet(b, a, parent);
@@ -782,6 +794,9 @@ void LiveHierarchy::Impl::prepare_response_observation() {
     Stmt *eligible = b.create_logical_and(read(b, a.cfg, cell(b, MultipleBodies, source_node)),
         b.create_logical_or(b.create_cmp_eq(kind, b.get_int32(0)),
                             read(b, a.cfg, cell(b, Complement, node))));
+    if (point)
+      eligible = b.create_logical_or(eligible,
+          b.create_cmp_eq(kind, b.get_int32(int(LiveResponseKind::PreferredPoint))));
     if (scoped)
       eligible = b.create_select(scoped,
           b.create_logical_and(read(b,a.cfg,cell(b,MultipleBodies,parent)),

@@ -484,8 +484,17 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         exhaust(item.first, item.second, limits[item.first]);
     if (!spec.node_count || spec.node_count != candidate.fields ||
         !spec.nodes || (spec.child_count && !spec.children) ||
-        (spec.contribution_count && !spec.contributions))
+        (spec.contribution_count && !spec.contributions) ||
+        spec.organizer_count > spec.node_count || (spec.organizer_count && !spec.organizers))
       reject(UpdateStatus::InvalidInput);
+    if (spec.organizer_count && !a.h.profile_.retained_float())
+      reject(UpdateStatus::Unsupported);
+    for (std::size_t i = 0; i < spec.organizer_count; ++i) {
+      charge();
+      if (spec.organizers[i].member_node >= spec.node_count ||
+          (i && spec.organizers[i - 1].member_node >= spec.organizers[i].member_node))
+        reject(UpdateStatus::InvalidInput);
+    }
     charge(refresh_clear_work(a.H,a.G));
     std::fill(r.cfg.begin(), r.cfg.end(), 0);
     std::fill_n(r.cfg.begin(), a.H, -1);
@@ -569,7 +578,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
     const CascadeSourceView view{
         s.prospective_edges, s.prospective_source_counts,
         s.prospective_source_masses, candidate.edges, s.generation};
-    std::size_t ns = 0, nl = 0, nc = 0;
+    std::size_t ns = 0, nl = 0, nc = 0, organizer_index = 0;
     std::size_t scoped_count = 0;
     const auto config = [&](int column, int node) -> int & {
       return r.cfg[column * a.H + node];
@@ -759,8 +768,28 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       config(SourceCount, slot) = int(node.cohort_count);
       config(Field, slot) = node.field.record;
       config(CoverBegin, slot) = int(cover_begin);
-      config(CoverCount, slot) = int(nc - cover_begin);
       config(MultipleBodies, slot) = nc - cover_begin > 1;
+      if (organizer_index < spec.organizer_count &&
+          spec.organizers[organizer_index].member_node == logical) {
+        charge();
+        const auto &organizer = spec.organizers[organizer_index++];
+        const auto particle = ref(organizer.particle, true);
+        if (!organizer.receiving_count ||
+            organizer.receiving_count > s.prospective_source_masses[particle.record])
+          reject(UpdateStatus::InvalidInput);
+        for (auto k = cover_begin; k < nc; ++k) {
+          charge();
+          if (same_handle(r.exact[k].occurrence, particle))
+            reject(UpdateStatus::InvalidInput);
+        }
+        if (nc == limits[Budget::CascadeCoverage])
+          exhaust(Budget::CascadeCoverage, nc + 1, limits[Budget::CascadeCoverage]);
+        // Follow the exact source coverage with one target-only recipient.
+        // Zero denotes no source denominator in this field.
+        r.exact[nc] = {particle, organizer.receiving_count, 0};
+        r.coverage[nc++] = particle.record;
+      }
+      config(CoverCount, slot) = int(nc - cover_begin);
       r.owners[node.field.record] = slot;
       r.movement[node.field.record] = !node.child_count || reads_scoped_bodies;
       r.masks[slot] = engine::numeric::Precision(node.calculation, node.storage,
@@ -874,6 +903,15 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         charge();
         if (!r.plan[Present * a.H + slot])
           continue;
+        if (spec.organizer_count) {
+          const auto end = config(CoverBegin, slot) + config(CoverCount, slot);
+          const auto &recipient = r.exact[end - 1];
+          if (!recipient.denominator && recipient.occurrence.record == body) {
+            local = true;
+            add(int(LiveResponseKind::PreferredPoint), slot, slot, recipient.count,
+                s.prospective_source_masses[body]);
+          }
+        }
         if (!config(ChildCount, slot))
           for (int j = config(SourceBegin, slot);
                j < config(SourceBegin, slot) + config(SourceCount, slot); ++j) {

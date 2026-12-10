@@ -26,7 +26,7 @@ struct LiveHierarchyInspection {
   std::vector<int> order;
   std::size_t node_count{};
 };
-enum class LiveResponseKind { Local, Inherited, ScopedInherited };
+enum class LiveResponseKind { Local, Inherited, ScopedInherited, PreferredPoint };
 // Synchronized extraction, not combined intent or a motion decision. Values
 // are borrowed until the next synchronized operation on this Harness.
 struct LiveResponseInspection {
@@ -58,9 +58,15 @@ struct LiveIntentInspection {
   // relative candidate XYZ, operative-frame candidate XYZ. Contacts excluded.
   std::vector<double> values;
 };
+struct LiveRefreshOrganizer {
+  std::size_t member_node{};
+  UpdateRef particle;
+  // A single exact receiving share for the member field's preferred point.
+  // The organizer contributes no source mass to this field.
+  std::uint64_t receiving_count{};
+};
 // Existing fields use CascadeNode::field. A pending owner instead names a
-// DefineField command and leaves field empty. No future native handle is
-// guessed.
+// DefineField command and leaves field empty.
 struct LiveRefreshNode : CascadeNode {
   int field_command{-1};
 };
@@ -80,6 +86,9 @@ struct LiveRefreshSpec {
   // CPU hierarchy with branch-local coverage. A negative child encodes a singleton
   // contribution index as -1-index. The publishing field still owns all rows.
   bool scoped_nibble_rows{};
+  // Retained FP32 preferred-point recipients in strictly increasing member-node order.
+  const LiveRefreshOrganizer *organizers{};
+  std::size_t organizer_count{};
 };
 class Harness;
 namespace testing {
