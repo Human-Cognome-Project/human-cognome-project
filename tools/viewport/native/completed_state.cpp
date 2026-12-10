@@ -34,6 +34,15 @@ const char *backend(taichi::Arch arch) {
     return "native_cuda";
   throw std::invalid_argument("viewport: unsupported actual backend");
 }
+const char *response_kind(field::LiveResponseKind kind) {
+  switch (kind) {
+    case field::LiveResponseKind::Local: return "local";
+    case field::LiveResponseKind::Inherited: return "inherited";
+    case field::LiveResponseKind::ScopedInherited: return "scoped_inherited";
+    case field::LiveResponseKind::PreferredPoint: return "preferred_point";
+  }
+  return nullptr;
+}
 using Clock = std::chrono::steady_clock;
 double elapsed(Clock::time_point start) {
   return std::chrono::duration<double, std::milli>(Clock::now() - start)
@@ -216,10 +225,9 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
           const auto identity = [&](int col) { return v.identities[col*v.capacity+row]; };
           const auto scalar = [&](int col) { return v.values[col*v.capacity+row]; };
           const int body=identity(0), child=identity(1), parent=identity(2), kind=identity(3);
-          const auto response = static_cast<field::LiveResponseKind>(kind);
+          const auto *name = response_kind(static_cast<field::LiveResponseKind>(kind));
           require(bodies.count(body) && packets.count(child) && packets.count(parent) &&
-                      (response==field::LiveResponseKind::Local || response==field::LiveResponseKind::Inherited ||
-                       response==field::LiveResponseKind::ScopedInherited) &&
+                      name &&
                       (scalar(8) == 0 || scalar(8) == 1) && (scalar(9) == 0 || scalar(9) == 1),
                   "viewport: invalid native response identity or flags");
           // Nonfinite extraction operands remain explicitly unavailable. The
@@ -227,7 +235,7 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
           const auto number = [&](int col) { const auto x=scalar(col);
             return std::isfinite(x) ? Json(x) : Json(); };
           trace["rows"].push_back({{"body",record(*bodies.at(body))},
-              {"child",child}, {"parent",parent}, {"kind",kind==0 ? "local" : kind==1 ? "inherited" : "scoped_inherited"},
+              {"child",child}, {"parent",parent}, {"kind",name},
               {"numerator",std::to_string(v.fractions[row])},
               {"denominator",std::to_string(v.fractions[v.capacity+row])},
               {"delta",{number(0),number(1),number(2)}},

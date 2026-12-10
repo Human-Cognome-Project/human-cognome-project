@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -11,6 +12,9 @@
 #include "field/field.h"
 #include "field/prepared_storage.h"
 #include "field/tick_execution.h"
+#ifdef HCP_HAS_VIEWPORT
+#include "snapshot.h"
+#endif
 
 namespace field::testing {
 struct TickExecutionAccess {
@@ -47,12 +51,12 @@ void check(bool ok, const char *message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-enum class Control { Independent, Carried, Contextual, Rounding, Sleeping, Nested };
+enum class Control { Independent, Carried, Contextual, Rounding, Sleeping, Nested, FrameAllocation };
 
 PreparedCapacity capacity(int fields, bool framed, int particles = 5,
                           std::uint64_t installed_scratch = 0) {
   BudgetDemand limits;
-  limits[Budget::Potential] = 8;
+  limits[Budget::Potential] = std::max(8, particles);
   limits[Budget::Particles] = particles;
   limits[Budget::Fields] = limits[Budget::CascadeNodes] = fields;
   limits[Budget::Participation] = limits[Budget::CascadeReferences] = fields + 3;
@@ -62,7 +66,7 @@ PreparedCapacity capacity(int fields, bool framed, int particles = 5,
   limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
   limits[Budget::Batch] = 3;
   limits[Budget::OpeningCommands] = limits[Budget::BootstrapCommands] = 2 * fields + 7;
-  limits[Budget::PlacementWork] = limits[Budget::TickWork] = limits[Budget::CascadeWork] = 1 << 15;
+  limits[Budget::PlacementWork] = limits[Budget::TickWork] = limits[Budget::CascadeWork] = 1 << 20;
   const auto profile = NumericalProfile::retained();
   constexpr auto hierarchy = PreparedHierarchyMode::IndependentFields;
   constexpr auto motion = PreparedMotion::DirectTarget;
@@ -82,6 +86,54 @@ struct Trace {
   }
 };
 
+std::array<std::size_t, 2> link_payload(const detail::PreparedStorage &storage) {
+  std::array<std::size_t, 2> bytes{};
+  for (const auto &extent : storage.manifest) {
+    const std::string_view name(extent.name);
+    if (name == "live-children" || name == "refresh-children" || name == "live-member-frames") {
+      bytes[0] += extent.bytes / 2;
+      bytes[1] += extent.bytes / 2;
+    } else if (name == "refresh-member-frames") {
+      bytes[0] += extent.bytes;
+    }
+  }
+  return bytes;
+}
+
+#ifdef HCP_HAS_VIEWPORT
+void check_preferred_capture(Harness &h, int organizer) {
+  assembly::ActiveReport mapping;
+  const warm::Uuid id("cebaf071-3865-4684-aa02-512ae31c3447");
+  mapping.handle = {id, id, id};
+  mapping.owner = mapping.instance = id;
+  mapping.direct_targets = true;
+  mapping.prepared.capacity = h.particle_capacity();
+  mapping.prepared.groups.resize(h.field_capacity());
+  const auto &storage = h.prepared_storage();
+  for (const auto &body : storage.particle_headers) {
+    if (body.record < 0) continue;
+    auto &particle = mapping.prepared.particles.emplace_back();
+    particle.occurrence.slot = body.record;
+    particle.exact_mass = storage.source_masses[body.record];
+  }
+  const auto completed = viewport::observe(h, viewport::bind(h, std::move(mapping)),
+      std::nullopt, viewport::ResponseRequest{UINT64_MAX});
+  const auto &trace = completed.response_trace;
+  check(trace.at("status") == "ok" && trace.at("tick") == "1", "preferred point capture is unavailable");
+  std::size_t preferred = 0;
+  for (const auto &row : trace.at("rows")) {
+    if (row.at("kind") != "preferred_point") continue;
+    ++preferred;
+    check(row.at("body").at("record") == organizer && row.at("child") == row.at("parent") &&
+              row.at("numerator") == "2" && row.at("denominator") == "2" &&
+              row.at("source_mass") == 4 && row.at("delta").at(0) == 0 &&
+              row.at("production_eligible") == true && row.at("extraction_valid") == true,
+          "capture changed the native preferred point or its exact receiving share");
+  }
+  check(preferred == 1, "capture must identify the organizer's preferred-point row once");
+}
+#endif
+
 std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclosure, bool split = false) {
   constexpr int left_member = 0, right_member = 1, organizer = 2, anchor = 3;
   constexpr int member_field = 0, enclosing_field = 1;
@@ -89,8 +141,9 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   const bool contextual = mode == Control::Contextual || mode == Control::Rounding;
   const bool sleeping = mode == Control::Sleeping;
   const bool nested = mode == Control::Nested;
+  const bool allocation = mode == Control::FrameAllocation;
   const int fields = contextual ? 4 : 2;
-  Harness h(runtime, capacity(fields, framed));
+  Harness h(runtime, capacity(fields, framed && !allocation, allocation ? 2263 : 5));
   std::vector<UpdateCommand> commands(4 + fields);
   std::array<PlacementIntrinsic, 4> bodies;
   double component = sleeping ? 0 : 2;
@@ -157,7 +210,7 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
       {member_field, member_shares - 1}, {member_field, split ? 1u : 0u}}};
   const LiveRefreshSpec hierarchy{nodes.data(), nodes.size(), nullptr, 0, shares.data(), shares.size(),
                                   false, bindings.data(), nested ? 2u : 1u,
-                                  frames.data(), framed ? (split ? 3u : 2u) : 0u};
+                                  frames.data(), framed && !allocation ? (split ? 3u : 2u) : 0u};
   if (split) {
     bindings[0].particle = UpdateRef::pending(left_member);
     const auto rejected = testing::TickExecutionAccess::admit(h, commands, bodies, starts, hierarchy, true);
@@ -187,6 +240,63 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   std::array<int, 4> records{};
   for (const auto &handle : storage.particle_headers)
     if (handle.record >= 0) records.at(handle.address) = handle.record;
+
+  const auto use_committed_source = [&] {
+    for (auto &node : nodes) {
+      node.field = storage.edges[node.cohort_begin].second;
+      node.field_command = -1;
+    }
+    bindings[0].particle = UpdateRef::existing(storage.particle_headers[records[organizer]]);
+    for (std::size_t i = 0; i < shares.size(); ++i)
+      shares[i] = {UpdateRef::existing(storage.edges[i].first),
+                   {opened.generation, i, storage.edges[i].ordinal}, -1};
+  };
+  if (allocation) {
+    const auto slots = h.particle_capacity();
+    const auto zero = link_payload(storage);
+    use_committed_source();
+    auto framed_branch = hierarchy;
+    framed_branch.frame_count = 2;
+    const auto refused = h.refresh_live_hierarchy(opened.generation, nullptr, 0, framed_branch);
+    check(refused.status == UpdateStatus::CapacityExhausted &&
+              refused.failure.budget == Budget::CascadeLinks && storage.generation == opened.generation,
+          "a frame request without link capacity changed the installed study");
+    auto expanded = testing::TickExecutionAccess::grow(h, capacity(fields, true, slots,
+        storage.capacity.limits()[Budget::ScratchBytes]));
+    const auto edit = expanded->refresh_live_hierarchy(opened.generation, nullptr, 0, framed_branch);
+    check(edit.status == UpdateStatus::Ok && edit.responses == opened.responses,
+          "frame-only expansion should preserve the ordinary responses");
+    const auto links = link_payload(expanded->prepared_storage());
+    const auto word = sizeof(int);
+    check(zero == std::array<std::size_t, 2>{2 * word, 2 * word} &&
+              links == std::array<std::size_t, 2>{18 * word, 10 * word},
+          "frame or child storage scaled with particle capacity");
+    std::cout << "fixed_particle_capacity=" << slots
+              << " zero_host=" << zero[0] << " zero_native=" << zero[1]
+              << " branch_host=" << links[0] << " branch_native=" << links[1]
+              << " overlap_host=" << zero[0] + links[0] << " overlap_native=" << zero[1] + links[1] << '\n';
+    const auto tick = expanded->tick_prepared(edit.generation, {});
+    check(tick.status == TickStatus::Ok && tick.completed_ticks == 1, "the expanded frame did not tick");
+    expanded->inspect_prepared();
+    check(expanded->supplied_position(0, records[left_member]) == 4 &&
+              expanded->supplied_position(0, records[right_member]) == 4 &&
+              h.prepared_storage().generation == opened.generation && !h.prepared_storage().completed_ticks,
+          "frame expansion failed to move the staged recipients or changed the installed study");
+#ifdef HCP_HAS_VIEWPORT
+    check_preferred_capture(*expanded, records[organizer]);
+#endif
+    framed_branch.frame_count = 0;
+    for (auto &share : shares) share.source.generation = edit.generation;
+    const auto folded = expanded->refresh_live_hierarchy(edit.generation, nullptr, 0, framed_branch);
+    check(folded.status == UpdateStatus::Ok, "frame removal did not invalidate the installed rows");
+    const auto refolded = expanded->tick_prepared(folded.generation, {});
+    expanded->inspect_prepared();
+    check(refolded.status == TickStatus::Ok && expanded->supplied_position(0, records[organizer]) == 5 &&
+              expanded->supplied_position(0, records[left_member]) == 4 &&
+              expanded->supplied_position(0, records[right_member]) == 4,
+          "retired frame rows affected the next tick");
+    return {};
+  }
 
   const auto read = [&] {
     Trace trace{};
@@ -320,14 +430,7 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
     edit[2].row = changed_row;
     edit[2].generation = opened.generation;
     edit[2].second = UpdateRef::existing(storage.edges[changed_row].second);
-    for (auto &node : nodes) {
-      node.field = storage.edges[node.cohort_begin].second;
-      node.field_command = -1;
-    }
-    bindings[0].particle = UpdateRef::existing(original[records[organizer]]);
-    for (std::size_t i = 0; i < shares.size(); ++i)
-      shares[i] = {UpdateRef::existing(storage.edges[i].first),
-                   {opened.generation, i, storage.edges[i].ordinal}, -1};
+    use_committed_source();
     shares[changed_row] = {UpdateRef::pending(0), {}, 2};
     const std::array<PlacementIntrinsic, 1> incoming{{{0, 0, 2, 0, {}}}};
     const double position = sleeping ? 16 : framed ? 9.25 : 4;
@@ -394,6 +497,7 @@ int main(int argc, char **argv) {
     control(runtime, Control::Sleeping, 0);
     control(runtime, Control::Rounding, 1 + std::ldexp(1.f, -22));
     control(runtime, Control::Nested, 8);
+    control(runtime, Control::FrameAllocation, 8);
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;

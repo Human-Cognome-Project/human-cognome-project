@@ -36,6 +36,14 @@ test('native response paths preserve sparse identities and exact ratios without 
   const scoped=structuredClone(f);scoped.response_trace.rows[0].kind='scoped_inherited';
   validateSnapshot(scoped);
   scoped.response_trace.rows[0].parent=3;assert.throws(() => validateSnapshot(scoped));
+  const preferred=structuredClone(local);
+  preferred.response_trace.rows[0].kind='preferred_point';
+  assert.throws(() => validateSnapshot(preferred));
+  preferred.numerics={profile:'retained_f32',storage_bits:32,body_fraction_bits:22,field_fraction_bits:23};
+  for (const c of preferred.execution.comparisons)
+    Object.assign(c,{calculation_bits:32,storage_bits:32,fraction_bits:23});
+  assert.equal(parseSnapshot(JSON.stringify(preferred)).response_trace.rows[0].kind,'preferred_point');
+  preferred.response_trace.rows[0].parent=11;assert.throws(() => validateSnapshot(preferred));
   const refused=structuredClone(f);Object.assign(refused.response_trace,{status:'budget_refused',
     work_limit:'33',work_used:'0',readback_bytes:'0',capacity:'0',count:'0',packets:[],rows:[]});
   validateSnapshot(refused);

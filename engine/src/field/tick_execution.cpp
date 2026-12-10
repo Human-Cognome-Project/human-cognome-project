@@ -1034,6 +1034,7 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   if (frames) {
     // Every pass reads the same completed field packets. Processing frames
     // first makes the parent's accepted motion available to its members.
+    engine::argument_int(ctx, 28, tree.frame_count());
     for (int depth = 0; depth <= tree.frame_depth(); ++depth) {
       engine::argument_int(ctx, 27, depth);
       k.launch(ctx);
@@ -1117,8 +1118,13 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
   if (!position_output_.empty())
     q.selection_work_bound = add(q.selection_work_bound,mul(6,p));
   if (h_.live_hierarchy_ && h_.live_hierarchy_->frame_bindings()) {
-    const auto depth = h_.live_hierarchy_->frame_depth();
+    const auto &tree = *h_.live_hierarchy_;
+    const auto depth = tree.frame_depth();
+    std::uint64_t search_steps = 1;
+    for (auto rows = tree.frame_count(); rows; rows >>= 1) ++search_steps;
+    const auto lookups = add(mul(p, depth + 1), l[Budget::CascadeCoverage]);
     q.numerical_work_bound = add(q.numerical_work_bound, mul(32, p));
+    q.numerical_work_bound = add(q.numerical_work_bound, mul(8, mul(lookups, search_steps)));
     q.selection_work_bound = add(q.selection_work_bound,
         mul(8, add(mul(p, depth), l[Budget::CascadeCoverage])));
   }

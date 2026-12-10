@@ -148,6 +148,7 @@ class LiveHierarchy {
   std::uint64_t reference_count() const;
   const taichi::lang::Ndarray *frame_bindings() const;
   int frame_depth() const;
+  int frame_count() const;
   void retag_generation(std::uint64_t);
   void copy_retained_state_from(const LiveHierarchy &);
   std::array<const engine::CompiledKernel *, 3> kernels() const;
