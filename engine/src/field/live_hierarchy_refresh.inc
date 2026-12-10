@@ -485,10 +485,15 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
     if (!spec.node_count || spec.node_count != candidate.fields ||
         !spec.nodes || (spec.child_count && !spec.children) ||
         (spec.contribution_count && !spec.contributions) ||
-        spec.organizer_count > spec.node_count || (spec.organizer_count && !spec.organizers))
+        spec.organizer_count > spec.node_count || (spec.organizer_count && !spec.organizers) ||
+        (spec.frame_count && !spec.frames))
       reject(UpdateStatus::InvalidInput);
     if (spec.organizer_count && !a.h.profile_.retained_float())
       reject(UpdateStatus::Unsupported);
+    if (spec.frame_count && !s.capacity.owned_positions())
+      reject(UpdateStatus::Unsupported);
+    if (spec.frame_count && r.frames.empty())
+      exhaust(Budget::CascadeLinks, spec.frame_count, limits[Budget::CascadeLinks]);
     for (std::size_t i = 0; i < spec.organizer_count; ++i) {
       charge();
       if (spec.organizers[i].member_node >= spec.node_count ||
@@ -877,6 +882,64 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       if (s.prospective_fields[field].record >= 0 && r.owners[field] < 0)
         reject(UpdateStatus::InvalidInput);
     }
+    r.frame_count = 0;
+    r.frame_depth = 0;
+    if (!r.frames.empty()) {
+      const auto frame = [&](int column, int body) -> int & {
+        return r.frames[std::size_t(column) * std::max(a.P, 1) + body];
+      };
+      charge(3 * r.frames.size());
+      std::fill(r.frames.begin(), r.frames.end(), 0);
+      for (std::size_t i = 0; i < spec.frame_count; ++i) {
+        charge();
+        const auto &input = spec.frames[i];
+        if (input.member_node >= spec.node_count)
+          reject(UpdateStatus::InvalidInput);
+        const auto &node = spec.nodes[input.member_node];
+        if (input.contribution < node.cohort_begin ||
+            input.contribution - node.cohort_begin >= node.cohort_count)
+          reject(UpdateStatus::InvalidInput);
+        const int slot = r.plan[LogicalOrder * a.H + input.member_node];
+        const auto member = ref(spec.contributions[input.contribution].occurrence, true);
+        const int organizer = config(CoverBegin, slot) + config(CoverCount, slot) - 1;
+        if (r.exact[organizer].denominator)
+          reject(UpdateStatus::InvalidInput);
+        auto &packet = frame(FramePacket, member.record);
+        if (packet && packet != slot + 1)
+          reject(UpdateStatus::InvalidInput);
+        if (packet) continue;
+        if (r.frame_count == limits[Budget::CascadeLinks])
+          exhaust(Budget::CascadeLinks, r.frame_count + 1, limits[Budget::CascadeLinks]);
+        ++r.frame_count;
+        packet = slot + 1;
+        frame(FrameParent, member.record) = r.coverage[organizer] + 1;
+        frame(FrameDepth, member.record) = -1;
+      }
+      // Memoize the depth of each path without recursive calls. A path longer
+      // than the graph contains a cycle and cannot supply a completed frame.
+      for (int body = 0; body < a.P; ++body) {
+        int parent = body, length = 0;
+        while (frame(FrameDepth, parent) < 0) {
+          charge();
+          if (std::size_t(++length) > r.frame_count)
+            reject(UpdateStatus::InvalidInput);
+          parent = frame(FrameParent, parent) - 1;
+        }
+        int depth = frame(FrameDepth, parent) + length;
+        r.frame_depth = std::max(r.frame_depth, depth);
+        for (int member = body; frame(FrameDepth, member) < 0;
+             member = frame(FrameParent, member) - 1) {
+          charge();
+          frame(FrameDepth, member) = depth--;
+        }
+        if (frame(FrameParent, body) != a.frames[FrameParent * a.P + body] ||
+            frame(FramePacket, body) != a.frames[FramePacket * a.P + body]) {
+          changed = true;
+          if (s.prospective_particles[body].record >= 0)
+            s.validation[a.P + a.G + body] |= 1;
+        }
+      }
+    }
     // Stable packet-slot order preserves the producer summation order across
     // serialization-only permutations. Local ordered rows precede that node's
     // inherited edge, exactly as in C3-1 installation.
@@ -1002,7 +1065,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       }
     }
     // Both structural generations and both hierarchy descriptors coexist.
-    std::uint64_t old_refs = a.responses + a.inspection.node_count;
+    std::uint64_t old_refs = a.responses + a.inspection.node_count + a.frame_count;
     for (std::size_t j = 0; j < a.inspection.node_count; ++j) {
       charge();
       int slot = a.inspection.order[j];
@@ -1019,7 +1082,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
                       2 * std::max(s.live.edges, candidate.edges) +
                       2 * std::max(s.live.contacts, candidate.contacts) +
                       candidate.focus + old_refs + spec.node_count + ns + nl + nc +
-                      nr;
+                      nr + r.frame_count;
     r.reference_peak = peak;
     if (peak > limits[Budget::References])
       exhaust(Budget::References, peak, limits[Budget::References]);
@@ -1100,12 +1163,22 @@ void LiveHierarchy::commit_refresh(UpdateResult &out) {
   // The response list remains grouped in scratch body order; offsets remap
   // each span independently, preserving its exact summation order.
   std::fill(a.offsets.begin(), a.offsets.end(), 0);
+  std::fill(a.frames.begin(), a.frames.end(), 0);
+  const auto width = std::size_t(a.P);
   for (int body = 0; body < a.P; ++body) {
     int target = s.destinations[body];
     if (s.validation[body] <= 0)
       continue;
     a.offsets[target] = r.offsets[body];
     a.offsets[a.P + target] = r.offsets[a.P + body];
+    if (!a.frames.empty()) {
+      const auto parent = r.frames[FrameParent * a.P + body];
+      if (parent) {
+        a.frames[FrameParent * width + target] = s.destinations[parent - 1] + 1;
+        a.frames[FramePacket * width + target] = r.frames[FramePacket * width + body];
+        a.frames[FrameDepth * width + target] = r.frames[FrameDepth * width + body];
+      }
+    }
   }
   for (std::size_t j = 0; j < r.responses; ++j)
     r.influences[j] = s.destinations[r.influences[j]];
@@ -1141,6 +1214,11 @@ void LiveHierarchy::commit_refresh(UpdateResult &out) {
   publish(12, a.offsets);
   publish(17, a.movement);
   publish(18, r.owners);
+  if (a.frame_array) {
+    const auto bytes = a.frames.size() * sizeof(int);
+    engine::upload(*a.frame_array, a.frames.data(), bytes);
+    out.upload_bytes += bytes;
+  }
   a.launch_refresh(true);
   a.h.runtime_->synchronize();
   ++out.synchronizations;
@@ -1162,7 +1240,9 @@ void LiveHierarchy::finish_refresh(std::uint64_t generation) {
   std::fill(a.inspection.fields.begin(), a.inspection.fields.end(), -1);
   std::fill(a.inspection.nodes.begin(), a.inspection.nodes.end(),
             CascadeNode{});
-  a.references = r.responses + r.count;
+  a.references = r.responses + r.count + r.frame_count;
+  a.frame_count = r.frame_count;
+  a.frame_depth = r.frame_depth;
   for (std::size_t logical = 0; logical < r.count; ++logical) {
     int slot = r.plan[LogicalOrder * a.H + logical],
         field = a.config(Field, slot);

@@ -40,6 +40,12 @@ enum RefreshPlan {
   PacketChanged,
   PlanRows
 };
+// Parent record and organizer packet use one-based indices. Zero denotes an
+// unbound entry. The ordered body passes start with depth zero.
+enum FrameBinding { FrameParent, FramePacket, FrameDepth, FrameColumns };
+bool reserves_frames(const PreparedCapacity &capacity) {
+  return capacity.owned_positions() && capacity.limits()[Budget::CascadeLinks];
+}
 enum Count {
   Errors,
   Visits,
@@ -237,7 +243,8 @@ std::array<Stmt *, 3> contribution(IRBuilder &b,
 void publish_target(IRBuilder &b, const Args &a, Stmt *body,
                     NativeSet pending_points, NativeSet dirty_fields,
                     NumericalProfile profile, ArgLoadStmt *accepted,
-                    ArgLoadStmt *position_work, ArgLoadStmt *evaluated) {
+                    ArgLoadStmt *position_work, ArgLoadStmt *evaluated,
+                    ArgLoadStmt *frames) {
   const auto type = real_type(a.wide);
   std::array<Stmt *, 3> position{};
   std::array<Stmt *, 3> next_position{};
@@ -271,10 +278,34 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
   auto *total = b.create_local_load(weight);
   auto *divisor = b.create_select(b.create_cmp_gt(total, a.real(b,0)), total, a.real(b,1));
   auto *advancing = b.create_cmp_gt(a.op, b.get_int32(0));
+  std::array<AllocaStmt *, 3> shifts{};
+  if (frames) {
+    for (auto &shift : shifts) {
+      shift = b.create_local_var(type);
+      b.create_local_store(shift, a.real(b, 0));
+    }
+    auto *parent = b.create_sub(read(b, frames, cell(b, FrameParent, body)), b.get_int32(1));
+    auto framed = b.get_if_guard(b.create_if(b.create_cmp_ge(parent, b.get_int32(0))), true);
+    auto evaluated_parent = b.get_if_guard(b.create_if(b.create_cmp_gt(
+        read(b, position_work, cell(b, 0, parent)), b.get_int32(0))), true);
+    for (int axis = 0; axis < 3; ++axis) {
+      const auto coordinate = cell(b, kPosX + axis, parent);
+      b.create_local_store(shifts[axis],
+          b.create_sub(read(b, a.bodies, coordinate), read(b, accepted, coordinate)));
+    }
+  }
   Stmt *changed = b.get_int32(0), *attempted = b.get_int32(0);
   Stmt *valid = b.get_int32(1);
   for (int axis = 0; axis < 3; ++axis) {
-    auto *target = b.create_add(position[axis], b.create_div(b.create_local_load(sum[axis]), divisor));
+    Stmt *correction = b.create_div(b.create_local_load(sum[axis]), divisor);
+    if (frames) {
+      auto *shift = b.create_local_load(shifts[axis]);
+      // Target differences already use a common frame. Compose the local
+      // correction and the one accepted parent displacement before rounding.
+      correction = b.create_select(b.create_cmp_ne(shift, a.real(b, 0)),
+                                   b.create_add(correction, shift), correction);
+    }
+    auto *target = b.create_add(position[axis], correction);
     if (!accepted)
       mark_nonfinite(b, a.stats, target, Errors, a.wide);
     auto *rounded = profile.retained_float() ? publish_retained_float(b, target)
@@ -324,9 +355,26 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     };
     if (profile.retained_float()) {
       auto *kind = read(b, a.influences, cell(b, 3, ref));
-      auto source = b.get_if_guard(b.create_if(b.create_cmp_eq(kind,
-          b.get_int32(int(LiveResponseKind::Local)))), true);
-      invalidate_source();
+      {
+        auto source = b.get_if_guard(b.create_if(b.create_cmp_eq(kind,
+            b.get_int32(int(LiveResponseKind::Local)))), true);
+        invalidate_source();
+      }
+      if (frames) {
+        auto organizer = b.get_if_guard(b.create_if(b.create_cmp_eq(kind,
+            b.get_int32(int(LiveResponseKind::PreferredPoint)))), true);
+        auto *node = read(b, a.influences, cell(b, 1, ref));
+        auto *first = read(b, a.cfg, cell(b, CoverBegin, node));
+        auto *end = b.create_add(first, read(b, a.cfg, cell(b, CoverCount, node)));
+        auto *members = b.create_range_for(first, end, false, 1, 0, true);
+        auto coverage = b.get_loop_guard(members);
+        auto *member = read(b, a.coverage, {b.get_loop_index(members)});
+        auto *frame = read(b, frames, cell(b, FramePacket, member));
+        count(b, a.activity, AdjacencyVisits);
+        auto carried = b.get_if_guard(b.create_if(
+            b.create_cmp_eq(frame, b.create_add(node, b.get_int32(1)))), true);
+        pending_points.activate(b, member);
+      }
     } else {
       invalidate_source();
     }
@@ -372,6 +420,10 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   add("live-response-controls", 4 * r, 4);
   add("live-response-ratios", 2 * r, 8);
   add("live-response-offsets", 2 * p, 4);
+  if (reserves_frames(capacity)) {
+    add("live-and-candidate-member-frames", FrameColumns * p, sizeof(int), 3);
+    add("live-member-frame-descriptor", 1, sizeof(Ndarray) + 4 * sizeof(int), 1);
+  }
   add("live-movement-fields", g, 4);
   add("live-field-owners", g, 4);
   add("live-field-inspection", h, 4, 1);
@@ -415,6 +467,8 @@ struct LiveHierarchy::Impl {
   // Local qualification only; normal builds continue to refuse CUDA C3.
   bool cuda_qualification_device{};
   std::uint64_t generation{}, nodes{}, responses{}, references{};
+  std::size_t frame_count{};
+  int frame_depth{};
   LiveHierarchyInspection inspection;
   LiveResponseInspection response_inspection;
   std::unique_ptr<Ndarray> response_observation;
@@ -423,21 +477,23 @@ struct LiveHierarchy::Impl {
   std::unique_ptr<Ndarray> intent_observation;
   engine::CompiledKernel intent_kernel;
   std::vector<int> cfg, children, sources, coverage, influences, offsets, movement,
-      owners;
+      owners, frames;
   std::vector<std::uint64_t> ratios, masks, weights;
   std::vector<CascadeSourceRow> source_headers;
   std::array<std::unique_ptr<Ndarray>, 20> owned;
   std::array<Ndarray *, 19> arrays{};
+  std::unique_ptr<Ndarray> frame_array;
   struct Refresh {
     std::vector<int> cfg, children, sources, coverage, influences, offsets,
-        movement, owners, plan, rank;
+        movement, owners, plan, rank, frames;
     std::vector<std::uint64_t> ratios, masks, weights, coverage_sum;
     std::vector<CascadeNode> nodes, proposed;
     std::vector<CascadeSourceRow> source_headers;
     std::vector<CascadeCoverage> exact;
     std::array<std::unique_ptr<Ndarray>, 9> arrays;
     engine::CompiledKernel candidate, commit;
-    std::size_t count{}, responses{};
+    std::size_t count{}, responses{}, frame_count{};
+    int frame_depth{};
     std::uint64_t reference_peak{};
     bool scoped_nibble_rows{};
     explicit Refresh(Impl &a)
@@ -451,6 +507,7 @@ struct LiveHierarchy::Impl {
           owners(std::max(a.G, 1), -1),
           plan(PlanRows * a.H),
           rank(a.H),
+          frames(a.frames.size()),
           ratios(2 * a.S),
           masks(a.H),
           weights(2 * a.R),
@@ -482,6 +539,7 @@ struct LiveHierarchy::Impl {
         offsets(2 * std::max(P, 1)),
         movement(std::max(G, 1)),
         owners(std::max(G, 1), -1),
+        frames(reserves_frames(capacity) ? FrameColumns * std::size_t(std::max(P, 1)) : 0),
         ratios(2 * S),
         masks(H),
         weights(2 * R),
@@ -559,6 +617,11 @@ struct LiveHierarchy::Impl {
                                            shapes[i]);
       arrays[i] = owned[i].get();
       h.runtime_->program().fill_ndarray_fast_u32(arrays[i], 0);
+    }
+    if (!frames.empty()) {
+      frame_array = std::make_unique<Ndarray>(&h.runtime_->program(), PrimitiveType::i32,
+                                              std::vector<int>{FrameColumns, std::max(P, 1)});
+      h.runtime_->program().fill_ndarray_fast_u32(frame_array.get(), 0);
     }
     owned[19] = std::make_unique<Ndarray>(
         &h.runtime_->program(), PrimitiveType::i64, std::vector<int>{2, H});
@@ -865,12 +928,23 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     auto *accepted = owned_positions ? array(b,23,PrimitiveType::f32,2) : nullptr;
     auto *position_work = owned_positions ? array(b,24,PrimitiveType::i32,2) : nullptr;
     auto *evaluated = owned_positions ? array(b,25,PrimitiveType::i32) : nullptr;
+    auto *frames = owned_positions && frame_array ? array(b,26,PrimitiveType::i32,2) : nullptr;
+    auto *depth = frames ? b.create_arg_load({27}, PrimitiveType::i32, false, 0) : nullptr;
     auto *loop = b.create_struct_for(particle_selection.cells, false, threads);
     auto scope = b.get_loop_guard(loop);
     auto *body = b.get_loop_index(loop);
     if (direct_targets) {
-      publish_target(b, a, body, particle_selection, centroid_selection, h.profile_,
-                     accepted,position_work,evaluated);
+      const auto publish = [&] {
+        publish_target(b, a, body, particle_selection, centroid_selection, h.profile_,
+                       accepted, position_work, evaluated, frames);
+      };
+      if (frames) {
+        auto pass = b.get_if_guard(b.create_if(b.create_cmp_eq(
+            read(b, frames, cell(b, FrameDepth, body)), depth)), true);
+        publish();
+      } else {
+        publish();
+      }
     } else {
       auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
                                       read(b, a.offsets, cell(b, 1, body)), false,
@@ -892,6 +966,10 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     auto target_signature = position_signature;
     if (owned_positions)
       target_signature.push_back(engine::Param::array(PrimitiveType::i32));
+    if (frames) {
+      target_signature.push_back(engine::Param::array(PrimitiveType::i32, 2));
+      target_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
+    }
     kernels[0] = engine::CompiledKernel(
         *h.runtime_, (direct_targets ? "live_hierarchy_target_" : "live_hierarchy_force_") + suffix,
         b.extract_ir(),
@@ -1198,6 +1276,7 @@ void LiveHierarchy::Impl::copy_retained_ledger_from(const Impl &source) {
   copy_retained_rows(source.influences, influences, 4);
   copy_retained_rows(source.weights, weights, 2);
   copy_retained_rows(source.offsets, offsets, 2);
+  copy_retained_rows(source.frames, frames, FrameColumns);
   copy_retained_rows(source.movement, movement);
   copy_retained_rows(source.owners, owners);
   copy_retained_rows(source.source_headers, source_headers);
@@ -1210,6 +1289,8 @@ void LiveHierarchy::Impl::copy_retained_ledger_from(const Impl &source) {
   nodes = source.nodes;
   references = source.references;
   responses = source.responses;
+  frame_count = source.frame_count;
+  frame_depth = source.frame_depth;
   scoped_nibble_rows = source.scoped_nibble_rows;
   inspection.node_count = source.inspection.node_count;
 }
@@ -1224,6 +1305,7 @@ void LiveHierarchy::copy_retained_state_from(const LiveHierarchy &old) {
   // and observation scratch fresh in the staged execution.
   for (std::size_t i = 0; i < source.owned.size(); ++i)
     if (source.owned[i]) copy_retained_array(*source.owned[i], *next.owned[i]);
+  if (source.frame_array) copy_retained_array(*source.frame_array, *next.frame_array);
   validate();
 }
 
@@ -1274,6 +1356,12 @@ std::uint64_t LiveHierarchy::node_count() const {
 }
 std::uint64_t LiveHierarchy::reference_count() const {
   return impl_->bound ? impl_->references : 0;
+}
+const Ndarray *LiveHierarchy::frame_bindings() const {
+  return impl_->frame_array.get();
+}
+int LiveHierarchy::frame_depth() const {
+  return impl_->frame_depth;
 }
 std::uint64_t LiveHierarchy::refresh_reference_peak() const {
   return impl_->refresh->reference_peak;

@@ -984,6 +984,7 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   auto call = k.invocation(true);
   auto &ctx = call.get();
   const bool point = h_.prepared_->capacity.direct_targets();
+  const auto *frames = phase == 0 ? tree.frame_bindings() : nullptr;
   if (!ctx.prepared) {
     for (int input = 0; input < (point ? 19 : 24); ++input)
       tree.bind_input(ctx, input, input);
@@ -1011,6 +1012,8 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
               sizeof(position_evaluated_),{1});
       }
     }
+    if (frames)
+      ctx.set_arg_ndarray({26}, *frames);
     if (current_) {
       ctx.set_arg_ndarray({19}, *current_->arrays[Pairs]);
       ctx.set_arg_ndarray({20}, *contact_csr_[0]);
@@ -1028,7 +1031,16 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   const bool device_target = phase == 0 && device_position_evaluated_;
   if (device_target)
     h_.runtime_->program().fill_ndarray_fast_u32(device_position_evaluated_.get(),0);
-  k.launch(ctx);
+  if (frames) {
+    // Every pass reads the same completed field packets. Processing frames
+    // first makes the parent's accepted motion available to its members.
+    for (int depth = 0; depth <= tree.frame_depth(); ++depth) {
+      engine::argument_int(ctx, 27, depth);
+      k.launch(ctx);
+    }
+  } else {
+    k.launch(ctx);
+  }
   if (device_target)
     engine::readback(*device_position_evaluated_,&position_evaluated_,sizeof(position_evaluated_));
 }
@@ -1104,6 +1116,12 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
   q.selection_work_bound = add(mul(8, add(p, g)), mul(8, c));
   if (!position_output_.empty())
     q.selection_work_bound = add(q.selection_work_bound,mul(6,p));
+  if (h_.live_hierarchy_ && h_.live_hierarchy_->frame_bindings()) {
+    const auto depth = h_.live_hierarchy_->frame_depth();
+    q.numerical_work_bound = add(q.numerical_work_bound, mul(32, p));
+    q.selection_work_bound = add(q.selection_work_bound,
+        mul(8, add(mul(p, depth), l[Budget::CascadeCoverage])));
+  }
   return add(add(q.copy_values, q.numerical_work_bound),
              q.selection_work_bound);
 }

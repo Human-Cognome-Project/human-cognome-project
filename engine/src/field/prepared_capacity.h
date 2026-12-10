@@ -23,7 +23,7 @@ enum class Budget {
   ScratchBytes,
   GeometryWork,  // Pair tests and deterministic source/union ordering tests.
   CascadeNodes,
-  CascadeLinks,
+  CascadeLinks,   // Hierarchy links or explicit retained member frames.
   CascadeReferences,
   CascadeLevels,  // Dependency rounds, not conceptual LoD or SNode depth.
   CascadeWork,

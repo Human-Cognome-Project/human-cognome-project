@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -13,6 +14,10 @@
 
 namespace field::testing {
 struct TickExecutionAccess {
+  static std::unique_ptr<Harness> grow(const Harness &h, const PreparedCapacity &capacity) {
+    return h.prepare_retained_growth(capacity);
+  }
+
   template <std::size_t N>
   static UpdateResult admit(Harness &h, const std::vector<UpdateCommand> &commands,
                             const std::array<PlacementIntrinsic, N> &bodies,
@@ -42,31 +47,34 @@ void check(bool ok, const char *message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-PreparedCapacity capacity() {
+enum class Control { Independent, Carried, Contextual, Rounding, Sleeping, Nested };
+
+PreparedCapacity capacity(int fields, bool framed, int particles = 5,
+                          std::uint64_t installed_scratch = 0) {
   BudgetDemand limits;
   limits[Budget::Potential] = 8;
-  limits[Budget::Particles] = 5;
-  limits[Budget::Fields] = limits[Budget::CascadeNodes] = 2;
-  limits[Budget::Participation] = limits[Budget::CascadeReferences] = 5;
-  limits[Budget::CascadeCoverage] = 5;
-  limits[Budget::LiveResponses] = 6;
-  limits[Budget::References] = 64;
+  limits[Budget::Particles] = particles;
+  limits[Budget::Fields] = limits[Budget::CascadeNodes] = fields;
+  limits[Budget::Participation] = limits[Budget::CascadeReferences] = fields + 3;
+  limits[Budget::CascadeCoverage] = limits[Budget::LiveResponses] = fields + 4;
+  limits[Budget::CascadeLinks] = framed ? 2 : 0;
+  limits[Budget::References] = 96;
   limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
   limits[Budget::Batch] = 3;
-  limits[Budget::OpeningCommands] = limits[Budget::BootstrapCommands] = 11;
+  limits[Budget::OpeningCommands] = limits[Budget::BootstrapCommands] = 2 * fields + 7;
   limits[Budget::PlacementWork] = limits[Budget::TickWork] = limits[Budget::CascadeWork] = 1 << 15;
   const auto profile = NumericalProfile::retained();
   constexpr auto hierarchy = PreparedHierarchyMode::IndependentFields;
   constexpr auto motion = PreparedMotion::DirectTarget;
   limits[Budget::ScratchBytes] = detail::PreparedStorage::required_scratch(
-      limits, false, profile, hierarchy, motion, true) + 32 * 1024 * 1024;
+      limits, false, profile, hierarchy, motion, true) + 32 * 1024 * 1024 + installed_scratch;
   return PreparedCapacity(limits, profile, hierarchy, motion, true);
 }
 
 struct Trace {
   std::array<FrameAnchor, 4> positions;
-  std::array<FrameAnchor, 2> centres;
-  std::array<std::int64_t, 2> publications;
+  std::array<FrameAnchor, 4> centres;
+  std::array<std::int64_t, 4> publications;
   std::array<bool, 4> evaluated;
   bool operator==(const Trace &other) const {
     return positions == other.positions && centres == other.centres &&
@@ -74,21 +82,28 @@ struct Trace {
   }
 };
 
-std::vector<Trace> control(engine::Runtime &runtime, double enclosure, bool split) {
+std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclosure, bool split = false) {
   constexpr int left_member = 0, right_member = 1, organizer = 2, anchor = 3;
   constexpr int member_field = 0, enclosing_field = 1;
-  Harness h(runtime, capacity());
-  std::vector<UpdateCommand> commands(6);
+  const bool framed = mode != Control::Independent;
+  const bool contextual = mode == Control::Contextual || mode == Control::Rounding;
+  const bool sleeping = mode == Control::Sleeping;
+  const bool nested = mode == Control::Nested;
+  const int fields = contextual ? 4 : 2;
+  Harness h(runtime, capacity(fields, framed));
+  std::vector<UpdateCommand> commands(4 + fields);
   std::array<PlacementIntrinsic, 4> bodies;
-  const std::array<FrameAnchor, 4> starts{{{-2, 0, 0}, {2, 0, 0},
-                                           {0, 0, 0}, {2 * enclosure, 0, 0}}};
+  double component = sleeping ? 0 : 2;
+  if (mode == Control::Rounding) component = std::nextafter(2.f, 3.f);
+  const std::array<FrameAnchor, 4> starts{{{-component, 0, 0}, {component, 0, 0},
+                                            {0, 0, 0}, {2 * enclosure, 0, 0}}};
   for (std::size_t i = 0; i < bodies.size(); ++i) {
     commands[i].operation = UpdateOp::DefineParticle;
     commands[i].address = int(i);
     commands[i].exact_mass = 2;
     bodies[i] = {i, i, 2, 0, {}};
   }
-  for (int i = 0; i < 2; ++i) {
+  for (int i = 0; i < fields; ++i) {
     commands[4 + i].operation = UpdateOp::DefineField;
     commands[4 + i].address = i;
   }
@@ -110,35 +125,60 @@ std::vector<Trace> control(engine::Runtime &runtime, double enclosure, bool spli
   give_share(right_member, member_field, 0, 2);
   const auto member_shares = shares.size();
   give_share(organizer, enclosing_field, 0, 2);
+  const auto anchor_row = shares.size();
   give_share(anchor, enclosing_field, 0, 2);
+  const auto context_begin = shares.size();
+  if (contextual) {
+    give_share(left_member, 2, 0, 2);
+    give_share(right_member, 3, 0, 2);
+  }
 
-  std::array<LiveRefreshNode, 2> nodes;
-  for (int i = 0; i < 2; ++i) {
+  std::vector<LiveRefreshNode> nodes(fields);
+  for (int i = 0; i < fields; ++i) {
     auto &node = nodes[i];
     node.field_command = 4 + i;
     node.comparison = i + 1;
-    node.level = i;
+    node.level = i == enclosing_field ? 1 : 0;
     node.retained_fraction_bits = 23;
     node.calculation = node.storage = Real::F32;
   }
   nodes[member_field].cohort_count = member_shares;
   nodes[enclosing_field].cohort_begin = member_shares;
-  nodes[enclosing_field].cohort_count = shares.size() - member_shares;
-  LiveRefreshOrganizer binding{member_field, UpdateRef::pending(organizer), 2};
+  nodes[enclosing_field].cohort_count = context_begin - member_shares;
+  for (int i = 2; i < fields; ++i) {
+    nodes[i].cohort_begin = context_begin + i - 2;
+    nodes[i].cohort_count = 1;
+  }
+  std::array<LiveRefreshOrganizer, 2> bindings{{
+      {member_field, UpdateRef::pending(organizer), 2},
+      {enclosing_field, UpdateRef::pending(left_member), 2}}};
+  const std::array<LiveRefreshFrame, 3> frames{{
+      nested ? LiveRefreshFrame{enclosing_field, member_shares} : LiveRefreshFrame{member_field, 0},
+      {member_field, member_shares - 1}, {member_field, split ? 1u : 0u}}};
   const LiveRefreshSpec hierarchy{nodes.data(), nodes.size(), nullptr, 0, shares.data(), shares.size(),
-                                  false, &binding, 1};
+                                  false, bindings.data(), nested ? 2u : 1u,
+                                  frames.data(), framed ? (split ? 3u : 2u) : 0u};
   if (split) {
-    binding.particle = UpdateRef::pending(left_member);
+    bindings[0].particle = UpdateRef::pending(left_member);
     const auto rejected = testing::TickExecutionAccess::admit(h, commands, bodies, starts, hierarchy, true);
     check(rejected.status == UpdateStatus::InvalidInput && !h.present_particles() &&
               !h.live_hierarchy_installed(), "a preferred-point recipient also supplied a source share");
+    bindings[0].particle = UpdateRef::pending(organizer);
+    const std::array<LiveRefreshFrame, 2> cycle{{frames[0], {enclosing_field, member_shares}}};
+    auto cyclic = hierarchy;
+    cyclic.organizer_count = bindings.size();
+    cyclic.frames = cycle.data();
+    cyclic.frame_count = cycle.size();
+    const auto bad_cycle = testing::TickExecutionAccess::admit(h, commands, bodies, starts, cyclic, true);
+    check(bad_cycle.status == UpdateStatus::InvalidInput && !h.present_particles() &&
+              !h.live_hierarchy_installed(), "a cyclic moving frame reached native admission");
   }
-  binding.particle = UpdateRef::pending(organizer);
   const auto opened = testing::TickExecutionAccess::admit(h, commands, bodies, starts, hierarchy, true);
   if (opened.status != UpdateStatus::Ok)
     throw std::runtime_error("centroid control bootstrap failed, status " +
         std::to_string(int(opened.status)) + ", budget " + budget_name(opened.failure.budget));
-  check(opened.responses == shares.size() + 1, "preferred point must supply exactly one response");
+  check(opened.responses == shares.size() + hierarchy.organizer_count,
+        "each preferred point must supply exactly one response");
   const auto &storage = h.prepared_storage();
   check(storage.live.edges == shares.size(), "target binding added a participation row");
   for (std::size_t i = 0; i < shares.size(); ++i)
@@ -158,13 +198,14 @@ std::vector<Trace> control(engine::Runtime &runtime, double enclosure, bool spli
     for (std::size_t i = 0; i < packets.node_count; ++i) {
       const auto slot = packets.order[i];
       const auto &node = packets.nodes[slot];
+      const auto field = node.comparison - 1;
       const auto pitch = packets.nodes.size();
       const auto selected = 4 * packets.selectors[slot];
       for (int axis = 0; axis < 3; ++axis)
-        trace.centres[node.level][axis] = packets.slots32[(selected + axis) * pitch + slot];
-      check(packets.slots32[(selected + 3) * pitch + slot] == 4,
+        trace.centres.at(field)[axis] = packets.slots32[(selected + axis) * pitch + slot];
+      check(packets.slots32[(selected + 3) * pitch + slot] == (field < 2 ? 4 : 2),
             "preferred-point recipient changed represented mass");
-      trace.publications[node.level] = packets.visits[pitch + slot];
+      trace.publications.at(field) = packets.visits[pitch + slot];
     }
     return trace;
   };
@@ -182,92 +223,154 @@ std::vector<Trace> control(engine::Runtime &runtime, double enclosure, bool spli
   }
   check(preferred_inputs == 1 && enclosing_inputs == 1, "organizer must read the two declared packets");
 
-  std::vector<Trace> trace{read()};
-  constexpr double preferred = 0;
-  check(trace.front().positions == starts && trace.front().centres[member_field][0] == preferred &&
-        trace.front().centres[enclosing_field][0] == enclosure, "unexpected initial centres or positions");
-  for (std::uint64_t tick = 1; tick <= 3; ++tick) {
-    const auto last = trace.back();
-    const auto result = h.tick_prepared(opened.generation, {});
+  const auto advance = [&](std::uint64_t generation, std::uint64_t tick) {
+    const auto result = h.tick_prepared(generation, {});
     check(result.status == TickStatus::Ok && result.completed_ticks == tick && result.positions &&
               !result.positions->invalid, "centroid control tick failed");
-    trace.push_back(read());
-    auto &next = trace.back();
+    auto next = read();
     for (const auto record : testing::TickExecutionAccess::evaluated(h, *result.positions))
       for (std::size_t i = 0; i < records.size(); ++i)
-        if (records[i] == record) next.evaluated[i] = true;
-    const bool reads_members = tick <= 2;
-    check(next.evaluated == std::array<bool, 4>{reads_members, reads_members, true, true},
-          "a field publication woke the wrong recipients");
-    const auto outer = last.centres[enclosing_field][0];
-    const auto accepted = (preferred + outer) / 2;
-    check(next.positions[organizer] == FrameAnchor{accepted, 0, 0}, "incorrect accepted organizer target");
-    for (int i : {left_member, right_member})
-      check(next.positions[i] == FrameAnchor{preferred, 0, 0}, "member missed its field target");
-    check(next.centres[member_field] == FrameAnchor{preferred, 0, 0} &&
-              next.publications[member_field] == last.publications[member_field],
-          "member packet changed with organizer-only motion");
-    const auto enclosing_next = (accepted + outer) / 2;
-    check(next.centres[enclosing_field] == FrameAnchor{enclosing_next, 0, 0} &&
-              next.publications[enclosing_field] == last.publications[enclosing_field] + 1,
-          "enclosing field missed the accepted organizer position");
+        if (records[i] == record) {
+          check(!next.evaluated[i], "recipient was evaluated in two frame passes");
+          next.evaluated[i] = true;
+        }
+    return next;
+  };
+  const auto report = [&](std::uint64_t tick, const Trace &last, const Trace &next) {
+    const auto accepted = next.positions[organizer][0];
+    const auto left = next.positions[left_member][0], right = next.positions[right_member][0];
     std::cout << "initial_enclosing=" << enclosure << " split=" << split
-              << " tick=" << tick << " organizer=(" << accepted << ",0,0) preferred=" << preferred
-              << " members_absolute=(" << preferred << ',' << preferred << ')'
-              << " members_relative_to_organizer=(" << preferred - accepted << ',' << preferred - accepted << ')'
-              << " organizer_read=(" << preferred << ',' << outer << ") members_read="
-              << (reads_members ? "preferred" : "none") << " anchor_read=" << outer << " enclosing_published="
-              << enclosing_next << " tick_ms=" << h.demand().tick_ms << '\n';
+              << " framed=" << framed << " contextual=" << contextual
+              << " tick=" << tick << " organizer=(" << accepted << ",0,0) preferred=" << next.centres[member_field][0]
+              << " members_absolute=(" << left << ',' << right << ')'
+              << " members_relative_to_organizer=(" << left - accepted << ',' << right - accepted << ')'
+              << " frame_displacement=" << (framed ? accepted - last.positions[organizer][0] : 0)
+              << " organizer_read=(" << last.centres[member_field][0] << ',' << last.centres[enclosing_field][0] << ')'
+              << " members_read=" << (next.evaluated[left_member] ? "preferred" : "none");
+    if (contextual)
+      std::cout << " context_read=(" << last.centres[2][0] << ',' << last.centres[3][0] << ')';
+    std::cout << " enclosing_published=" << next.centres[enclosing_field][0] << " tick_ms=" << h.demand().tick_ms << '\n';
+  };
+
+  std::vector<Trace> trace{read()};
+  check(trace.front().positions == starts && trace.front().centres[member_field][0] == 0 &&
+        trace.front().centres[enclosing_field][0] == enclosure, "unexpected initial centres or positions");
+  if (nested) {
+    const auto next = advance(opened.generation, 1);
+    check(next.positions[left_member] == FrameAnchor{4, 0, 0} &&
+              next.positions[organizer] == FrameAnchor{10, 0, 0} &&
+              next.positions[right_member] == FrameAnchor{10, 0, 0} &&
+              next.centres[member_field] == FrameAnchor{7, 0, 0} &&
+              next.centres[enclosing_field] == FrameAnchor{9, 0, 0} &&
+              next.evaluated == std::array<bool, 4>{true, true, true, true},
+          "nested member received the ancestor displacement more than once or missed its parent");
+    std::cout << "nested_outer=4 nested_organizer=10 leaf_absolute=10 leaf_local=0\n";
+    return {next};
   }
-  if (enclosure > 0 && !split) {
-    // Replace one member at the boundary, retaining the other three claims.
+  if (mode == Control::Rounding) {
+    const auto next = advance(opened.generation, 1);
+    const float ulp_at_one = std::ldexp(1.f, -23);
+    check(next.positions[organizer] == FrameAnchor{0.5 + ulp_at_one, 0, 0} &&
+              next.positions[right_member] == FrameAnchor{1.5 + 2 * ulp_at_one, 0, 0} &&
+              next.positions[left_member] == FrameAnchor{-0.5, 0, 0},
+          "a member target was rounded before adding the accepted displacement");
+    std::cout << std::hexfloat << "rounded_world_x=" << next.positions[right_member][0] << std::defaultfloat << '\n';
+    return {next};
+  }
+  const std::uint64_t ticks = sleeping ? 2 : 3;
+  for (std::uint64_t tick = 1; tick <= ticks; ++tick) {
+    const auto last = trace.back();
+    const auto next = advance(opened.generation, tick);
+    const bool read_all = !sleeping || tick == 1;
+    const bool reads_members = framed ? read_all : tick <= 2;
+    check(next.evaluated == std::array<bool, 4>{reads_members, reads_members, read_all, read_all},
+          "a field publication or frame change woke the wrong recipients");
+    const auto accepted = (last.centres[member_field][0] + last.centres[enclosing_field][0]) / 2;
+    check(next.positions[organizer] == FrameAnchor{accepted, 0, 0}, "incorrect accepted organizer target");
+    const auto separation = contextual ? std::ldexp(component, -int(tick)) : 0;
+    const auto centre = framed ? accepted : 0;
+    check(next.positions[left_member] == FrameAnchor{centre - separation, 0, 0} &&
+              next.positions[right_member] == FrameAnchor{centre + separation, 0, 0},
+          "a member lost its local target or accepted the wrong number of frame displacements");
+    check(next.centres[member_field] == FrameAnchor{centre, 0, 0} &&
+              next.publications[member_field] == last.publications[member_field] + (framed && !sleeping),
+          "preferred point was not reduced from the completed member positions");
+    const auto enclosing_next = (accepted + last.centres[enclosing_field][0]) / 2;
+    check(next.centres[enclosing_field] == FrameAnchor{enclosing_next, 0, 0} &&
+              next.publications[enclosing_field] == last.publications[enclosing_field] + !sleeping,
+          "enclosing field missed the accepted organizer position");
+    if (read_all) report(tick, last, next);
+    trace.push_back(next);
+  }
+  if (enclosure >= 0 && !split && !contextual) {
+    // Replace one source and retain the other three claims. In the sleeping
+    // control only the anchor moves, so members require a same-tick wake.
+    const auto changed_body = sleeping ? anchor : left_member;
+    const auto changed_row = sleeping ? anchor_row : 0;
     const auto original = storage.particle_headers;
     std::vector<UpdateCommand> edit(3);
     edit[0].operation = UpdateOp::DefineParticle;
     edit[0].address = 4;
     edit[0].exact_mass = 2;
     edit[1].operation = UpdateOp::RetireParticle;
-    edit[1].first = UpdateRef::existing(original[records[left_member]]);
-    edit[2] = commands[shares[0].source_command];
+    edit[1].first = UpdateRef::existing(original[records[changed_body]]);
+    edit[2] = commands[shares[changed_row].source_command];
     edit[2].operation = UpdateOp::ReplaceParticipation;
-    edit[2].row = 0;
+    edit[2].first = UpdateRef::pending(0);
+    edit[2].row = changed_row;
     edit[2].generation = opened.generation;
-    edit[2].second = UpdateRef::existing(storage.edges[0].second);
+    edit[2].second = UpdateRef::existing(storage.edges[changed_row].second);
     for (auto &node : nodes) {
       node.field = storage.edges[node.cohort_begin].second;
       node.field_command = -1;
     }
-    binding.particle = UpdateRef::existing(original[records[organizer]]);
-    shares[0] = {UpdateRef::pending(0), {}, 2};
-    for (std::size_t i = 1; i < shares.size(); ++i)
+    bindings[0].particle = UpdateRef::existing(original[records[organizer]]);
+    for (std::size_t i = 0; i < shares.size(); ++i)
       shares[i] = {UpdateRef::existing(storage.edges[i].first),
                    {opened.generation, i, storage.edges[i].ordinal}, -1};
+    shares[changed_row] = {UpdateRef::pending(0), {}, 2};
     const std::array<PlacementIntrinsic, 1> incoming{{{0, 0, 2, 0, {}}}};
-    const std::array<FrameAnchor, 1> start{{{4, 0, 0}}};
+    const double position = sleeping ? 16 : framed ? 9.25 : 4;
+    const std::array<FrameAnchor, 1> start{{{position, 0, 0}}};
     const auto updated = testing::TickExecutionAccess::admit(h, edit, incoming, start, hierarchy, false);
     if (updated.status != UpdateStatus::Ok)
-      throw std::runtime_error("member replacement failed, status " + std::to_string(int(updated.status)));
+      throw std::runtime_error("source replacement failed, status " + std::to_string(int(updated.status)));
     for (const auto &handle : storage.particle_headers)
-      if (handle.address == 4) records[left_member] = handle.record;
+      if (handle.address == 4) records[changed_body] = handle.record;
     const auto refreshed = read();
-    check(refreshed.positions[left_member] == start[0] &&
-              refreshed.centres[member_field] == FrameAnchor{2, 0, 0} &&
-              refreshed.centres[enclosing_field] == trace.back().centres[enclosing_field],
-          "edit did not publish only the repaired member packet");
-    for (const auto i : {right_member, organizer, anchor})
-      check(detail::same_handle(storage.particle_headers[records[i]], original[records[i]]) &&
-                refreshed.positions[i] == trace.back().positions[i], "edit changed a surviving claim or position");
-    const auto result = h.tick_prepared(updated.generation, {});
-    check(result.status == TickStatus::Ok && result.completed_ticks == 4, "tick after the perturbation failed");
-    const auto moved = read();
-    check(moved.positions[organizer] == FrameAnchor{2.6875, 0, 0} &&
-              moved.centres[enclosing_field] == FrameAnchor{3.03125, 0, 0} &&
-              moved.positions[left_member] == FrameAnchor{2, 0, 0} &&
-              moved.positions[right_member] == FrameAnchor{2, 0, 0},
-          "member perturbation did not reach the enclosing field through the organizer");
-    std::cout << "edit_left=4 tick=4 organizer=(2.6875,0,0) preferred=2 members_absolute=(2,2)"
-              << " members_relative_to_organizer=(-0.6875,-0.6875) organizer_read=(2,3.375)"
-              << " members_read=preferred anchor_read=3.375 enclosing_published=3.03125\n";
+    check(refreshed.positions[changed_body] == start[0] &&
+              refreshed.centres[member_field][0] == (sleeping ? 0 : framed ? 7.25 : 2) &&
+              refreshed.centres[enclosing_field][0] == (sleeping ? 8 : framed ? 5.375 : 3.375),
+          "edit did not publish the expected repaired field packet");
+    for (const auto i : {left_member, right_member, organizer, anchor})
+      if (i != changed_body)
+        check(detail::same_handle(storage.particle_headers[records[i]], original[records[i]]) &&
+                  refreshed.positions[i] == trace.back().positions[i], "edit changed a surviving claim or position");
+    const auto moved = advance(updated.generation, ticks + 1);
+    const auto organizer_x = sleeping ? 4 : framed ? 6.3125 : 2.6875;
+    const auto members_x = sleeping ? 4 : framed ? 8.3125 : 2;
+    const auto enclosing_x = sleeping ? 6 : framed ? 5.84375 : 3.03125;
+    check(moved.positions[organizer] == FrameAnchor{organizer_x, 0, 0} &&
+              moved.centres[enclosing_field] == FrameAnchor{enclosing_x, 0, 0} &&
+              moved.positions[left_member] == FrameAnchor{members_x, 0, 0} &&
+              moved.positions[right_member] == FrameAnchor{members_x, 0, 0} &&
+              moved.evaluated == std::array<bool, 4>{true, true, true, true},
+          "the repaired packet or the resulting displacement missed a recipient");
+    report(ticks + 1, refreshed, moved);
+    if (mode == Control::Carried) {
+      auto grown = testing::TickExecutionAccess::grow(h, capacity(fields, framed, 6,
+          storage.capacity.limits()[Budget::ScratchBytes]));
+      const auto result = grown->tick_prepared(updated.generation, {});
+      check(result.status == TickStatus::Ok && result.completed_ticks == 5,
+            "frame topology could not tick after retained growth");
+      grown->inspect_prepared();
+      check(grown->supplied_position(0, records[organizer]) == 7.078125 &&
+                grown->supplied_position(0, records[left_member]) == 9.078125 &&
+                grown->supplied_position(0, records[right_member]) == 9.078125,
+            "retained growth lost a frame or its completed parent position");
+      check(h.prepared_storage().completed_ticks == 4, "staged growth advanced the installed study");
+      std::cout << "grown_tick=5 organizer=7.078125 members_absolute=(9.078125,9.078125)\n";
+    }
   }
   return trace;
 }
@@ -282,9 +385,15 @@ int main(int argc, char **argv) {
     check(argc == 1 || settings.cuda, "expected --cuda or no arguments");
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
-    const auto positive = control(runtime, 8, false);
-    check(positive == control(runtime, 8, true), "splitting a share changed completed positions or packets");
-    control(runtime, -8, false);
+    control(runtime, Control::Independent, 8);
+    const auto positive = control(runtime, Control::Carried, 8);
+    check(positive == control(runtime, Control::Carried, 8, true),
+          "splitting a source share changed the completed trajectory");
+    control(runtime, Control::Carried, -8);
+    control(runtime, Control::Contextual, 8);
+    control(runtime, Control::Sleeping, 0);
+    control(runtime, Control::Rounding, 1 + std::ldexp(1.f, -22));
+    control(runtime, Control::Nested, 8);
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;

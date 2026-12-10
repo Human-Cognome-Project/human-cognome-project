@@ -65,6 +65,12 @@ struct LiveRefreshOrganizer {
   // The organizer contributes no source mass to this field.
   std::uint64_t receiving_count{};
 };
+struct LiveRefreshFrame {
+  std::size_t member_node{};
+  // Index of a source contribution in this node's cohort. Its occurrence
+  // uses the organizer as its frame. Contextual target rows retain their weights.
+  std::size_t contribution{};
+};
 // Existing fields use CascadeNode::field. A pending owner instead names a
 // DefineField command and leaves field empty.
 struct LiveRefreshNode : CascadeNode {
@@ -89,6 +95,8 @@ struct LiveRefreshSpec {
   // Retained FP32 preferred-point recipients in strictly increasing member-node order.
   const LiveRefreshOrganizer *organizers{};
   std::size_t organizer_count{};
+  const LiveRefreshFrame *frames{};
+  std::size_t frame_count{};
 };
 class Harness;
 namespace testing {
@@ -138,6 +146,8 @@ class LiveHierarchy {
   friend struct field::testing::LiveHierarchyAccess;
   std::uint64_t node_count() const;
   std::uint64_t reference_count() const;
+  const taichi::lang::Ndarray *frame_bindings() const;
+  int frame_depth() const;
   void retag_generation(std::uint64_t);
   void copy_retained_state_from(const LiveHierarchy &);
   std::array<const engine::CompiledKernel *, 3> kernels() const;
