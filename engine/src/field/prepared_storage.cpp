@@ -339,9 +339,10 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   destinations_array = array(PrimitiveType::i32, 1, int(destinations.size()));
   candidate_edges_array = array(PrimitiveType::i32, 2, int(e));
   candidate_shares_array = array(PrimitiveType::f32, 1, int(e));
-  new_rows_array = array(new_row_values.wide() ? PrimitiveType::f64 : PrimitiveType::f32,
-                         point ? int(p) : 12,
-                         point ? kPositionComponents : int(b));
+  // Starts have two axes even when the retained opening has one particle.
+  new_rows_array = std::make_unique<Ndarray>(
+      &r.program(), new_row_values.wide() ? PrimitiveType::f64 : PrimitiveType::f32,
+      point ? std::vector<int>{int(p), kPositionComponents} : std::vector<int>{12, int(b)});
   candidate_status_array = array(PrimitiveType::i32, 1, 1);
   candidate_offsets_array = array(PrimitiveType::i32, 2, int(g));
   candidate_order_array = array(PrimitiveType::i32, 1, int(e));

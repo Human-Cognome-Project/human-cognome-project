@@ -1395,6 +1395,23 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
   const auto owner = recipe.owner;
   const auto source = std::make_shared<const ActiveAssembly>(
       ActiveAssembly::assemble(std::move(recipe),owner,false,{}, {},MembershipBasis::ExposedAndOwning));
+  {
+    ActiveSession session(settings);
+    const std::vector<std::uint64_t> exposed{1};
+    auto request = viewport::retained_population_submission(source,path,0,aggregate,
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},&exposed);
+    check(request.opening_extent && request.opening_extent->particles==1 &&
+          request.capacity.limits()[Budget::Particles]>1,
+          "single-root opening did not retain a larger declared catalogue");
+    const auto submitted=session.submit_prepared(std::move(request),owner);
+    check(submitted.handle.has_value(),"single-particle retained opening was refused");
+    const auto state=viewport::observe(session,owner,*submitted.handle);
+    check(state.tick==0 && state.report.prepared.capacity==1 && state.body_records.size()==1 &&
+          state.comparisons.size()==2 && state.native_participation_rows==2 &&
+          session.prepared_source(*submitted.handle,owner).shared_recipe().selections.size()==3,
+          "single-particle opening changed the selected exposure or the declared catalogue");
+    std::cout << "retained_single_particle_opening,bodies=1,fields=2,rows=2,catalogue=3 PASS\n";
+  }
   const auto exact = [](const auto &state) {
     std::map<std::pair<std::string,int>,std::uint64_t> result;
     for (const auto &row : state.report.prepared.participation)
