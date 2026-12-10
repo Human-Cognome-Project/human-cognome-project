@@ -22,6 +22,11 @@ DenseShape shape(const char *name,
           product(product(rows, stride), element_bytes)};
 }
 }  // namespace
+bool PreparedCapacity::supports_backend(taichi::Arch arch) const {
+  return arch == taichi::Arch::x64 ||
+      (arch == taichi::Arch::cuda && profile_.retained_float());
+}
+
 PreparedCapacity::PreparedCapacity(BudgetDemand limits,
                                    NumericalProfile profile,
                                    PreparedHierarchyMode hierarchy,

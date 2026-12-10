@@ -186,9 +186,11 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
   if (!source || !request.resources) return out;
   if (authorization != source->owner()) throw warm::Unauthorized("active owner required");
   const auto &recipe = source->shared_recipe();
+  const bool supported_backend = request.capacity.supports_backend(runtime_->arch()) &&
+      (!runtime_->on_cuda() || request.path == field::HostPath::BulkCopy);
   if ((recipe.recipe_version != 2 && recipe.recipe_version != 3) ||
       !source->inputs_available() || source->local() ||
-      !request.capacity.profile().transactional() || runtime_->arch() != taichi::Arch::x64) {
+      !request.capacity.profile().transactional() || !supported_backend) {
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return out;
   }

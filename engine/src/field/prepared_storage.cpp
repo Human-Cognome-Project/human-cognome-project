@@ -62,7 +62,7 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
 
 std::vector<StorageExtent> PreparedStorage::workspace_layout(
     const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
-    bool owned_positions) {
+    bool owned_positions, bool cuda) {
   const PreparedCapacity validate(l, profile, mode, profile.retained_float()
       ? PreparedMotion::DirectTarget : motion,owned_positions);
   const bool point = validate.direct_targets();
@@ -166,15 +166,15 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
            sizeof(std::uint64_t), 4);
   if (!point) CentroidCascade::append_layout(l, result);
   LiveHierarchy::append_layout(validate, result);
-  TickExecution::append_layout(validate, result);
+  TickExecution::append_layout(validate, result, cuda);
   Placement::append_layout(validate, result);
   return result;
 }
 std::size_t PreparedStorage::workspace_bytes(const BudgetDemand &l,
     NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
-    bool owned_positions) {
+    bool owned_positions, bool cuda) {
   std::size_t result = 0;
-  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions))
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions,cuda))
     add(result, entry.bytes);
   return result;
 }
@@ -231,11 +231,13 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
 std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
     NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
     bool owned_positions) {
-  auto result = workspace_bytes(l, profile, mode, motion,owned_positions);
-  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions))
+  std::size_t result = 0;
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions,cuda)) {
     if (entry.count > (std::size_t{1} << 30))
       throw std::invalid_argument(
           "prepared typed workspace exceeds supported axis");
+    add(result, entry.bytes);
+  }
   add(result, binding_reserve_bytes(
                   cuda, l[Budget::GeometryWork] != 0,
                   l[Budget::CascadeNodes] != 0, l[Budget::CascadeCoverage] != 0,
@@ -314,7 +316,7 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
     throw CapacityError({Budget::ScratchBytes, required,
                          l[Budget::ScratchBytes]});
   manifest = workspace_layout(l, profile, capacity.hierarchy_mode(), capacity.motion(),
-      capacity.owned_positions());
+      capacity.owned_positions(),r.on_cuda());
   required_scratch_bytes_ = required;
   for (const auto &entry : manifest) add(typed_workspace_bytes_, entry.bytes);
   results.resize(claims);
@@ -417,13 +419,13 @@ void PreparedStorage::check_growth_scratch(std::size_t next_bytes, std::uint64_t
     throw CapacityError({Budget::ScratchBytes, required, scratch, "retained-growth-overlap"});
 }
 
-void PreparedStorage::check_growth_overlap(const PreparedCapacity &next) const {
-  check_growth_scratch(required_scratch(next.limits(), false, next.profile(), next.hierarchy_mode(),
+void PreparedStorage::check_growth_overlap(const PreparedCapacity &next, bool cuda) const {
+  check_growth_scratch(required_scratch(next.limits(), cuda, next.profile(), next.hierarchy_mode(),
                                           next.motion(), next.owned_positions()),
                        next.limits()[Budget::ScratchBytes]);
   auto typed = typed_workspace_bytes_;
   add(typed, workspace_bytes(next.limits(), next.profile(), next.hierarchy_mode(),
-                             next.motion(), next.owned_positions()));
+                             next.motion(), next.owned_positions(),cuda));
   const auto address_limit = address_space_limit();
   if (typed > address_limit)
     throw CapacityError({Budget::ScratchBytes, typed, address_limit, "retained-growth-address-space"});

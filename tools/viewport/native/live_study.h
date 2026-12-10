@@ -17,6 +17,7 @@ struct LiveStudyInput {
   bool running{false};
   std::uint64_t insertion_slots{};
   std::optional<std::string> composed_surface{};
+  std::optional<std::string> watch_snapshot{};
 };
 
 void write_live_event(const LiveStudyInput &, const Json &);

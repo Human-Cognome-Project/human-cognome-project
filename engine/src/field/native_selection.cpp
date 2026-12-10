@@ -34,7 +34,8 @@ NativeSelectionWorkspace::NativeSelectionWorkspace(engine::Runtime &r,
                                                    NativeSet particles,
                                                    int p,
                                                    NativeSet centroids,
-                                                   int g)
+                                                   int g,
+                                                   bool allow_cuda)
     : committed_{particles, centroids} {
   if (p < 0 || g < 0 || !particles.cells || !centroids.cells ||
       particles.cells == centroids.cells)
@@ -51,11 +52,10 @@ NativeSelectionWorkspace::NativeSelectionWorkspace(engine::Runtime &r,
   };
   if (!compatible(particles, p) || !compatible(centroids, g))
     throw std::invalid_argument("native selection capacity/layout mismatch");
-  // B1 qualification is CPU-only. No CUDA transaction claim follows from the
-  // existing fixed-hierarchy qualification path.
-  if (r.arch() != taichi::Arch::x64)
+  // Only the retained direct-target tick opts in to CUDA.
+  if (r.arch() != taichi::Arch::x64 && !(allow_cuda && r.on_cuda()))
     throw std::invalid_argument(
-        "native selection workspace currently requires x64");
+        "native selection workspace requires a supported backend");
   auto root = std::make_unique<SNode>(0, SNodeType::root);
   candidate_[0] = NativeSet::attach(*root, p);
   candidate_[1] = NativeSet::attach(*root, g);

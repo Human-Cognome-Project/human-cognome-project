@@ -2,6 +2,7 @@
 #include "live_restart.h"
 #include "capture_options.h"
 #include "assembly/prepared_occurrence_edit.h"
+#include "engine/device.h"
 #include <iostream>
 #include <map>
 #include <set>
@@ -103,14 +104,22 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     catalogue_ref=warm::BundleRef{warm::Uuid(source_metadata.at("catalogue_selection").get<std::string>()),
         warm::Uuid(source_metadata.at("catalogue_revision").get<std::string>())};
   const auto startup=LiveClock::now();
+  if (input.settings.cuda && !request.capacity.profile().retained_float())
+    throw UsageError("CUDA requires an ordinary retained FP32 study");
+  if (input.settings.cuda && !engine::cuda_available())
+    throw UsageError("CUDA requested but this build and driver expose no usable device");
   assembly::ActiveSession session(input.settings);
+  if (input.settings.cuda && !session.on_cuda())
+    throw UsageError("CUDA requested but native initialization selected CPU");
   const auto submitted=session.submit_prepared(std::move(request),source->owner());
   const auto startup_ms=std::chrono::duration<double,std::milli>(LiveClock::now()-startup).count();
-  if (!submitted.handle || session.on_cuda()) {
+  const char *backend = session.on_cuda() ? "native_cuda" : "native_cpu";
+  if (!submitted.handle) {
     if (independent) {
       const auto &failure = submitted.failure.exhausted() ? submitted.failure : submitted.publication.failure;
       Json rejected{{"command","create"},
           {"status",failure.exhausted() ? "capacity_exhausted" : status(submitted.publication.status)},
+          {"actual_backend",backend},
           {"preparation_status",int(submitted.preparation_status)},
           {"requested_roots",source->shared_recipe().selections.size()},
           {"requested_bodies",requested_bodies},{"native_startup_ms",startup_ms}};
@@ -267,6 +276,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       result["live_occurrences"].push_back(std::move(row));
     }
     result["observation"]=viewport::snapshot(state,context);
+    if (input.watch_snapshot)
+      viewport::write_atomic(*input.watch_snapshot,result.at("observation"),
+                             std::nullopt,JsonLayout::Compact);
     write_live_event(input,result);
   };
   Json available=Json::array();
@@ -275,10 +287,16 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         {"id",assembly::occurrence_text(entry.occurrence,recipe_version)},
         {"definition",warm::key(entry.definition.object)},{"revision",entry.definition.revision.str()}});
   Json created{{"command","create"},{"status","ok"},{"catalogue",available},
-    {"actual_backend","native_cpu"},{"host_path",input.path == field::HostPath::BulkCopy ? "bulk" : "direct"},
+    {"actual_backend",backend},{"host_path",input.path == field::HostPath::BulkCopy ? "bulk" : "direct"},
     {"capacities",{{"particles",limits[field::Budget::Particles]},{"fields",limits[field::Budget::Fields]},
       {"participation",limits[field::Budget::Participation]},{"contacts",limits[field::Budget::Contacts]},
       {"batch",limits[field::Budget::Batch]},{"scratch_bytes",limits[field::Budget::ScratchBytes]}}}};
+  if (session.on_cuda()) {
+    const auto device = engine::bound_cuda_device();
+    created["device"] = {{"name",device.name},{"visible_index",device.visible_index},
+        {"compute_capability",{device.compute_capability_major,device.compute_capability_minor}},
+        {"total_bytes",device.total_bytes}};
+  }
   if (independent) {
     const auto &publication = submitted.publication;
     created["native_startup_ms"] = startup_ms;

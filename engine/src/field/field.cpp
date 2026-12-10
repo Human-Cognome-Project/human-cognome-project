@@ -116,16 +116,14 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
                                engine::numeric::Real::F64,
                                profile_.body_fraction_bits)
         .require_backend(runtime);
-  if (capacity && capacity->limits()[Budget::TickWork] &&
-      runtime.arch() != taichi::Arch::x64)
-    throw std::invalid_argument(
-        "contact-safe candidate ticks currently require x64");
-  if (capacity && capacity->limits()[Budget::PlacementWork] &&
-      runtime.arch() != taichi::Arch::x64)
-    throw std::invalid_argument("certified placement currently requires x64");
+  if (capacity && (capacity->limits()[Budget::TickWork] ||
+                   capacity->limits()[Budget::PlacementWork]) &&
+      !capacity->supports_backend(runtime.arch()))
+    throw std::invalid_argument("prepared ticks and placement require a supported backend");
   if (capacity) {
     const auto required = detail::PreparedStorage::required_scratch(
-        capacity->limits(), runtime.on_cuda(), profile_, capacity->hierarchy_mode(), capacity->motion());
+        capacity->limits(), runtime.on_cuda(), profile_, capacity->hierarchy_mode(), capacity->motion(),
+        capacity->owned_positions());
     if (required > capacity->limits()[Budget::ScratchBytes])
       throw CapacityError({Budget::ScratchBytes, required,
                            capacity->limits()[Budget::ScratchBytes]});
@@ -848,7 +846,7 @@ std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity
                          Budget::CascadeCoverage, Budget::LiveResponses})
     if (capacity.limits()[dimension] < old[dimension])
       throw std::invalid_argument("retained growth cannot reduce the resident extent");
-  prepared_->check_growth_overlap(capacity);
+  prepared_->check_growth_overlap(capacity, runtime_->on_cuda());
   validate_prepared_bindings();
   runtime_->synchronize();
 

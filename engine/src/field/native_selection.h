@@ -21,7 +21,8 @@ class NativeSelectionWorkspace {
                            NativeSet particles,
                            int particle_capacity,
                            NativeSet centroids,
-                           int centroid_capacity);
+                           int centroid_capacity,
+                           bool allow_cuda = false);
   NativeSelectionWorkspace(const NativeSelectionWorkspace &) = delete;
   NativeSelectionWorkspace &operator=(const NativeSelectionWorkspace &) =
       delete;

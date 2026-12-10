@@ -127,11 +127,11 @@ void Placement::append_layout(const PreparedCapacity &capacity,
 }
 Placement::Placement(Harness &h) : h_(h) {
   if (!h.prepared_ || !h.activity_ || !h.profile_.transactional() ||
-      h.runtime_->arch() != taichi::Arch::x64 ||
+      !h.prepared_->capacity.supports_backend(h.runtime_->arch()) ||
       &h.activity_->runtime_ != h.runtime_ || h.activity_->p_ != h.particles_ ||
       h.activity_->g_ != h.groups_ || std::fegetround() != FE_TONEAREST)
     throw std::invalid_argument(
-        "placement requires an exclusive matching x64/f64 owner and "
+        "placement requires an exclusive matching prepared owner and "
         "round-to-nearest");
   h.validate_prepared_bindings();
   auto &r = *h.runtime_;

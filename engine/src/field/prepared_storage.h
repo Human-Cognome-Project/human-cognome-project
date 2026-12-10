@@ -76,12 +76,13 @@ class PreparedStorage : public PreparedSourceStorage {
   static std::vector<StorageExtent> workspace_layout(
       const BudgetDemand &limits, NumericalProfile profile = {},
       PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree,
-      PreparedMotion motion = PreparedMotion::ForceVelocity, bool owned_positions = false);
+      PreparedMotion motion = PreparedMotion::ForceVelocity, bool owned_positions = false,
+      bool cuda = false);
   static std::size_t workspace_bytes(const BudgetDemand &limits,
                                      NumericalProfile profile = {},
                                      PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree,
                                      PreparedMotion motion = PreparedMotion::ForceVelocity,
-                                     bool owned_positions = false);
+                                     bool owned_positions = false, bool cuda = false);
   static std::size_t binding_reserve_bytes(bool cuda,
                                            bool geometry = false,
                                            bool cascade = false,
@@ -100,7 +101,7 @@ class PreparedStorage : public PreparedSourceStorage {
   static std::size_t command_workspace_bytes(std::size_t commands);
   PreparedStorage(engine::Runtime &runtime, const PreparedCapacity &capacity);
   void charge_native_scratch(const char *name, std::size_t bytes);
-  void check_growth_overlap(const PreparedCapacity &) const;
+  void check_growth_overlap(const PreparedCapacity &, bool cuda) const;
   void check_growth_overlap(const PreparedStorage &) const;
   void copy_retained_source_from(const PreparedStorage &);
   bool prepare_commands(std::size_t count, BudgetFailure &failure);

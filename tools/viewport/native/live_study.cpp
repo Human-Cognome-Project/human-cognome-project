@@ -2,12 +2,13 @@
 #include "live_study.h"
 #include "capture_options.h"
 #include "letter_projection_fixture.h"
+#include <filesystem>
 #include <iostream>
 
 namespace {
 enum class Preset { EditableEnglish, WholeFieldEnglish, UnicodeI, Retained };
 void help() {
-  std::cout << "viewport_live_study [--dt X] [--pace-ms MS] [--paused] [--threads N] [--direct] [--whole-field | --unicode-i | --retained] [--letter ADDRESS] [--exposure aggregate|parts] [--focus-byte ADDRESS] [--composed-surface FILE] [--load FILE] [--response-work-limit N] [--commands FILE]\n"
+  std::cout << "viewport_live_study [--dt X] [--pace-ms MS] [--paused] [--threads N] [--direct | --cuda] [--whole-field | --unicode-i | --retained] [--letter ADDRESS] [--exposure aggregate|parts] [--focus-byte ADDRESS] [--composed-surface FILE] [--load FILE] [--response-work-limit N] [--commands FILE] [--watch-dir DIR]\n"
       "Commands: dt [X]; run [MS]; pause; observe; list; add ENTRY [TEMPLATE_ENTRY]; add ENTRY DEFINITION REVISION; remove ENTRY; lod aggregate|parts; tick [N [GEOMETRY_WORK]]; quit\n"
       "--dt X sets simulation time per tick (fresh default 1). dt X changes subsequent ticks.\n"
       "--pace-ms MS starts a paced run (1..86400000 ms). Interactive terminals start at 250 ms by default.\n"
@@ -26,6 +27,8 @@ void help() {
       "Use expand ENTRY PATH [PATH ...] and refold ENTRY on that live study. A dot selects the root path.\n"
       "Use save FILE and load FILE for composed V5 checkpoints with ordinary bindings. A fresh receiver uses --load FILE with the same composed_recipe pin.\n"
       "Retained populations publish direct targets.\n"
+      "--cuda requests CUDA for ordinary retained FP32 populations with bulk transfers.\n"
+      "--watch-dir DIR publishes the latest completed observation for the browser.\n"
       "Use lod aggregate or lod parts to exchange their exposure at the current completed tick.\n"
       "With --exposure, --insertion-slots N requests extra initial backing for insert ENTRY TEMPLATE [X Y Z].\n"
       "Every exposed body of the new root enters at the supplied point, which defaults to the origin.\n"
@@ -43,6 +46,7 @@ int main(int argc, char **argv) {
     std::optional<std::string> focus_byte;
     std::optional<std::string> load_file;
     std::optional<std::string> composed_surface;
+    std::optional<std::string> watch_snapshot;
     std::optional<warm::Exposure> exposure;
     std::optional<std::uint64_t> insertion_slots;
     std::optional<double> dt;
@@ -54,6 +58,7 @@ int main(int argc, char **argv) {
       const std::string arg=argv[i];
       if (arg == "--help") { help(); return 0; }
       if (arg == "--direct") path=field::HostPath::CpuDirect;
+      else if (arg == "--cuda") settings.cuda=true;
       else if (arg == "--whole-field" || arg == "--unicode-i" || arg == "--retained") {
         const auto selected=arg=="--whole-field" ? Preset::WholeFieldEnglish :
             arg=="--unicode-i" ? Preset::UnicodeI : Preset::Retained;
@@ -83,9 +88,17 @@ int main(int argc, char **argv) {
       else if (arg == "--threads" && i+1<argc)
         settings.cpu_threads=int(viewport::parse_count("--threads",argv[++i],1,1024));
       else if (arg == "--commands" && i+1<argc) command_file=argv[++i];
+      else if (arg == "--watch-dir" && i+1<argc && !watch_snapshot) {
+        const std::filesystem::path directory=argv[++i];
+        if (!std::filesystem::is_directory(directory))
+          throw std::invalid_argument("--watch-dir requires an existing directory");
+        watch_snapshot=(directory/"latest.json").string();
+      }
       else throw std::invalid_argument("unknown or incomplete option");
     }
     if (!letters.empty() && preset!=Preset::Retained) throw std::invalid_argument("--letter requires --retained");
+    if (settings.cuda && (preset!=Preset::Retained || path!=field::HostPath::BulkCopy))
+      throw std::invalid_argument("--cuda requires --retained with bulk transfers");
     if (load_file && preset!=Preset::Retained) throw std::invalid_argument("--load requires --retained");
     if (composed_surface && (preset!=Preset::Retained || load_file))
       throw std::invalid_argument("--composed-surface requires a fresh retained composed study");
@@ -100,6 +113,7 @@ int main(int argc, char **argv) {
     run.dt=dt;
     run.insertion_slots=insertion_slots.value_or(0);
     run.composed_surface=std::move(composed_surface);
+    run.watch_snapshot=std::move(watch_snapshot);
     if (period) run.period=*period;
     run.running=!paused && (period || (command_file.empty() && isatty(STDIN_FILENO)));
     if (preset==Preset::Retained) {

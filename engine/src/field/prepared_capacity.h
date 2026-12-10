@@ -8,6 +8,8 @@
 
 #include "field/numerical_profile.h"
 
+namespace taichi { enum class Arch : int; }
+
 namespace field {
 enum class Budget {
   Potential,
@@ -98,6 +100,7 @@ class PreparedCapacity {
       PreparedMotion motion = PreparedMotion::ForceVelocity,
       bool owned_positions = false);
   const NumericalProfile &profile() const { return profile_; }
+  bool supports_backend(taichi::Arch arch) const;
   PreparedHierarchyMode hierarchy_mode() const { return hierarchy_; }
   PreparedMotion motion() const { return motion_; }
   bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }

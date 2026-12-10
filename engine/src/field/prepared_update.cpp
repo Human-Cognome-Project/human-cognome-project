@@ -757,7 +757,7 @@ UpdateResult Harness::check_insertion_request(const PreparedCapacity &capacity,
   out.status = UpdateStatus::CapacityExhausted;
   if (out.failure.exhausted()) return out;
   try {
-    prepared_->check_growth_overlap(capacity);
+    prepared_->check_growth_overlap(capacity, runtime_->on_cuda());
     detail::PreparedSourceStorage candidate(capacity,true);
     candidate.copy_retained_ledger_from(*prepared_);
     candidate.staged_points = bodies;

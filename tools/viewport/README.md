@@ -102,6 +102,18 @@ every K ticks (K is the native tick frequency). Choose **Watch folder** and
 select that directory to see each new capture as it appears, while keeping the
 same spatial frame to watch whether a coherent pattern forms.
 
+`viewport_live_study --watch-dir DIR` uses an existing directory and writes
+each completed observation atomically as `DIR/latest.json`. Select that
+directory in **Watch folder** while the study runs. The live JSON line protocol
+continues on stdout so the same session can be stepped or paced normally.
+
+For ordinary retained FP32 studies, add `--cuda` to the live operator to request
+device execution with bulk transfers. Use a matched [CUDA build](../../engine/README.md#local-cuda-build)
+with Warm integration and the viewport enabled, and source that build's
+`engine-env.sh`. The opening event reports the actual backend and CUDA device,
+and each completed observation reports its backend. A CUDA request that
+initializes without a usable CUDA device fails before prepared submission.
+
 - **Browser.** Needs the File System Access API, so a Chromium-based desktop
   browser. The page asks for **read-only** access to the one folder you choose,
   for that tab only; Chromium refuses a few system folders, so pick a dedicated
