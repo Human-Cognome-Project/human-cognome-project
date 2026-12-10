@@ -1081,7 +1081,7 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
       ActiveAssembly::assemble(std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
   struct Measurement {
     std::size_t slots{};
-    std::uint64_t allocation_work{};
+    std::uint64_t command_work{}, allocation_work{};
   };
   const auto run = [&](std::uint64_t work, std::size_t fail_bytes,
                        Budget expected, std::uint64_t expected_required) -> Measurement {
@@ -1097,6 +1097,7 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
     const auto &handle=*submitted.handle;
     const auto observe=[&] { return viewport::observe(session,owner,handle); };
     const auto before=observe();
+    const auto opened_work=resources->result().charged_work;
     PreparedLodEdit edit{parts,*before.prepared_generation};
     refused_allocation_bytes=fail_bytes;
     const auto updated=session.lod_prepared(handle,owner,edit).publication;
@@ -1109,7 +1110,9 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
             after.report.prepared_exposure==parts &&
             after.command_workspace_slots > before.command_workspace_slots,
             "exact command transaction refused");
-      return {after.command_workspace_slots,resources->result().charged_work};
+      return {after.command_workspace_slots,
+              opened_work+after.command_workspace_slots*sizeof(field::UpdateCommand),
+              resources->result().charged_work};
     }
 
     const auto &failure=updated.failure;
@@ -1138,11 +1141,12 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
   };
   const auto exact=run(UINT64_MAX,0,Budget::Count,0);
   run(exact.allocation_work,0,Budget::Count,0);
-  run(exact.allocation_work-1,0,Budget::OwnerAllocationWork,exact.allocation_work);
+  run(exact.command_work-1,0,Budget::OwnerAllocationWork,exact.command_work);
   const auto resolved_bytes=exact.slots*sizeof(engine::RecordHandle);
   run(UINT64_MAX,resolved_bytes,Budget::HostAllocationBytes,resolved_bytes);
   std::cout << "command_growth_limits,commands=" << exact.slots
-            << ",owner_work_limit=" << exact.allocation_work
+            << ",owner_command_work_limit=" << exact.command_work
+            << ",owner_edit_work_limit=" << exact.allocation_work
             << ",allocator_requested=" << resolved_bytes << ",allocator_capacity=unknown,smaller_retry=1 PASS\n";
 }
 
@@ -1447,6 +1451,7 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
       request.capacity = field::PreparedCapacity(limits,request.capacity.profile(),
           request.capacity.hierarchy_mode(),request.capacity.motion());
     }
+    const auto resources=request.resources;
     auto &pose = request.restart.emplace();
     for (const auto &body : request.bindings.bodies) {
       if (!exchange && body.occurrence.source.entry==3) continue;
@@ -1485,11 +1490,30 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
     }
     check(before.report.prepared.capacity==(test==Case::Spare ? 3 : 2) && before.native_participation_rows==4,
           "operator opened with backing for the folded branch");
+    const auto opening_host=resources->result().live_bytes;
 
     PreparedOccurrenceEdit insert{{source->study(),{4,{}}},true};
     insert.expected_generation = *before.prepared_generation;
     insert.clone_from = OccurrenceKey{source->study(),{1,{}}};
     insert.insertion_point = field::FrameAnchor{10,0,0};
+    if (test==Case::Growth) {
+      for (const auto &[bytes,name] : {std::pair{3*sizeof(detail::AdmissionOccurrenceCommand),
+                                               "retained-candidate-occurrences"},
+                                      std::pair{6*sizeof(field::LiveRefreshContribution),
+                                               "retained-candidate-contributions"}}) {
+        refused_allocation_bytes=bytes;
+        const auto refused=session.edit_prepared(handle,owner,insert);
+        const auto &failure=refused.publication.failure;
+        const auto unchanged=observe();
+        check(!refused_allocation_bytes && !refused.queued &&
+              refused.publication.status==field::UpdateStatus::CapacityExhausted &&
+              failure.budget==Budget::HostAllocationBytes && failure.required==bytes &&
+              failure.allocation && std::string_view(failure.allocation)==name &&
+              unchanged.tick==before.tick && unchanged.prepared_generation==before.prepared_generation &&
+              exact(unchanged)==exact(before) && resources->result().live_bytes==opening_host,
+              "candidate allocation refusal left scratch or changed the installed execution");
+      }
+    }
     insert.placement_work=0;
     const auto rejected=session.edit_prepared(handle,owner,insert);
     const auto preserved=observe();
@@ -1543,6 +1567,7 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
       }
     check(queued.queued && refuse_growth_allocation==(test==Case::InsertionAllocation),
           "owner did not queue the request before constructing a replacement");
+    const auto queued_host=resources->result().live_bytes;
     if (test==Case::Growth) exact_hierarchy_work=insert.hierarchy_work;
     if (test==Case::Growth || test==Case::Spare) {
       check(queued.publication.structural_visits==exact_hierarchy_work &&
@@ -1566,6 +1591,10 @@ void retained_owner_growth(const engine::InstanceSettings &settings, field::Host
             }),"queued growth delivered a changed position for the wrong claim");
     }
     const auto after = observe();
+    if (test==Case::Growth)
+      check(queued_host>resources->result().live_bytes &&
+            resources->result().live_bytes>opening_host,
+            "publication retained candidate scratch or lost the new occurrence rows");
     check(std::equal(before.body_records.begin(),before.body_records.end(),after.body_records.begin(),
                      field::detail::same_handle),"growth changed a surviving native claim");
     const auto original = exact(before), current = exact(after);

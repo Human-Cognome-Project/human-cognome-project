@@ -483,6 +483,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
   }
   if(lod_ && (!independent || !request.present))return edit_lod_presence(request);
   if (!edits_ && !lod_) { out.publication.status=field::UpdateStatus::Unsupported; return out; }
+  PreparedLodWorkspace::CandidateLifetime candidate{lod_.get()};
   using Clock=std::chrono::steady_clock;
   const auto elapsed=[](Clock::time_point start) {
     return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
@@ -513,6 +514,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::edit(const warm::Uuid &authoriz
       out.preflight_ms=elapsed(preflight_started);
       if (out.publication.status == field::UpdateStatus::Ok) {
         pending_insertion_ = insertion;
+        candidate.queued=true;
         out.queued=true;
       }
       return out;
@@ -563,6 +565,7 @@ field::UpdateResult PreparedStudyOwner::complete_insertion() {
   const auto tick=harness().prepared_storage().completed_ticks;
   const auto pending = *pending_insertion_;
   pending_insertion_.reset();
+  PreparedLodWorkspace::CandidateLifetime candidate{lod_.get()};
   std::unique_ptr<field::Harness> staged;
   field::BudgetFailure refusal;
   try {
