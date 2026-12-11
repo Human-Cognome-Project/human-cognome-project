@@ -685,7 +685,8 @@ struct AxisStep {
 template <std::size_t N>
 std::vector<AxisStep<N>> axis_control(engine::Runtime &runtime, const std::string &name,
     NumericalProfile profile, RetainedResponse response, const std::array<double,N> &positions,
-    const std::array<std::uint64_t,N> &masses, const std::vector<AxisField> &fields, int ticks=2) {
+    const std::array<std::uint64_t,N> &masses, const std::vector<AxisField> &fields, int ticks=2,
+    bool publish_fixed_pose=false) {
   constexpr auto mode=PreparedHierarchyMode::IndependentFields;
   constexpr auto motion=PreparedMotion::DirectTarget;
   std::vector<UpdateCommand> commands(N+fields.size());
@@ -747,12 +748,21 @@ std::vector<AxisStep<N>> axis_control(engine::Runtime &runtime, const std::strin
       false,organizers.data(),organizers.size(),frames.data(),frames.size()};
   const auto opened=testing::TickExecutionAccess::admit(h,commands,bodies,starts,hierarchy,true);
   check(opened.status==UpdateStatus::Ok,"one-axis transport control failed to open");
+  if (publish_fixed_pose) {
+    h.set_tick_mode(TickMode::AllLoaded);
+    Parameters64 hold;
+    hold.dt=0;
+    const auto step=h.tick_prepared(opened.generation,hold);
+    check(step.status==TickStatus::Ok && step.completed_ticks==1 && step.positions &&
+          !step.positions->changed,"fixed-pose packet preparation failed");
+  }
   std::vector<AxisStep<N>> result;
   Parameters64 parameters;
   parameters.dt=0.000001;
   for (int tick=1;tick<=ticks;++tick) {
     const auto step=h.tick_prepared(opened.generation,parameters);
-    check(step.status==TickStatus::Ok && step.completed_ticks==std::uint64_t(tick),
+    check(step.status==TickStatus::Ok &&
+          step.completed_ticks==std::uint64_t(tick+publish_fixed_pose),
           "one-axis transport control failed to tick");
     const auto requests=testing::TickExecutionAccess::requested_x(h);
     h.inspect_prepared();
@@ -830,6 +840,8 @@ void transport_control(engine::Runtime &runtime) {
   const auto double_gap=axis_control(runtime,"preferred-double-gap",profiles[2],direct,
       std::array{2.,8.},std::array<std::uint64_t,2>{1,1},{{{1},0},{{0}}},1);
   check(double_gap[0].requests[0]==3.,"doubling the preferred gap must double its weighted request");
+  // Publish the inclusive centre and peer return from the fixed pose before
+  // comparing distance responses. The singleton always contributes its share.
   for (const auto &[gap,units] : std::array<std::array<double,2>,4>{{{1,1},{2,1},{1,2},{2,2}}}) {
     for (const auto response : {RetainedResponse::Cohesion,both}) {
       const bool peer=response==both;
@@ -837,8 +849,10 @@ void transport_control(engine::Runtime &runtime) {
           "-units"+std::to_string(int(units));
       const auto sample=axis_control(runtime,name,profiles[2],response,
           std::array{10.,10.+2*gap,0.,0.},std::array<std::uint64_t,4>{1,1,1,1},
-          {{{0}},{{0,1},-1,false,float(units)},{{3},2}},1);
+          {{{0}},{{0,1},-1,false,float(units)},{{3},2}},1,true);
       const double scale=centroid_stream_strength*units*units*units/(gap*gap);
+      // The inclusive centre represents mass two at gap. The peer represents
+      // mass one at twice the gap. Both responses share the divisor of two.
       check(sample[0].requests[0]==scale*(peer?.875:1.),
             "distance stream or settled receiving share differs from the scale control");
     }
