@@ -291,9 +291,11 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
     check(edit.status == UpdateStatus::Ok && edit.responses == opened.responses,
           "frame-only expansion should preserve the ordinary responses");
     const auto links = link_payload(expanded->prepared_storage());
-    const auto word = sizeof(int);
-    check(zero == std::array<std::size_t, 2>{2 * word, 2 * word} &&
-              links == std::array<std::size_t, 2>{18 * word, 10 * word},
+    const auto child_bytes = 2 * sizeof(int);
+    // Two frame rows store member, parent, packet, depth and pinned status.
+    const auto frame_bytes = 2 * 5 * sizeof(int);
+    check(zero == std::array<std::size_t, 2>{child_bytes, child_bytes} &&
+              links == std::array<std::size_t, 2>{child_bytes + 2 * frame_bytes, child_bytes + frame_bytes},
           "frame or child storage scaled with particle capacity");
     std::cout << "fixed_particle_capacity=" << slots
               << " zero_host=" << zero[0] << " zero_native=" << zero[1]
