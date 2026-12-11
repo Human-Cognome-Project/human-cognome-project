@@ -20,8 +20,19 @@
     "alphabet:tr": "02.20.00.00.01",
     "alphabet:uk": "02.02.10.00.01",
     "alphabet:ur": "02.04.10.00.01",
+    "family:afro-asiatic": "02.1z.zz.00.00",
+    "family:armenian": "02.05.zz.00.00",
+    "family:georgian": "02.30.zz.00.00",
     "family:germanic": "02.00.zz.00.00",
+    "family:hellenic": "02.03.zz.00.00",
     "family:indo-european": "02.0z.zz.00.00",
+    "family:indo-iranian": "02.04.zz.00.00",
+    "family:kartvelian": "02.3z.zz.00.00",
+    "family:oghuz": "02.20.zz.00.00",
+    "family:romance": "02.01.zz.00.00",
+    "family:semitic": "02.10.zz.00.00",
+    "family:slavic": "02.02.zz.00.00",
+    "family:turkic": "02.2z.zz.00.00",
     "language:ar": "02.10.00.00.00",
     "language:bg": "02.02.20.00.00",
     "language:cs": "02.02.40.00.00",
@@ -2774,9 +2785,20 @@
     "punctuation:ur": "02.04.10.00.02"
   },
   "format": "hcp-letter-seed-ledger-v1",
-  "map_sha256": "194f9e8bc8c1068479a7785f3908a63f65e445b91e191d844edbc1bc6088996b",
+  "map_sha256": "8728f5f888e0ef7cbb90fa296d0df99e52e38688dbf69fd1d5117e70a00ea807",
   "reserved_frames": [
     "02.00.zz",
-    "02.0z.zz"
+    "02.01.zz",
+    "02.02.zz",
+    "02.03.zz",
+    "02.04.zz",
+    "02.05.zz",
+    "02.0z.zz",
+    "02.10.zz",
+    "02.1z.zz",
+    "02.20.zz",
+    "02.2z.zz",
+    "02.30.zz",
+    "02.3z.zz"
   ]
 }

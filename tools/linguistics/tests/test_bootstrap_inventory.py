@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cldr import Cldr, ROLES
 from icu import Icu
 from manifest import component_key, generate, validate_manifest
+from populate import INITIAL_MAP_SHA256, ROOT, allocate, digest
 from sources import Sources, HERE
 from unicode_values import UnicodeData, character_address, key
 from test_inventory import fixture_cldr, characters
@@ -29,6 +30,56 @@ class BulkBootstrapInventoryTests(unittest.TestCase):
         self.assertTrue(all(not row['issues'] for row in self.coverage['coverage']))
         scripts = {s for row in self.coverage['coverage'] for s in row['observed_scripts']}
         self.assertTrue({'Latin', 'Greek', 'Cyrillic', 'Hebrew', 'Arabic', 'Armenian', 'Georgian'} <= scripts)
+
+    def test_full_address_hierarchy_and_folded_letter_counts(self):
+        mapping = json.loads((ROOT / 'data/linguistics/bootstrap-address-map.json').read_text())
+        branches = {code: 'family:' + name.lower() for code, name in mapping['subfamily_codes'].items()}
+        families = {code: 'family:' + name.lower() for code, name in mapping['family_codes'].items()}
+        expected = {(branch, families[code[0]]) for code, branch in branches.items()}
+        counts = dict.fromkeys(families.values(), 0)
+        for locale, prefix in mapping['language_prefixes'].items():
+            language = 'language:' + locale
+            if '_' in locale:
+                expected.add((language, 'language:en'))
+                continue
+            _, branch_code, _ = prefix.split('.')
+            expected.add((language, branches[branch_code]))
+            counts[families[branch_code[0]]] += len(self.manifest['members']['alphabet:' + locale])
+
+        edges = {(edge['member'], edge['group']) for edge in self.manifest['memberships']
+                 if 'bootstrap-hierarchy' in edge['evidence']}
+        self.assertEqual(edges, expected)
+        self.assertEqual(len(edges), 32)
+        self.assertEqual(counts, {'family:indo-european': 1726, 'family:turkic': 135,
+                                  'family:afro-asiatic': 110, 'family:kartvelian': 162})
+        for member, group in expected:
+            self.assertIn(group, self.manifest['member_of'][member])
+            self.assertIn(member, self.manifest['members'][group])
+
+    def test_retained_ledger_migrates_only_to_an_additive_map(self):
+        data = ROOT / 'data/linguistics'
+        mapping = json.loads((data / 'bootstrap-address-map.json').read_text())
+        published = json.loads((data / 'letter-seed-ledger.json').read_text())
+        new_groups = set(mapping['broader_group_addresses']) - {'family:germanic', 'family:indo-european'}
+        initial_entries = {k: a for k, a in published['entries'].items() if k not in new_groups}
+        self.assertEqual(len(new_groups), 11)
+        self.assertEqual(len(initial_entries), 2772)
+        self.assertEqual(digest(initial_entries), 'c79d80bb2abe71287e2f2ae26b3c104613c9e46f033a267bc7016f08c280ad11')
+        previous = dict(published, map_sha256=INITIAL_MAP_SHA256, entries=initial_entries,
+                        reserved_frames=['02.00.zz', '02.0z.zz'])
+        self.assertEqual(allocate(self.manifest, mapping, previous), published)
+        self.assertEqual(allocate(self.manifest, mapping, published), published)
+        self.assertNotEqual(published['entries']['language:hy'], published['entries']['family:armenian'])
+        self.assertNotEqual(published['entries']['language:ka'], published['entries']['family:georgian'])
+
+        changed = copy.deepcopy(mapping)
+        changed['broader_group_addresses']['family:germanic'] = '02.00.zz.00.01'
+        with self.assertRaisesRegex(ValueError, 'does not match reviewed address map'):
+            allocate(self.manifest, changed, previous)
+        changed = copy.deepcopy(previous)
+        changed['entries']['family:armenian'] = published['entries']['family:armenian']
+        with self.assertRaisesRegex(ValueError, 'unallocated broader-group anchor'):
+            allocate(self.manifest, mapping, changed)
 
     def test_population_batch_preserves_shared_and_distinct_values(self):
         values = {v['key']: v for v in self.manifest['values']}
