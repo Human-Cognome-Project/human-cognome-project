@@ -839,7 +839,12 @@ void transport_control(engine::Runtime &runtime) {
       }
     }
   }
-  const auto double_gap=axis_control(runtime,"preferred-double-gap",profiles[2],direct,
+}
+
+void scale_control(engine::Runtime &runtime) {
+  const auto profile=NumericalProfile::retained(RetainedRounding::Directional,RetainedFrameTransport::Requested);
+  constexpr auto both=RetainedResponse::CohesionAndSeparation;
+  const auto double_gap=axis_control(runtime,"preferred-double-gap",profile,RetainedResponse::CentreOffset,
       std::array{2.,8.},std::array<std::uint64_t,2>{1,1},{{{1},0},{{0}}},1);
   check(double_gap[0].requests[0]==3.,"doubling the preferred gap must double its weighted request");
   // Publish the inclusive centre and peer return from the fixed pose before
@@ -849,7 +854,7 @@ void transport_control(engine::Runtime &runtime) {
       const bool peer=response==both;
       const auto name=std::string(peer?"both":"inclusive")+"-gap"+std::to_string(int(gap))+
           "-units"+std::to_string(int(units));
-      const auto sample=axis_control(runtime,name,profiles[2],response,
+      const auto sample=axis_control(runtime,name,profile,response,
           std::array{10.,10.+2*gap,0.,0.},std::array<std::uint64_t,4>{1,1,1,1},
           {{{0}},{{0,1},-1,false,float(units)},{{3},2}},1,true);
       const double scale=centroid_stream_strength*units*units*units/(gap*gap);
@@ -1036,11 +1041,17 @@ int main(int argc, char **argv) {
     };
     settings.cuda = has("--cuda");
     const bool transport_only=has("--transport-control");
-    check(argc==1+int(settings.cuda)+int(transport_only),"expected --cuda or --transport-control");
+    const bool scale_only=has("--scale-control");
+    check(!(transport_only && scale_only) && argc==1+int(settings.cuda)+int(transport_only)+int(scale_only),
+          "expected optional --cuda and at most one control selection");
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
     if (transport_only) {
       transport_control(runtime);
+      return 0;
+    }
+    if (scale_only) {
+      scale_control(runtime);
       return 0;
     }
     rounding_control(runtime);
