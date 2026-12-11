@@ -158,6 +158,16 @@ struct StructuralOccurrence {
   OccurrenceId id;
   ObjectKey definition;
   int node{0};
+  struct OrganizingFrame {
+    // A separate relationship between selection roots. An absent parent
+    // declares the pinned construct. Exact mass includes the represented children.
+    std::optional<std::uint64_t> parent;
+    std::uint64_t exact_mass{};
+    bool operator==(const OrganizingFrame &other) const {
+      return parent==other.parent && exact_mass==other.exact_mass;
+    }
+  };
+  std::optional<OrganizingFrame> frame{};
 };
 enum class FieldKind { SiblingDefinition, ParentValue, Membership };
 struct FocalField {

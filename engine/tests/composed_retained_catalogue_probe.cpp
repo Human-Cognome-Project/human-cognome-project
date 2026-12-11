@@ -1,9 +1,12 @@
 #include "shared_manager.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -65,11 +68,109 @@ Bundle study_recipe(const Bundle &catalogue, std::vector<ToolRef> &roots) {
   }
   return recipe;
 }
+
+Bundle organized_recipe(const Bundle &catalogue, Toolbox &store,
+                        const ObjectKey &construct,const std::set<ObjectKey> &families) {
+  require(catalogue.recipe_version==3 && !families.empty(),"folded v3 family composition required");
+  std::map<ObjectKey,const Tool *> definitions;
+  for (const auto &tool : catalogue.tools)
+    definitions.emplace(tool.ref.object,&tool);
+  require(!definitions.count(construct),"construct needs a distinct Warm definition");
+
+  auto recipe=catalogue;
+  recipe.ref={new_uuid(),new_uuid()};
+  recipe.tools.clear();
+  recipe.focal_fields.clear();
+  recipe.nodes={{-1,ScaleRole::Root}};
+  // Nibble, byte, multibyte scalar, letter, language, branch, family, construct.
+  for (int node=1; node<8; ++node)
+    recipe.nodes.push_back({node-1,ScaleRole::PrimaryStep});
+  constexpr int ascii=8;
+  recipe.nodes.push_back({1,ScaleRole::NamingEquivalent});
+
+  struct Group {
+    std::uint64_t entry{}, mass{};
+    std::optional<ObjectKey> parent;
+  };
+  std::array<std::map<ObjectKey,Group>,3> groups;
+  std::uint64_t next_entry=0, total=0;
+  for (const auto &selection : recipe.selections) {
+    require(selection.exposure==Exposure::Aggregate && selection.parts.empty(),
+            "organized start requires the folded source selections");
+    next_entry=std::max(next_entry,selection.entry);
+  }
+  const auto allocate_entry=[&] {
+    require(next_entry<UINT64_MAX,"organized entry overflow");
+    return ++next_entry;
+  };
+  std::set<ObjectKey> seen_families;
+  std::vector<StructuralOccurrence> nibbles;
+  for (auto &occurrence : recipe.structural_occurrences) {
+    const auto &tool=*definitions.at(occurrence.definition);
+    if (!occurrence.id.path.empty()) {
+      occurrence.node=occurrence.id.path.size()==1 ? (occurrence.node==0 ? ascii : 2) : 1;
+      if (occurrence.node==1 || occurrence.node==ascii) {
+        require(tool.mass==2 && tool.parents.size()==2,"byte construction requires two nibbles");
+        for (const auto &edge : tool.parents) {
+          require(edge.contribution==1,"nibble contribution differs");
+          auto id=occurrence.id;
+          id.path.push_back(edge.ordinal);
+          nibbles.push_back({std::move(id),edge.target.object,0});
+        }
+      }
+      continue;
+    }
+    require(tool.mass && *tool.mass,"letter requires exact mass");
+    std::vector<std::array<ObjectKey,3>> paths;
+    for (const auto &language : tool.member_of)
+      for (const auto &branch : definitions.at(language.object)->member_of)
+        for (const auto &family : definitions.at(branch.object)->member_of)
+          if (families.count(family.object))
+            paths.push_back({language.object,branch.object,family.object});
+    require(paths.size()==1,"letter requires one selected language, branch and family");
+    const auto &path=paths.front();
+    seen_families.insert(path.back());
+    require(*tool.mass<=std::uint64_t(INT64_MAX)-total,"organized mass overflow");
+    total+=*tool.mass;
+    for (std::size_t i=0; i<path.size(); ++i) {
+      const auto parent=i+1<path.size() ? std::optional(path[i+1]) : std::nullopt;
+      auto &group=groups[i][path[i]];
+      if (!group.entry) {
+        group.entry=allocate_entry();
+        group.parent=parent;
+      }
+      require(group.parent==parent && !definitions.at(path[i])->mass,"inconsistent organizing definition");
+      group.mass+=*tool.mass;
+    }
+    occurrence.node=3;
+    occurrence.frame=StructuralOccurrence::OrganizingFrame{groups[0].at(path[0]).entry,*tool.mass};
+  }
+  require(seen_families==families,"published family selection is incomplete");
+  for (auto &row : nibbles) recipe.structural_occurrences.push_back(std::move(row));
+
+  const auto construct_entry=allocate_entry();
+  const auto append=[&](auto entry,const ObjectKey &definition,int node,auto parent,auto mass) {
+    recipe.structural_occurrences.push_back({{entry,{}},definition,node,
+        StructuralOccurrence::OrganizingFrame{parent,mass}});
+    recipe.selections.push_back({entry,Exposure::Aggregate,{}});
+  };
+  for (std::size_t i=0; i<groups.size(); ++i)
+    for (const auto &[definition,group] : groups[i]) {
+      const auto parent=group.parent ? groups.at(i+1).at(*group.parent).entry : construct_entry;
+      append(group.entry,definition,int(i)+4,parent,group.mass);
+    }
+  append(construct_entry,construct,7,std::nullopt,total);
+  recipe.tools.push_back({{construct,new_uuid()},store.resolve(construct).epoch,
+      "composed-study-construct-v1",RecipeText("Language"),std::nullopt,{},{},catalogue.creator});
+  return recipe;
+}
 }  // namespace
 
 int main(int argc, char **argv) {
   try {
-    require(argc == 5, "expected MANAGER_ACTOR MANAGER_INSTANCE CATALOGUE_SELECTION CATALOGUE_REVISION");
+    const bool organized=argc>=8 && std::string_view(argv[5])=="--organize";
+    require(argc == 5 || organized,
+        "expected ACTOR INSTANCE SELECTION REVISION [--organize CONSTRUCT FAMILY ...]");
     const auto *connection = std::getenv("HCP_WARM_TEST_CONNINFO");
     require(connection && *connection, "existing dedicated schema 3 fixture required");
     const warm::Uuid actor(argv[1]), instance(argv[2]), consumer = warm::new_uuid();
@@ -78,6 +179,53 @@ int main(int argc, char **argv) {
     warm::SharedManager manager(store, {prefix("00"), prefix("02")}, {}, {source});
     const auto original_pin = manager.configured_ticket(source);
     const auto acquired = manager.acquire(original_pin, consumer);
+    if (organized) {
+      BundleRef publication;
+      try {
+        const auto construct=prefix(argv[6]);
+        std::set<ObjectKey> families;
+        for (int i=7; i<argc; ++i)
+          require(families.insert(prefix(argv[i])).second,"duplicate family");
+        auto target=organized_recipe(acquired.bundle,store,construct,families);
+        std::map<OccurrenceId,StructuralOccurrence> expected;
+        for (const auto &row : target.structural_occurrences) expected.emplace(row.id,row);
+        std::vector<ToolRef> definitions;
+        for (const auto &tool : acquired.bundle.tools) definitions.push_back(tool.ref);
+        publication=store.publish(store.prepare(std::move(target),definitions),{});
+        const auto reread=store.acquire(publication.selection,consumer,publication.revision);
+        try {
+          const std::array<double,9> units{1,2,4,8,16,32,64,128,2};
+          require(reread.bundle.nodes.size()==units.size() &&
+              reread.bundle.structural_occurrences.size()==expected.size(),
+              "published organized recipe size differs");
+          for (std::size_t i=0; i<units.size(); ++i)
+            require(reread.bundle.nodes[i].units==units[i],"published organized units differ");
+          for (const auto &row : reread.bundle.structural_occurrences) {
+            const auto &prior=expected.at(row.id);
+            require(row.definition==prior.definition && row.node==prior.node && row.frame==prior.frame,
+                    "published organizing occurrence differs");
+          }
+          require(reread.bundle.tools.size()==definitions.size()+1,"published definition inventory differs");
+          for (const auto &tool : reread.bundle.tools)
+            if (!(tool.ref.object==construct))
+              require(std::find(definitions.begin(),definitions.end(),tool.ref)!=definitions.end(),
+                      "folded source definition pin changed");
+        } catch (...) {
+          store.release(publication,consumer);
+          throw;
+        }
+        store.release(publication,consumer);
+      } catch (...) {
+        manager.release(original_pin,consumer);
+        throw;
+      }
+      manager.release(original_pin,consumer);
+      std::cout << "{\"instance\":\"" << instance.str() << "\",\"composed_recipe\":{\"selection\":\""
+                << publication.selection.str() << "\",\"revision\":\"" << publication.revision.str()
+                << "\"},\"seed_recipe\":{\"selection\":\"" << source.selection.str()
+                << "\",\"revision\":\"" << source.revision.str() << "\"}}\n";
+      return 0;
+    }
     std::optional<warm::SharedTicket> composed;
     std::vector<warm::ToolRef> roots;
     std::size_t paths = 0;

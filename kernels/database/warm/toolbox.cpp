@@ -160,7 +160,7 @@ int Toolbox::schema_version() {
   r = pg_->query(
       "SELECT version FROM warm_toolbox.recipe_schema WHERE singleton");
   need(PQntuples(r.get()) == 1 &&
-           (cell(r, 0, 0) == "2" || cell(r, 0, 0) == "3"),
+           (cell(r, 0, 0) == "2" || cell(r, 0, 0) == "3" || cell(r, 0, 0) == "4"),
        "unsupported warm recipe schema");
   return std::stoi(cell(r, 0, 0));
 }
@@ -247,10 +247,14 @@ Prepared Toolbox::prepare(Bundle request,
   for (auto &t : request.tools)
     if (!candidate.references_.count(t.ref.object)) t.author = context_.actor;
   validate(request);
-  need(request.recipe_version == 1 || schema_version() >= request.recipe_version,
+  const auto schema=request.recipe_version==1 ? 1 : schema_version();
+  need(schema >= request.recipe_version,
        request.recipe_version == 3
            ? "composed recipe requires warm schema migration 003"
            : "structural recipe requires warm schema migration 002");
+  if (schema<4)
+    for (const auto &o : request.structural_occurrences)
+      need(!o.frame,"organizing frames require warm schema migration 004");
   candidate.bundle_ = std::move(request);
   candidate.bindings_ = used_bindings(candidate.bundle_);
   bool can_prepare = false;
@@ -553,6 +557,15 @@ BundleRef Toolbox::publish(Prepared candidate,
              "selection,bundle_revision,entry,ordinal,path", p);
     }
   }
+  for (const auto &o : b.structural_occurrences) {
+    if (!o.frame) continue;
+    p = params(b.ref);
+    p.push_back(std::to_string(o.id.entry));
+    p.push_back(o.frame->parent ? std::optional(std::to_string(*o.frame->parent)) : std::nullopt);
+    p.push_back(std::to_string(o.frame->exact_mass));
+    insert(*pg_, "bundle_frame_v3",
+           "selection,bundle_revision,entry,parent_entry,exact_mass", p);
+  }
   for (std::size_t i = 0; i < b.contacts.size(); ++i) {
     p = params(b.ref);
     p.push_back(std::to_string(i));
@@ -618,7 +631,8 @@ Acquired Toolbox::read_bundle(const BundleRef &ref) {
   b.recipe_version = std::stoi(cell(r, 0, 2));
   need(b.recipe_version >= 1 && b.recipe_version <= 3,
        "unsupported recipe version");
-  need(b.recipe_version == 1 || schema_version() >= b.recipe_version,
+  const auto schema=b.recipe_version==1 ? 1 : schema_version();
+  need(schema >= b.recipe_version,
        b.recipe_version == 3
            ? "composed recipe requires warm schema migration 003"
            : "structural recipe requires warm schema migration 002");
@@ -673,15 +687,24 @@ Acquired Toolbox::read_bundle(const BundleRef &ref) {
                                std::stoi(cell(r, i, 4)), point(r, i, 5),
                                point(r, i, 8)});
   } else {
-    r = pg_->query(
-        "SELECT "
-        "entry,array_to_string(path,','),scope,array_to_string(address,'.'),"
+    const bool framed_schema=composed && schema>=4;
+    r = pg_->query(framed_schema ?
+        "SELECT o.entry,array_to_string(o.path,','),o.scope,array_to_string(o.address,'.'),"
+        "o.node,f.parent_entry,f.exact_mass FROM warm_toolbox.bundle_occurrence_v2 o "
+        "LEFT JOIN warm_toolbox.bundle_frame_v3 f ON (f.selection,f.bundle_revision,f.entry)="
+        "(o.selection,o.bundle_revision,o.entry) AND cardinality(o.path)=0 "
+        "WHERE o.selection=$1 AND o.bundle_revision=$2 ORDER BY o.entry,o.path" :
+        "SELECT entry,array_to_string(path,','),scope,array_to_string(address,'.'),"
         "node FROM warm_toolbox.bundle_occurrence_v2 "
-        "WHERE selection=$1 AND bundle_revision=$2 ORDER BY entry,path",
-        p);
-    for (int i = 0; i < PQntuples(r.get()); ++i)
-      b.structural_occurrences.push_back(
-          {occurrence_id(r, i, 0), object(r, i, 2), std::stoi(cell(r, i, 4))});
+        "WHERE selection=$1 AND bundle_revision=$2 ORDER BY entry,path",p);
+    for (int i = 0; i < PQntuples(r.get()); ++i) {
+      StructuralOccurrence row{occurrence_id(r, i, 0), object(r, i, 2), std::stoi(cell(r, i, 4))};
+      if (framed_schema && !PQgetisnull(r.get(),i,6))
+        row.frame=StructuralOccurrence::OrganizingFrame{
+            PQgetisnull(r.get(),i,5) ? std::nullopt : std::optional<std::uint64_t>(std::stoull(cell(r,i,5))),
+            std::stoull(cell(r,i,6))};
+      b.structural_occurrences.push_back(std::move(row));
+    }
     r = pg_->query("SELECT kind,scope,array_to_string(address,'.') FROM "
                    "warm_toolbox.bundle_focus_v2 "
                    "WHERE selection=$1 AND bundle_revision=$2 ORDER BY ordinal",

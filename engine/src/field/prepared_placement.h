@@ -25,6 +25,7 @@ struct PlacementIntrinsic {
   std::uint64_t command{}, order{};
   double mass{}, radius{};
   PlacementGeometry geometry;
+  bool pinned_origin{};
 };
 // Contiguous partitions of outgoing handles and incoming canonical ranks.
 // Each group is one logical occurrence with its own native state reduction.

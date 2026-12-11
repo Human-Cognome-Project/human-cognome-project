@@ -268,7 +268,7 @@ void ActiveAssembly::require_complete_composed_cover() const {
     const auto &binding=detail::ProjectionAccess::composition(projection_,i);
     if (row.source.path.empty()) {
       require(!remaining);
-      remaining=*detail::ProjectionAccess::tool(projection_,i).mass;
+      remaining=detail::ProjectionAccess::tool(projection_,i).mass.value_or(0);
       owning_level=binding.level_node;
     }
     if (binding.level_node==owning_level) {

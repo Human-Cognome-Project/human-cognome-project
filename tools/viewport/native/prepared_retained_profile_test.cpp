@@ -596,6 +596,91 @@ void composed_organizers() {
   std::cout << "PASS: composed opening, selective frames, exact upper shares and stable refold\n";
 }
 
+void composed_construct(bool cuda) {
+  using namespace assembly;
+  const auto owner=warm::new_uuid(), author=warm::new_uuid(), epoch=warm::new_uuid();
+  warm::Bundle recipe;
+  recipe.owner=owner;
+  recipe.creator=author;
+  recipe.ref={warm::new_uuid(),warm::new_uuid()};
+  recipe.recipe_version=3;
+  recipe.nodes.push_back({-1,warm::ScaleRole::Root});
+  const std::array<const char *,5> names{
+      "02.00.00.00.00","02.01.00.00.00","02.02.00.00.00","02.03.00.00.00","02.zz.zz.00.00"};
+  const std::array<double,5> starting{6,5,5,2,0};
+  const std::array<double,5> expected{6,5,4.5,1.5,0};
+  for (std::size_t i=0; i<names.size(); ++i) {
+    warm::ObjectKey object{{},codec::decode_token_id(names[i]).value()};
+    const auto entry=std::uint64_t(i+1);
+    const auto parent=i+1<names.size() ? std::optional(entry+1) : std::nullopt;
+    recipe.tools.push_back({{object,warm::new_uuid()},epoch,"construct-fixture",{},
+        i==0 ? std::optional<std::uint64_t>(2) : std::nullopt,{},{},author});
+    if (i) recipe.nodes.push_back({int(i)-1,warm::ScaleRole::PrimaryStep});
+    recipe.structural_occurrences.push_back({{entry,{}},object,int(i),
+        warm::StructuralOccurrence::OrganizingFrame{parent,2}});
+    recipe.selections.push_back({entry,warm::Exposure::Aggregate,{}});
+  }
+  for (std::size_t i=0; i+2<names.size(); ++i)
+    recipe.tools[i].member_of.push_back(recipe.tools[i+1].ref);
+  warm::apply_default_composed_units(recipe);
+  {
+    auto wrong=recipe;
+    wrong.structural_occurrences.back().frame->exact_mass=3;
+    bool refused=false;
+    try { warm::validate(wrong); }
+    catch (const warm::Error &) { refused=true; }
+    check(refused,"organizing mass must equal the exact child shares");
+  }
+  const auto source=std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(std::move(recipe),owner,false));
+  auto request=viewport::retained_population_submission(source,
+      cuda ? field::HostPath::BulkCopy : field::HostPath::CpuDirect,0,{},
+      field::PreparedMotion::DirectTarget,
+      field::NumericalProfile::retained(field::RetainedRounding::Directional),{},nullptr,true,
+      field::RetainedResponse::CohesionAndSeparation);
+  auto &start=request.restart.emplace();
+  for (const auto &body : request.bindings.bodies) {
+    const auto &id=body.occurrence.source;
+    start.positions.push_back({id,body.definition,double(1U<<body.node),{starting[id.entry-1],0,0}});
+  }
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  settings.cuda=cuda;
+  ActiveSession session(settings);
+  check(session.on_cuda()==cuda,"construct control backend differs");
+  const auto opened=session.submit_prepared(std::move(request),owner);
+  check(opened.handle.has_value(),"construct control opening failed");
+  const auto &handle=*opened.handle;
+  const auto position=[&](const auto &state,std::size_t i) {
+    const auto id=occurrence_text(handle.study,{i+1,{}},3);
+    for (const auto &body : state.report.prepared.particles)
+      if (std::string_view(body.occurrence.id)==id)
+        return state.report.particle_value(body.occurrence.slot);
+    throw std::runtime_error("missing construct control particle");
+  };
+  const auto before=viewport::observe(session,owner,handle,std::nullopt,viewport::ResponseRequest{1000000});
+  for (std::size_t i=0; i<names.size(); ++i) check(position(before,i)==starting[i],"construct seed differs");
+  const auto &responses=before.response_trace.at("rows");
+  check(std::count_if(responses.begin(),responses.end(),[](const auto &row) {
+    return row.at("kind")=="pinned_point" && row.at("numerator")=="2" && row.at("source_mass")==2.;
+  })==1,"construct requires one pinned response to the exact family share");
+  field::Parameters64 parameters;
+  parameters.dt=0.000001;
+  const auto tick=session.tick_prepared(handle,owner,parameters);
+  check(tick.status==field::TickStatus::Ok,"construct control tick refused");
+  const auto after=viewport::observe(session,owner,handle);
+  for (std::size_t i=0; i<names.size(); ++i) {
+    const auto actual=position(after,i);
+    std::cout << "construct_frame node=" << i << " units=" << (1U<<i)
+              << " before=" << starting[i] << " after=" << actual << '\n';
+    check(actual==expected[i],"construct feedback or inherited shift differs");
+  }
+  check(position(after,2)-position(after,3)==starting[2]-starting[3] &&
+        position(after,0)-position(after,1)==starting[0]-starting[1],
+        "pure frame shift changed local offsets");
+}
+
 void run(int workers, field::HostPath path) {
   using namespace assembly;
   retained_membership_fixture::Input input;
@@ -712,6 +797,14 @@ int main(int argc, char **argv) {
     }
     if (argc==2 && std::string_view(argv[1])=="--composed-organizers") {
       composed_organizers();
+      return 0;
+    }
+    if (argc==2 && std::string_view(argv[1])=="--composed-construct") {
+      composed_construct(false);
+      return 0;
+    }
+    if (argc==2 && std::string_view(argv[1])=="--composed-construct-cuda") {
+      composed_construct(true);
       return 0;
     }
     if (argc != 3) throw std::runtime_error("workers path required");

@@ -84,6 +84,17 @@ from supplied or retained exact definitions. Acquired recipes enter the
 Native admission, operator LoD exchange and checkpoint reconstruction from v3
 follow in #511.
 
+### Organizing frames
+
+An organizing frame links selection roots while preserving their exact
+definition pins and construction paths. An ordinary organizing relationship
+follows a direct pinned membership at a coarser node. One construct root has
+no organizing parent and pins the relative origin. A group with no intrinsic
+mass carries the sum of its children's exact masses. The member ledger feeds
+each share through its immediate organizer. Cross-cutting groups participate
+through their ordinary bindings. The shared V5 template fingerprints the
+frame relationships and shares when the recipe supplies them.
+
 ## Schema and migration contract
 
 The original [schema.sql](schema.sql) is unchanged and still installs v1 in a
@@ -114,7 +125,7 @@ v1 header. New tables retain the schema owner's access boundary with PUBLIC
 privileges revoked; custom application roles require explicit owner grants.
 
 Discovery is read-only: `Toolbox::schema_version()` returns 1 when the migration
-marker is absent and recognizes markers 2 and 3. Preparation requires the
+marker is absent and recognizes markers 2, 3 and 4. Preparation requires the
 schema version needed by the recipe. The reader dispatches by immutable header
 version and rejects unknown versions. Older v1 readers reject a v2 head
 without acquiring a lease and can continue reading their owned v1 pins on schema 2.
@@ -131,6 +142,13 @@ publication. Use the same explicit `psql` command with the 003 migration
 file. It shares the transaction, lock and retry rules. It admits v3 to the
 structural rows and adds a version-qualified units table. V2 keeps its
 original path constraint. Existing recipe rows and lease pins are preserved.
+
+[Migration 004](migrations/004-composed-organizing-frames.sql) adds the
+version-qualified frame table to the v3 recipe store. Apply it to an explicitly
+chosen Warm store after 003. The rows contain the entry, its optional
+organizing parent entry and its exact represented mass. Warm validates the
+active roots, pinned memberships and mass rollup before publishing. Recipes
+with no frame declarations can open under either schema 3 or schema 4.
 
 ## Reproduce compatibility checks
 

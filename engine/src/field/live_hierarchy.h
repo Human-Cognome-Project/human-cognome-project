@@ -26,7 +26,7 @@ struct LiveHierarchyInspection {
   std::vector<int> order;
   std::size_t node_count{};
 };
-enum class LiveResponseKind { Local, Inherited, ScopedInherited, PreferredPoint, ContextualTarget };
+enum class LiveResponseKind { Local, Inherited, ScopedInherited, PreferredPoint, ContextualTarget, PinnedPoint };
 // Synchronized extraction, not combined intent or a motion decision. Values
 // are borrowed until the next synchronized operation on this Harness.
 struct LiveResponseInspection {
@@ -64,6 +64,7 @@ struct LiveRefreshOrganizer {
   // A single exact receiving share for the member field's preferred point.
   // The organizer contributes no source mass to this field.
   std::uint64_t receiving_count{};
+  bool pinned{};
 };
 struct LiveRefreshFrame {
   std::size_t member_node{};

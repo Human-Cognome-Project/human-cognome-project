@@ -83,6 +83,7 @@ struct ComposedBinding {
   // descendants at this conceptual level.
   std::uint64_t represented_mass;
   std::uint64_t exact_mass;
+  std::optional<warm::StructuralOccurrence::OrganizingFrame> frame{};
 };
 struct ProjectedOccurrence {
   OccurrenceKey key;

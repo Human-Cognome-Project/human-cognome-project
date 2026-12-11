@@ -302,6 +302,7 @@ LetterProjection project_recipe(const warm::Bundle &b,const warm::Uuid &study) {
            OccurrenceIdLess> ordered;
   // Borrow stable input definition keys; value ordering still deduplicates them.
   std::set<std::reference_wrapper<const warm::ObjectKey>, ToolKeyLess> used;
+  std::map<warm::ObjectKey,std::uint64_t> organizer_masses;
   for (const auto &o : b.occurrences) {
     ordered.emplace(std::cref(o.id), OccurrenceSource{&o.definition, o.node, false, &o, nullptr,
         std::uint32_t(&o-b.occurrences.data())});
@@ -311,6 +312,10 @@ LetterProjection project_recipe(const warm::Bundle &b,const warm::Uuid &study) {
     ordered.emplace(std::cref(o.id), OccurrenceSource{&o.definition, o.node, false, nullptr, nullptr,
         std::uint32_t(&o-b.structural_occurrences.data())});
     used.insert(std::cref(o.definition));
+    if (o.frame && !tools.at(o.definition)->mass) {
+      auto &mass=organizer_masses[o.definition];
+      mass=std::max(mass,o.frame->exact_mass);
+    }
   }
   need(ordered.size()<=UINT32_MAX,"projection owner index overflow");
   std::uint32_t projection_index=0;
@@ -361,7 +366,7 @@ LetterProjection project_recipe(const warm::Bundle &b,const warm::Uuid &study) {
   for (const auto &source : used) {
     const auto &id = source.get();
     const auto &t = *tools.at(id);
-    Definition d{InputText(warm::key(id)), *t.mass, {}, {}, {}};
+    Definition d{InputText(warm::key(id)), t.mass ? *t.mass : organizer_masses.at(id), {}, {}, {}};
     const auto geometry = std::find_if(b.geometry.begin(), b.geometry.end(),
                                       [&](const auto &v) { return v.object == id; });
     if (geometry != b.geometry.end()) {
@@ -384,7 +389,7 @@ LetterProjection project_recipe(const warm::Bundle &b,const warm::Uuid &study) {
         const warm::OccurrenceId prefix{id.entry,{id.path.begin(),id.path.end()-1}};
         parent = ordered.at(std::cref(prefix)).projection_index;
       }
-      out.composition_.push_back({parent,levels[o.node],o.active ? *t.mass : 0});
+      out.composition_.push_back({parent,levels[o.node],o.active ? t.mass.value_or(0) : 0});
     }
     // Stage allocating members before aggregate publication, so partial
     // initialization also unwinds correctly on the supported GCC 11 path.
@@ -574,7 +579,7 @@ warm::Bundle projection_recipe(const warm::Bundle &b,
   auto structural_occurrences = recipe_tables(b.structural_occurrences,domain,[&](const auto &o) -> warm::StructuralOccurrence {
     auto id = projection_id(o.id,domain);
     auto definition = projection_object(o.definition,domain);
-    return {std::move(id),std::move(definition),o.node};
+    return {std::move(id),std::move(definition),o.node,o.frame};
   });
   auto focal_fields = recipe_tables(b.focal_fields,domain,[&](const auto &f) -> warm::FocalField {
     return {f.kind,projection_object(f.object,domain)};
@@ -741,8 +746,11 @@ const warm::Tool *LetterProjection::resolve_source(std::size_t index,
     return equal(original.id,row.source) && original.node==row.node &&
         equal(original.definition,tool.ref.object);
   };
-  if (!(b.recipe_version==1 ? source(b.occurrences) : source(b.structural_occurrences)) ||
-      !tool.mass || !*tool.mass) return nullptr;
+  if (!(b.recipe_version==1 ? source(b.occurrences) : source(b.structural_occurrences)))
+    return nullptr;
+  if ((!tool.mass || !*tool.mass) &&
+      (b.recipe_version!=3 || !b.structural_occurrences[row.source_index].frame))
+    return nullptr;
   return &tool;
 }
 
@@ -811,8 +819,10 @@ ProjectedOccurrence LetterProjection::occurrence(std::size_t index) const {
       const auto &edge = resolve_source(*binding.parent,nullptr)->parents[ordinal];
       parent.emplace(ConstructionParent{std::move(key),ordinal,edge.contribution});
     }
+    const auto &frame=recipe().structural_occurrences[row.source_index].frame;
     composition.emplace(ComposedBinding{std::move(parent),binding.level_node,
-        *recipe().nodes[row.node].units,binding.represented_mass,*tool->mass});
+        *recipe().nodes[row.node].units,binding.represented_mass,
+        frame ? frame->exact_mass : *tool->mass,frame});
   }
   return {{std::move(study),std::move(value.source)},std::move(definition),value.slot,value.node,value.active,
       std::move(byte),std::move(value.complete_character),std::move(composition)};

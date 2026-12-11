@@ -41,6 +41,7 @@ const char *response_kind(field::LiveResponseKind kind) {
     case field::LiveResponseKind::Inherited: return "inherited";
     case field::LiveResponseKind::ScopedInherited: return "scoped_inherited";
     case field::LiveResponseKind::PreferredPoint: return "preferred_point";
+    case field::LiveResponseKind::PinnedPoint: return "pinned_point";
   }
   return nullptr;
 }
