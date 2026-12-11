@@ -52,7 +52,7 @@ class TickExecution {
   taichi::lang::Ndarray &installed_array(int) const;
   // Cold qualification access only; never part of attempt dispatch.
   std::array<const engine::CompiledKernel *, 31> qualification_kernels() const;
-  std::array<const taichi::lang::Ndarray *, 46> qualification_surfaces() const;
+  std::array<const taichi::lang::Ndarray *, 47> qualification_surfaces() const;
   enum Surface {
     Bodies,
     Groups,
@@ -69,6 +69,7 @@ class TickExecution {
     Previous,
     HierarchyCounters,
     Visits,
+    Peers,
     SurfaceCount
   };
   struct CopySlot {

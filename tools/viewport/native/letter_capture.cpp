@@ -50,6 +50,7 @@ struct WarmContext {
   std::optional<std::pair<warm::BundleRef,warm::BundleRef>> publications;
   std::optional<warm::BundleRef> composed;
   std::optional<ColdSourceHashes> cold_source_hashes;
+  std::optional<warm::BundleRef> seed;
 };
 std::optional<WarmContext> configured_warm_context() {
   const auto *setting = std::getenv("HCP_RETAINED_WARM_CONTEXT");
@@ -64,7 +65,8 @@ std::optional<WarmContext> configured_warm_context() {
     const auto ref = [&](const viewport::Json &value) -> warm::BundleRef {
       return {uuid(value.at("selection")),uuid(value.at("revision"))};
     };
-    WarmContext context{uuid(config.at("instance")),std::nullopt,std::nullopt,std::nullopt};
+    WarmContext context{};
+    context.instance=uuid(config.at("instance"));
     if (config.contains("catalogue") || config.contains("recipe")) {
       auto catalogue = ref(config.at("catalogue"));
       auto recipe = ref(config.at("recipe"));
@@ -74,6 +76,10 @@ std::optional<WarmContext> configured_warm_context() {
     if (config.contains("composed_recipe")) {
       if (context.publications) throw warm::Error("multiple warm publication modes");
       context.composed=ref(config.at("composed_recipe"));
+    }
+    if (config.contains("seed_recipe")) {
+      if (!context.composed) throw warm::Error("seed pin requires a composed publication");
+      context.seed=ref(config.at("seed_recipe"));
     }
     if (config.contains("cold_source_hashes")) {
       if (context.publications || context.composed)
@@ -163,7 +169,8 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
     const warm::Uuid &owner, const viewport::RetainedRestart *saved,
     std::optional<warm::Exposure> exposure, std::optional<std::uint64_t> chosen,
     Clock::time_point acquisition_started, double selection_wait_ms,
-    std::optional<CatalogueRoots> warm_offer = std::nullopt) {
+    std::optional<CatalogueRoots> warm_offer = std::nullopt,
+    std::optional<assembly::PreparedRestart> seed = std::nullopt) {
   using namespace warm;
   const auto selection = selected.ref;
   const auto roots = selected.selections.size();
@@ -179,21 +186,22 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
           initial_exposure ? assembly::MembershipBasis::ExposedAndOwning : assembly::MembershipBasis::OwningLetter);
       if (input.composed_surface) logical=bind_composed_surface(logical,*input.composed_surface);
       auto request = [&] {
-        if (saved)
+        if (saved && !seed)
           return viewport::retained_restart_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),*saved,input.path,
-              field::PreparedMotion::DirectTarget);
+              field::PreparedMotion::DirectTarget,input.response);
         if (initial_exposure || composed) {
           const std::vector<std::uint64_t> live = point_selection ? std::vector{*chosen}
                                                                 : std::vector<std::uint64_t>{};
           return viewport::retained_population_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
               input.insertion_slots,initial_exposure,field::PreparedMotion::DirectTarget,
-              field::NumericalProfile::retained(),{},point_selection ? &live : nullptr,composed);
+              field::NumericalProfile::retained(),{},point_selection ? &live : nullptr,composed,input.response);
         }
         auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
         return viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);
       }();
+      if (seed) request.restart=std::move(seed);
       auto live_input=input;
       if (saved && !live_input.dt) live_input.dt=saved->dt;
       if (saved && saved->population) live_input.insertion_slots=saved->population->insertion_slots;
@@ -281,9 +289,22 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
     return 0;
   }
 
-  if (composed)
+  if (composed) {
+    std::optional<assembly::PreparedRestart> seed;
+    if (input.transfer_seed) {
+      if (!saved) throw viewport::UsageError("seed transfer requires a saved pose");
+      const auto source_ticket=manager.configured_ticket(saved->recipe);
+      const auto source_consumer=new_uuid();
+      auto [original,source_pin]=viewport::acquire_guarded(
+          [&] { return manager.acquire(source_ticket,source_consumer); },
+          [&] { manager.release(source_ticket,source_consumer); });
+      seed=viewport::transfer_folded_seed(*saved,original.bundle,acquired.bundle);
+      source_pin.release();
+    }
     return run_selected_catalogue(input,manager,std::move(acquired.bundle),pin,
-        catalogue.ref(),owner,saved ? &*saved : nullptr,{}, {},acquisition_started,selection_wait_ms);
+        catalogue.ref(),owner,saved ? &*saved : nullptr,{}, {},acquisition_started,selection_wait_ms,
+        std::nullopt,std::move(seed));
+  }
   auto recipe = std::move(acquired.bundle);
   recipe.ref = saved ? saved->recipe : BundleRef{new_uuid(),new_uuid()};
   recipe.tools.clear();
@@ -375,14 +396,23 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     const auto context = live ? configured_warm_context() : std::nullopt;
     if (live && live->composed_surface && (!context || !context->composed))
       throw viewport::UsageError("--composed-surface requires a configured composed warm publication");
+    if (live && (live->transfer_seed || live->response!=field::RetainedResponse::CentreOffset) &&
+        (!context || !context->composed))
+      throw viewport::UsageError("centroid streams and seed transfer require an exact composed publication");
     if (context && context->composed) {
       if (!letters.empty() || focus_byte || exposure || live->insertion_slots)
         throw viewport::UsageError("composed admission uses the configured warm publication");
-      if (saved && (!saved->composed() || saved->recipe.selection!=context->composed->selection ||
-                    saved->recipe.revision!=context->composed->revision))
+      const auto same_pin=[](const BundleRef &a,const BundleRef &b) {
+        return a.selection==b.selection && a.revision==b.revision;
+      };
+      const auto &expected=live->transfer_seed ? context->seed : context->composed;
+      if (saved && (!saved->composed() || !expected || !same_pin(saved->recipe,*expected)))
         throw viewport::UsageError("checkpoint publication differs from the configured warm authority");
       Toolbox store(env("HCP_WARM_TEST_CONNINFO"),{actor,context->instance,WriterRole::Reader});
-      SharedManager manager(store,{object("00"),object("02")},{},{*context->composed});
+      std::vector<BundleRef> allowed{*context->composed};
+      if (live->transfer_seed && expected && !same_pin(*expected,*context->composed))
+        allowed.push_back(*expected);
+      SharedManager manager(store,{object("00"),object("02")},{},std::move(allowed));
       return run_catalogue(*live,manager,manager.configured_ticket(*context->composed),owner,
           saved,{},started_acquisition,true);
     }

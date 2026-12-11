@@ -193,6 +193,8 @@ struct Bundle {
 
 // Validate a supplied normalized recipe, rather than derive one (Stage B).
 void validate(const Bundle &bundle);
+// Complete a new composed space before publication. Supplied units remain explicit.
+void apply_default_composed_units(Bundle &bundle);
 // Explicit legacy-to-operational adapter. Original v1 rows remain unchanged;
 // caller supplies a distinct publication identity and explicit focal selection.
 // Legacy starts are discarded, never treated as restart hints.

@@ -88,6 +88,9 @@ enum class PreparedHierarchyMode {
   CrossLanguageCatalogue, IndependentFields
 };
 enum class PreparedMotion { ForceVelocity, DirectTarget };
+enum class RetainedResponse { CentreOffset, Cohesion, CohesionAndSeparation };
+// Local displacement for unit source mass at one local distance unit.
+inline constexpr float centroid_stream_strength = 0x1p-20f;
 
 // Checked logical limits and current numerical layout arithmetic only. Does
 // not allocate backing, bind kernels, or certify scratch for a future batch.
@@ -98,11 +101,15 @@ class PreparedCapacity {
   explicit PreparedCapacity(BudgetDemand limits, NumericalProfile profile = {},
       PreparedHierarchyMode hierarchy = PreparedHierarchyMode::ExpressedTree,
       PreparedMotion motion = PreparedMotion::ForceVelocity,
-      bool owned_positions = false);
+      bool owned_positions = false,
+      RetainedResponse response = RetainedResponse::CentreOffset);
   const NumericalProfile &profile() const { return profile_; }
   bool supports_backend(taichi::Arch arch) const;
   PreparedHierarchyMode hierarchy_mode() const { return hierarchy_; }
   PreparedMotion motion() const { return motion_; }
+  RetainedResponse retained_response() const { return response_; }
+  bool distance_targets() const { return response_ != RetainedResponse::CentreOffset; }
+  bool separates_peers() const { return response_ == RetainedResponse::CohesionAndSeparation; }
   bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }
   bool direct_targets() const { return motion_ == PreparedMotion::DirectTarget; }
   bool owned_positions() const { return owned_positions_; }
@@ -139,5 +146,6 @@ class PreparedCapacity {
   PreparedHierarchyMode hierarchy_;
   PreparedMotion motion_;
   bool owned_positions_;
+  RetainedResponse response_;
 };
 }  // namespace field

@@ -187,6 +187,22 @@ void validate_directory(const std::vector<Binding> &bindings) {
   need(core && ling && core->epoch == ling->epoch,
        "incompatible or incomplete source pair");
 }
+void apply_default_composed_units(Bundle &b) {
+  need(b.recipe_version==3,"default composed units require recipe v3");
+  for (std::size_t i=0;i<b.nodes.size();++i) {
+    auto &node=b.nodes[i];
+    if (!i) {
+      need(node.parent==-1 && node.role==ScaleRole::Root,"invalid composed root");
+      if (!node.units) node.units=1.;
+      continue;
+    }
+    need(node.parent>=0 && std::size_t(node.parent)<i &&
+         node.role!=ScaleRole::Root,"invalid composed scale parent");
+    if (!node.units)
+      node.units=*b.nodes[node.parent].units * (node.role==ScaleRole::PrimaryStep ? 2. : 1.);
+  }
+}
+
 void validate(const Bundle &b) {
   identity(b.ref.selection);
   identity(b.ref.revision);

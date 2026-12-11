@@ -30,14 +30,17 @@ bool PreparedCapacity::supports_backend(taichi::Arch arch) const {
 PreparedCapacity::PreparedCapacity(BudgetDemand limits,
                                    NumericalProfile profile,
                                    PreparedHierarchyMode hierarchy,
-                                   PreparedMotion motion, bool owned_positions)
+                                   PreparedMotion motion, bool owned_positions,
+                                   RetainedResponse response)
     : limits_(limits), profile_(profile), hierarchy_(hierarchy), motion_(motion),
-      owned_positions_(owned_positions) {
+      owned_positions_(owned_positions), response_(response) {
   profile_.validate();
   if (owned_positions_ && !profile.retained_float())
     throw std::invalid_argument("owned position results require retained FP32");
   if (profile.retained_float() && (!independent_fields() || !direct_targets()))
     throw std::invalid_argument("retained FP32 requires independent direct targets");
+  if (distance_targets() && !profile.retained_float())
+    throw std::invalid_argument("centroid streams require retained FP32");
   if (scoped_rows() && (!profile_.wide() || !limits_[Budget::LiveResponses]))
     throw std::invalid_argument("scoped bootstrap requires a prepared f64 live hierarchy");
   if (independent_fields() && (!limits_[Budget::LiveResponses] || limits_[Budget::Contacts]))
@@ -135,7 +138,7 @@ PreparedCapacity PreparedCapacity::with_retained_extent(std::uint64_t particles,
     limits[Budget::OpeningCommands] = commands;
     limits[Budget::BootstrapCommands] = std::max(limits[Budget::BootstrapCommands],commands);
   }
-  return PreparedCapacity(limits,profile_,hierarchy_,motion_,owned_positions_);
+  return PreparedCapacity(limits,profile_,hierarchy_,motion_,owned_positions_,response_);
 }
 BudgetFailure PreparedCapacity::check(const BudgetDemand &demand) const {
   for (std::size_t i = 0; i < demand.values.size(); ++i)

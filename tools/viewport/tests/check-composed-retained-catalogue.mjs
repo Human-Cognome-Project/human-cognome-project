@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {preferredMembers} from './check-composed-point-frame.mjs';
 
 const events = readFileSync(process.argv[2], 'utf8').trim().split('\n').map(line => JSON.parse(line));
+const owningUnits = Number(process.argv[3] ?? 2);
 assert.deepEqual(events.map(event => event.command), [
   'catalogue_available', 'open', 'create', 'tick', 'expand', 'tick',
   'expand', 'tick', 'refold', 'tick', 'recipe_release',
@@ -42,8 +43,8 @@ for (const event of frames) {
 
 const branchPaths = event => event.source_occurrences.filter(row => inBranch(row.id)).map(row =>
   [row.id, address(row.definition), row.level_node, row.units, row.represented_mass, row.parent]);
-const letter = [root, '02.01.00.00.1Y', 1, 64];
-const utf8Character = [character, '00.00.00.01.1l', 1, 64, '4', {id: root, ordinal: 0, exact_share: '4'}];
+const letter = [root, '02.01.00.00.1Y', 1, owningUnits];
+const utf8Character = [character, '00.00.00.01.1l', 1, owningUnits, '4', {id: root, ordinal: 0, exact_share: '4'}];
 const firstByte = [c3, '00.00.00.00.49', 0, 1, '2', {id: character, ordinal: 0, exact_share: '2'}];
 const secondByte = [ad, '00.00.00.00.3n', 0, 1, '2', {id: character, ordinal: 1, exact_share: '2'}];
 assert.deepEqual(branchPaths(folded), [[...letter, '4', undefined]]);

@@ -478,6 +478,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     for (std::size_t i=0;i<spec.recipient_count;++i) {
       auto row=spec.recipients[i];
       row.particle=body_refs.at(row.particle.command);
+      row.source=body_refs.at(row.source.command);
       recipients.push_back(row);
     }
     const UpdateRef empty_focus{};

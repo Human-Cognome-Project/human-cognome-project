@@ -77,12 +77,13 @@ class PreparedStorage : public PreparedSourceStorage {
       const BudgetDemand &limits, NumericalProfile profile = {},
       PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree,
       PreparedMotion motion = PreparedMotion::ForceVelocity, bool owned_positions = false,
-      bool cuda = false);
+      bool cuda = false, RetainedResponse response = RetainedResponse::CentreOffset);
   static std::size_t workspace_bytes(const BudgetDemand &limits,
                                      NumericalProfile profile = {},
                                      PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree,
                                      PreparedMotion motion = PreparedMotion::ForceVelocity,
-                                     bool owned_positions = false, bool cuda = false);
+                                     bool owned_positions = false, bool cuda = false,
+                                     RetainedResponse response = RetainedResponse::CentreOffset);
   static std::size_t binding_reserve_bytes(bool cuda,
                                            bool geometry = false,
                                            bool cascade = false,
@@ -96,7 +97,8 @@ class PreparedStorage : public PreparedSourceStorage {
                                       NumericalProfile profile = {},
                                       PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree,
                                       PreparedMotion motion = PreparedMotion::ForceVelocity,
-                                      bool owned_positions = false);
+                                      bool owned_positions = false,
+                                      RetainedResponse response = RetainedResponse::CentreOffset);
 
   static std::size_t command_workspace_bytes(std::size_t commands);
   PreparedStorage(engine::Runtime &runtime, const PreparedCapacity &capacity);

@@ -359,6 +359,12 @@ void composed_recipe(Toolbox &store, const Bundle &legacy, bool before_migration
   selected.selections[1] = {entry,Exposure::Aggregate,{}};
   selected.contacts.clear();
   selected.focal_fields.clear();
+  selected.nodes = {{-1,ScaleRole::Root}, {0,ScaleRole::PrimaryStep},
+                    {1,ScaleRole::SecondaryCompression}, {2,ScaleRole::PrimaryStep},
+                    {3,ScaleRole::NamingEquivalent}, {0,ScaleRole::PrimaryStep,64.}};
+  for (auto &occurrence : selected.structural_occurrences)
+    if (occurrence.id == owner) occurrence.node = 4;
+    else if (occurrence.id == other) occurrence.node = 5;
   const auto rolled = manager.publish_selection(ticket,consumer,selected,{root.ref});
   const auto selection_consumer = new_uuid();
   const auto reopened = manager.acquire(rolled,selection_consumer).bundle;
@@ -368,6 +374,11 @@ void composed_recipe(Toolbox &store, const Bundle &legacy, bool before_migration
             reopened.selections[1].exposure == Exposure::Aggregate &&
             manager.pinned(ticket,consumer).bundle.selections[1].parts == b.selections[1].parts,
         "exact warm pins retain inactive expansion through a new rolled-up selection");
+  const std::array<double,6> expected_units{1.,2.,2.,4.,4.,64.};
+  check(reopened.nodes.size() == expected_units.size(), "new scale layout survives publication");
+  for (std::size_t node=0; node<expected_units.size(); ++node)
+    check(reopened.nodes[node].units == expected_units[node],
+          "default primary steps, inherited attachments and explicit units survive acquisition");
   manager.release(rolled,selection_consumer);
   manager.release(ticket,consumer);
 }

@@ -148,6 +148,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   const auto &limits = capacity.limits();
   const bool independent = capacity.independent_fields();
   const bool organizers = b.composed_organizers;
+  need(!capacity.distance_targets() || composed,AdmissionPlanStatus::Unsupported);
   need(!organizers || (composed && independent && capacity.profile().retained_float() &&
                        capacity.direct_targets() && capacity.owned_positions()),
        AdmissionPlanStatus::Unsupported);
@@ -385,7 +386,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   using MembershipCount=std::pair<const MembershipKey,std::uint64_t>;
   std::map<MembershipKey,std::uint64_t,std::less<>,ReservationAllocator<MembershipCount>>
       membership_sources(std::less<>{},ReservationAllocator<MembershipCount>(domain_.get()));
-  struct ContextualShare { MembershipKey key; std::uint64_t count; };
+  struct ContextualShare { MembershipKey key; std::uint64_t count; std::size_t source; };
   ReservedVector<ContextualShare> contextual{ReservationAllocator<ContextualShare>(domain_.get())};
   if (frame_count) {
     for (const auto &member : members.contributions_) {
@@ -405,7 +406,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       }
       auto &count=membership_sources.at({source,member.target_index});
       count=sum(count,member.count);
-      if (source!=body) contextual.push_back({{body,member.target_index},member.count});
+      if (source!=body) contextual.push_back({{body,member.target_index},member.count,source});
     }
     for (const auto &[key,count] : membership_sources) {
       w.charge(1);
@@ -685,7 +686,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   for (const auto &share : contextual) {
     const auto [body,target]=share.key;
     const auto field=field_index(GroupKind::Membership,members.targets_[target].object,level(body));
-    recipients_.push_back({field,UpdateRef::pending(int(body_index[body])),share.count});
+    recipients_.push_back({field,UpdateRef::pending(int(body_index[body])),share.count,
+                          UpdateRef::pending(int(body_index[share.source]))});
   }
   std::sort(recipients_.begin(),recipients_.end(),[&](const auto &a,const auto &b) {
     w.charge(1);
@@ -795,6 +797,12 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       node.field_command = fields_[i].command;
       node.comparison = i+1;
       node.level = 0;
+      if (capacity.distance_targets()) {
+        const auto scale=fields_[i].field.level_node;
+        need(scale>=0 && std::size_t(scale)<units.size());
+        node.units=float(units[scale]);
+        need(node.units>0 && std::isfinite(node.units),AdmissionPlanStatus::InvalidNumerics);
+      }
       if (capacity.profile().retained_float()) {
         node.calculation = node.storage = engine::numeric::Real::F32;
         node.retained_fraction_bits = capacity.profile().field_fraction_bits;
