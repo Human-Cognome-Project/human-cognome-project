@@ -65,5 +65,6 @@ CheckpointSave save_retained_restart(const std::string &path, const CompletedSta
 assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly>, const RetainedRestart &, field::HostPath,
     field::PreparedMotion, field::RetainedResponse = field::RetainedResponse::CentreOffset,
-    field::RetainedRounding = field::RetainedRounding::NearestEven);
+    field::RetainedRounding = field::RetainedRounding::NearestEven,
+    field::RetainedFrameTransport = field::RetainedFrameTransport::Published);
 }

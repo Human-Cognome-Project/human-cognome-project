@@ -74,6 +74,9 @@ std::unique_ptr<Ndarray> allocate(engine::Runtime &r,
   r.program().fill_ndarray_fast_u32(a.get(), 0);
   return a;
 }
+int position_work_columns(NumericalProfile profile) {
+  return profile.retained_frame_transport==RetainedFrameTransport::Requested ? 5 : 2;
+}
 std::uint64_t native_requested(engine::Runtime &r) {
   r.synchronize();
   auto *impl = static_cast<LlvmProgramImpl *>(r.program().get_program_impl());
@@ -339,7 +342,7 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
   add("tick-validation", 2, sizeof(std::int64_t));
   if (capacity.owned_positions()) {
     add("tick-position-output", p, sizeof(std::array<std::int32_t,4>));
-    add("tick-position-work",p,2*sizeof(std::int32_t));
+    add("tick-position-work",p,position_work_columns(profile)*sizeof(std::int32_t));
     add("tick-position-work-descriptor",1,sizeof(Ndarray)+4*sizeof(int));
     if (cuda) {
       add("tick-device-position-output", p, sizeof(std::array<std::int32_t,4>));
@@ -405,7 +408,7 @@ TickExecution::TickExecution(Harness &h)
   const auto f = h.real_type(), i = PrimitiveType::i32;
   if (h.prepared_->capacity.owned_positions()) {
     values_[Bodies] = allocate(r,f,2,kPositionComponents,p);
-    position_work_ = allocate(r,i,2,2,p);
+    position_work_ = allocate(r,i,2,position_work_columns(h.profile_),p);
     position_output_.resize(p);
     if (r.on_cuda()) {
       device_position_output_ = allocate(r,i,2,p,4);
@@ -1134,6 +1137,8 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
     for (auto rows = tree.frame_count(); rows; rows >>= 1) ++search_steps;
     const auto lookups = add(mul(p, depth + 1), l[Budget::CascadeCoverage]);
     q.numerical_work_bound = add(q.numerical_work_bound, mul(32, p));
+    if (h_.profile_.retained_frame_transport==RetainedFrameTransport::Requested)
+      q.numerical_work_bound=add(q.numerical_work_bound,mul(12,p));
     q.numerical_work_bound = add(q.numerical_work_bound, mul(8, mul(lookups, search_steps)));
     q.selection_work_bound = add(q.selection_work_bound,
         mul(8, add(mul(p, depth), l[Budget::CascadeCoverage])));

@@ -908,8 +908,10 @@ assembly::PreparedStudySubmission retained_population_submission(
     const auto lookups=reserve_extent(Budget::TickWork,reserved_particles,maximum_frame_depth+1)+
         limits[Budget::CascadeCoverage];
     const auto visits=reserve_extent(Budget::TickWork,lookups,8*(search_steps+1));
+    const auto frame_work=profile.retained_frame_transport==field::RetainedFrameTransport::Requested
+        ? 44 : 32;
     limits[Budget::TickWork]=add_extent(Budget::TickWork,limits[Budget::TickWork],
-        add_extent(Budget::TickWork,visits,32*reserved_particles));
+        add_extent(Budget::TickWork,visits,frame_work*reserved_particles));
   }
   constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(

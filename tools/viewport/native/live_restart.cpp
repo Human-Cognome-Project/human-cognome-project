@@ -742,7 +742,8 @@ CheckpointSave save_retained_restart(const std::string &path,const CompletedStat
 
 assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,const RetainedRestart &saved,field::HostPath path,
-    field::PreparedMotion motion, field::RetainedResponse response, field::RetainedRounding rounding) {
+    field::PreparedMotion motion, field::RetainedResponse response, field::RetainedRounding rounding,
+    field::RetainedFrameTransport transport) {
   if (source->has_composed_field_formulas())
     throw UsageError("V5 cannot restore into an explicit composed surface");
   if (source->study()!=saved.study) throw UsageError("restart belongs to a different study");
@@ -820,7 +821,10 @@ assembly::PreparedStudySubmission retained_restart_submission(
     const bool retained = motion==field::PreparedMotion::DirectTarget && fp32;
     if (!retained && rounding==field::RetainedRounding::Directional)
       throw UsageError("directional rounding requires a retained FP32 checkpoint");
-    const auto profile = retained ? field::NumericalProfile::retained(rounding) : field::NumericalProfile::trial();
+    if (transport==field::RetainedFrameTransport::Requested && (!retained || !composed))
+      throw UsageError("requested frame transport requires a composed retained FP32 checkpoint");
+    const auto profile = retained ? field::NumericalProfile::retained(rounding,transport)
+                                  : field::NumericalProfile::trial();
     auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,
         composed ? std::nullopt : std::optional{exposure},motion,profile,
         saved.population->clones,subset ? &declared : nullptr,composed_organizers,response);

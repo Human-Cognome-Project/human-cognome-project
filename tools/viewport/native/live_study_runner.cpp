@@ -189,9 +189,12 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       capacities["potential_addresses"] = limits[field::Budget::Potential];
     }
     context.source["parameters"]["dt"]=parameters.dt;
-    if (composed && profile.retained_float())
+    if (composed && profile.retained_float()) {
       context.source["parameters"]["retained_rounding"]=
           profile.retained_rounding==field::RetainedRounding::Directional ? "directional" : "nearest-even";
+      context.source["parameters"]["retained_frame_transport"]=
+          profile.retained_frame_transport==field::RetainedFrameTransport::Requested ? "requested" : "published";
+    }
     if (response!=field::RetainedResponse::CentreOffset) {
       context.source["parameters"]["centroid_streams"]=
           response==field::RetainedResponse::CohesionAndSeparation ? "both" : "cohesion";
@@ -439,7 +442,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           auto candidate=retained_restart_submission(
               std::make_shared<const assembly::ActiveAssembly>(source->revise({})),saved,input.path,
               direct_targets ? field::PreparedMotion::DirectTarget : field::PreparedMotion::ForceVelocity,
-              response,profile.retained_rounding);
+              response,profile.retained_rounding,profile.retained_frame_transport);
           const auto candidate_limits=candidate.capacity.limits();
           auto candidate_source=candidate.source;
           auto candidate_resources=candidate.resources;

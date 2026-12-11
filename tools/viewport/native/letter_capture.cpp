@@ -189,14 +189,14 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
         if (saved && !seed)
           return viewport::retained_restart_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),*saved,input.path,
-              field::PreparedMotion::DirectTarget,input.response,input.rounding);
+              field::PreparedMotion::DirectTarget,input.response,input.rounding,input.frame_transport);
         if (initial_exposure || composed) {
           const std::vector<std::uint64_t> live = point_selection ? std::vector{*chosen}
                                                                 : std::vector<std::uint64_t>{};
           return viewport::retained_population_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
               input.insertion_slots,initial_exposure,field::PreparedMotion::DirectTarget,
-              field::NumericalProfile::retained(input.rounding),{},point_selection ? &live : nullptr,
+              field::NumericalProfile::retained(input.rounding,input.frame_transport),{},point_selection ? &live : nullptr,
               composed,input.response);
         }
         auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
@@ -402,6 +402,9 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
       throw viewport::UsageError("centroid streams and seed transfer require an exact composed publication");
     if (live && live->rounding==field::RetainedRounding::Directional && (!context || !context->composed))
       throw viewport::UsageError("directional rounding requires a composed retained publication");
+    if (live && live->frame_transport==field::RetainedFrameTransport::Requested &&
+        (!context || !context->composed))
+      throw viewport::UsageError("requested frame transport requires a composed retained publication");
     if (context && context->composed) {
       if (!letters.empty() || focus_byte || exposure || live->insertion_slots)
         throw viewport::UsageError("composed admission uses the configured warm publication");
