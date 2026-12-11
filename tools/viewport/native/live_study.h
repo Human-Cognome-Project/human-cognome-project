@@ -19,6 +19,7 @@ struct LiveStudyInput {
   std::optional<std::string> composed_surface{};
   std::optional<std::string> watch_snapshot{};
   field::RetainedResponse response{field::RetainedResponse::CentreOffset};
+  field::RetainedRounding rounding{field::RetainedRounding::NearestEven};
   bool transfer_seed{};
 };
 

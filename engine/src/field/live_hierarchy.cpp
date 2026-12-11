@@ -456,6 +456,12 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
   }
   Stmt *changed = b.get_int32(0), *attempted = b.get_int32(0);
   Stmt *valid = b.get_int32(1);
+  const bool directional = profile.retained_rounding == RetainedRounding::Directional;
+  const auto moved_coordinate = [&](Stmt *next, int axis) {
+    return directional ? b.create_cmp_ne(b.create_bit_cast(next, PrimitiveType::u32),
+                                         b.create_bit_cast(position[axis], PrimitiveType::u32))
+                       : b.create_cmp_ne(next, position[axis]);
+  };
   for (int axis = 0; axis < 3; ++axis) {
     Stmt *correction = b.create_div(b.create_local_load(sum[axis]), divisor);
     if (frames) {
@@ -468,18 +474,20 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     auto *target = b.create_add(position[axis], correction);
     if (!accepted)
       mark_nonfinite(b, a.stats, target, Errors, a.wide);
-    auto *rounded = profile.retained_float() ? publish_retained_float(b, target)
-                                             : publish_position(b, target, profile.body_fraction_bits);
+    auto *rounded = !profile.retained_float() ? publish_position(b, target, profile.body_fraction_bits)
+        : directional ? publish_retained_directional(b, position[axis], correction, target)
+                      : publish_retained_float(b, target);
     auto *next = b.create_select(advancing, rounded, position[axis]);
     if (accepted) {
       valid = b.create_logical_and(valid, supported_real(b,target,false));
       valid = b.create_logical_and(valid, supported_real(b,next,false));
     } else {
       mark_nonfinite(b, a.stats, next, Errors, a.wide);
-      changed = b.create_logical_or(changed, b.create_cmp_ne(next, position[axis]));
+      changed = b.create_logical_or(changed, moved_coordinate(next, axis));
     }
-    attempted = b.create_logical_or(attempted,
-        b.create_logical_and(advancing, b.create_cmp_ne(target, position[axis])));
+    if (!directional)
+      attempted = b.create_logical_or(attempted,
+          b.create_logical_and(advancing, b.create_cmp_ne(target, position[axis])));
     if (accepted)
       next_position[axis] = next;
     else
@@ -492,10 +500,12 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     write(b,position_work,cell(b,0,body),b.create_select(valid,b.get_int32(1),b.get_int32(-1)));
     for (int axis = 0; axis < 3; ++axis) {
       auto *next = b.create_select(valid,next_position[axis],position[axis]);
-      changed = b.create_logical_or(changed, b.create_cmp_ne(next, position[axis]));
+      changed = b.create_logical_or(changed, moved_coordinate(next, axis));
       write(b, a.bodies, cell(b, kPosX + axis, body), next);
     }
   }
+  if (directional)
+    attempted = changed;
   count(b, a.activity, Evaluated);
   {
     auto transition = b.get_if_guard(b.create_if(attempted), true);
