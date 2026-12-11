@@ -92,6 +92,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const bool independent=request.capacity.independent_fields();
   const bool direct_targets=request.capacity.direct_targets();
   const auto response=request.capacity.retained_response();
+  const auto profile=request.capacity.profile();
   const bool catalogue_edits=!independent && request.lod_alternative && !request.lod_alternative->initially_live.empty();
   const bool byte_focus=request.capacity.separate_membership_roots();
   auto limits=request.capacity.limits();
@@ -188,6 +189,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       capacities["potential_addresses"] = limits[field::Budget::Potential];
     }
     context.source["parameters"]["dt"]=parameters.dt;
+    if (composed && profile.retained_float())
+      context.source["parameters"]["retained_rounding"]=
+          profile.retained_rounding==field::RetainedRounding::Directional ? "directional" : "nearest-even";
     if (response!=field::RetainedResponse::CentreOffset) {
       context.source["parameters"]["centroid_streams"]=
           response==field::RetainedResponse::CohesionAndSeparation ? "both" : "cohesion";
@@ -434,7 +438,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             throw UsageError("saved profile differs from the open catalogue");
           auto candidate=retained_restart_submission(
               std::make_shared<const assembly::ActiveAssembly>(source->revise({})),saved,input.path,
-              direct_targets ? field::PreparedMotion::DirectTarget : field::PreparedMotion::ForceVelocity,response);
+              direct_targets ? field::PreparedMotion::DirectTarget : field::PreparedMotion::ForceVelocity,
+              response,profile.retained_rounding);
           const auto candidate_limits=candidate.capacity.limits();
           auto candidate_source=candidate.source;
           auto candidate_resources=candidate.resources;

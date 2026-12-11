@@ -28,6 +28,7 @@ void help() {
       "Use save FILE and load FILE for composed V5 checkpoints with ordinary bindings. A fresh receiver uses --load FILE with the same composed_recipe pin.\n"
       "--seed-from FILE transfers a verified folded tick-zero pose to a new scale on the same pinned composition.\n"
       "--centroid-streams cohesion|both selects distance-dependent responses for a composed retained study.\n"
+      "--retained-rounding nearest-even|directional selects completed-coordinate rounding for a composed retained study.\n"
       "Retained populations publish direct targets.\n"
       "--cuda requests CUDA for ordinary retained FP32 populations with bulk transfers.\n"
       "--watch-dir DIR publishes the latest completed observation for the browser.\n"
@@ -56,6 +57,7 @@ int main(int argc, char **argv) {
     bool paused=false;
     bool transfer_seed=false;
     auto response=field::RetainedResponse::CentreOffset;
+    std::optional<field::RetainedRounding> rounding;
     Preset preset=Preset::EditableEnglish;
     std::optional<viewport::ResponseRequest> responses;
     for (int i=1; i<argc; ++i) {
@@ -90,6 +92,12 @@ int main(int argc, char **argv) {
         else if (value=="both") response=field::RetainedResponse::CohesionAndSeparation;
         else throw std::invalid_argument("--centroid-streams expects cohesion or both");
       }
+      else if (arg=="--retained-rounding" && i+1<argc && !rounding) {
+        const std::string_view value=argv[++i];
+        if (value=="nearest-even") rounding=field::RetainedRounding::NearestEven;
+        else if (value=="directional") rounding=field::RetainedRounding::Directional;
+        else throw std::invalid_argument("--retained-rounding expects nearest-even or directional");
+      }
       else if (arg == "--composed-surface" && i+1<argc && !composed_surface) composed_surface=argv[++i];
       else if (arg == "--response-work-limit" && i+1<argc)
         responses=viewport::ResponseRequest{viewport::parse_count("--response-work-limit",argv[++i],0,UINT64_MAX)};
@@ -115,6 +123,8 @@ int main(int argc, char **argv) {
     if (load_file && preset!=Preset::Retained) throw std::invalid_argument("--load requires --retained");
     if (response!=field::RetainedResponse::CentreOffset && preset!=Preset::Retained)
       throw std::invalid_argument("--centroid-streams requires --retained");
+    if (rounding && preset!=Preset::Retained)
+      throw std::invalid_argument("--retained-rounding requires --retained");
     if (composed_surface && (preset!=Preset::Retained || load_file))
       throw std::invalid_argument("--composed-surface requires a fresh retained composed study");
     if (focus_byte && letters.empty() && !load_file) throw std::invalid_argument("--focus-byte requires a retained letter catalogue");
@@ -130,6 +140,7 @@ int main(int argc, char **argv) {
     run.composed_surface=std::move(composed_surface);
     run.watch_snapshot=std::move(watch_snapshot);
     run.response=response;
+    run.rounding=rounding.value_or(field::RetainedRounding::NearestEven);
     run.transfer_seed=transfer_seed;
     if (period) run.period=*period;
     run.running=!paused && (period || (command_file.empty() && isatty(STDIN_FILENO)));

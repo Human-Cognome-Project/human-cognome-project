@@ -450,6 +450,14 @@ returned by each field at the preceding completed tick. Select the mode each
 time the study opens. In both modes the kernel evaluates inverse-square
 displacement in each field's units and publishes a common-frame FP32 target.
 
+Use `--retained-rounding directional` for the signed movement trial. Positive
+net requests round the completed coordinate up to the next representable
+bit-0-clear value when needed. Negative requests round down. An exact retained
+target publishes directly and a zero request holds the accepted coordinate.
+`--retained-rounding nearest-even` selects the default comparison.
+Observations record the selected rule in `source.parameters.retained_rounding`.
+Select the rule again when reopening a V5 checkpoint.
+
 To compare different explicit scales, use `--seed-from FILE` with the new
 composed recipe configured and the original exact pin in `seed_recipe`,
 using the same selection and revision format. The operator reads that pin and

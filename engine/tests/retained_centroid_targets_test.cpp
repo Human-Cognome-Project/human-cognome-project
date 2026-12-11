@@ -13,6 +13,7 @@
 #include "engine/transfer.h"
 #include "field/cascade_source.h"
 #include "field/field.h"
+#include "field/numeric_ir.h"
 #include "field/prepared_storage.h"
 #include "field/tick_execution.h"
 #ifdef HCP_HAS_VIEWPORT
@@ -492,12 +493,172 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   return trace;
 }
 
-float retained(float value) {
+std::uint32_t word(float value) {
   std::uint32_t bits{};
-  std::memcpy(&bits,&value,sizeof(bits));
-  bits=(bits+((bits>>1)&1U))&0xfffffffeU;
-  std::memcpy(&value,&bits,sizeof(value));
+  std::memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
+float coordinate(std::uint32_t bits) {
+  float value;
+  std::memcpy(&value, &bits, sizeof(value));
   return value;
+}
+
+float retained(float value) {
+  const auto bits = word(value);
+  return coordinate((bits + ((bits >> 1) & 1U)) & 0xfffffffeU);
+}
+
+void rounding_control(engine::Runtime &runtime) {
+  using namespace taichi::lang;
+  using engine::Param;
+  struct Case {
+    std::string name;
+    std::uint32_t start, request, ordinary, directed;
+  };
+  const std::array<Case,12> positive{{
+      {"absorbed_up", 0x3f800002U, 0x33000000U, 0x3f800002U, 0x3f800004U},
+      {"absorbed_down", 0x3f800002U, 0xb3000000U, 0x3f800002U, 0x3f800000U},
+      {"odd_up", 0x3f800002U, 0x34000000U, 0x3f800003U, 0x3f800004U},
+      {"odd_down", 0x3f800002U, 0xb4000000U, 0x3f800001U, 0x3f800000U},
+      {"exact_up", 0x3f800002U, 0x34800000U, 0x3f800004U, 0x3f800004U},
+      {"exact_down", 0x3f800002U, 0xb4800000U, 0x3f800000U, 0x3f800000U},
+      {"zero", 0x3f800002U, 0, 0x3f800002U, 0x3f800002U},
+      {"past_ordinary", 0x33800000U, 0x3f800000U, 0x3f800000U, 0x3f800002U},
+      {"ordinary_ahead", 0x34600000U, 0x3f800000U, 0x3f800002U, 0x3f800002U},
+      {"binade", 0x3f800000U, 0xb2800000U, 0x3f800000U, 0x3f7ffffeU},
+      {"subnormal", 0, 1, 0, 2},
+      {"subnormal_addend", 0x00800000U, 7, 0x00800007U, 0x00800008U},
+  }};
+  std::vector<Case> cases;
+  for (const auto &c : positive) {
+    cases.push_back(c);
+    constexpr auto sign = 0x80000000U;
+    cases.push_back({c.name + "_mirrored", c.start ^ sign, c.request ^ sign,
+                     c.ordinary ^ sign, c.directed ^ sign});
+  }
+  cases.insert(cases.end(), {
+      {"cancel_to_zero", 0x3f800000U, 0xbf800000U, 0, 0},
+      {"subnormal_difference", 0x80800000U, 0x00800002U, 0, 2},
+      {"across_zero", 0xbf800000U, 0x3fc00000U, 0x3f000000U, 0x3f000000U},
+      {"negative_zero_hold", 0x80000000U, 0, 0, 0x80000000U},
+      // Exact recorded tick-313 inputs for Bulgarian З, occurrence 1047.
+      {"bulgarian_x", 0xc633b2a4U, 0x27f68c4cU, 0xc633b2a4U, 0xc633b2a2U},
+      {"bulgarian_y", 0x450a3a92U, 0xa6bd9c50U, 0x450a3a92U, 0x450a3a90U},
+      {"bulgarian_z", 0x4744ce70U, 0xa90703e4U, 0x4744ce70U, 0x4744ce6eU},
+  });
+  const auto count = int(cases.size());
+  std::vector<std::array<std::uint32_t,2>> input;
+  for (const auto &c : cases)
+    input.push_back({c.start,c.request});
+  std::vector<std::array<std::uint32_t,3>> result(count);
+  Ndarray source(&runtime.program(), PrimitiveType::u32, {count,2});
+  Ndarray output(&runtime.program(), PrimitiveType::u32, {count,3});
+  engine::upload(source, input.data(), input.size()*sizeof(input[0]));
+  IRBuilder b;
+  auto *a = b.create_ndarray_arg_load({0}, PrimitiveType::u32, 2, 0);
+  auto *o = b.create_ndarray_arg_load({1}, PrimitiveType::u32, 2, 0);
+  auto *loop = b.create_range_for(b.get_int32(0), b.get_int32(count), false, 1);
+  {
+    auto scope = b.get_loop_guard(loop);
+    auto *i = b.get_loop_index(loop);
+    const auto arg = [&](int col) {
+      return b.create_bit_cast(b.create_global_load(b.create_external_ptr(a,{i,b.get_int32(col)})),
+                               PrimitiveType::f32);
+    };
+    auto *start = arg(0), *request = arg(1);
+    auto *ordinary = b.create_add(start,request);
+    const auto write = [&](int col, Stmt *v) {
+      b.create_global_store(b.create_external_ptr(o,{i,b.get_int32(col)}),
+                            b.create_bit_cast(v,PrimitiveType::u32));
+    };
+    write(0,ordinary);
+    write(1,detail::publish_retained_float(b,ordinary));
+    write(2,detail::publish_retained_directional(b,start,request,ordinary));
+  }
+  engine::CompiledKernel kernel(runtime,"retained_directional_rounding_control",b.extract_ir(),
+      {Param::array(PrimitiveType::u32,2),Param::array(PrimitiveType::u32,2)},engine::MathMode::Strict);
+  auto call = kernel.invocation(false);
+  auto &ctx = call.get();
+  ctx.set_arg_ndarray({0},source);
+  ctx.set_arg_ndarray({1},output);
+  kernel.launch(ctx);
+  runtime.synchronize();
+  engine::readback(output,result.data(),result.size()*sizeof(result[0]));
+  for (int i=0; i<count; ++i) {
+    const auto &c = cases[i];
+    const auto &bits = result[i];
+    std::cout << "rounding_case=" << c.name << std::hex << " start=" << c.start
+              << " request=" << c.request << " ordinary=" << bits[0]
+              << " nearest_even=" << bits[1] << " directional=" << bits[2] << std::dec << '\n';
+    // CUDA flushes this input before ordinary addition. The CPU sum is normal.
+    const auto ordinary = runtime.on_cuda() && c.name.find("subnormal_addend") == 0
+        ? c.start : c.ordinary;
+    check(bits[0] == ordinary && bits[1] == word(retained(coordinate(ordinary))) &&
+          bits[2] == c.directed, "signed coordinate publication differed from the control");
+  }
+}
+
+void weak_movement_control(engine::Runtime &runtime, RetainedRounding rounding) {
+  constexpr auto mode=PreparedHierarchyMode::IndependentFields;
+  constexpr auto motion=PreparedMotion::DirectTarget;
+  // A symmetric inclusive field keeps its centre fixed. Accepted particle
+  // movement must keep both receivers active across subsequent weak ticks.
+  constexpr auto response=RetainedResponse::Cohesion;
+  const auto profile=NumericalProfile::retained(rounding);
+  auto limits=capacity(1,false,2).limits();
+  limits[Budget::ScratchBytes]=detail::PreparedStorage::required_scratch(
+      limits,runtime.on_cuda(),profile,mode,motion,true,response)+32*1024*1024;
+  Harness h(runtime,PreparedCapacity(limits,profile,mode,motion,true,response));
+  const std::array<FrameAnchor,2> starts{{{50382.4375,0,0},{-50382.4375,0,0}}};
+  const std::array<PlacementIntrinsic,2> intrinsic{{{0,0,1,0,{}},{1,1,1,0,{}}}};
+  std::vector<UpdateCommand> commands(5);
+  std::array<LiveRefreshContribution,2> rows;
+  for (int i=0; i<2; ++i) {
+    commands[i].operation=UpdateOp::DefineParticle;
+    commands[i].address=i;
+    commands[i].exact_mass=1;
+    auto &edge=commands[3+i];
+    edge.operation=UpdateOp::InsertParticipation;
+    edge.first=UpdateRef::pending(i);
+    edge.second=UpdateRef::pending(2);
+    edge.position=edge.ordinal=i;
+    edge.exact_count=1;
+    edge.share=1;
+    rows[i]={edge.first,{},3+i};
+  }
+  commands[2].operation=UpdateOp::DefineField;
+  commands[2].address=0;
+  LiveRefreshNode field;
+  field.field_command=2;
+  field.comparison=1;
+  field.calculation=field.storage=Real::F32;
+  field.retained_fraction_bits=23;
+  field.units=2;
+  field.cohort_count=rows.size();
+  const LiveRefreshSpec hierarchy{&field,1,nullptr,0,rows.data(),rows.size()};
+  const auto opened=testing::TickExecutionAccess::admit(h,commands,intrinsic,starts,hierarchy,true);
+  check(opened.status==UpdateStatus::Ok,"weak mirrored field failed to open");
+  const bool directed=rounding==RetainedRounding::Directional;
+  for (int i=1; i<=4; ++i) {
+    const auto advanced=h.tick_prepared(opened.generation,{});
+    check(advanced.status==TickStatus::Ok && advanced.positions &&
+          advanced.completed_ticks==std::uint64_t(i),"weak mirrored tick failed");
+    check(advanced.positions->changed==(directed ? 2U : 0U) &&
+          h.demand().particles_moved==(directed ? 2U : 0U),"weak movement activity differed");
+    if (directed)
+      check(h.demand().particles_evaluated==2,"a weak receiver stopped evaluating");
+    h.inspect_prepared();
+    std::array<float,2> x{};
+    for (const auto &body : h.prepared_storage().particle_headers)
+      if (body.record>=0) x.at(body.address)=h.supplied_position(0,body.record);
+    const auto expected=50382.4375f-(directed ? i*0.0078125f : 0.f);
+    check(x[0]==expected && x[1]==-expected,"mirrored weak movement drifted or skipped a retained step");
+    std::cout << "weak_rounding=" << (directed ? "directional" : "nearest-even") << " tick=" << i
+              << " positive=" << std::hexfloat << x[0] << " negative=" << x[1] << std::defaultfloat
+              << " evaluated=" << h.demand().particles_evaluated << '\n';
+  }
 }
 
 void stream_control(engine::Runtime &runtime, float units, RetainedResponse response) {
@@ -674,6 +835,9 @@ int main(int argc, char **argv) {
     check(argc == 1 || settings.cuda, "expected --cuda or no arguments");
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    rounding_control(runtime);
+    weak_movement_control(runtime,RetainedRounding::NearestEven);
+    weak_movement_control(runtime,RetainedRounding::Directional);
     control(runtime, Control::Independent, 8);
     const auto positive = control(runtime, Control::Carried, 8);
     check(positive == control(runtime, Control::Carried, 8, true),
