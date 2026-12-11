@@ -23,8 +23,10 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(ledger['entries']['language:en'], '02.00.00.00.00')
         self.assertEqual(ledger['entries']['alphabet:en'], '02.00.00.00.01')
         self.assertEqual(ledger['entries']['punctuation:en'], '02.00.00.00.02')
-        self.assertEqual(ledger['reserved_frames'], ['02.00.zz', '02.0z.zz'])
-        self.assertEqual(len(ledger['entries']), 92)
+        self.assertEqual(len(ledger['reserved_frames']), 13)
+        self.assertEqual(ledger['entries']['family:germanic'], '02.00.zz.00.00')
+        self.assertEqual(ledger['entries']['family:indo-european'], '02.0z.zz.00.00')
+        self.assertEqual(len(ledger['entries']), 122)
         self.assertEqual(allocate(self.manifest, self.mapping, ledger), ledger)
 
     def test_existing_component_does_not_move_when_order_changes(self):
@@ -84,7 +86,7 @@ class AllocationTests(unittest.TestCase):
         ledger = allocate(self.manifest, self.mapping)
         core = expected_definitions(self.manifest)
         rows, children = batch_rows(self.manifest, ledger, core)
-        self.assertEqual(len(rows['token']), 92)
+        self.assertEqual(len(rows['token']), 122)
         self.assertEqual(len(rows['token_parent']), 84)
         self.assertEqual(len(children), 84)
         self.assertTrue(all(r[-1] is None for r in rows['token_parent']))

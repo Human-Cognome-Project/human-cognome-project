@@ -16,9 +16,9 @@ Both are gzip-compressed plain SQL from `pg_dump --no-owner --no-privileges`;
 Git LFS stores the compressed payloads. The source core export SHA256 is
 `4408fd55e8884efa6a1b575b7e317aea17bdea922b09fab193cf9f7f65456dc8`.
 [COUNTS.json](COUNTS.json) records seed/map/ledger/payload hashes, counts and
-order-independent row digest sums. [The retained ledger](../../../linguistics/letter-seed-ledger.json)
+order-independent row digest sums. [The retained ledger](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c7247eb5046dbece106f00723ce7cffcfbb9b888/data/linguistics/letter-seed-ledger.json)
 maps every symbolic seed identity to its accepted address; the
-[acceptance report](../../../linguistics/population-validation.json) covers all checks.
+[acceptance report](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c7247eb5046dbece106f00723ce7cffcfbb9b888/data/linguistics/population-validation.json) covers all checks.
 
 | Table | Core before | Core after | Linguistics |
 |---|---:|---:|---:|

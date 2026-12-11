@@ -21,6 +21,8 @@ from unicode_values import ALPHABET, pair
 from validate_core import expected_definitions
 
 ROOT = Path(__file__).resolve().parents[2]
+INITIAL_MAP_SHA256 = '194f9e8bc8c1068479a7785f3908a63f65e445b91e191d844edbc1bc6088996b'
+INITIAL_BROADER_GROUPS = {'family:germanic', 'family:indo-european'}
 TABLES = ('token', 'token_parent', 'token_child', 'members', 'member_of')
 TARGET_FK = {'core': ('token_child', 'token_child_child_token_id_fkey'),
              'linguistics': ('token_parent', 'token_parent_parent_token_id_fkey')}
@@ -93,6 +95,10 @@ def address(value, root='02', width=5):
     return parts
 
 
+def broader_frames(groups):
+    return sorted({'.'.join(address(a)[:3]) for a in groups.values()})
+
+
 def allocate(manifest, mapping, previous=None):
     validate_manifest(manifest)
     if mapping['namespace'] != '02' or mapping['word_component_couplet'] != '00':
@@ -106,13 +112,26 @@ def allocate(manifest, mapping, previous=None):
         raise ValueError('Duplicate language frame')
     for prefix in prefixes.values():
         address(prefix, width=3)
-    reserved = sorted({'.'.join(address(a)[:3]) for a in mapping['broader_group_addresses'].values()})
+    groups = mapping['broader_group_addresses']
+    if len(set(groups.values())) != len(groups):
+        raise ValueError('Duplicate broader-group address')
+    reserved = broader_frames(groups)
     if set(prefixes.values()) & set(reserved):
         raise ValueError('Language frame consumes reserved broader-group frame')
     ledger = {'format': 'hcp-letter-seed-ledger-v1', 'map_sha256': digest(mapping),
               'reserved_frames': reserved, 'entries': {}}
+    retained_groups = groups
     if previous is not None:
-        if any(previous.get(k) != ledger[k] for k in ('format', 'map_sha256', 'reserved_frames')):
+        previous_hash = previous.get('map_sha256')
+        if previous_hash != ledger['map_sha256']:
+            # The reviewed revision adds only broader anchors. Reconstruct the
+            # original map so all its frames and slots remain independently pinned.
+            retained_groups = {k: a for k, a in groups.items() if k in INITIAL_BROADER_GROUPS}
+            original = dict(mapping, broader_group_addresses=retained_groups)
+            if previous_hash != INITIAL_MAP_SHA256 or digest(original) != previous_hash:
+                raise ValueError('Ledger does not match reviewed address map')
+        if (previous.get('format') != ledger['format']
+                or previous.get('reserved_frames') != broader_frames(retained_groups)):
             raise ValueError('Ledger does not match reviewed address map')
         ledger['entries'] = dict(previous['entries'])
     entries = ledger['entries']
@@ -121,8 +140,10 @@ def allocate(manifest, mapping, previous=None):
     # Validate retained entries too, including entries absent from this batch.
     for key, rendered in entries.items():
         parts = address(rendered)
-        if key in mapping['broader_group_addresses']:
-            wanted = mapping['broader_group_addresses'][key]
+        if key in groups:
+            if key not in retained_groups:
+                raise ValueError('Prior ledger contains an unallocated broader-group anchor')
+            wanted = retained_groups[key]
         elif key.startswith('linguistics:'):
             locale = key.split(':')[1]
             wanted = prefixes[locale] + '.00.' + parts[-1]
@@ -130,8 +151,6 @@ def allocate(manifest, mapping, previous=None):
                 raise ValueError('Ledger component consumes grouping slot')
         else:
             kind, locale = key.split(':')
-            if kind == 'language':
-                kind = 'language'
             wanted = prefixes[locale] + '.00.' + mapping['reserved_component_slots'][kind]
         if rendered != wanted:
             raise ValueError('Ledger entry changed its accepted frame/slot')
@@ -143,8 +162,8 @@ def allocate(manifest, mapping, previous=None):
         entries[key] = rendered
     for group in manifest['groups']:
         key = group['key']
-        if key in mapping['broader_group_addresses']:
-            rendered = mapping['broader_group_addresses'][key]
+        if key in groups:
+            rendered = groups[key]
         else:
             kind, locale = key.split(':')
             rendered = prefixes[locale] + '.00.' + mapping['reserved_component_slots'][kind]
