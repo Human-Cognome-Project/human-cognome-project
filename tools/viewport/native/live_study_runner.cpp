@@ -91,6 +91,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const auto catalogue=request.bindings.bodies;
   const bool independent=request.capacity.independent_fields();
   const bool direct_targets=request.capacity.direct_targets();
+  const auto response=request.capacity.retained_response();
   const bool catalogue_edits=!independent && request.lod_alternative && !request.lod_alternative->initially_live.empty();
   const bool byte_focus=request.capacity.separate_membership_roots();
   auto limits=request.capacity.limits();
@@ -187,6 +188,11 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       capacities["potential_addresses"] = limits[field::Budget::Potential];
     }
     context.source["parameters"]["dt"]=parameters.dt;
+    if (response!=field::RetainedResponse::CentreOffset) {
+      context.source["parameters"]["centroid_streams"]=
+          response==field::RetainedResponse::CohesionAndSeparation ? "both" : "cohesion";
+      context.source["parameters"]["centroid_stream_strength"]=field::centroid_stream_strength;
+    }
     context.source["last_tick_dt"]=last_tick_dt ? Json(*last_tick_dt) : Json(nullptr);
     result["dt"]=parameters.dt;
     result["pace_ms"]=period.count();
@@ -428,7 +434,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
             throw UsageError("saved profile differs from the open catalogue");
           auto candidate=retained_restart_submission(
               std::make_shared<const assembly::ActiveAssembly>(source->revise({})),saved,input.path,
-              direct_targets ? field::PreparedMotion::DirectTarget : field::PreparedMotion::ForceVelocity);
+              direct_targets ? field::PreparedMotion::DirectTarget : field::PreparedMotion::ForceVelocity,response);
           const auto candidate_limits=candidate.capacity.limits();
           auto candidate_source=candidate.source;
           auto candidate_resources=candidate.resources;

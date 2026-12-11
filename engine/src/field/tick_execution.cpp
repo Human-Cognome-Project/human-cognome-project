@@ -310,6 +310,7 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
              n = std::max<std::uint64_t>(l[Budget::CascadeNodes], 1);
   const bool live = l[Budget::LiveResponses] != 0;
   const bool point = capacity.direct_targets();
+  const bool peers = capacity.separates_peers();
   const auto add = [&](const char *name, std::uint64_t count,
                        std::size_t bytes) {
     if (count > SIZE_MAX / bytes)
@@ -333,6 +334,8 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
     add("tick-private-geometry-focus", 8, profile.bytes());
     add("tick-geometry-control", 3, sizeof(Geometry));
   }
+  if (peers)
+    add("tick-peer-candidate",3*l[Budget::LiveResponses],profile.bytes());
   add("tick-validation", 2, sizeof(std::int64_t));
   if (capacity.owned_positions()) {
     add("tick-position-output", p, sizeof(std::array<std::int32_t,4>));
@@ -345,9 +348,9 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
     }
   }
   add("tick-fixed-owner-control", 1, sizeof(TickExecution));
-  add("tick-copy-binding-descriptors", point ? 11 : 21, sizeof(CopySlot));
+  add("tick-copy-binding-descriptors", (point ? 11 : 21) + peers, sizeof(CopySlot));
   add("tick-native-array-control", (live ? 52 : 47) -
-      (point ? 2*GeometryArrayCount + 14 : 0),
+      (point ? 2*GeometryArrayCount + 14 : 0) + peers,
       sizeof(Ndarray) + 4 * sizeof(int));
 }
 
@@ -398,7 +401,7 @@ TickExecution::TickExecution(Harness &h)
   auto &r = *h.runtime_;
   const int p = std::max(h.particles_, 1), g = std::max(h.groups_, 1);
   const bool point = h.prepared_->capacity.direct_targets();
-  copies_.reserve(point ? 11 : 21);
+  copies_.reserve((point ? 11 : 21) + h.prepared_->capacity.separates_peers());
   const auto f = h.real_type(), i = PrimitiveType::i32;
   if (h.prepared_->capacity.owned_positions()) {
     values_[Bodies] = allocate(r,f,2,kPositionComponents,p);
@@ -451,6 +454,8 @@ TickExecution::TickExecution(Harness &h)
       add(id, input, nullptr, type, item[2], item[3],
           id == HierarchyCounters ? 10 : n);
     }
+    if (auto *peers=tree.peer_returns())
+      add(Peers,peers,nullptr,PrimitiveType::f32,2,3,peers->shape.at(1));
     hierarchy_ =
         tree.build_kernels(selection_.particles(), selection_.centroids(),
                            bool(position_work_));
@@ -1014,6 +1019,11 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
     }
     if (frames)
       ctx.set_arg_ndarray({26}, *frames);
+    if (values_[Peers] && phase!=2) {
+      const int peer_argument=phase==1 ? (position_work_ ? 25 : 23)
+                                     : (frames ? 29 : position_work_ ? 26 : 23);
+      ctx.set_arg_ndarray({peer_argument},*values_[Peers]);
+    }
     if (current_) {
       ctx.set_arg_ndarray({19}, *current_->arrays[Pairs]);
       ctx.set_arg_ndarray({20}, *contact_csr_[0]);
@@ -1344,8 +1354,8 @@ std::array<const Kernel *, 31> TickExecution::qualification_kernels() const {
   return out;
 }
 
-std::array<const Ndarray *, 46> TickExecution::qualification_surfaces() const {
-  std::array<const Ndarray *, 46> out{};
+std::array<const Ndarray *, 47> TickExecution::qualification_surfaces() const {
+  std::array<const Ndarray *, 47> out{};
   int n = 0;
   for (const auto &value : values_)
     out[n++] = value.get();

@@ -201,6 +201,8 @@ Prepared Toolbox::prepare(Bundle request,
     throw Unauthorized("bundle owner");
   request.owner = context_.instance;
   request.creator = context_.actor;
+  if (request.recipe_version == 3)
+    apply_default_composed_units(request);
   Prepared candidate;
   candidate.preparer_ = context_;
   Transaction tx(*pg_, true);

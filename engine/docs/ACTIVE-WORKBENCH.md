@@ -43,7 +43,8 @@ memberships, and the recorded geometry. It declares folded letter roots and
 their inactive character and byte paths. A direct one-byte character uses
 the recorded edge from the letter. A multibyte character has its own prefix
 before each byte. This control gives the letter and intervening character
-the owning node at 64 units and the exposed bytes the finer node at 1 unit.
+the owning node at 2 units and the exposed bytes the finer node at 1 unit.
+Existing publications with the 64-unit binding keep their explicit units.
 The definitions retain the construction below the declared byte bindings.
 
 Use an isolated copy of the qualified Warm v2 catalogue store. The

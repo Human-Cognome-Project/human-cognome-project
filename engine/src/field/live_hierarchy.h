@@ -76,11 +76,13 @@ struct LiveRefreshRecipient {
   UpdateRef particle;
   // A contextual receiving share whose source is represented by another row.
   std::uint64_t receiving_count{};
+  UpdateRef source{}; // The body representing this share in the field packet.
 };
 // Existing fields use CascadeNode::field. A pending owner instead names a
 // DefineField command and leaves field empty.
 struct LiveRefreshNode : CascadeNode {
   int field_command{-1};
+  float units{1};
 };
 struct LiveRefreshContribution {
   UpdateRef occurrence;
@@ -156,6 +158,7 @@ class LiveHierarchy {
   std::uint64_t node_count() const;
   std::uint64_t reference_count() const;
   const taichi::lang::Ndarray *frame_bindings() const;
+  taichi::lang::Ndarray *peer_returns() const;
   int frame_depth() const;
   int frame_count() const;
   void retag_generation(std::uint64_t);

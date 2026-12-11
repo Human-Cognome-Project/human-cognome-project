@@ -77,7 +77,7 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
   const auto &limits = resident.limits();
   const auto scratch = field::detail::PreparedStorage::required_scratch(
       limits,false,resident.profile(),resident.hierarchy_mode(),
-      resident.motion(),resident.owned_positions());
+      resident.motion(),resident.owned_positions(),resident.retained_response());
   if (scratch > limits[field::Budget::ScratchBytes]) {
     out.preparation_status = detail::AdmissionPlanStatus::CapacityExhausted;
     out.failure = {field::Budget::ScratchBytes,scratch,limits[field::Budget::ScratchBytes]};
@@ -207,7 +207,7 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
   } else if (previous!=executions_.end()) return out;
   if (request.capacity.profile().retained_float())
     request.capacity = field::PreparedCapacity(request.capacity.limits(),request.capacity.profile(),
-        request.capacity.hierarchy_mode(),request.capacity.motion(),true);
+        request.capacity.hierarchy_mode(),request.capacity.motion(),true,request.capacity.retained_response());
   auto resident = request.capacity;
   if (const auto &extent = request.opening_extent) {
     using field::Budget;

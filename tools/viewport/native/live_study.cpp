@@ -26,6 +26,8 @@ void help() {
       "--composed-surface FILE declares the field roles and optional role-qualified focus for that study.\n"
       "Use expand ENTRY PATH [PATH ...] and refold ENTRY on that live study. A dot selects the root path.\n"
       "Use save FILE and load FILE for composed V5 checkpoints with ordinary bindings. A fresh receiver uses --load FILE with the same composed_recipe pin.\n"
+      "--seed-from FILE transfers a verified folded tick-zero pose to a new scale on the same pinned composition.\n"
+      "--centroid-streams cohesion|both selects distance-dependent responses for a composed retained study.\n"
       "Retained populations publish direct targets.\n"
       "--cuda requests CUDA for ordinary retained FP32 populations with bulk transfers.\n"
       "--watch-dir DIR publishes the latest completed observation for the browser.\n"
@@ -52,6 +54,8 @@ int main(int argc, char **argv) {
     std::optional<double> dt;
     std::optional<std::chrono::milliseconds> period;
     bool paused=false;
+    bool transfer_seed=false;
+    auto response=field::RetainedResponse::CentreOffset;
     Preset preset=Preset::EditableEnglish;
     std::optional<viewport::ResponseRequest> responses;
     for (int i=1; i<argc; ++i) {
@@ -76,7 +80,16 @@ int main(int argc, char **argv) {
       else if (arg == "--focus-byte" && i+1<argc && !focus_byte) focus_byte=argv[++i];
       else if (arg == "--insertion-slots" && i+1<argc && !insertion_slots)
         insertion_slots=viewport::parse_count("--insertion-slots",argv[++i],0,UINT64_MAX);
-      else if (arg == "--load" && i+1<argc && !load_file) load_file=argv[++i];
+      else if ((arg == "--load" || arg == "--seed-from") && i+1<argc && !load_file) {
+        load_file=argv[++i];
+        transfer_seed=arg=="--seed-from";
+      }
+      else if (arg=="--centroid-streams" && i+1<argc && response==field::RetainedResponse::CentreOffset) {
+        const std::string value=argv[++i];
+        if (value=="cohesion") response=field::RetainedResponse::Cohesion;
+        else if (value=="both") response=field::RetainedResponse::CohesionAndSeparation;
+        else throw std::invalid_argument("--centroid-streams expects cohesion or both");
+      }
       else if (arg == "--composed-surface" && i+1<argc && !composed_surface) composed_surface=argv[++i];
       else if (arg == "--response-work-limit" && i+1<argc)
         responses=viewport::ResponseRequest{viewport::parse_count("--response-work-limit",argv[++i],0,UINT64_MAX)};
@@ -100,6 +113,8 @@ int main(int argc, char **argv) {
     if (settings.cuda && (preset!=Preset::Retained || path!=field::HostPath::BulkCopy))
       throw std::invalid_argument("--cuda requires --retained with bulk transfers");
     if (load_file && preset!=Preset::Retained) throw std::invalid_argument("--load requires --retained");
+    if (response!=field::RetainedResponse::CentreOffset && preset!=Preset::Retained)
+      throw std::invalid_argument("--centroid-streams requires --retained");
     if (composed_surface && (preset!=Preset::Retained || load_file))
       throw std::invalid_argument("--composed-surface requires a fresh retained composed study");
     if (focus_byte && letters.empty() && !load_file) throw std::invalid_argument("--focus-byte requires a retained letter catalogue");
@@ -114,6 +129,8 @@ int main(int argc, char **argv) {
     run.insertion_slots=insertion_slots.value_or(0);
     run.composed_surface=std::move(composed_surface);
     run.watch_snapshot=std::move(watch_snapshot);
+    run.response=response;
+    run.transfer_seed=transfer_seed;
     if (period) run.period=*period;
     run.running=!paused && (period || (command_file.empty() && isatty(STDIN_FILENO)));
     if (preset==Preset::Retained) {

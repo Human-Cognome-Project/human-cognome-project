@@ -691,7 +691,8 @@ assembly::PreparedStudySubmission retained_population_submission(
     std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure,
     field::PreparedMotion motion, field::NumericalProfile profile,
     const std::vector<assembly::PreparedRootClone> &initial_clones,
-    const std::vector<std::uint64_t> *initially_live,bool composed_organizers) {
+    const std::vector<std::uint64_t> *initially_live,bool composed_organizers,
+    field::RetainedResponse response) {
   using namespace assembly;
   using field::Budget;
   constexpr std::uint64_t address_axis = 1u<<30;
@@ -899,7 +900,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   }
   constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
-      limits,false,profile,mode,motion,profile.retained_float()) + 256*1024*1024;
+      limits,false,profile,mode,motion,profile.retained_float(),response) + 256*1024*1024;
   const auto command_limit = std::max(batch, commands);
   if (profile.retained_float() && command_limit > opening_commands) {
     // During growth, the previous and requested host arrays briefly coexist.
@@ -908,7 +909,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   }
   const auto metadata_bytes = 2*1024*1024 + 2048*(reserved_rows+recipe.tools.size());
   PreparedStudySubmission request{std::move(source),std::move(primary.binding),
-      field::PreparedCapacity(limits,profile,mode,motion),
+      field::PreparedCapacity(limits,profile,mode,motion,false,response),
       std::make_shared<detail::ReservationDomain>(
           detail::ReservationBudget{metadata_bytes,metadata_bytes})};
   request.path = path;

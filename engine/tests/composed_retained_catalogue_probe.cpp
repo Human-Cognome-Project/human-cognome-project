@@ -34,9 +34,8 @@ Bundle study_recipe(const Bundle &catalogue, std::vector<ToolRef> &roots) {
   recipe.ref = {new_uuid(), new_uuid()};
   recipe.recipe_version = 3;
   recipe.geometry = catalogue.geometry;
-  // This control keeps the effective v2 units for letters and bytes. A
-  // multibyte character shares the letter's owning level in this study.
-  recipe.nodes = {{-1, ScaleRole::Root, 1.}, {0, ScaleRole::PrimaryStep, 64.}};
+  // A multibyte character shares the letter's owning level in this study.
+  recipe.nodes = {{-1, ScaleRole::Root}, {0, ScaleRole::PrimaryStep}};
   for (const auto &selection : catalogue.selections) {
     const auto entry = selection.entry;
     const auto &root = *legacy.at({entry, {}});
@@ -98,6 +97,8 @@ int main(int argc, char **argv) {
       require(published.recipe_version == 3 && published.structural_occurrences.size() == paths &&
           published.selections.size() == roots.size() && published.tools.size() == acquired.bundle.tools.size(),
           "published definition or occurrence count differs");
+      require(published.nodes.size()==2 && published.nodes[0].units==1. && published.nodes[1].units==2.,
+          "published catalogue did not bind the default composed scale");
       std::map<warm::ObjectKey, const warm::Tool *> old;
       for (const auto &tool : acquired.bundle.tools) old.emplace(tool.ref.object, &tool);
       for (const auto &tool : published.tools) {

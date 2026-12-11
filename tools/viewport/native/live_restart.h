@@ -52,6 +52,8 @@ void read_retained_recovery(RetainedRestart &);
 void verify_retained_catalogue(const RetainedRestart &, const warm::Bundle &,
                                const std::vector<std::string> &requested_letters = {});
 assembly::PreparedRestart prepare_retained_restart(const RetainedRestart &, const warm::Bundle &);
+assembly::PreparedRestart transfer_folded_seed(const RetainedRestart &, const warm::Bundle &original,
+                                               const warm::Bundle &target);
 void rebind_retained_revisions(const RetainedRestart &, warm::Bundle &);
 enum class PopulationCheckpoint { Packed, V4 };
 enum class CheckpointSave { Saved, VisibleDurabilityUnconfirmed };
@@ -62,5 +64,5 @@ CheckpointSave save_retained_restart(const std::string &path, const CompletedSta
                            const assembly::ActiveAssembly *active=nullptr);
 assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly>, const RetainedRestart &, field::HostPath,
-    field::PreparedMotion);
+    field::PreparedMotion, field::RetainedResponse = field::RetainedResponse::CentreOffset);
 }

@@ -123,7 +123,7 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
   if (capacity) {
     const auto required = detail::PreparedStorage::required_scratch(
         capacity->limits(), runtime.on_cuda(), profile_, capacity->hierarchy_mode(), capacity->motion(),
-        capacity->owned_positions());
+        capacity->owned_positions(),capacity->retained_response());
     if (required > capacity->limits()[Budget::ScratchBytes])
       throw CapacityError({Budget::ScratchBytes, required,
                            capacity->limits()[Budget::ScratchBytes]});

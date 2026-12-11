@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <iomanip>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -17,6 +20,9 @@
 #endif
 
 namespace field::testing {
+struct LiveHierarchyAccess {
+  static auto peers(const detail::LiveHierarchy &tree) { return tree.peer_returns(); }
+};
 struct TickExecutionAccess {
   static std::unique_ptr<Harness> grow(const Harness &h, const PreparedCapacity &capacity) {
     return h.prepare_retained_growth(capacity);
@@ -39,6 +45,14 @@ struct TickExecutionAccess {
     std::vector<std::int32_t> rows(2 * stride);
     engine::readback(*h.tick_execution_->position_work_, rows.data(), rows.size() * sizeof(rows[0]));
     return {rows.begin() + stride, rows.begin() + stride + count};
+  }
+
+  static std::vector<float> peer_points(const Harness &h) {
+    auto *const points=LiveHierarchyAccess::peers(*h.live_hierarchy_);
+    if (!points) return {};
+    std::vector<float> xyz(3*points->shape.at(1));
+    engine::readback(*points,xyz.data(),xyz.size()*sizeof(float));
+    return xyz;
   }
 };
 }  // namespace field::testing
@@ -477,6 +491,178 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   }
   return trace;
 }
+
+float retained(float value) {
+  std::uint32_t bits{};
+  std::memcpy(&bits,&value,sizeof(bits));
+  bits=(bits+((bits>>1)&1U))&0xfffffffeU;
+  std::memcpy(&value,&bits,sizeof(value));
+  return value;
+}
+
+void stream_control(engine::Runtime &runtime, float units, RetainedResponse response) {
+  constexpr int organizer=0, opposite=1, left=2, right=3, anchor=4;
+  constexpr int singleton=5, coincident_a=6, coincident_b=7;
+  constexpr int bodies=8, fields=5;
+  const bool peers=response==RetainedResponse::CohesionAndSeparation;
+  auto limits=capacity(fields,true,bodies).limits();
+  limits[Budget::Participation]=limits[Budget::CascadeReferences]=10;
+  limits[Budget::CascadeCoverage]=limits[Budget::LiveResponses]=12;
+  limits[Budget::OpeningCommands]=limits[Budget::BootstrapCommands]=bodies+fields+10;
+  const auto profile=NumericalProfile::retained();
+  constexpr auto mode=PreparedHierarchyMode::IndependentFields;
+  constexpr auto motion=PreparedMotion::DirectTarget;
+  limits[Budget::ScratchBytes]=detail::PreparedStorage::required_scratch(
+      limits,runtime.on_cuda(),profile,mode,motion,true,response)+32*1024*1024;
+  Harness h(runtime,PreparedCapacity(limits,profile,mode,motion,true,response));
+  const std::array<FrameAnchor,bodies> starts{{{-1,0,0},{2,0,0},{-1,0,-.5},{-1,0,.5},
+                                              {-1,3,0},{-5,0,0},{5,0,0},{5,0,0}}};
+  std::array<PlacementIntrinsic,bodies> intrinsic;
+  std::vector<UpdateCommand> commands(bodies+fields);
+  for (int i=0;i<bodies;++i) {
+    const auto mass=i==organizer ? 2 : 1;
+    commands[i].operation=UpdateOp::DefineParticle;
+    commands[i].address=i;
+    commands[i].exact_mass=mass;
+    intrinsic[i]={std::uint64_t(i),std::uint64_t(i),double(mass),0,{}};
+  }
+  std::array<LiveRefreshNode,fields> nodes;
+  std::vector<LiveRefreshContribution> rows;
+  const auto add_field=[&](int field,float scale,std::initializer_list<int> contributors) {
+    auto &command=commands[bodies+field];
+    command.operation=UpdateOp::DefineField;
+    command.address=field;
+    auto &node=nodes[field];
+    node.field_command=bodies+field;
+    node.comparison=field+1;
+    node.calculation=node.storage=Real::F32;
+    node.retained_fraction_bits=23;
+    node.units=scale;
+    node.cohort_begin=rows.size();
+    node.cohort_count=contributors.size();
+    for (const auto body : contributors) {
+      const auto action=int(commands.size());
+      auto &edge=commands.emplace_back();
+      edge.operation=UpdateOp::InsertParticipation;
+      edge.first=UpdateRef::pending(body);
+      edge.second=UpdateRef::pending(bodies+field);
+      edge.position=rows.size();
+      edge.ordinal=rows.size()-node.cohort_begin;
+      edge.exact_count=1;
+      edge.share=body==organizer ? .5f : 1.f;
+      rows.push_back({edge.first,{},action});
+    }
+  };
+  // Two ordered shares of the organizer form one receiving weight and one
+  // exclusion from the family packet. The other field excludes just one.
+  add_field(0,units,{organizer,organizer,opposite});
+  add_field(1,units,{organizer,anchor});
+  add_field(2,1,{left,right});
+  add_field(3,1,{singleton});
+  add_field(4,1,{coincident_a,coincident_b});
+  const LiveRefreshOrganizer preferred{2,UpdateRef::pending(organizer),2};
+  const std::array<LiveRefreshFrame,2> frames{{{2,nodes[2].cohort_begin},{2,nodes[2].cohort_begin+1}}};
+  const LiveRefreshSpec hierarchy{nodes.data(),nodes.size(),nullptr,0,rows.data(),rows.size(),
+                                  false,&preferred,1,frames.data(),frames.size()};
+  const auto opened=testing::TickExecutionAccess::admit(h,commands,intrinsic,starts,hierarchy,true);
+  check(opened.status==UpdateStatus::Ok && opened.responses==10,"stream control admission failed");
+  std::array<int,bodies> records{};
+  for (const auto &handle : h.prepared_storage().particle_headers)
+    if (handle.record>=0) records.at(handle.address)=handle.record;
+  const auto positions=[&] {
+    h.inspect_prepared();
+    std::array<FrameAnchor,bodies> result{};
+    for (int body=0;body<bodies;++body)
+      for (int k=0;k<3;++k) result[body][k]=h.supplied_position(k,records[body]);
+    return result;
+  };
+  struct FamilyInput { FrameAnchor centre{}, peer{}; };
+  const auto read_family=[&](int body) {
+    const auto &packet=h.inspect_live_responses(UINT64_MAX);
+    check(packet.status==CascadeStatus::Ok,"stream packet inspection failed");
+    auto returned=testing::TickExecutionAccess::peer_points(h);
+    check(returned.empty()==!peers,"peer return storage differs from selected mode");
+    FamilyInput out;
+    int found=0;
+    std::uint64_t receiving=0;
+    for (std::size_t i=0;i<packet.responses;++i) {
+      if (packet.identities[i]!=records[body]) continue;
+      receiving+=packet.fractions[i];
+      if (packet.values[7*packet.capacity+i]!=3) continue;
+      ++found;
+      check(packet.fractions[i]==(body==organizer ? 2U : 1U),"family receiving count differed");
+      for (int k=0;k<3;++k) {
+        out.centre[k]=packet.values[k*packet.capacity+i]+packet.values[(3+k)*packet.capacity+i];
+        if (peers) out.peer[k]=returned[k*packet.capacity+i];
+      }
+    }
+    check(found==1 && receiving==(body==organizer ? 5U : 1U),"wrong field count or receiving divisor");
+    return out;
+  };
+  const auto initial_left=read_family(organizer),initial_right=read_family(opposite);
+  check(initial_left.centre==FrameAnchor{} && initial_right.centre==FrameAnchor{},"family centre must be zero");
+  if (peers) check(initial_left.peer==starts[opposite] && initial_right.peer==starts[organizer],
+                   "incorrect tick-zero peer return");
+  const float strength=centroid_stream_strength*units*units*units;
+  const auto close=[](double value,double expected) {
+    const auto rounded=retained(float(expected));
+    const auto ulp=std::abs(std::nextafter(rounded,std::numeric_limits<float>::infinity())-rounded);
+    return std::abs(value-rounded)<=4*ulp;
+  };
+  auto prior=starts;
+  auto input=initial_right;
+  for (int tick=1;tick<=4;++tick) {
+    Parameters64 parameters;
+    parameters.dt=tick%2 ? 1e-6 : 1.;
+    const auto advanced=h.tick_prepared(opened.generation,parameters);
+    check(advanced.status==TickStatus::Ok && advanced.completed_ticks==std::uint64_t(tick),
+          "centroid-stream tick failed");
+    const auto next=positions();
+    if (tick==1) {
+      const auto x=-1.+strength*(peers ? 52./45 : 6./5);
+      const auto y=strength*(peers ? 7./45 : 8./45);
+      check(close(next[organizer][0],x) && close(next[organizer][1],y),"hand-calculated organizer target differed");
+      for (int member : {left,right})
+        check(next[member][0]==next[organizer][0] && next[member][1]==next[organizer][1],
+              "organizer accepted shift was applied incorrectly");
+    }
+    const auto pull=[&](const FrameAnchor &centre,double mass) {
+      const auto dx=centre[0]-prior[opposite][0],dy=centre[1]-prior[opposite][1];
+      const auto distance=std::hypot(dx,dy);
+      return distance ? FrameAnchor{strength*mass*dx/(distance*distance*distance),
+          strength*mass*dy/(distance*distance*distance),0} : FrameAnchor{};
+    };
+    const auto inward=pull(input.centre,3),outward=peers ? pull(input.peer,2) : FrameAnchor{};
+    for (int k=0;k<2;++k)
+      check(close(next[opposite][k],prior[opposite][k]+inward[k]-outward[k]),
+            "next target did not match its completed packet and peer return");
+    for (int body : {singleton,coincident_a,coincident_b})
+      check(next[body]==starts[body],"singleton or coincidence acquired directional motion");
+    const auto left_input=read_family(organizer),right_input=read_family(opposite);
+    if (peers) for (int k=0;k<3;++k) {
+      // Subtracting a share from the anchored FP32 sum can cancel its leading
+      // bits. Bound that error by the operands' scale on this axis.
+      const double scale=std::max({std::abs(next[organizer][k]),std::abs(next[opposite][k]),
+                                   std::abs(next[organizer][k]-next[opposite][k])});
+      const double error=4*std::numeric_limits<float>::epsilon()*scale;
+      check(std::abs(left_input.peer[k]-next[opposite][k])<=error &&
+            std::abs(right_input.peer[k]-next[organizer][k])<=error,
+            "peer return differs from the other branch's accepted point");
+    }
+    std::cout << std::setprecision(9) << "streams=" << (peers ? "both" : "cohesion")
+              << " units=" << units << " tick=" << tick << " centre=(" << input.centre[0]
+              << ',' << input.centre[1] << ") peer_read=(" << input.peer[0] << ',' << input.peer[1]
+              << ") opposite_in=(" << inward[0] << ',' << inward[1] << ") opposite_out=("
+              << -outward[0] << ',' << -outward[1] << ") organizer=(" << next[organizer][0] << ','
+              << next[organizer][1] << ") shift=(" << next[organizer][0]-prior[organizer][0]
+              << ',' << next[organizer][1]-prior[organizer][1] << ") member_local_z="
+              << next[left][2]-next[organizer][2] << " opposite=(" << next[opposite][0] << ','
+              << next[opposite][1] << ") returned_peers=(" << left_input.peer[0] << ','
+              << right_input.peer[0] << ")\n";
+    input=right_input;
+    prior=next;
+  }
+}
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -498,6 +684,10 @@ int main(int argc, char **argv) {
     control(runtime, Control::Rounding, 1 + std::ldexp(1.f, -22));
     control(runtime, Control::Nested, 8);
     control(runtime, Control::FrameAllocation, 8);
+    for (float units : {2.f,64.f}) {
+      stream_control(runtime,units,RetainedResponse::Cohesion);
+      stream_control(runtime,units,RetainedResponse::CohesionAndSeparation);
+    }
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;

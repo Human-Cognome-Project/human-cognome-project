@@ -43,7 +43,7 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
                                  const PreparedCapacity &capacity) {
   const auto required = PreparedStorage::required_scratch(
       capacity.limits(), runtime.on_cuda(), capacity.profile(), capacity.hierarchy_mode(),
-      capacity.motion(),capacity.owned_positions());
+      capacity.motion(),capacity.owned_positions(),capacity.retained_response());
   if (required > capacity.limits()[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          capacity.limits()[Budget::ScratchBytes]});
@@ -52,7 +52,7 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
   if (!runtime.on_cuda()) {
     const auto limit = address_space_limit();
     const auto workspace=PreparedStorage::workspace_bytes(capacity.limits(),capacity.profile(),
-        capacity.hierarchy_mode(),capacity.motion(),capacity.owned_positions());
+        capacity.hierarchy_mode(),capacity.motion(),capacity.owned_positions(),false,capacity.retained_response());
     if (workspace > limit)
       throw CapacityError({Budget::ScratchBytes, workspace, limit});
   }
@@ -62,9 +62,9 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
 
 std::vector<StorageExtent> PreparedStorage::workspace_layout(
     const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
-    bool owned_positions, bool cuda) {
+    bool owned_positions, bool cuda, RetainedResponse response) {
   const PreparedCapacity validate(l, profile, mode, profile.retained_float()
-      ? PreparedMotion::DirectTarget : motion,owned_positions);
+      ? PreparedMotion::DirectTarget : motion,owned_positions,response);
   const bool point = validate.direct_targets();
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
@@ -80,9 +80,11 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   check_axis(Budget::ScratchBytes,(2*p+g+e+c)*sizeof(int),axis*sizeof(int));
   check_axis(Budget::Fields,g,(axis-12)/14);
   if (l[Budget::LiveResponses]) {
-    check_axis(Budget::CascadeNodes,l[Budget::CascadeNodes],axis/10);
+    check_axis(Budget::CascadeNodes,l[Budget::CascadeNodes],axis/(10+validate.distance_targets()));
     check_axis(Budget::CascadeReferences,l[Budget::CascadeReferences],axis/2);
-    check_axis(Budget::LiveResponses,l[Budget::LiveResponses],axis/4);
+    check_axis(Budget::LiveResponses,l[Budget::LiveResponses],axis/(4+validate.separates_peers()));
+    if (validate.separates_peers())
+      check_axis(Budget::CascadeCoverage,l[Budget::CascadeCoverage],axis/2);
   }
   std::vector<StorageExtent> result;
   const auto extent = [&](const char *name, std::size_t n, std::size_t bytes,
@@ -172,9 +174,9 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
 }
 std::size_t PreparedStorage::workspace_bytes(const BudgetDemand &l,
     NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
-    bool owned_positions, bool cuda) {
+    bool owned_positions, bool cuda, RetainedResponse response) {
   std::size_t result = 0;
-  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions,cuda))
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions,cuda,response))
     add(result, entry.bytes);
   return result;
 }
@@ -230,9 +232,9 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
 }
 std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
     NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
-    bool owned_positions) {
+    bool owned_positions, RetainedResponse response) {
   std::size_t result = 0;
-  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions,cuda)) {
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions,cuda,response)) {
     if (entry.count > (std::size_t{1} << 30))
       throw std::invalid_argument(
           "prepared typed workspace exceeds supported axis");
@@ -311,12 +313,12 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   const auto claims = physical(std::max(c.record_batch_capacity(Budget::Particles),
                                        c.record_batch_capacity(Budget::Fields)));
   const auto required = required_scratch(l, r.on_cuda(), profile, capacity.hierarchy_mode(),
-      capacity.motion(),capacity.owned_positions());
+      capacity.motion(),capacity.owned_positions(),capacity.retained_response());
   if (required > l[Budget::ScratchBytes])
     throw CapacityError({Budget::ScratchBytes, required,
                          l[Budget::ScratchBytes]});
   manifest = workspace_layout(l, profile, capacity.hierarchy_mode(), capacity.motion(),
-      capacity.owned_positions(),r.on_cuda());
+      capacity.owned_positions(),r.on_cuda(),capacity.retained_response());
   required_scratch_bytes_ = required;
   for (const auto &entry : manifest) add(typed_workspace_bytes_, entry.bytes);
   results.resize(claims);
@@ -421,11 +423,11 @@ void PreparedStorage::check_growth_scratch(std::size_t next_bytes, std::uint64_t
 
 void PreparedStorage::check_growth_overlap(const PreparedCapacity &next, bool cuda) const {
   check_growth_scratch(required_scratch(next.limits(), cuda, next.profile(), next.hierarchy_mode(),
-                                          next.motion(), next.owned_positions()),
+                                          next.motion(), next.owned_positions(),next.retained_response()),
                        next.limits()[Budget::ScratchBytes]);
   auto typed = typed_workspace_bytes_;
   add(typed, workspace_bytes(next.limits(), next.profile(), next.hierarchy_mode(),
-                             next.motion(), next.owned_positions(),cuda));
+                             next.motion(), next.owned_positions(),cuda,next.retained_response()));
   const auto address_limit = address_space_limit();
   if (typed > address_limit)
     throw CapacityError({Budget::ScratchBytes, typed, address_limit, "retained-growth-address-space"});

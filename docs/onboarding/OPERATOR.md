@@ -444,6 +444,20 @@ saved tick and starts at completed tick zero with initialized velocity.
 V5 records ordinary bindings. Explicit composed surfaces refuse save and load,
 and a refused save preserves any existing checkpoint.
 
+Use `--centroid-streams cohesion` for the distance-dependent inclusive
+response, or `--centroid-streams both` to also use the opposing peer centre
+returned by each field at the preceding completed tick. Select the mode each
+time the study opens. In both modes the kernel evaluates inverse-square
+displacement in each field's units and publishes a common-frame FP32 target.
+
+To compare different explicit scales, use `--seed-from FILE` with the new
+composed recipe configured and the original exact pin in `seed_recipe`,
+using the same selection and revision format. The operator reads that pin and
+requires a folded FP32 tick-zero checkpoint and the same definition pins,
+composition and frame. It binds the common-frame pose to the new units. Use
+`--paused` to inspect the pose before advancing. A subsequent save uses the
+new recipe pin and can be opened with `--load`.
+
 #### Reproduce the multilingual composed restart
 
 Use the exact v3 publication from the [full catalogue probe](https://github.com/Human-Cognome-Project/human-cognome-project/pull/521).

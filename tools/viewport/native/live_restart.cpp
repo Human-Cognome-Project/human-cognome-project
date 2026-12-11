@@ -452,6 +452,32 @@ assembly::PreparedRestart prepare_retained_restart(const RetainedRestart &saved,
     throw UsageError("saved catalogue structure differs from the selected recipe");
   return saved.state;
 }
+assembly::PreparedRestart transfer_folded_seed(const RetainedRestart &saved,
+    const warm::Bundle &original,const warm::Bundle &target) {
+  if (!saved.composed() || saved.tick || saved.packed->wide ||
+      !saved.packed->disclosed->empty() || !saved.population || !saved.population->clones.empty() ||
+      original.recipe_version!=3 || target.recipe_version!=3)
+    throw UsageError("seed transfer requires a folded FP32 tick-zero checkpoint");
+  auto pose=prepare_retained_restart(saved,original);
+  auto baseline=structure(original);
+  const auto destination=structure(target);
+  auto &nodes=baseline.at("nodes");
+  const auto &next=destination.at("nodes");
+  if (nodes.size()!=next.size()) throw UsageError("seed transfer space topology differs");
+  for (std::size_t i=0;i<nodes.size();++i) nodes[i][2]=next[i][2];
+  if (baseline!=destination || revisions(original)!=revisions(target) ||
+      pose.frame!=field::FrameAnchor{} || pose.positions.size()!=target.selections.size())
+    throw UsageError("seed transfer requires the same folded composition and definition pins");
+  std::map<std::uint64_t,int> roots;
+  for (const auto &row : target.structural_occurrences)
+    if (row.id.path.empty()) roots.emplace(row.id.entry,row.node);
+  for (auto &row : pose.positions) {
+    if (!row.occurrence.path.empty()) throw UsageError("seed transfer requires folded roots");
+    row.units=*target.nodes.at(roots.at(row.occurrence.entry)).units;
+  }
+  return pose;
+}
+
 void rebind_retained_revisions(const RetainedRestart &saved,warm::Bundle &recipe) {
   if (!saved.packed) verify_selectors(saved,recipe);
   if (!saved.compact && saved.structure!=structure(recipe))
@@ -645,7 +671,7 @@ CheckpointSave save_retained_restart(const std::string &path,const CompletedStat
 
 assembly::PreparedStudySubmission retained_restart_submission(
     std::shared_ptr<const assembly::ActiveAssembly> source,const RetainedRestart &saved,field::HostPath path,
-    field::PreparedMotion motion) {
+    field::PreparedMotion motion, field::RetainedResponse response) {
   if (source->has_composed_field_formulas())
     throw UsageError("V5 cannot restore into an explicit composed surface");
   if (source->study()!=saved.study) throw UsageError("restart belongs to a different study");
@@ -724,7 +750,7 @@ assembly::PreparedStudySubmission retained_restart_submission(
         ? field::NumericalProfile::retained() : field::NumericalProfile::trial();
     auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,
         composed ? std::nullopt : std::optional{exposure},motion,profile,
-        saved.population->clones,subset ? &declared : nullptr,composed_organizers);
+        saved.population->clones,subset ? &declared : nullptr,composed_organizers,response);
     if (saved.packed && !std::equal(saved.packed->space.begin(),saved.packed->space.end(),
           request.bindings.layout.begin(),request.bindings.layout.end(),[](const auto &a,const auto &b) {
             return a.node.parent == b.node.parent && a.node.role == b.node.role && a.units == b.units;
