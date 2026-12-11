@@ -231,7 +231,11 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   const auto represented = [&](std::size_t index,const warm::Tool &definition) {
     return composed ? ProjectionAccess::composition(p,index).represented_mass : *definition.mass;
   };
+  const auto declared_frame = [&](std::size_t index) -> const auto & {
+    return recipe.structural_occurrences[ProjectionAccess::row(p,index).source_index].frame;
+  };
   const auto exact_mass = [&](std::size_t index,const warm::Tool &definition) {
+    if (composed && declared_frame(index)) return declared_frame(index)->exact_mass;
     return organizers ? *definition.mass : represented(index,definition);
   };
   const auto visit_parent_shares = [&](std::size_t index,const warm::Tool &definition,const auto &emit) {
@@ -285,16 +289,24 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     ordered.push_back(index);
     edges = sum(edges,composed ? std::uint64_t(residual != 0) : sum(1,definition->parents.size()));
     if (organizers) {
+      const auto use_frame = [&](std::size_t parent) {
+        need(ProjectionAccess::row(p,parent).active);
+        frame_parent[index]=parent;
+        organizer_count+=member_mass[parent]==0;
+        member_mass[parent]=sum(member_mass[parent],exact_mass(index,*definition));
+        ++frame_count;
+      };
+      if (const auto &frame=declared_frame(index); frame && frame->parent)
+        use_frame(location({*frame->parent,{}}));
       for (auto parent=ProjectionAccess::composition(p,index).parent; parent;
            parent=ProjectionAccess::composition(p,*parent).parent) {
         w.charge(1);
         if (!ProjectionAccess::row(p,*parent).active) continue;
-        frame_parent[index]=*parent;
-        organizer_count+=member_mass[*parent]==0;
-        member_mass[*parent]=sum(member_mass[*parent],*definition->mass);
-        ++frame_count;
+        use_frame(*parent);
         break;
       }
+    } else if (composed) {
+      need(!declared_frame(index),AdmissionPlanStatus::Unsupported);
     }
     if (composed && assembly.has_composed_field_formulas())
       visit_parent_shares(index,*definition,[&](const auto &,auto,auto,FieldUse) {edges=sum(edges,1);});
@@ -525,7 +537,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       }
     }
     const auto &definition = tool(pin);
-    need(definition.mass && *definition.mass);
+    need((composed && declared_frame(ordered[i])) || (definition.mass && *definition.mass));
     double radius = 0;
     if (!point) {
       need(input->geometry.complete && input->geometry.definition && input->geometry.revision);
@@ -546,7 +558,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     need(!composed || input->mass == double(*c.exact_mass));
     const int command = append(c);
     w.charge(sizeof(field::PlacementIntrinsic));
-    intrinsics_.push_back({std::uint64_t(command),i,input->mass,radius,input->geometry});
+    const bool pinned=composed && declared_frame(ordered[i]) && !declared_frame(ordered[i])->parent;
+    intrinsics_.push_back({std::uint64_t(command),i,input->mass,radius,input->geometry,pinned});
     auto key = copy_occurrence(o.source,domain_,w);
     auto ref = copy_ref(pin,domain_,w);
     w.charge(sizeof(AdmissionOccurrenceCommand));
@@ -619,7 +632,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
           definition_use(index,definition),index);
       member_fields[index]=f;
       need(member_mass[index]<=*commands_[i].exact_mass);
-      organizers_.push_back({f,UpdateRef::pending(int(i)),member_mass[index]});
+      const auto &frame=declared_frame(index);
+      organizers_.push_back({f,UpdateRef::pending(int(i)),member_mass[index],frame && !frame->parent});
     }
     std::sort(organizers_.begin(),organizers_.end(),
         [&](const auto &a,const auto &b) { w.charge(1); return a.member_node<b.member_node; });
@@ -654,7 +668,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     if (frame_count) {
       const auto index=ordered[i];
       if (frame_parent[index]!=no_parent)
-        frame_commands.push_back(insert(i,member_fields[frame_parent[index]],*t.mass,o.source.path.back()));
+        frame_commands.push_back(insert(i,member_fields[frame_parent[index]],exact_mass(index,t),
+            o.source.path.empty() ? 0 : o.source.path.back()));
       auto at=membership_sources.lower_bound({index,0});
       for (;at!=membership_sources.end() && at->first.first==index;++at) {
         w.charge(1);

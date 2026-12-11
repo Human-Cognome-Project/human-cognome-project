@@ -8,7 +8,7 @@ SELECT to_regclass('warm_toolbox.recipe_schema') IS NOT NULL AS has_marker \gset
 \else
 DO $$ BEGIN RAISE EXCEPTION 'Warm recipe schema migration 002 is required before 003.'; END $$;
 \endif
-SELECT count(*)=1 AND min(version) IN (2,3) AS supported_schema,
+SELECT count(*)=1 AND min(version) IN (2,3,4) AS supported_schema,
        count(*)=1 AND min(version)=2 AS upgrade_needed
   FROM warm_toolbox.recipe_schema \gset
 \if :supported_schema

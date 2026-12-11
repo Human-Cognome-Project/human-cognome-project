@@ -466,6 +466,29 @@ composition and frame. It binds the common-frame pose to the new units. Use
 `--paused` to inspect the pose before advancing. A subsequent save uses the
 new recipe pin and can be opened with `--load`.
 
+#### Open the folded organizing hierarchy
+
+An organizing Warm recipe binds the folded letters, languages, branches,
+families and pinned construct on successive primary nodes. For the
+multilingual probe, the declared floor is the nibble at 1 unit, followed by
+byte, multibyte scalar, folded letter, language, branch, family and construct
+at 2, 4, 8, 16, 32, 64 and 128 units. The ASCII naming binding shares the byte
+rung. The folded selection exposes the letter and organizer particles.
+
+Apply [Warm migration 004](../../kernels/database/warm/migrations/004-composed-organizing-frames.sql)
+to a dedicated copy of the source study's Warm store. Run the native
+`composed_retained_catalogue_probe` with the manager actor, instance, and
+source selection and revision. Append `--organize`, the complete Warm construct
+address, and the selected family addresses. The probe follows the exact
+pinned membership paths and prints the next operator's Warm context.
+
+Use that context with `--seed-from FILE` to transfer the folded tick-zero
+positions by entry and definition. The operator derives each organizer
+position from its immediate children and starts the construct at zero.
+At each tick the completed family packet gives the would-be construct
+displacement. Its correction toward zero enters the family frames. Each
+lower frame carries its immediate organizer's accepted displacement.
+
 #### Reproduce the multilingual composed restart
 
 Use the exact v3 publication from the [full catalogue probe](https://github.com/Human-Cognome-Project/human-cognome-project/pull/521).

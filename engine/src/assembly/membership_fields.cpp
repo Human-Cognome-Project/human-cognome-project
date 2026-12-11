@@ -125,6 +125,11 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
   };
   using Targets = std::set<warm::ObjectKey,MembershipKeyLess,
       detail::SharedReservationAllocator<warm::ObjectKey>>;
+  Targets organizers{MembershipKeyLess{&work},
+                    detail::SharedReservationAllocator<warm::ObjectKey>(domain)};
+  for (const auto &row : projection.recipe().structural_occurrences)
+    if (row.frame && !tools.at(row.definition)->mass)
+      organizers.insert(catalogue_object(row.definition,domain,work));
   using StateAllocator = detail::SharedReservationAllocator<std::pair<const warm::ObjectKey,int>>;
   using ReachedAllocator = detail::SharedReservationAllocator<std::pair<const warm::ObjectKey,Targets>>;
   std::map<warm::ObjectKey,int,MembershipKeyLess,StateAllocator>
@@ -199,12 +204,14 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
     need(owner<projection.occurrence_count(),
          "membership: inconsistent byte ownership");
     const auto &live = get(detail::ProjectionAccess::definition(projection,i,&work));
+    if (!live.mass && composed && organizers.count(live.ref.object)) continue;
     need(live.mass && *live.mass > 0, "membership: unknown live mass");
     const auto count = composed && !alternatives
         ? detail::ProjectionAccess::composition(projection,i).represented_mass : *live.mass;
     if (!count && !include_zero_residual) continue;
     const auto append = [&](const warm::ObjectKey &group) {
       work.charge(1);
+      if (organizers.count(group)) return;
       work.copy_key(o.source);
       need(out.contributions_.size() < std::size_t(INT32_MAX),
            "membership: native contribution count overflow");

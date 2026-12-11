@@ -103,6 +103,12 @@ Json structure(const warm::Bundle &recipe) {
   Json result={{"tools",std::move(tools)},{"geometry",std::move(geometry)},
                {"occurrences",std::move(occurrences)},{"focus",std::move(focus)},{"nodes",std::move(nodes)}};
   if (composed) {
+    auto frames=Json::array();
+    for (const auto &row : recipe.structural_occurrences)
+      if (row.frame)
+        frames.push_back({row.id.entry,row.frame->parent ? Json(*row.frame->parent) : Json(nullptr),
+            row.frame->exact_mass});
+    if (!frames.empty()) result["organizing_frames"]=std::move(frames);
     auto &selections=result["selections"]=Json::array();
     for (const auto &selection : recipe.selections) {
       auto paths=Json::array();
@@ -459,6 +465,71 @@ assembly::PreparedRestart transfer_folded_seed(const RetainedRestart &saved,
       original.recipe_version!=3 || target.recipe_version!=3)
     throw UsageError("seed transfer requires a folded FP32 tick-zero checkpoint");
   auto pose=prepare_retained_restart(saved,original);
+  if (std::any_of(target.structural_occurrences.begin(),target.structural_occurrences.end(),
+                  [](const auto &row) { return row.frame.has_value(); })) {
+    if (pose.frame!=field::FrameAnchor{})
+      throw UsageError("organizing seed requires the common origin");
+    std::map<warm::ObjectKey,const warm::Tool *> tools;
+    for (const auto &tool : target.tools) tools.emplace(tool.ref.object,&tool);
+    for (const auto &tool : original.tools) {
+      const auto found=tools.find(tool.ref.object);
+      if (found==tools.end() || !(found->second->ref==tool.ref) ||
+          found->second->epoch!=tool.epoch || warm::tool_body(*found->second)!=warm::tool_body(tool))
+        throw UsageError("organizing seed requires the original exact source definitions");
+    }
+    std::map<std::uint64_t,assembly::PreparedRestartPosition> original_positions;
+    for (auto &position : pose.positions)
+      if (!position.occurrence.path.empty() ||
+          !original_positions.emplace(position.occurrence.entry,std::move(position)).second)
+        throw UsageError("organizing seed requires distinct folded roots");
+    std::vector<const warm::StructuralOccurrence *> roots;
+    for (const auto &root : target.structural_occurrences)
+      if (root.id.path.empty()) roots.push_back(&root);
+    std::sort(roots.begin(),roots.end(),[](auto left,auto right) {
+      return std::tie(left->node,left->id.entry)<std::tie(right->node,right->id.entry);
+    });
+    struct WeightedPosition {
+      field::FrameAnchor sum{};
+      std::uint64_t mass{};
+    };
+    const auto retained=[](double coordinate) {
+      const auto bits=checkpoint_bits<std::uint32_t>(static_cast<float>(coordinate));
+      return double(checkpoint_bits<float>((bits+((bits>>1)&1U))&0xfffffffeU));
+    };
+    std::map<std::uint64_t,WeightedPosition> children;
+    pose.positions.clear();
+    for (const auto *row : roots) {
+      if (!row->frame) throw UsageError("organizing seed requires a frame for each root");
+      const auto &tool=*tools.at(row->definition);
+      field::FrameAnchor xyz{};
+      const auto original_position=original_positions.find(row->id.entry);
+      if (tool.mass) {
+        if (original_position==original_positions.end() || !(original_position->second.definition==tool.ref))
+          throw UsageError("organizing seed letter occurrence or definition differs");
+        xyz=original_position->second.position;
+        original_positions.erase(original_position);
+      } else {
+        const auto &members=children.at(row->id.entry);
+        if (members.mass!=row->frame->exact_mass)
+          throw UsageError("organizer's seeded mass differs from its children");
+        if (row->frame->parent)
+          for (std::size_t axis=0; axis<xyz.size(); ++axis)
+            xyz[axis]=retained(members.sum[axis]/double(members.mass));
+      }
+      if (row->frame->parent) {
+        auto &members=children[*row->frame->parent];
+        members.mass+=row->frame->exact_mass;
+        for (std::size_t axis=0; axis<xyz.size(); ++axis)
+          members.sum[axis]+=xyz[axis]*double(row->frame->exact_mass);
+      }
+      pose.positions.push_back({row->id,tool.ref,*target.nodes.at(row->node).units,xyz});
+    }
+    if (!original_positions.empty())
+      throw UsageError("organizing seed would leave an original letter unbound");
+    std::sort(pose.positions.begin(),pose.positions.end(),
+        [](const auto &left,const auto &right) { return left.occurrence<right.occurrence; });
+    return pose;
+  }
   auto baseline=structure(original);
   const auto destination=structure(target);
   auto &nodes=baseline.at("nodes");

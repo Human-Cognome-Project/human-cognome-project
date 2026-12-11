@@ -632,6 +632,10 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
         ++plan.edges;
       }
       if (organizers) {
+        if (composition.frame && composition.frame->parent) {
+          plan.organizers.insert({*composition.frame->parent,{}});
+          ++plan.edges;
+        }
         auto parent=row.key.source;
         while (!parent.path.empty()) {
           parent.path.pop_back();
@@ -822,8 +826,17 @@ assembly::PreparedStudySubmission retained_population_submission(
         if (organizer_occurrences.insert(row.composition->parent->occurrence.source).second)
           ++entry.organizers;
       }
-      add(entry,GroupKind::SiblingDefinition,row.definition.object,level,
-          source->composed_definition_use(row.definition,level));
+      if (composed_organizers && row.composition->frame && row.composition->frame->parent) {
+        ++reserved_frames;
+        ++reserved_edges;
+        ++entry.edges;
+        maximum_frame_depth=std::max<std::uint64_t>(maximum_frame_depth,recipe.nodes.size());
+        if (organizer_occurrences.insert({*row.composition->frame->parent,{}}).second)
+          ++entry.organizers;
+      }
+      if (tool.mass)
+        add(entry,GroupKind::SiblingDefinition,row.definition.object,level,
+            source->composed_definition_use(row.definition,level));
       for (const auto &parent : tool.parents)
         if (const auto use=source->composed_parent_use(row.definition,level,parent.ordinal))
           add(entry,GroupKind::ParentValue,parent.target.object,level,*use);

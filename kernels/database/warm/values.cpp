@@ -285,8 +285,15 @@ void validate(const Bundle &b) {
              occurrences.emplace(o.id, o).second,
          "invalid/duplicate occurrence path");
     const auto it = tools.find(key(o.definition));
-    need(it != tools.end() && it->second->mass && *it->second->mass > 0,
+    need(it != tools.end() && (o.frame || (it->second->mass && *it->second->mass > 0)),
          "missing live definition mass");
+    if (o.frame) {
+      const auto &tool=*it->second;
+      exact(o.frame->exact_mass);
+      need(composed && o.id.path.empty() && o.definition.address.size()==5 && o.frame->exact_mass &&
+           (tool.mass ? *tool.mass==o.frame->exact_mass : tool.parents.empty()),
+           "invalid organizing occurrence mass or path");
+    }
     if (b.recipe_version == 1)
       need(geometry.count(key(o.definition)), "missing live geometry");
   };
@@ -357,6 +364,41 @@ void validate(const Bundle &b) {
     }
   }
   if (composed) {
+    std::map<std::uint64_t,std::uint64_t> child_mass;
+    std::size_t framed=0, pinned=0;
+    for (const auto &[id, o] : occurrences) {
+      if (!o.frame) continue;
+      ++framed;
+      need(active.count(id) && o.node>=0 && std::size_t(o.node)<b.nodes.size(),
+           "organizing frame must have its root active");
+      if (!o.frame->parent) {
+        ++pinned;
+        continue;
+      }
+      const auto parent=occurrences.find({*o.frame->parent,{}});
+      need(parent!=occurrences.end() && parent->second.frame && parent->second.node>o.node &&
+           std::size_t(parent->second.node)<b.nodes.size() &&
+           b.nodes[parent->second.node].units>b.nodes[o.node].units,
+           "organizing parent must bind a coarser node");
+      const auto &member=*tools.at(key(o.definition));
+      const auto &leader=*tools.at(key(parent->second.definition));
+      if (parent->second.frame->parent)
+        need(std::find(member.member_of.begin(),member.member_of.end(),leader.ref)!=member.member_of.end(),
+             "organizing relationship lacks the pinned membership");
+      auto &total=child_mass[parent->first.entry];
+      need(o.frame->exact_mass<=std::uint64_t(INT64_MAX)-total,"organizing mass overflow");
+      total+=o.frame->exact_mass;
+    }
+    need(!framed || pinned==1,"organizing frames require one construct");
+    for (const auto &[id, o] : occurrences) {
+      if (!o.frame) continue;
+      const auto &definition=*tools.at(key(o.definition));
+      const auto children=child_mass.find(id.entry);
+      need(definition.mass ? children==child_mass.end()
+                           : children!=child_mass.end() && children->second==o.frame->exact_mass,
+           "organizing mass differs from its declared children");
+      need(o.frame->parent || !definition.mass,"construct must organize participating children");
+    }
     for (const auto &[id, o] : occurrences) {
       if (id.path.empty()) {
         need(selected.count(id), "stray occurrence outside selections");

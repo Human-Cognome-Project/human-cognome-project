@@ -47,7 +47,7 @@ enum RefreshPlan {
 };
 // The installed table is sorted by the recipient's native record. Only
 // declared recipients occupy a row. The ordered passes start at depth zero.
-enum FrameBinding { FrameMember, FrameParent, FramePacket, FrameDepth, FrameColumns };
+enum FrameBinding { FrameMember, FrameParent, FramePacket, FrameDepth, FramePinned, FrameColumns };
 bool reserves_frames(const PreparedCapacity &capacity) {
   return capacity.owned_positions() && capacity.limits()[Budget::CascadeLinks];
 }
@@ -368,6 +368,13 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
   std::array<Stmt *, 3> next_position{};
   std::array<AllocaStmt *, 3> sum{};
   auto *weight = b.create_local_var(distance ? PrimitiveType::u64 : type);
+  auto *pinned = frames ? b.create_local_var(PrimitiveType::i32) : nullptr;
+  auto *feedback = frames ? b.create_local_var(PrimitiveType::i32) : nullptr;
+  if (frames) {
+    b.create_local_store(pinned,b.get_int32(0));
+    b.create_local_store(feedback,b.get_int32(0));
+  }
+  auto *advancing = b.create_cmp_gt(a.op, b.get_int32(0));
   auto *share_carry = distance ? b.create_local_var(PrimitiveType::u64) : nullptr;
   b.create_local_store(weight, distance ? b.get_uint64(0) : a.real(b,0));
   if (share_carry) b.create_local_store(share_carry,b.get_uint64(0));
@@ -398,16 +405,26 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     std::array<Stmt *, 3> offsets{};
     for (int axis = 0; axis < 3; ++axis)
       offsets[axis] = b.create_sub(target[axis], position[axis]);
+    auto *kind = read(b,a.influences,cell(b,3,ref));
+    if (frames) {
+      auto pin=b.get_if_guard(b.create_if(b.create_cmp_eq(kind,
+          b.get_int32(int(LiveResponseKind::PinnedPoint)))),true);
+      b.create_local_store(pinned,b.get_int32(1));
+      Stmt *nonzero=b.get_int32(0);
+      for (int axis=0; axis<3; ++axis)
+        nonzero=b.create_logical_or(nonzero,b.create_cmp_ne(target[axis],a.real(b,0)));
+      b.create_local_store(feedback,b.create_logical_and(advancing,nonzero));
+    }
     if (distance) {
       std::array<AllocaStmt *, 3> response{};
-      auto *kind = read(b,a.influences,cell(b,3,ref));
       for (int axis = 0; axis < 3; ++axis) {
         response[axis] = b.create_local_var(type);
         b.create_local_store(response[axis],offsets[axis]);
       }
       {
-        auto attraction = b.get_if_guard(b.create_if(b.create_cmp_ne(kind,
-            b.get_int32(int(LiveResponseKind::PreferredPoint)))),true);
+        auto attraction = b.get_if_guard(b.create_if(b.create_logical_and(
+            b.create_cmp_ne(kind,b.get_int32(int(LiveResponseKind::PreferredPoint))),
+            b.create_cmp_ne(kind,b.get_int32(int(LiveResponseKind::PinnedPoint))))),true);
         auto *units = b.create_bit_cast(read(b,a.cfg,cell(b,InteractionUnits,node)),type);
         auto inward = distance_response(b,a,offsets,target[3],units);
         if (peers) {
@@ -437,7 +454,6 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     total=b.create_add(b.create_cast(total,type),b.create_mul(a.real(b,0x1p64),
         b.create_cast(b.create_local_load(share_carry),type)));
   auto *divisor = b.create_select(b.create_cmp_gt(total, a.real(b,0)), total, a.real(b,1));
-  auto *advancing = b.create_cmp_gt(a.op, b.get_int32(0));
   std::array<AllocaStmt *, 3> shifts{};
   if (frames) {
     for (auto &shift : shifts) {
@@ -446,12 +462,24 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     }
     auto framed = b.get_if_guard(b.create_if(b.create_cmp_ge(frame, b.get_int32(0))), true);
     auto *parent = read(b, frames, cell(b, FrameParent, frame));
-    auto evaluated_parent = b.get_if_guard(b.create_if(b.create_cmp_gt(
-        read(b, position_work, cell(b, 0, parent)), b.get_int32(0))), true);
-    for (int axis = 0; axis < 3; ++axis) {
-      const auto coordinate = cell(b, kPosX + axis, parent);
-      b.create_local_store(shifts[axis],
-          b.create_sub(read(b, a.bodies, coordinate), read(b, accepted, coordinate)));
+    auto *pinned_parent=b.create_if(read(b,frames,cell(b,FramePinned,frame)));
+    {
+      auto recenter=b.get_if_guard(pinned_parent,true);
+      // The construct stays at the origin. Return the correction to that
+      // origin through the family frames from the completed member packet.
+      const auto centre=packet(b,a,read(b,frames,cell(b,FramePacket,frame)));
+      for (int axis=0; axis<3; ++axis)
+        b.create_local_store(shifts[axis],b.create_sub(a.real(b,0),centre[axis]));
+    }
+    {
+      auto transport=b.get_if_guard(pinned_parent,false);
+      auto evaluated_parent = b.get_if_guard(b.create_if(b.create_cmp_gt(
+          read(b, position_work, cell(b, 0, parent)), b.get_int32(0))), true);
+      for (int axis = 0; axis < 3; ++axis) {
+        const auto coordinate = cell(b, kPosX + axis, parent);
+        b.create_local_store(shifts[axis],
+            b.create_sub(read(b, a.bodies, coordinate), read(b, accepted, coordinate)));
+      }
     }
   }
   Stmt *changed = b.get_int32(0), *attempted = b.get_int32(0);
@@ -470,6 +498,7 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
       // correction and the one accepted parent displacement before rounding.
       correction = b.create_select(b.create_cmp_ne(shift, a.real(b, 0)),
                                    b.create_add(correction, shift), correction);
+      correction = b.create_select(b.create_local_load(pinned),a.real(b,0),correction);
     }
     auto *target = b.create_add(position[axis], correction);
     if (!accepted)
@@ -511,10 +540,13 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     auto transition = b.get_if_guard(b.create_if(attempted), true);
     count(b, a.activity, TrialAttempts);
   }
-  auto *movement = b.create_if(changed);
+  auto *movement = b.create_if(frames ? b.create_logical_or(changed,b.create_local_load(feedback)) : changed);
   {
     auto moved = b.get_if_guard(movement, true);
-    count(b, a.activity, Moved);
+    {
+      auto accepted_move=b.get_if_guard(b.create_if(changed),true);
+      count(b, a.activity, Moved);
+    }
     auto *refs = b.create_range_for(read(b, a.offsets, cell(b, 0, body)),
                                     read(b, a.offsets, cell(b, 1, body)), false, 1, 0, true);
     auto rows = b.get_loop_guard(refs);
@@ -531,8 +563,9 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
         invalidate_source();
       }
       if (frames) {
-        auto organizer = b.get_if_guard(b.create_if(b.create_cmp_eq(kind,
-            b.get_int32(int(LiveResponseKind::PreferredPoint)))), true);
+        auto organizer = b.get_if_guard(b.create_if(b.create_logical_or(
+            b.create_cmp_eq(kind,b.get_int32(int(LiveResponseKind::PreferredPoint))),
+            b.create_cmp_eq(kind,b.get_int32(int(LiveResponseKind::PinnedPoint))))),true);
         auto *node = read(b, a.influences, cell(b, 1, ref));
         auto *first = read(b, a.cfg, cell(b, CoverBegin, node));
         auto *end = b.create_add(first, read(b, a.cfg, cell(b, CoverCount, node)));
@@ -1126,8 +1159,9 @@ void LiveHierarchy::Impl::prepare_response_observation() {
         b.create_logical_or(b.create_cmp_eq(kind, b.get_int32(0)),
                             read(b, a.cfg, cell(b, Complement, node))));
     if (point)
-      eligible = b.create_logical_or(eligible,
-          b.create_cmp_eq(kind, b.get_int32(int(LiveResponseKind::PreferredPoint))));
+      eligible = b.create_logical_or(eligible,b.create_logical_or(
+          b.create_cmp_eq(kind,b.get_int32(int(LiveResponseKind::PreferredPoint))),
+          b.create_cmp_eq(kind,b.get_int32(int(LiveResponseKind::PinnedPoint)))));
     if (scoped)
       eligible = b.create_select(scoped,
           b.create_logical_and(read(b,a.cfg,cell(b,MultipleBodies,parent)),

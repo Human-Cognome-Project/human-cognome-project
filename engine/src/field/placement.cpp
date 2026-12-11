@@ -559,6 +559,8 @@ PlacementResult Placement::check_starts(const PreparedCapacity &capacity, bool b
         !NumericalProfile::supported_real(in.mass) || in.mass<=0) return out;
     // Independent admission emits unique body definitions first.
     if (independent && in.command!=i) return out;
+    if (in.pinned_origin && (!point || !independent || (!seed && positions[i]!=FrameAnchor{})))
+      return out;
     if (seed) continue;
     for (double value : positions[i])
       if (!coordinate(value) ||
@@ -601,7 +603,7 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
       const double value = seed ? double(spread()-1)/std::minstd_rand::max()-0.5
                                 : positions[i][axis];
       const auto index=point ? kPositionComponents*i+axis : (kPosX+axis)*stride+in.command;
-      rows[index] = value;
+      rows[index] = in.pinned_origin ? 0. : value;
     }
   }
   try {

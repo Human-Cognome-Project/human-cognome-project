@@ -838,7 +838,8 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       if (organizer_index < spec.organizer_count &&
           spec.organizers[organizer_index].member_node == logical) {
         const auto &organizer = spec.organizers[organizer_index++];
-        add_recipient(organizer.particle,organizer.receiving_count,LiveResponseKind::PreferredPoint,{});
+        add_recipient(organizer.particle,organizer.receiving_count,
+            organizer.pinned ? LiveResponseKind::PinnedPoint : LiveResponseKind::PreferredPoint,{});
       }
       config(CoverCount, slot) = int(nc - cover_begin);
       r.owners[node.field.record] = slot;
@@ -952,8 +953,9 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         const int slot = r.plan[LogicalOrder * a.H + input.member_node];
         const auto member = ref(spec.contributions[input.contribution].occurrence, true);
         const int organizer = config(CoverBegin, slot) + config(CoverCount, slot) - 1;
+        const bool pinned=r.coverage_sum[organizer]==static_cast<int>(LiveResponseKind::PinnedPoint);
         if (r.exact[organizer].denominator ||
-            r.coverage_sum[organizer] != static_cast<int>(LiveResponseKind::PreferredPoint))
+            (!pinned && r.coverage_sum[organizer] != static_cast<int>(LiveResponseKind::PreferredPoint)))
           reject(UpdateStatus::InvalidInput);
         auto &index = r.offsets[member.record];
         if (index) {
@@ -969,6 +971,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         frame(FrameParent, row) = r.coverage[organizer];
         frame(FramePacket, row) = slot;
         frame(FrameDepth, row) = 0;
+        frame(FramePinned, row) = pinned;
       }
       // Memoize the depth of each path without recursive calls. A path longer
       // than the graph contains a cycle and cannot supply a completed frame.
@@ -997,7 +1000,8 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         const auto index = old - a.frames.begin();
         if (old == old_end || *old != body ||
             frame(FrameParent, row) != a.frames[FrameParent * width + index] ||
-            frame(FramePacket, row) != a.frames[FramePacket * width + index]) {
+            frame(FramePacket, row) != a.frames[FramePacket * width + index] ||
+            frame(FramePinned, row) != a.frames[FramePinned * width + index]) {
           changed = true;
           s.validation[a.P + a.G + body] |= 1;
         }
@@ -1054,7 +1058,8 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
             std::uint64_t remaining=0;
             if (a.separates) {
               source=receiving.denominator ? body : r.recipient_sources[j];
-              if (kind!=LiveResponseKind::PreferredPoint) remaining=r.field_mass[slot]-receiving.count;
+              if (kind!=LiveResponseKind::PreferredPoint && kind!=LiveResponseKind::PinnedPoint)
+                remaining=r.field_mass[slot]-receiving.count;
               r.coverage[a.U+j]=int(nr);
             }
             local=true;
@@ -1323,6 +1328,7 @@ void LiveHierarchy::commit_refresh(UpdateResult &out) {
       a.frames[FrameParent * width + destination] = s.destinations[r.frames[FrameParent * width + row]];
       a.frames[FramePacket * width + destination] = r.frames[FramePacket * width + row];
       a.frames[FrameDepth * width + destination] = r.frames[FrameDepth * width + row];
+      a.frames[FramePinned * width + destination] = r.frames[FramePinned * width + row];
       ++destination;
     }
     const auto bytes = a.frames.size() * sizeof(int);
