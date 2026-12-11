@@ -2,6 +2,10 @@
 
 ## Current assignment for the coding agent
 
+### Complete the folded catalogue’s family memberships
+
+The retained operator, CUDA live viewer, and Warm organizer bindings are integrated through [#543](https://github.com/Human-Cognome-Project/human-cognome-project/pull/543) at `78fa02c6`. The active [coding-agent assignment on #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#rebuild-warm-with-the-full-language-hierarchy-and-replay-the-folded-study) is to add 19 missing language-to-branch links and eight branch-to-family links to the seed, rebuild Warm, and replay the 2,133 folded letter occurrences on the RTX 3060. Compare against the original FP32 tick-zero positions by occurrence, using the baseline timestep and distance factors. The [baseline observations](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7605569056) give the comparison ticks, field connectivity and cluster measurements.
+
 <a id="scale-retained-contact-storage-and-discovery"></a>
 
 <a id="investigate-contact-scope-and-range-before-implementation"></a>
