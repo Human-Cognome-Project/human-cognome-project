@@ -20,6 +20,7 @@ struct LiveStudyInput {
   std::optional<std::string> watch_snapshot{};
   field::RetainedResponse response{field::RetainedResponse::CentreOffset};
   field::RetainedRounding rounding{field::RetainedRounding::NearestEven};
+  field::RetainedFrameTransport frame_transport{field::RetainedFrameTransport::Published};
   bool transfer_seed{};
 };
 

@@ -366,6 +366,12 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
   const auto type = real_type(a.wide);
   std::array<Stmt *, 3> position{};
   std::array<Stmt *, 3> next_position{};
+  const bool requested_transport=frames &&
+      profile.retained_frame_transport==RetainedFrameTransport::Requested;
+  const auto nonzero_bits=[&](Stmt *value) {
+    return b.create_cmp_ne(b.create_and(b.create_bit_cast(value,PrimitiveType::u32),
+                                        b.get_uint32(0x7fffffffU)),b.get_uint32(0));
+  };
   std::array<AllocaStmt *, 3> sum{};
   auto *weight = b.create_local_var(distance ? PrimitiveType::u64 : type);
   auto *pinned = frames ? b.create_local_var(PrimitiveType::i32) : nullptr;
@@ -476,14 +482,20 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
       auto evaluated_parent = b.get_if_guard(b.create_if(b.create_cmp_gt(
           read(b, position_work, cell(b, 0, parent)), b.get_int32(0))), true);
       for (int axis = 0; axis < 3; ++axis) {
-        const auto coordinate = cell(b, kPosX + axis, parent);
-        b.create_local_store(shifts[axis],
-            b.create_sub(read(b, a.bodies, coordinate), read(b, accepted, coordinate)));
+        if (requested_transport) {
+          auto *bits=read(b,position_work,cell(b,2+axis,parent));
+          b.create_local_store(shifts[axis],b.create_bit_cast(bits,PrimitiveType::f32));
+        } else {
+          const auto coordinate = cell(b, kPosX + axis, parent);
+          b.create_local_store(shifts[axis],
+              b.create_sub(read(b, a.bodies, coordinate), read(b, accepted, coordinate)));
+        }
       }
     }
   }
   Stmt *changed = b.get_int32(0), *attempted = b.get_int32(0);
   Stmt *valid = b.get_int32(1);
+  Stmt *carried_request = b.get_int32(0);
   const bool directional = profile.retained_rounding == RetainedRounding::Directional;
   const auto moved_coordinate = [&](Stmt *next, int axis) {
     return directional ? b.create_cmp_ne(b.create_bit_cast(next, PrimitiveType::u32),
@@ -494,11 +506,22 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     Stmt *correction = b.create_div(b.create_local_load(sum[axis]), divisor);
     if (frames) {
       auto *shift = b.create_local_load(shifts[axis]);
-      // Target differences already use a common frame. Compose the local
-      // correction and the one accepted parent displacement before rounding.
-      correction = b.create_select(b.create_cmp_ne(shift, a.real(b, 0)),
-                                   b.create_add(correction, shift), correction);
+      // Target differences already use the common frame. Compose the local
+      // correction and the parent's displacement before rounding.
+      if (requested_transport)
+        correction = b.create_select(nonzero_bits(shift),
+            b.create_select(nonzero_bits(correction),b.create_add(correction,shift),shift),correction);
+      else
+        correction = b.create_select(b.create_cmp_ne(shift, a.real(b, 0)),
+                                     b.create_add(correction, shift), correction);
       correction = b.create_select(b.create_local_load(pinned),a.real(b,0),correction);
+    }
+    if (requested_transport) {
+      // The next depth reads this operand only for a valid parent evaluated
+      // in the current tick. The published coordinate is separate.
+      auto *request=b.create_select(advancing,correction,a.real(b,0));
+      write(b,position_work,cell(b,2+axis,body),b.create_bit_cast(request,PrimitiveType::i32));
+      carried_request=b.create_logical_or(carried_request,nonzero_bits(request));
     }
     auto *target = b.create_add(position[axis], correction);
     if (!accepted)
@@ -540,7 +563,10 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     auto transition = b.get_if_guard(b.create_if(attempted), true);
     count(b, a.activity, TrialAttempts);
   }
-  auto *movement = b.create_if(frames ? b.create_logical_or(changed,b.create_local_load(feedback)) : changed);
+  Stmt *propagate=frames ? b.create_logical_or(changed,b.create_local_load(feedback)) : changed;
+  if (requested_transport)
+    propagate=b.create_logical_or(propagate,b.create_logical_and(valid,carried_request));
+  auto *movement = b.create_if(propagate);
   {
     auto moved = b.get_if_guard(movement, true);
     {
@@ -558,8 +584,9 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     if (profile.retained_float()) {
       auto *kind = read(b, a.influences, cell(b, 3, ref));
       {
-        auto source = b.get_if_guard(b.create_if(b.create_cmp_eq(kind,
-            b.get_int32(int(LiveResponseKind::Local)))), true);
+        Stmt *local=b.create_cmp_eq(kind,b.get_int32(int(LiveResponseKind::Local)));
+        if (requested_transport) local=b.create_logical_and(local,changed);
+        auto source = b.get_if_guard(b.create_if(local),true);
         invalidate_source();
       }
       if (frames) {

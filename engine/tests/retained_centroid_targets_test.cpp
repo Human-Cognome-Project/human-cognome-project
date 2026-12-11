@@ -55,6 +55,15 @@ struct TickExecutionAccess {
     engine::readback(*points,xyz.data(),xyz.size()*sizeof(float));
     return xyz;
   }
+
+  static std::vector<float> requested_x(const Harness &h) {
+    auto &work=*h.tick_execution_->position_work_;
+    if (work.shape.at(0)!=5) return {};
+    const auto width=work.shape.at(1);
+    std::vector<float> rows(5*width);
+    engine::readback(work,rows.data(),rows.size()*sizeof(float));
+    return {rows.begin()+2*width,rows.begin()+3*width};
+  }
 };
 }  // namespace field::testing
 
@@ -282,9 +291,11 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
     check(edit.status == UpdateStatus::Ok && edit.responses == opened.responses,
           "frame-only expansion should preserve the ordinary responses");
     const auto links = link_payload(expanded->prepared_storage());
-    const auto word = sizeof(int);
-    check(zero == std::array<std::size_t, 2>{2 * word, 2 * word} &&
-              links == std::array<std::size_t, 2>{18 * word, 10 * word},
+    const auto child_bytes = 2 * sizeof(int);
+    // Two frame rows store member, parent, packet, depth and pinned status.
+    const auto frame_bytes = 2 * 5 * sizeof(int);
+    check(zero == std::array<std::size_t, 2>{child_bytes, child_bytes} &&
+              links == std::array<std::size_t, 2>{child_bytes + 2 * frame_bytes, child_bytes + frame_bytes},
           "frame or child storage scaled with particle capacity");
     std::cout << "fixed_particle_capacity=" << slots
               << " zero_host=" << zero[0] << " zero_native=" << zero[1]
@@ -661,6 +672,200 @@ void weak_movement_control(engine::Runtime &runtime, RetainedRounding rounding) 
   }
 }
 
+struct AxisField {
+  std::vector<int> members;
+  int organizer{-1};
+  bool pinned{};
+  float units{1};
+};
+
+template <std::size_t N>
+struct AxisStep {
+  std::array<double,N> positions{}, requests{};
+};
+
+template <std::size_t N>
+std::vector<AxisStep<N>> axis_control(engine::Runtime &runtime, const std::string &name,
+    NumericalProfile profile, RetainedResponse response, const std::array<double,N> &positions,
+    const std::array<std::uint64_t,N> &masses, const std::vector<AxisField> &fields, int ticks=2,
+    bool publish_fixed_pose=false) {
+  constexpr auto mode=PreparedHierarchyMode::IndependentFields;
+  constexpr auto motion=PreparedMotion::DirectTarget;
+  std::vector<UpdateCommand> commands(N+fields.size());
+  std::array<FrameAnchor,N> starts;
+  std::array<PlacementIntrinsic,N> bodies;
+  for (std::size_t i=0;i<N;++i) {
+    commands[i].operation=UpdateOp::DefineParticle;
+    commands[i].address=int(i);
+    commands[i].exact_mass=masses[i];
+    starts[i]={positions[i],0,0};
+    bodies[i]={i,i,double(masses[i]),0,{}};
+  }
+  std::vector<LiveRefreshNode> nodes(fields.size());
+  std::vector<LiveRefreshContribution> shares;
+  std::vector<LiveRefreshFrame> frames;
+  std::vector<LiveRefreshOrganizer> organizers;
+  for (std::size_t i=0;i<fields.size();++i) {
+    const auto &field=fields[i];
+    auto &node=nodes[i];
+    node.field_command=int(N+i);
+    node.comparison=i+1;
+    node.units=field.units;
+    node.retained_fraction_bits=23;
+    node.calculation=node.storage=Real::F32;
+    node.cohort_begin=shares.size();
+    node.cohort_count=field.members.size();
+    commands[N+i].operation=UpdateOp::DefineField;
+    commands[N+i].address=int(i);
+    std::uint64_t total=0;
+    for (const int body : field.members) {
+      const auto command=int(commands.size());
+      auto &edge=commands.emplace_back();
+      edge.operation=UpdateOp::InsertParticipation;
+      edge.first=UpdateRef::pending(body);
+      edge.second=UpdateRef::pending(node.field_command);
+      edge.position=shares.size();
+      edge.ordinal=shares.size()-node.cohort_begin;
+      edge.exact_count=masses[body];
+      edge.share=1;
+      total+=masses[body];
+      if (field.organizer>=0) frames.push_back({i,shares.size()});
+      shares.push_back({edge.first,{},command});
+    }
+    if (field.organizer>=0) {
+      organizers.push_back({i,UpdateRef::pending(field.organizer),total,field.pinned});
+      bodies[field.organizer].pinned_origin=field.pinned;
+    }
+  }
+  auto limits=capacity(int(fields.size()),true,int(N)).limits();
+  limits[Budget::Participation]=limits[Budget::CascadeReferences]=shares.size();
+  limits[Budget::CascadeCoverage]=limits[Budget::LiveResponses]=shares.size()+organizers.size();
+  limits[Budget::CascadeLinks]=frames.size();
+  limits[Budget::OpeningCommands]=limits[Budget::BootstrapCommands]=commands.size();
+  limits[Budget::References]=512;
+  limits[Budget::ScratchBytes]=detail::PreparedStorage::required_scratch(
+      limits,runtime.on_cuda(),profile,mode,motion,true,response)+32*1024*1024;
+  Harness h(runtime,PreparedCapacity(limits,profile,mode,motion,true,response));
+  const LiveRefreshSpec hierarchy{nodes.data(),nodes.size(),nullptr,0,shares.data(),shares.size(),
+      false,organizers.data(),organizers.size(),frames.data(),frames.size()};
+  const auto opened=testing::TickExecutionAccess::admit(h,commands,bodies,starts,hierarchy,true);
+  check(opened.status==UpdateStatus::Ok,"one-axis transport control failed to open");
+  if (publish_fixed_pose) {
+    h.set_tick_mode(TickMode::AllLoaded);
+    Parameters64 hold;
+    hold.dt=0;
+    const auto step=h.tick_prepared(opened.generation,hold);
+    check(step.status==TickStatus::Ok && step.completed_ticks==1 && step.positions &&
+          !step.positions->changed,"fixed-pose packet preparation failed");
+  }
+  std::vector<AxisStep<N>> result;
+  Parameters64 parameters;
+  parameters.dt=0.000001;
+  for (int tick=1;tick<=ticks;++tick) {
+    const auto step=h.tick_prepared(opened.generation,parameters);
+    check(step.status==TickStatus::Ok &&
+          step.completed_ticks==std::uint64_t(tick+publish_fixed_pose),
+          "one-axis transport control failed to tick");
+    const auto requests=testing::TickExecutionAccess::requested_x(h);
+    h.inspect_prepared();
+    auto &row=result.emplace_back();
+    for (const auto &record : h.prepared_storage().particle_headers) {
+      if (record.record<0) continue;
+      row.positions.at(record.address)=h.supplied_position(0,record.record);
+      if (!requests.empty()) row.requests.at(record.address)=requests.at(record.record);
+    }
+    std::cout << "axis_control=" << name << " tick=" << tick << " positions";
+    for (double x : row.positions) std::cout << ' ' << std::hexfloat << x;
+    if (!requests.empty()) {
+      std::cout << " requests";
+      for (double x : row.requests) std::cout << ' ' << std::hexfloat << x;
+    }
+    std::cout << std::defaultfloat << '\n';
+  }
+  return result;
+}
+
+void transport_control(engine::Runtime &runtime) {
+  constexpr auto published=RetainedFrameTransport::Published;
+  constexpr auto requested=RetainedFrameTransport::Requested;
+  constexpr auto direct=RetainedResponse::CentreOffset;
+  constexpr auto both=RetainedResponse::CohesionAndSeparation;
+  const std::array profiles{NumericalProfile::retained(),
+      NumericalProfile::retained(RetainedRounding::Directional,published),
+      NumericalProfile::retained(RetainedRounding::Directional,requested)};
+  const auto ulp=std::ldexp(1.,-20);
+  const auto h=2*ulp;
+  for (int mode=0;mode<3;++mode) {
+    const std::string suffix(1,char('A'+mode));
+    // Body order is construct, parent, offset child, its counterpart, and
+    // their respective members. The child's two local rows cancel exactly.
+    const auto translated=axis_control(runtime,"translation-"+suffix,profiles[mode],direct,
+        std::array{0.,2.,5.,-1.,8.,-4.},std::array<std::uint64_t,6>{2,2,1,1,1,1},
+        {{{1},0,true},{{2,3},1},{{4},2},{{5},3}});
+    const std::array exact{0.,0.,3.,-3.,6.,-6.};
+    check(translated[0].positions==exact && translated[1].positions==exact,
+          "exact common translation did not preserve the child offset");
+
+    // A settled singleton row retains its share in the parent's divisor.
+    // The only child reads its own member centre and inherits the parent's step.
+    const auto preferred=axis_control(runtime,"preferred-"+suffix,profiles[mode],direct,
+        std::array{2.,5.},std::array<std::uint64_t,2>{1,1},{{{1},0},{{0}}});
+    check(preferred[0].positions==std::array{3.5,6.5} &&
+          preferred[1].positions==std::array{5.,8.},"preferred correction did not recur exactly");
+
+    // Reuse the construct, family, branch, language and letter starts from
+    // the pinned-origin control and follow the same packet for a second tick.
+    const auto pinned=axis_control(runtime,"pinned-"+suffix,profiles[mode],both,
+        std::array{0.,2.,5.,5.,6.},std::array<std::uint64_t,5>{1,1,1,1,1},
+        {{{1},0,true},{{2},1},{{3},2},{{4},3}});
+    check(pinned[0].positions==std::array{0.,1.5,4.5,5.,6.} &&
+          pinned[1].positions==std::array{0.,1.5,4.75,5.75,6.75},
+          "the pinned family and branch did not consume the expected reply");
+
+    for (const double sign : {1.,-1.}) {
+      // The child receives +ulp, -ulp, -2*ulp and a settled row. Its
+      // local request is -ulp/2. The parent's own request is +ulp/4.
+      const auto weak=axis_control(runtime,"weak-"+suffix+(sign>0?"+":"-"),profiles[mode],direct,
+          std::array{10.*sign,10.*sign,(10.+h)*sign,(10.-h)*sign,(10.-2*h)*sign},
+          std::array<std::uint64_t,5>{1,1,1,1,1},
+          {{{1},0},{{0,2}},{{0}},{{0}},{{1,2}},{{1,3}},{{1,4}}});
+      check(weak[0].positions[0]==sign*(10.+(mode?h:0.)) &&
+            weak[0].positions[1]==sign*(10.+(mode==1?h:mode==2?-h:0.)),
+            "signed sub-step transport did not first differ at the child");
+      if (mode==2) {
+        const auto request=ulp/4;
+        check(weak[0].requests[0]==sign*request && weak[0].requests[1]==-sign*request,
+              "the parent request was not composed before child publication");
+      }
+    }
+  }
+}
+
+void scale_control(engine::Runtime &runtime) {
+  const auto profile=NumericalProfile::retained(RetainedRounding::Directional,RetainedFrameTransport::Requested);
+  constexpr auto both=RetainedResponse::CohesionAndSeparation;
+  const auto double_gap=axis_control(runtime,"preferred-double-gap",profile,RetainedResponse::CentreOffset,
+      std::array{2.,8.},std::array<std::uint64_t,2>{1,1},{{{1},0},{{0}}},1);
+  check(double_gap[0].requests[0]==3.,"doubling the preferred gap must double its weighted request");
+  // Publish the inclusive centre and peer return from the fixed pose before
+  // comparing distance responses. The singleton always contributes its share.
+  for (const auto &[gap,units] : std::array<std::array<double,2>,4>{{{1,1},{2,1},{1,2},{2,2}}}) {
+    for (const auto response : {RetainedResponse::Cohesion,both}) {
+      const bool peer=response==both;
+      const auto name=std::string(peer?"both":"inclusive")+"-gap"+std::to_string(int(gap))+
+          "-units"+std::to_string(int(units));
+      const auto sample=axis_control(runtime,name,profile,response,
+          std::array{10.,10.+2*gap,0.,0.},std::array<std::uint64_t,4>{1,1,1,1},
+          {{{0}},{{0,1},-1,false,float(units)},{{3},2}},1,true);
+      const double scale=centroid_stream_strength*units*units*units/(gap*gap);
+      // The inclusive centre represents mass two at gap. The peer represents
+      // mass one at twice the gap. Both responses share the divisor of two.
+      check(sample[0].requests[0]==scale*(peer?.875:1.),
+            "distance stream or settled receiving share differs from the scale control");
+    }
+  }
+}
+
 void stream_control(engine::Runtime &runtime, float units, RetainedResponse response) {
   constexpr int organizer=0, opposite=1, left=2, right=3, anchor=4;
   constexpr int singleton=5, coincident_a=6, coincident_b=7;
@@ -831,10 +1036,24 @@ int main(int argc, char **argv) {
     engine::InstanceSettings settings;
     settings.read_environment = false;
     settings.cpu_threads = 2;
-    settings.cuda = argc == 2 && std::string_view(argv[1]) == "--cuda";
-    check(argc == 1 || settings.cuda, "expected --cuda or no arguments");
+    const auto has=[&](std::string_view option) {
+      return std::find_if(argv+1,argv+argc,[&](const char *arg) { return option==arg; })!=argv+argc;
+    };
+    settings.cuda = has("--cuda");
+    const bool transport_only=has("--transport-control");
+    const bool scale_only=has("--scale-control");
+    check(!(transport_only && scale_only) && argc==1+int(settings.cuda)+int(transport_only)+int(scale_only),
+          "expected optional --cuda and at most one control selection");
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    if (transport_only) {
+      transport_control(runtime);
+      return 0;
+    }
+    if (scale_only) {
+      scale_control(runtime);
+      return 0;
+    }
     rounding_control(runtime);
     weak_movement_control(runtime,RetainedRounding::NearestEven);
     weak_movement_control(runtime,RetainedRounding::Directional);

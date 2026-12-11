@@ -29,6 +29,7 @@ void help() {
       "--seed-from FILE transfers a verified folded tick-zero pose to a new scale on the same pinned composition.\n"
       "--centroid-streams cohesion|both selects distance-dependent responses for a composed retained study.\n"
       "--retained-rounding nearest-even|directional selects completed-coordinate rounding for a composed retained study.\n"
+      "--retained-frame-transport published|requested selects the displacement inherited from each organizer.\n"
       "Retained populations publish direct targets.\n"
       "--cuda requests CUDA for ordinary retained FP32 populations with bulk transfers.\n"
       "--watch-dir DIR publishes the latest completed observation for the browser.\n"
@@ -58,6 +59,7 @@ int main(int argc, char **argv) {
     bool transfer_seed=false;
     auto response=field::RetainedResponse::CentreOffset;
     std::optional<field::RetainedRounding> rounding;
+    std::optional<field::RetainedFrameTransport> frame_transport;
     Preset preset=Preset::EditableEnglish;
     std::optional<viewport::ResponseRequest> responses;
     for (int i=1; i<argc; ++i) {
@@ -98,6 +100,12 @@ int main(int argc, char **argv) {
         else if (value=="directional") rounding=field::RetainedRounding::Directional;
         else throw std::invalid_argument("--retained-rounding expects nearest-even or directional");
       }
+      else if (arg=="--retained-frame-transport" && i+1<argc && !frame_transport) {
+        const std::string_view value=argv[++i];
+        if (value=="published") frame_transport=field::RetainedFrameTransport::Published;
+        else if (value=="requested") frame_transport=field::RetainedFrameTransport::Requested;
+        else throw std::invalid_argument("--retained-frame-transport expects published or requested");
+      }
       else if (arg == "--composed-surface" && i+1<argc && !composed_surface) composed_surface=argv[++i];
       else if (arg == "--response-work-limit" && i+1<argc)
         responses=viewport::ResponseRequest{viewport::parse_count("--response-work-limit",argv[++i],0,UINT64_MAX)};
@@ -125,6 +133,8 @@ int main(int argc, char **argv) {
       throw std::invalid_argument("--centroid-streams requires --retained");
     if (rounding && preset!=Preset::Retained)
       throw std::invalid_argument("--retained-rounding requires --retained");
+    if (frame_transport && preset!=Preset::Retained)
+      throw std::invalid_argument("--retained-frame-transport requires --retained");
     if (composed_surface && (preset!=Preset::Retained || load_file))
       throw std::invalid_argument("--composed-surface requires a fresh retained composed study");
     if (focus_byte && letters.empty() && !load_file) throw std::invalid_argument("--focus-byte requires a retained letter catalogue");
@@ -141,6 +151,7 @@ int main(int argc, char **argv) {
     run.watch_snapshot=std::move(watch_snapshot);
     run.response=response;
     run.rounding=rounding.value_or(field::RetainedRounding::NearestEven);
+    run.frame_transport=frame_transport.value_or(field::RetainedFrameTransport::Published);
     run.transfer_seed=transfer_seed;
     if (period) run.period=*period;
     run.running=!paused && (period || (command_file.empty() && isatty(STDIN_FILENO)));

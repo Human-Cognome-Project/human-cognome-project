@@ -458,6 +458,15 @@ target publishes directly and a zero request holds the accepted coordinate.
 Observations record the selected rule in `source.parameters.retained_rounding`.
 Select the rule again when reopening a V5 checkpoint.
 
+Use `--retained-frame-transport requested` with directional rounding to test
+the same-tick signed displacement from each organizer before its position
+addition and publication. A receiving child composes that displacement with
+its own field response and publishes its own coordinate. The default
+`published` mode passes the difference between the organizer's accepted
+positions. The operator records the mode in
+`source.parameters.retained_frame_transport`. Select the mode when reopening
+a V5 checkpoint.
+
 To compare different explicit scales, use `--seed-from FILE` with the new
 composed recipe configured and the original exact pin in `seed_recipe`,
 using the same selection and revision format. The operator reads that pin and
