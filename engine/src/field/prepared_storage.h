@@ -33,19 +33,56 @@ struct StorageExtent {
   std::size_t count, element_bytes, copies, bytes;
 };
 
+// Host source ledger and validation scratch shared by an installed binding and
+// a detached insertion preflight. No native claims or numerical arrays.
+struct PreparedSourceStorage {
+  explicit PreparedSourceStorage(const PreparedCapacity &, bool source_only = false);
+  void copy_retained_ledger_from(const PreparedSourceStorage &);
+  BudgetFailure check(const PreparedCounts &, std::size_t batch, bool bootstrap = false) const;
+  bool prepare_ratios(bool prospective, std::size_t count, std::uint64_t &visits);
+  const PreparedCapacity capacity;
+  PreparedCounts live;
+  bool populated{false};
+  std::uint64_t generation{};
+  std::uint64_t completed_ticks{};  // Observation provenance, never activity.
+  std::vector<engine::RecordHandle> particle_headers, field_headers,
+      prospective_particles, prospective_fields;
+  // Structural mass provenance is independent of the resident numerical mass.
+  // Zero denotes an unavailable mass.
+  std::vector<std::uint64_t> source_masses, prospective_source_masses;
+  std::vector<RelationshipHeader> edges, contacts, prospective_edges,
+      prospective_contacts;
+  // Ordered participation rows only. Contacts have no exact count payload.
+  std::vector<std::uint64_t> source_counts, prospective_source_counts;
+  std::vector<engine::RecordHandle> focal, resolved;
+  std::vector<int> candidate_focus;
+  std::size_t candidate_focus_count{};
+  std::vector<UpdateCommand> commands;
+  std::vector<int> prospective_csr, counts, cursors, validation, destinations;
+  std::vector<int> candidate_edges;
+  // Untouched committed row, or -(participation command+1).
+  std::vector<int> refresh_origins;
+  std::vector<float> candidate_shares;
+  RealBuffer new_row_values;
+  std::size_t staged_points{};
+  // Two E-wide exact count columns and one F-wide cohort flag column.
+  std::vector<std::uint64_t> live_ratios, candidate_ratios;
+};
+
 // Working-capacity metadata/workspace; never a payload per potential address.
 // Numerical arrays and awake state remain in the existing Harness/Activity.
-class PreparedStorage {
+class PreparedStorage : public PreparedSourceStorage {
  public:
   static std::vector<StorageExtent> workspace_layout(
       const BudgetDemand &limits, NumericalProfile profile = {},
       PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree,
-      PreparedMotion motion = PreparedMotion::ForceVelocity, bool owned_positions = false);
+      PreparedMotion motion = PreparedMotion::ForceVelocity, bool owned_positions = false,
+      bool cuda = false);
   static std::size_t workspace_bytes(const BudgetDemand &limits,
                                      NumericalProfile profile = {},
                                      PreparedHierarchyMode mode = PreparedHierarchyMode::ExpressedTree,
                                      PreparedMotion motion = PreparedMotion::ForceVelocity,
-                                     bool owned_positions = false);
+                                     bool owned_positions = false, bool cuda = false);
   static std::size_t binding_reserve_bytes(bool cuda,
                                            bool geometry = false,
                                            bool cascade = false,
@@ -64,53 +101,20 @@ class PreparedStorage {
   static std::size_t command_workspace_bytes(std::size_t commands);
   PreparedStorage(engine::Runtime &runtime, const PreparedCapacity &capacity);
   void charge_native_scratch(const char *name, std::size_t bytes);
-  void check_growth_overlap(const PreparedCapacity &) const;
+  void check_growth_overlap(const PreparedCapacity &, bool cuda) const;
   void check_growth_overlap(const PreparedStorage &) const;
   void copy_retained_source_from(const PreparedStorage &);
   bool prepare_commands(std::size_t count, BudgetFailure &failure);
-  BudgetFailure check(const PreparedCounts &counts, std::size_t batch,
-                      bool bootstrap = false) const;
-  bool prepare_ratios(bool prospective, std::size_t count,
-                      std::uint64_t &visits);
-  const PreparedCapacity capacity;
+  std::size_t typed_workspace_bytes() const { return typed_workspace_bytes_; }
   engine::PreparedRecordMap particles, fields;
-  PreparedCounts live;
-  bool populated{false};
-  std::uint64_t generation{0};
-  std::uint64_t completed_ticks{0};  // Observation provenance, never activity.
   std::size_t binding_bytes{0};
   std::vector<StorageExtent> manifest;
-  std::vector<engine::RecordHandle> particle_headers, field_headers,
-      prospective_particles, prospective_fields;
-  // By present-record capacity, not potential address. Structural denominator
-  // provenance is independent of the resident numerical physical mass. Zero
-  // encodes unavailable here; explicitly supplied zero is rejected on input.
-  std::vector<std::uint64_t> source_masses, prospective_source_masses;
-  std::vector<RelationshipHeader> edges, contacts, prospective_edges,
-      prospective_contacts;
-  // Ordered participation rows only; contacts have no count payload.
-  std::vector<std::uint64_t> source_counts, prospective_source_counts;
-  std::vector<engine::RecordHandle> focal;
-  std::vector<int> candidate_focus;
   std::unique_ptr<taichi::lang::Ndarray> candidate_focus_array;
-  std::size_t candidate_focus_count{};
-  std::vector<UpdateCommand> commands;
   std::vector<engine::RecordResult> results;
-  std::vector<engine::RecordHandle> retired, resolved;
-  std::vector<int> prospective_csr, counts, cursors, validation;
-  // Scratch indexes are candidate row names, never a replacement allocator.
-  std::vector<int> destinations, claim_addresses, claim_kinds, command_indexes;
-  std::vector<int> candidate_edges;
-  // Untouched committed row, or -(participation command+1). Only reserved
-  // for live refresh; this is source provenance, never an activity scheduler.
-  std::vector<int> refresh_origins;
-  std::vector<float> candidate_shares;
-  RealBuffer new_row_values, inspection_motion_values;
-  std::size_t staged_points{};
+  std::vector<engine::RecordHandle> retired;
+  std::vector<int> claim_addresses, claim_kinds, command_indexes;
+  RealBuffer inspection_motion_values;
   std::vector<float> &new_rows{new_row_values.legacy()};
-  // Trial-only flat descriptor: E raw counts, E denominators, G structural
-  // has-other-occurrence flags. Committed/prospective host and native copies.
-  std::vector<std::uint64_t> live_ratios, candidate_ratios;
   std::unique_ptr<taichi::lang::Ndarray> live_ratios_array,
       candidate_ratios_array;
   std::array<int, 1> candidate_status{};

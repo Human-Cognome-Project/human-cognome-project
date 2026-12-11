@@ -1,6 +1,8 @@
 // Readback-only acceptance checker. Captures never become admission inputs.
 #include "json.hpp"
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -38,43 +40,50 @@ void composed_admission(const std::filesystem::path &path) {
   const auto study=created.at("observation").at("capture").at("study").get<std::string>();
   const std::string expanded=study+"/18446744073709551615", folded=study+"/7";
   constexpr std::uint64_t s=9007199254740993;
-  const std::map<std::string,std::uint64_t> masses{
-      {folded,8*s},{expanded,8*s},{expanded+"/0",2*s},{expanded+"/1",4*s},
-      {expanded+"/0/0/0",2*s},{expanded+"/0/0/0/0/0/0",s},{expanded+"/0/0/0/0/0/1",s}};
-  const auto &sources=created.at("source_occurrences");
-  std::set<std::string> zero;
-  need(sources.size()==10,"missing declared active identities");
-  for (const auto &row : sources) {
-    const auto id=row.at("id").get<std::string>();
-    const auto mass=std::stoull(row.at("represented_mass").get<std::string>());
-    if (!mass) zero.insert(id);
-    else need(masses.at(id)==mass,"declared represented mass differs");
-    if (id==expanded+"/0/0/0/0/0/1")
-      need(row.at("node")==4 && row.at("units")==47.25 && row.at("level_node")==3 &&
-           row.at("parent").at("id")==expanded+"/0/0/0/0/0" &&
-           row.at("parent").at("ordinal")==1 && row.at("parent").at("exact_share")==std::to_string(s),
-           "deep occurrence lost its exact construction or scale");
-  }
-  need(zero==std::set<std::string>{expanded+"/0/0",expanded+"/0/0/0/0",expanded+"/0/0/0/0/0"},
-       "fully represented parents lost their logical identity");
-  using Field=std::tuple<int,std::string,int>;
-  const std::map<Field,std::uint64_t> totals{
-      {{0,shared+"00.00.00.00.Z1",0},16*s},
-      {{1,shared+"00.00.00.00.Z2",0},16*s},
-      {{2,shared+"00.00.00.00.Z8",0},16*s},
-      {{0,shared+"00.00.00.00.Z2",1},2*s},
-      {{0,shared+"00.00.00.00.Z4",1},2*s},
-      {{1,shared+"00.00.00.00.Z3",1},2*s},
-      {{1,shared+"00.00.00.00.Z5",1},2*s},
-      {{2,shared+"00.00.00.00.Z8",1},4*s},
-      {{0,shared+"00.00.00.00.Z7",3},2*s},
-      {{2,shared+"00.00.00.00.Z8",3},2*s},
-      {{2,shared+"00.00.00.00.Z9",3},2*s},
-      {{2,shared+"00.00.00.00.ZA",3},2*s},
-      {{2,shared+"00.00.00.00.ZB",3},2*s},
-      {{0,shared+"00.00.00.00.Z2",5},4*s},
-      {{1,shared+"00.00.00.00.Z3",5},4*s},
-      {{2,shared+"00.00.00.00.Z8",5},4*s}};
+  std::array<std::string,7> branch{expanded};
+  for (std::size_t i=1;i<branch.size();++i) branch[i]=branch[i-1]+"/0";
+  const auto sibling=expanded+"/1", second_leaf=branch[5]+"/1";
+  struct Mass { std::uint64_t residual, receiving; };
+  const std::map<std::string,Mass> masses{
+      {folded,{8*s,8*s}}, {expanded,{8*s,8*s}}, {branch[1],{2*s,4*s}},
+      {branch[2],{0,2*s}}, {branch[3],{2*s,2*s}}, {branch[4],{0,2*s}},
+      {branch[5],{0,2*s}}, {branch[6],{s,s}}, {second_leaf,{s,s}}, {sibling,{4*s,4*s}}};
+  using Field=std::tuple<int,std::string,int,std::string,std::string>;
+  using Share=std::pair<std::string,unsigned>;
+  using Shares=std::map<Share,std::uint64_t>;
+  const auto field=[](int kind,char suffix,int level,std::string owner={}) {
+    return Field{kind,shared+"00.00.00.00.Z"+suffix,level,{},std::move(owner)};
+  };
+  // Fixture ledger from the declared construction and membership pins.
+  // Upper membership credits the same-level organizer for its covered shares.
+  const std::map<Field,Shares> expected{
+      {field(0,'1',0),{{{folded,0},8*s},{{expanded,0},8*s}}},
+      {field(0,'2',1),{{{branch[1],0},2*s}}},
+      {field(0,'4',1),{{{branch[3],0},2*s}}},
+      {field(0,'7',3),{{{branch[6],0},s},{{second_leaf,0},s}}},
+      {field(0,'2',5),{{{sibling,0},4*s}}},
+      {field(1,'2',0),{{{folded,0},4*s},{{folded,1},4*s},{{expanded,0},4*s},{{expanded,1},4*s}}},
+      {field(1,'3',1),{{{branch[1],1},2*s}}},
+      {field(1,'5',1),{{{branch[3],0},2*s}}},
+      {field(1,'3',5),{{{sibling,0},2*s},{{sibling,1},2*s}}},
+      {field(1,'1',0,expanded),{{{branch[1],0},4*s},{{sibling,1},4*s}}},
+      {field(1,'2',1,branch[1]),{{{branch[2],0},2*s}}},
+      {field(1,'3',1,branch[2]),{{{branch[3],0},2*s}}},
+      {field(1,'4',1,branch[3]),{{{branch[4],0},2*s}}},
+      {field(1,'5',3,branch[4]),{{{branch[5],0},2*s}}},
+      {field(1,'6',3,branch[5]),{{{branch[6],0},s},{{second_leaf,1},s}}},
+      {field(2,'8',0),{{{folded,0},8*s},{{expanded,0},8*s}}},
+      {field(2,'8',1),{{{branch[1],0},4*s}}},
+      {field(2,'8',3),{{{branch[4],0},2*s}}},
+      {field(2,'9',3),{{{branch[6],0},s},{{second_leaf,0},s}}},
+      {field(2,'A',3),{{{branch[5],0},2*s}}},
+      {field(2,'B',3),{{{branch[5],0},2*s}}},
+      {field(2,'8',5),{{{sibling,0},4*s}}}};
+  const auto total=[](const Shares &rows) {
+    std::uint64_t n=0;
+    for (const auto &[key,count] : rows) n+=count;
+    return n;
+  };
   for (const auto *event : {&created,&ticked}) {
     const auto tick=event==&created ? 0 : 1;
     const auto &snapshot=event->at("observation");
@@ -85,44 +94,79 @@ void composed_admission(const std::filesystem::path &path) {
     for (const auto &focus : snapshot.at("frame").at("focal_fields")) {
       const auto level=focus.at("level_node").get<int>();
       need(focus.at("kind")=="membership" && focus.at("value")==shared+"00.00.00.00.Z8" &&
-           focus.at("mass")==float(totals.at({2,shared+"00.00.00.00.Z8",level})),
+           focus.at("mass")==float(total(expected.at(field(2,'8',level)))),
            "incorrect focal membership identity or mass");
       levels.push_back(level);
     }
     need(levels==std::vector<int>{0,1,3,5} &&
          snapshot.at("bindings").at(1).at("level")==snapshot.at("bindings").at(5).at("level"),
          "focus must distinguish sibling primary levels at the same depth");
-    std::map<std::string,std::uint64_t> particles;
+    std::set<std::string> sources;
+    for (const auto &row : event->at("source_occurrences")) {
+      const auto id=row.at("id").get<std::string>();
+      const auto mass=masses.at(id);
+      need(sources.insert(id).second && row.at("represented_mass")==std::to_string(mass.residual) &&
+           row.at("exact_mass")==std::to_string(mass.receiving),
+           "source occurrence residual or declared receiving mass differs");
+      if (id==second_leaf)
+        need(row.at("node")==4 && row.at("units")==47.25 && row.at("level_node")==3 &&
+             row.at("parent").at("id")==branch[5] &&
+             row.at("parent").at("ordinal")==1 && row.at("parent").at("exact_share")==std::to_string(s),
+             "deep occurrence lost its exact construction or scale");
+    }
+    need(sources.size()==masses.size(),"missing declared active identities");
+    std::map<std::string,int> particles;
     for (const auto &p : snapshot.at("particles")) {
       const auto id=p.at("id").get<std::string>();
       need(p.at("exposure")==(id==folded ? "aggregate" : "parts") &&
-           particles.emplace(id,std::stoull(p.at("exact_mass").get<std::string>())).second,
-           "wrong mixed exposure for native body");
+           p.at("exact_mass")==std::to_string(masses.at(id).receiving) &&
+           particles.emplace(id,p.at("slot").get<int>()).second,
+           "native body differs from the declared receiving occurrence");
     }
-    need(particles==masses,"native record masses differ from represented source");
+    need(particles.size()==masses.size(),"missing active native particles");
     std::map<int,Field> fields;
-    for (const auto &field : event->at("live_fields")) {
-      Field identity{field.at("kind").get<int>(),field.at("object").get<std::string>(),
-                     field.at("level_node").get<int>()};
-      need(field.at("mass")==float(totals.at(identity)) &&
-           fields.emplace(field.at("record").get<int>(),std::move(identity)).second,
+    std::map<std::string,Field> comparisons;
+    for (const auto &row : event->at("live_fields")) {
+      const Field identity{row.at("kind").get<int>(),row.at("object").get<std::string>(),
+                           row.at("level_node").get<int>(),row.value("use",""),row.value("organizer","")};
+      need(expected.count(identity) && row.at("mass")==float(total(expected.at(identity))) &&
+           fields.emplace(row.at("record").get<int>(),identity).second &&
+           comparisons.emplace(row.at("comparison").get<std::string>(),identity).second,
            "duplicate native field record or incorrect FP32 field mass");
     }
-    std::map<Field,std::uint64_t> actual;
-    std::set<std::tuple<std::string,int,unsigned>> distinct;
+    std::map<Field,Shares> actual;
     for (const auto &edge : event->at("participation")) {
       const auto id=edge.at("occurrence").get<std::string>();
       const auto record=edge.at("field_record").get<int>();
       const auto ordinal=edge.at("ordinal").get<unsigned>();
       const auto count=std::stoull(edge.at("exact_count").get<std::string>());
-      need(count && count<=particles.at(id) && distinct.emplace(id,record,ordinal).second,
+      need(particles.count(id) && count && count<=masses.at(id).receiving &&
+           edge.at("exact_count")==std::to_string(count) &&
+           actual[fields.at(record)].emplace(Share{id,ordinal},count).second,
            "duplicate or oversized native share");
-      if (id==expanded+"/0" && std::get<0>(fields.at(record))==1)
-        need(ordinal==1 && count==2*s,"native parent ledger recovered a replaced ordinal");
-      actual[fields.at(record)]+=count;
     }
-    need(fields.size()==totals.size() && distinct.size()==28 && actual==totals,
-         "native field totals vary from the exact represented shares");
+    need(fields.size()==expected.size() && actual==expected,
+         "native ledger differs from the fixture's exact sources by occurrence and ordinal");
+    const auto &trace=snapshot.at("response_trace");
+    need(trace.at("status")=="ok","preferred points were not observed");
+    std::map<int,Field> packets;
+    for (const auto &row : trace.at("packets"))
+      need(packets.emplace(row.at("slot").get<int>(),comparisons.at(row.at("comparison").get<std::string>())).second,
+           "duplicate packet slot");
+    std::set<std::string> organizers;
+    for (const auto &row : trace.at("rows")) {
+      if (row.at("kind")!="preferred_point") continue;
+      const auto &identity=packets.at(row.at("child").get<int>());
+      const auto &owner=std::get<4>(identity);
+      need(!owner.empty() && organizers.insert(owner).second && row.at("child")==row.at("parent") &&
+           row.at("body").at("record")==particles.at(owner) &&
+           row.at("numerator")==std::to_string(total(expected.at(identity))) &&
+           row.at("denominator")==std::to_string(masses.at(owner).receiving) &&
+           row.at("source_mass")==float(total(expected.at(identity))),
+           "preferred point differs from the organizer's exact member shares");
+    }
+    need(organizers==std::set<std::string>(branch.begin(),branch.end()-1),
+         "missing occurrence-scoped preferred points");
   }
   const auto &before=created.at("observation"), &after=ticked.at("observation");
   need(before.at("execution").at("body_records")==after.at("execution").at("body_records"),
@@ -131,7 +175,8 @@ void composed_admission(const std::filesystem::path &path) {
   for (std::size_t i=0;i<masses.size();++i)
     moved |= before.at("particles").at(i).at("position")!=after.at("particles").at(i).at("position");
   need(moved,"the composed tick did not publish a position change");
-  std::cout << "Verified composed open retry, warm acquisition, 7 native records and 28 shares across 16 fields at ticks zero and one.\n";
+  std::cout << "Verified composed open retry, 10 native records and 32 exact shares across 22 fields, "
+               "including six preferred points at ticks zero and one.\n";
 }
 bool positive(const Json &j) {
   if (!j.is_string()) return false;

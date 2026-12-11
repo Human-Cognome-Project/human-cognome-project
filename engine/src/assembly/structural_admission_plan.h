@@ -61,6 +61,7 @@ struct AdmissionBindings {
   std::optional<AdmissionEndpointRollup> endpoint_rollup;
   // Optional full cross-check of the shared source rows derived from the tree.
   std::vector<AdmissionNibbleScope> nibble_scopes;
+  bool composed_organizers{};
 };
 struct AdmissionOccurrenceCommand {
   // The enclosing immutable plan owns the common study in source().study.
@@ -99,7 +100,9 @@ class StructuralAdmissionPlan {
   const auto &focus() const { return focus_; }
   field::LiveRefreshSpec hierarchy() const {
     return {nodes_.data(), nodes_.size(), children_.data(), children_.size(),
-            contributions_.data(), contributions_.size(), scoped_nibble_rows_};
+            contributions_.data(), contributions_.size(), scoped_nibble_rows_,
+            organizers_.data(), organizers_.size(), frames_.data(), frames_.size(),
+            recipients_.data(), recipients_.size()};
   }
  private:
   // Only the exclusive preparing owner may consume its own plan after native
@@ -118,6 +121,9 @@ class StructuralAdmissionPlan {
   ReservedVector<field::LiveRefreshNode> nodes_;
   ReservedVector<int> children_;
   ReservedVector<field::LiveRefreshContribution> contributions_;
+  ReservedVector<field::LiveRefreshOrganizer> organizers_;
+  ReservedVector<field::LiveRefreshFrame> frames_;
+  ReservedVector<field::LiveRefreshRecipient> recipients_;
   bool scoped_nibble_rows_{};
 };
 struct AdmissionPlanResult {

@@ -1,14 +1,13 @@
 // Private implementation fragment of live_hierarchy.cpp. All numerical work
 // stays in prepared native kernels; host tables describe source/ownership only.
 namespace {
-enum RefreshPlan {
-  PriorSlot,
-  Repair,
-  LogicalOrder,
-  Present,
-  PacketChanged,
-  PlanRows
-};
+std::uint64_t refresh_clear_work(std::uint64_t slots, std::uint64_t fields) {
+  return (int(Columns) + int(PlanRows) + 1) * slots + 2 * physical(fields);
+}
+std::uint64_t refresh_native_work(std::uint64_t slots, std::uint64_t nodes,
+                                  std::uint64_t bodies, std::uint64_t fields) {
+  return 24 * nodes + 32 * slots + 4 * (bodies + fields);
+}
 struct RefreshReject {
   UpdateStatus status;
   BudgetFailure failure{};
@@ -428,10 +427,25 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
                                             std::size_t commands,
                                             bool changed,
                                             UpdateResult &out,
-                                            std::uint64_t work_limit) {
-  auto &a = *impl_;
+                                            std::uint64_t work_limit,
+                                            PreparedSourceStorage *detached_source) {
+  auto &installed = *impl_;
+  if (detached_source) {
+    Impl candidate_layout(installed.h,detached_source->capacity,true);
+    candidate_layout.copy_retained_ledger_from(installed);
+    return candidate_layout.plan_refresh(*detached_source,spec,candidate,
+        group_begins,group_ends,commands,changed,out,work_limit);
+  }
+  return installed.plan_refresh(*installed.h.prepared_,spec,candidate,
+      group_begins,group_ends,commands,changed,out,work_limit);
+}
+
+UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
+    const LiveRefreshSpec &spec, const PreparedCounts &candidate,
+    const int *group_begins, const int *group_ends, std::size_t commands,
+    bool changed, UpdateResult &out, std::uint64_t work_limit) {
+  auto &a = *this;
   auto &r = *a.refresh;
-  auto &s = *a.h.prepared_;
   const auto &limits = s.capacity.limits();
   const bool scoped_responses = s.capacity.scoped_responses();
   const bool editable_scopes = s.capacity.editable_scopes();
@@ -469,11 +483,32 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
       if (item.second > limits[item.first])
         exhaust(item.first, item.second, limits[item.first]);
     if (!spec.node_count || spec.node_count != candidate.fields ||
-        !spec.nodes || (spec.child_count && !spec.children) ||
-        (spec.contribution_count && !spec.contributions))
+        !spec.nodes || (spec.child_count && (independent || !spec.children)) ||
+        (spec.contribution_count && !spec.contributions) ||
+        spec.organizer_count > spec.node_count || (spec.organizer_count && !spec.organizers) ||
+        (spec.frame_count && !spec.frames) || (spec.recipient_count && !spec.recipients))
       reject(UpdateStatus::InvalidInput);
-    charge(r.cfg.size() + r.plan.size() + r.owners.size() + r.movement.size() +
-           r.rank.size());
+    if ((spec.organizer_count || spec.recipient_count) && !a.h.profile_.retained_float())
+      reject(UpdateStatus::Unsupported);
+    if (spec.recipient_count && (!independent || !s.capacity.direct_targets()))
+      reject(UpdateStatus::Unsupported);
+    if (spec.frame_count && !s.capacity.owned_positions())
+      reject(UpdateStatus::Unsupported);
+    if (spec.frame_count && r.frames.empty())
+      exhaust(Budget::CascadeLinks, spec.frame_count, limits[Budget::CascadeLinks]);
+    for (std::size_t i = 0; i < spec.organizer_count; ++i) {
+      charge();
+      if (spec.organizers[i].member_node >= spec.node_count ||
+          (i && spec.organizers[i - 1].member_node >= spec.organizers[i].member_node))
+        reject(UpdateStatus::InvalidInput);
+    }
+    for (std::size_t i = 0; i < spec.recipient_count; ++i) {
+      charge();
+      if (spec.recipients[i].node >= spec.node_count ||
+          (i && spec.recipients[i-1].node > spec.recipients[i].node))
+        reject(UpdateStatus::InvalidInput);
+    }
+    charge(refresh_clear_work(a.H,a.G));
     std::fill(r.cfg.begin(), r.cfg.end(), 0);
     std::fill_n(r.cfg.begin(), a.H, -1);
     std::fill(r.plan.begin(), r.plan.end(), 0);
@@ -556,7 +591,7 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
     const CascadeSourceView view{
         s.prospective_edges, s.prospective_source_counts,
         s.prospective_source_masses, candidate.edges, s.generation};
-    std::size_t ns = 0, nl = 0, nc = 0;
+    std::size_t ns = 0, nl = 0, nc = 0, organizer_index = 0, recipient_index = 0;
     std::size_t scoped_count = 0;
     const auto config = [&](int column, int node) -> int & {
       return r.cfg[column * a.H + node];
@@ -746,8 +781,36 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
       config(SourceCount, slot) = int(node.cohort_count);
       config(Field, slot) = node.field.record;
       config(CoverBegin, slot) = int(cover_begin);
-      config(CoverCount, slot) = int(nc - cover_begin);
       config(MultipleBodies, slot) = nc - cover_begin > 1;
+      const auto add_recipient = [&](UpdateRef input, std::uint64_t count, LiveResponseKind kind) {
+        charge();
+        const auto particle = ref(input, true);
+        if (!count || count > s.prospective_source_masses[particle.record])
+          reject(UpdateStatus::InvalidInput);
+        for (auto k = cover_begin; k < nc; ++k) {
+          charge();
+          if (same_handle(r.exact[k].occurrence, particle))
+            reject(UpdateStatus::InvalidInput);
+        }
+        if (nc == limits[Budget::CascadeCoverage])
+          exhaust(Budget::CascadeCoverage, nc + 1, limits[Budget::CascadeCoverage]);
+        // Target-only recipients follow source coverage. Their zero source
+        // denominator leaves the coverage scratch available for the response kind.
+        r.exact[nc] = {particle, count, 0};
+        r.coverage_sum[nc] = static_cast<int>(kind);
+        r.coverage[nc++] = particle.record;
+      };
+      while (recipient_index < spec.recipient_count &&
+             spec.recipients[recipient_index].node == logical) {
+        const auto &recipient = spec.recipients[recipient_index++];
+        add_recipient(recipient.particle,recipient.receiving_count,LiveResponseKind::ContextualTarget);
+      }
+      if (organizer_index < spec.organizer_count &&
+          spec.organizers[organizer_index].member_node == logical) {
+        const auto &organizer = spec.organizers[organizer_index++];
+        add_recipient(organizer.particle,organizer.receiving_count,LiveResponseKind::PreferredPoint);
+      }
+      config(CoverCount, slot) = int(nc - cover_begin);
       r.owners[node.field.record] = slot;
       r.movement[node.field.record] = !node.child_count || reads_scoped_bodies;
       r.masks[slot] = engine::numeric::Precision(node.calculation, node.storage,
@@ -835,6 +898,89 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
       if (s.prospective_fields[field].record >= 0 && r.owners[field] < 0)
         reject(UpdateStatus::InvalidInput);
     }
+    r.frame_count = 0;
+    r.frame_depth = 0;
+    if (a.frame_capacity) {
+      const auto width = std::size_t(a.frame_capacity);
+      const auto frame = [&](int column, int row) -> int & {
+        return r.frames[column * width + row];
+      };
+      // Borrow the response-span scratch before assembling the spans below.
+      // One-based indexes leave zero available for a body without a frame.
+      charge(2 * std::uint64_t(a.P) + r.frames.size());
+      std::fill_n(r.offsets.begin(), a.P, 0);
+      for (std::size_t i = 0; i < spec.frame_count; ++i) {
+        charge();
+        const auto &input = spec.frames[i];
+        if (input.member_node >= spec.node_count)
+          reject(UpdateStatus::InvalidInput);
+        const auto &node = spec.nodes[input.member_node];
+        if (input.contribution < node.cohort_begin ||
+            input.contribution - node.cohort_begin >= node.cohort_count)
+          reject(UpdateStatus::InvalidInput);
+        const int slot = r.plan[LogicalOrder * a.H + input.member_node];
+        const auto member = ref(spec.contributions[input.contribution].occurrence, true);
+        const int organizer = config(CoverBegin, slot) + config(CoverCount, slot) - 1;
+        if (r.exact[organizer].denominator ||
+            r.coverage_sum[organizer] != static_cast<int>(LiveResponseKind::PreferredPoint))
+          reject(UpdateStatus::InvalidInput);
+        auto &index = r.offsets[member.record];
+        if (index) {
+          if (frame(FramePacket, index - 1) != slot)
+            reject(UpdateStatus::InvalidInput);
+          continue;
+        }
+        if (r.frame_count == width)
+          exhaust(Budget::CascadeLinks, r.frame_count + 1, limits[Budget::CascadeLinks]);
+        const auto row = int(r.frame_count++);
+        index = row + 1;
+        frame(FrameMember, row) = member.record;
+        frame(FrameParent, row) = r.coverage[organizer];
+        frame(FramePacket, row) = slot;
+        frame(FrameDepth, row) = 0;
+      }
+      // Memoize the depth of each path without recursive calls. A path longer
+      // than the graph contains a cycle and cannot supply a completed frame.
+      for (int row = 0; row < int(r.frame_count); ++row) {
+        charge();
+        int parent = row, length = 0;
+        while (parent >= 0 && !frame(FrameDepth, parent)) {
+          charge();
+          if (std::size_t(++length) > r.frame_count)
+            reject(UpdateStatus::InvalidInput);
+          parent = r.offsets[frame(FrameParent, parent)] - 1;
+        }
+        int depth = (parent < 0 ? 0 : frame(FrameDepth, parent)) + length;
+        r.frame_depth = std::max(r.frame_depth, depth);
+        for (int member = row; member >= 0 && !frame(FrameDepth, member);
+             member = r.offsets[frame(FrameParent, member)] - 1) {
+          charge();
+          frame(FrameDepth, member) = depth--;
+        }
+        const auto body = frame(FrameMember, row);
+        const auto old_end = a.frames.begin() + a.frame_count;
+        const auto old = std::lower_bound(a.frames.begin(), old_end, body, [&](int member, int wanted) {
+          charge();
+          return member < wanted;
+        });
+        const auto index = old - a.frames.begin();
+        if (old == old_end || *old != body ||
+            frame(FrameParent, row) != a.frames[FrameParent * width + index] ||
+            frame(FramePacket, row) != a.frames[FramePacket * width + index]) {
+          changed = true;
+          s.validation[a.P + a.G + body] |= 1;
+        }
+      }
+      for (std::size_t row = 0; row < a.frame_count; ++row) {
+        charge();
+        const auto body = a.frames[FrameMember * width + row];
+        if (!r.offsets[body]) {
+          changed = true;
+          if (s.prospective_particles[body].record >= 0)
+            s.validation[a.P + a.G + body] |= 1;
+        }
+      }
+    }
     // Stable packet-slot order preserves the producer summation order across
     // serialization-only permutations. Local ordered rows precede that node's
     // inherited edge, exactly as in C3-1 installation.
@@ -861,6 +1007,17 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
         charge();
         if (!r.plan[Present * a.H + slot])
           continue;
+        if (spec.organizer_count || spec.recipient_count) {
+          const auto begin = config(CoverBegin, slot);
+          for (int j = begin + config(CoverCount, slot) - 1;
+                   j >= begin && !r.exact[j].denominator; --j) {
+            charge();
+            const auto &recipient = r.exact[j];
+            if (recipient.occurrence.record != body) continue;
+            local = true;
+            add(int(r.coverage_sum[j]), slot, slot, recipient.count, s.prospective_source_masses[body]);
+          }
+        }
         if (!config(ChildCount, slot))
           for (int j = config(SourceBegin, slot);
                j < config(SourceBegin, slot) + config(SourceCount, slot); ++j) {
@@ -874,7 +1031,7 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
           for (int j = config(CoverBegin, slot);
                j < config(CoverBegin, slot) + config(CoverCount, slot); ++j) {
             charge();
-            if (r.coverage[j] == body)
+            if (r.coverage[j] == body && r.exact[j].denominator)
               add(1, slot, config(Parent, slot), r.exact[j].count,
                   r.exact[j].denominator);
           }
@@ -951,7 +1108,7 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
       }
     }
     // Both structural generations and both hierarchy descriptors coexist.
-    std::uint64_t old_refs = a.responses + a.inspection.node_count;
+    std::uint64_t old_refs = a.responses + a.inspection.node_count + a.frame_count;
     for (std::size_t j = 0; j < a.inspection.node_count; ++j) {
       charge();
       int slot = a.inspection.order[j];
@@ -968,14 +1125,14 @@ UpdateStatus LiveHierarchy::prepare_refresh(const LiveRefreshSpec &spec,
                       2 * std::max(s.live.edges, candidate.edges) +
                       2 * std::max(s.live.contacts, candidate.contacts) +
                       candidate.focus + old_refs + spec.node_count + ns + nl + nc +
-                      nr;
+                      nr + r.frame_count;
     r.reference_peak = peak;
     if (peak > limits[Budget::References])
       exhaust(Budget::References, peak, limits[Budget::References]);
     // Charge complete native candidate/copy/focus/U/commit/invalidation loops
     // before dispatch, including unchanged snapshots and unused slot cleanup.
-    charge(24 * spec.node_count + 32 * a.H + 8 * out.repair_visits +
-           4 * std::uint64_t(a.P + a.G) + candidate.focus * 8);
+    charge(refresh_native_work(a.H,spec.node_count,a.P,a.G) +
+           8 * out.repair_visits + candidate.focus * 8);
     r.count = spec.node_count;
     r.responses = nr;
     r.scoped_nibble_rows = spec.scoped_nibble_rows;
@@ -1090,6 +1247,27 @@ void LiveHierarchy::commit_refresh(UpdateResult &out) {
   publish(12, a.offsets);
   publish(17, a.movement);
   publish(18, r.owners);
+  if (r.frame_count) {
+    // The response spans have been remapped. Reuse their scratch to write
+    // the compact frame table in native record order after the new claims.
+    const auto width = std::size_t(a.frame_capacity);
+    std::fill_n(r.offsets.begin(), a.P, 0);
+    for (std::size_t row = 0; row < r.frame_count; ++row)
+      r.offsets[s.destinations[r.frames[FrameMember * width + row]]] = int(row + 1);
+    std::size_t destination = 0;
+    for (int body = 0; body < a.P; ++body) {
+      const int row = r.offsets[body] - 1;
+      if (row < 0) continue;
+      a.frames[FrameMember * width + destination] = body;
+      a.frames[FrameParent * width + destination] = s.destinations[r.frames[FrameParent * width + row]];
+      a.frames[FramePacket * width + destination] = r.frames[FramePacket * width + row];
+      a.frames[FrameDepth * width + destination] = r.frames[FrameDepth * width + row];
+      ++destination;
+    }
+    const auto bytes = a.frames.size() * sizeof(int);
+    engine::upload(*a.frame_array, a.frames.data(), bytes);
+    out.upload_bytes += bytes;
+  }
   a.launch_refresh(true);
   a.h.runtime_->synchronize();
   ++out.synchronizations;
@@ -1111,7 +1289,9 @@ void LiveHierarchy::finish_refresh(std::uint64_t generation) {
   std::fill(a.inspection.fields.begin(), a.inspection.fields.end(), -1);
   std::fill(a.inspection.nodes.begin(), a.inspection.nodes.end(),
             CascadeNode{});
-  a.references = r.responses + r.count;
+  a.references = r.responses + r.count + r.frame_count;
+  a.frame_count = r.frame_count;
+  a.frame_depth = r.frame_depth;
   for (std::size_t logical = 0; logical < r.count; ++logical) {
     int slot = r.plan[LogicalOrder * a.H + logical],
         field = a.config(Field, slot);

@@ -472,6 +472,130 @@ void composed_restart_cover() {
   check_bodies(viewport::observe(session,owner,*restored.handle).report,root,a);
   std::cout << "PASS: direct composed restart preserves the live cover on refusal and accepts the folded remainder\n";
 }
+
+void composed_organizers() {
+  using namespace assembly;
+  const auto owner=warm::new_uuid();
+  auto recipe=composed_fixture::single_level_cover(warm::new_uuid(),owner,warm::new_uuid());
+  const auto shared_glyph=warm::key(recipe.tools[1].ref.object);
+  const auto upper=warm::key(recipe.tools[5].ref.object);
+  const std::vector<warm::StructuralOccurrence> first(recipe.structural_occurrences.begin(),
+      recipe.structural_occurrences.end());
+  for (auto row : first) {
+    row.id.entry=9;
+    recipe.structural_occurrences.push_back(std::move(row));
+  }
+  recipe.selections.front()={7,warm::Exposure::Aggregate,{}};
+  recipe.selections.push_back({9,warm::Exposure::Parts,{{9,{}},{9,{0}},{9,{1}}}});
+  const auto source=std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(std::move(recipe),owner,false));
+  auto request=viewport::retained_population_submission(source,field::HostPath::CpuDirect,0,{},
+      field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+  auto &start=request.restart.emplace();
+  for (const auto &body : request.bindings.bodies) {
+    const auto &id=body.occurrence.source;
+    const double x=id.entry==7 ? -2. : id.path.empty() ? 3. : 5.-4.*id.path.front();
+    start.positions.push_back({id,body.definition,1.,{x,0.,0.}});
+  }
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  ActiveSession session(settings);
+  const auto admitted=session.submit_prepared(std::move(request),owner);
+  check(admitted.handle.has_value(),"composed organizer opening failed");
+  const auto &handle=*admitted.handle;
+  const auto id=[&](std::uint64_t entry,warm::OccurrencePath path={}) {
+    return occurrence_text(handle.study,{entry,std::move(path)},3);
+  };
+  const auto observe=[&] {
+    return viewport::observe(session,owner,handle,std::nullopt,viewport::ResponseRequest{1000000});
+  };
+  const auto claim=[](const auto &state,const std::string &key) {
+    const auto &rows=state.report.prepared.particles;
+    const auto at=std::find_if(rows.begin(),rows.end(),[&](const auto &body) {
+      return std::string_view(body.occurrence.id)==key;
+    });
+    check(at!=rows.end(),"missing composed organizer particle");
+    return state.body_records.at(at-rows.begin());
+  };
+  const auto field_record=[](const auto &state,GroupKind kind,const std::string &object,
+                              const std::string &organizer={}) {
+    const auto &groups=state.report.prepared.groups;
+    for (const auto &node : state.comparisons) {
+      const auto &group=groups.at(node.field.record);
+      if (group.kind==kind && (object.empty() || group.value==object) && group.organizer==organizer)
+        return node.field.record;
+    }
+    throw std::runtime_error("missing composed organizer field");
+  };
+  const auto shares=[](const auto &state,int field) {
+    std::map<std::string,std::uint64_t> result;
+    for (const auto &row : state.report.prepared.participation)
+      if (row.group==field) result[row.occurrence]+=row.exact_count;
+    return result;
+  };
+  const auto folded=observe();
+  const auto upper_record=field_record(folded,GroupKind::Membership,upper);
+  const std::map<std::string,std::uint64_t> upper_shares{{id(7),4},{id(9),4}};
+  check(shares(folded,upper_record)==upper_shares,"opening doubled a summarized upper share");
+  const auto other_field=field_record(folded,GroupKind::ParentValue,{},id(9));
+  const auto other_claim=claim(folded,id(9,{0}));
+  const auto root=claim(folded,id(7));
+  PreparedComposedEdit edit{7,*folded.prepared_generation,{{},{0},{1}}};
+  check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
+        "composed organizer expansion failed");
+  const auto expanded=observe();
+  check(field::detail::same_handle(root,claim(expanded,id(7))) &&
+        expanded.report.particle_value(root.record)==folded.report.particle_value(root.record),
+        "zero-residual organizer lost its accepted claim or position");
+  check(field::detail::same_handle(other_claim,claim(expanded,id(9,{0}))) &&
+        field_record(expanded,GroupKind::ParentValue,{},id(9))==other_field,
+        "selective expansion changed the other organizer");
+  const auto member=field_record(expanded,GroupKind::ParentValue,{},id(7));
+  const auto glyph=field_record(expanded,GroupKind::SiblingDefinition,shared_glyph);
+  check(member!=other_field && shares(expanded,member)==
+        std::map<std::string,std::uint64_t>{{id(7,{0}),2},{id(7,{1}),2}} &&
+        shares(expanded,glyph)==std::map<std::string,std::uint64_t>{{id(7,{0}),2},{id(9,{0}),2}} &&
+        shares(expanded,upper_record)==upper_shares,
+        "shared glyph, preferred member or exact upper sources differ");
+  const auto &responses=expanded.response_trace;
+  check(responses.at("status")=="ok","composed response observation refused");
+  const auto &rows=responses.at("rows");
+  check(std::count_if(rows.begin(),rows.end(),[&](const auto &row) {
+    return row.at("body").at("record")==root.record && row.at("kind")=="preferred_point" &&
+        row.at("numerator")=="4" && row.at("denominator")=="4" && row.at("source_mass")==4.;
+  })==1,"organizer needs one exact preferred point without self participation");
+  const auto upper_comparison=std::find_if(expanded.comparisons.begin(),expanded.comparisons.end(),
+      [&](const auto &node) { return node.field.record==upper_record; });
+  check(upper_comparison!=expanded.comparisons.end(),"missing upper comparison");
+  const auto &packets=responses.at("packets");
+  const auto upper_packet=std::find_if(packets.begin(),packets.end(),[&](const auto &packet) {
+    return packet.at("comparison")==std::to_string(upper_comparison->comparison);
+  });
+  check(upper_packet!=packets.end(),"missing upper response packet");
+  const auto member_record=claim(expanded,id(7,{0})).record;
+  check(std::count_if(rows.begin(),rows.end(),[&](const auto &row) {
+    return row.at("body").at("record")==member_record && row.at("kind")=="local" &&
+        row.at("parent")==upper_packet->at("slot") && row.at("numerator")=="2" &&
+        row.at("denominator")=="2" && row.at("source_mass")==8.;
+  })==1,"summarized member lost its exact contextual response");
+  field::Parameters64 parameters;
+  parameters.dt=0.000001;
+  check(session.tick_prepared(handle,owner,parameters).status==field::TickStatus::Ok,
+        "ordinary composed organizer tick failed");
+  const auto advanced=observe();
+  edit.expected_generation=*advanced.prepared_generation;
+  edit.paths.clear();
+  check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
+        "composed organizer refold failed");
+  const auto refolded=observe();
+  check(field::detail::same_handle(root,claim(refolded,id(7))) &&
+        refolded.report.particle_value(root.record)==advanced.report.particle_value(root.record) &&
+        shares(refolded,upper_record)==upper_shares,
+        "refold changed accepted organizer state or upper source counts");
+  std::cout << "PASS: composed opening, selective frames, exact upper shares and stable refold\n";
+}
+
 void run(int workers, field::HostPath path) {
   using namespace assembly;
   retained_membership_fixture::Input input;
@@ -584,6 +708,10 @@ int main(int argc, char **argv) {
     }
     if (argc==2 && std::string_view(argv[1])=="--composed-restart-cover") {
       composed_restart_cover();
+      return 0;
+    }
+    if (argc==2 && std::string_view(argv[1])=="--composed-organizers") {
+      composed_organizers();
       return 0;
     }
     if (argc != 3) throw std::runtime_error("workers path required");

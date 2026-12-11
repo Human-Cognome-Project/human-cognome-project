@@ -2,7 +2,7 @@
 #include "live_restart.h"
 #include "capture_options.h"
 #include "assembly/prepared_occurrence_edit.h"
-#include "field/prepared_storage.h"
+#include "engine/device.h"
 #include <iostream>
 #include <map>
 #include <set>
@@ -68,7 +68,8 @@ Json insertion_stage(const field::UpdateResult &stage, double elapsed_ms) {
       {"repair_fields",stage.repair_fields},{"repair_visits",stage.repair_visits}};
 }
 Json budget_failure(const field::BudgetFailure &failure) {
-  Json out{{"budget",field::budget_name(failure.budget)},{"required",failure.required},
+  Json out{{"budget",field::budget_name(failure.budget)},
+           {"required",failure.required_known ? Json(failure.required) : Json(nullptr)},
            {"capacity",failure.capacity_known ? Json(failure.capacity) : Json(nullptr)}};
   if (failure.allocation) out["allocation"] = failure.allocation;
   return out;
@@ -93,10 +94,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
   const bool catalogue_edits=!independent && request.lod_alternative && !request.lod_alternative->initially_live.empty();
   const bool byte_focus=request.capacity.separate_membership_roots();
   auto limits=request.capacity.limits();
-  const auto reserved_workspace = independent ? field::detail::PreparedStorage::workspace_bytes(
-      limits,request.capacity.profile(),request.capacity.hierarchy_mode(),request.capacity.motion(),
-      request.capacity.profile().retained_float()) : 0;
-  const auto reserved_numerical = independent ? request.capacity.numerical_bytes() : 0;
+  const auto requested_bodies = request.opening_extent ? request.opening_extent->particles
+                                                        : limits[field::Budget::Particles];
   auto resources=request.resources;
   std::optional<std::uint64_t> insertion_slots;
   if (independent) insertion_slots=input.insertion_slots;
@@ -105,17 +104,25 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     catalogue_ref=warm::BundleRef{warm::Uuid(source_metadata.at("catalogue_selection").get<std::string>()),
         warm::Uuid(source_metadata.at("catalogue_revision").get<std::string>())};
   const auto startup=LiveClock::now();
+  if (input.settings.cuda && !request.capacity.profile().retained_float())
+    throw UsageError("CUDA requires an ordinary retained FP32 study");
+  if (input.settings.cuda && !engine::cuda_available())
+    throw UsageError("CUDA requested but this build and driver expose no usable device");
   assembly::ActiveSession session(input.settings);
+  if (input.settings.cuda && !session.on_cuda())
+    throw UsageError("CUDA requested but native initialization selected CPU");
   const auto submitted=session.submit_prepared(std::move(request),source->owner());
   const auto startup_ms=std::chrono::duration<double,std::milli>(LiveClock::now()-startup).count();
-  if (!submitted.handle || session.on_cuda()) {
+  const char *backend = session.on_cuda() ? "native_cuda" : "native_cpu";
+  if (!submitted.handle) {
     if (independent) {
       const auto &failure = submitted.failure.exhausted() ? submitted.failure : submitted.publication.failure;
       Json rejected{{"command","create"},
           {"status",failure.exhausted() ? "capacity_exhausted" : status(submitted.publication.status)},
+          {"actual_backend",backend},
           {"preparation_status",int(submitted.preparation_status)},
           {"requested_roots",source->shared_recipe().selections.size()},
-          {"requested_bodies",limits[field::Budget::Particles]},{"native_startup_ms",startup_ms}};
+          {"requested_bodies",requested_bodies},{"native_startup_ms",startup_ms}};
       if (failure.exhausted())
         rejected["failure"]={{"budget",field::budget_name(failure.budget)},
             {"required",failure.required},{"capacity",failure.capacity}};
@@ -171,6 +178,13 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
           {"provenance_ms",std::chrono::duration<double,std::milli>(LiveClock::now()-display_started).count()}};
       result["reservation"]["command_workspace_slots"] = state.command_workspace_slots;
       result["reservation"]["native_inventory_bytes"] = state.reserved_native_bytes;
+      result["reservation"]["typed_workspace_bytes"] = state.typed_workspace_bytes;
+      result["reservation"]["numerical_array_bytes"] = state.numerical_array_bytes;
+      auto &capacities = result["capacities"];
+      capacities["particles"] = state.report.prepared.capacity;
+      capacities["fields"] = state.report.prepared.groups.size();
+      capacities["participation"] = state.participation_capacity;
+      capacities["potential_addresses"] = limits[field::Budget::Potential];
     }
     context.source["parameters"]["dt"]=parameters.dt;
     context.source["last_tick_dt"]=last_tick_dt ? Json(*last_tick_dt) : Json(nullptr);
@@ -214,6 +228,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         if (composed) {
           item["level_node"]=group.level_node;
           if (!group.use.empty()) item["use"]=group.use;
+          if (!group.organizer.empty()) item["organizer"]=group.organizer;
         }
         result["live_fields"].push_back(std::move(item));
       }
@@ -235,7 +250,8 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         Json entry{{"id",assembly::occurrence_text(row.key,recipe_version)},
             {"definition",warm::key(row.definition.object)},{"revision",row.definition.revision.str()},
             {"node",row.node},{"level_node",binding.level_node},{"units",binding.units},
-            {"represented_mass",std::to_string(binding.represented_mass)}};
+            {"represented_mass",std::to_string(binding.represented_mass)},
+            {"exact_mass",std::to_string(binding.exact_mass)}};
         if (binding.parent) entry["parent"]={{"id",assembly::occurrence_text(binding.parent->occurrence,recipe_version)},
             {"ordinal",binding.parent->ordinal},{"exact_share",std::to_string(binding.parent->share)}};
         result["source_occurrences"].push_back(std::move(entry));
@@ -262,6 +278,9 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       result["live_occurrences"].push_back(std::move(row));
     }
     result["observation"]=viewport::snapshot(state,context);
+    if (input.watch_snapshot)
+      viewport::write_atomic(*input.watch_snapshot,result.at("observation"),
+                             std::nullopt,JsonLayout::Compact);
     write_live_event(input,result);
   };
   Json available=Json::array();
@@ -270,13 +289,18 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
         {"id",assembly::occurrence_text(entry.occurrence,recipe_version)},
         {"definition",warm::key(entry.definition.object)},{"revision",entry.definition.revision.str()}});
   Json created{{"command","create"},{"status","ok"},{"catalogue",available},
-    {"actual_backend","native_cpu"},{"host_path",input.path == field::HostPath::BulkCopy ? "bulk" : "direct"},
+    {"actual_backend",backend},{"host_path",input.path == field::HostPath::BulkCopy ? "bulk" : "direct"},
     {"capacities",{{"particles",limits[field::Budget::Particles]},{"fields",limits[field::Budget::Fields]},
       {"participation",limits[field::Budget::Participation]},{"contacts",limits[field::Budget::Contacts]},
       {"batch",limits[field::Budget::Batch]},{"scratch_bytes",limits[field::Budget::ScratchBytes]}}}};
+  if (session.on_cuda()) {
+    const auto device = engine::bound_cuda_device();
+    created["device"] = {{"name",device.name},{"visible_index",device.visible_index},
+        {"compute_capability",{device.compute_capability_major,device.compute_capability_minor}},
+        {"total_bytes",device.total_bytes}};
+  }
   if (independent) {
     const auto &publication = submitted.publication;
-    created["capacities"]["potential_addresses"]=limits[field::Budget::Potential];
     created["native_startup_ms"] = startup_ms;
     created["admission"]={{"requested_roots",source->shared_recipe().selections.size()},
         {"admitted_bodies",publication.claims.particles_after},{"fields",publication.claims.fields_after},
@@ -286,10 +310,15 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     created["admission"]["owner_metadata_setup_work"]=submitted.metadata_work.charged;
     created["native_claims"]={{"sampled",publication.claims.sampled},
         {"particles_peak",publication.claims.particles_peak},{"fields_peak",publication.claims.fields_peak}};
-    created["reservation"]={{"typed_workspace_bytes",reserved_workspace},
-        {"numerical_array_bytes",reserved_numerical},{"scratch_allowance_bytes",limits[field::Budget::ScratchBytes]},
+    created["reservation"]={{"scratch_allowance_bytes",limits[field::Budget::ScratchBytes]},
         {"descriptor_index_bytes",submitted.descriptor_index_bytes},
         {"tick_work_limit",limits[field::Budget::TickWork]}};
+    if (composed) {
+      auto &capacities=created["capacities"];
+      capacities["coverage"]=limits[field::Budget::CascadeCoverage];
+      capacities["responses"]=limits[field::Budget::LiveResponses];
+      capacities["frame_links"]=limits[field::Budget::CascadeLinks];
+    }
   }
   if (physical_mass) created["physical_mass_per_occurrence"] = *physical_mass;
   if (source_mass) created["exact_source_mass_per_occurrence"] = *source_mass;

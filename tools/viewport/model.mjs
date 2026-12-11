@@ -95,9 +95,11 @@ export function validateSnapshot(value) {
       for (const row of q.rows) {
         decimal(row.numerator); decimal(row.denominator);
         decimal(row.body.context); decimal(row.body.incarnation);
+        const localPacket = row.kind === 'local' || row.kind === 'preferred_point';
         requireValue(e.body_records.some(b => Object.keys(b).every(k => b[k] === row.body[k])) &&
           packets.has(row.child) && packets.has(row.parent) &&
-          (row.kind !== 'local' || row.child === row.parent) &&
+          (!localPacket || row.child === row.parent) &&
+          (row.kind !== 'preferred_point' || value.numerics?.profile === 'retained_f32') &&
           (row.kind !== 'scoped_inherited' || row.child !== row.parent), 'Invalid response recipient/path mapping.');
         const values=[...row.delta,...row.recipient,row.body_mass,row.source_mass];
         requireValue(values.every(x => x === null || Number.isFinite(x)) &&

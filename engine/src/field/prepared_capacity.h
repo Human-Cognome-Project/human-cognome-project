@@ -3,9 +3,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <stdexcept>
 
 #include "field/numerical_profile.h"
+
+namespace taichi { enum class Arch : int; }
 
 namespace field {
 enum class Budget {
@@ -20,7 +23,7 @@ enum class Budget {
   ScratchBytes,
   GeometryWork,  // Pair tests and deterministic source/union ordering tests.
   CascadeNodes,
-  CascadeLinks,
+  CascadeLinks,   // Hierarchy links or explicit retained member frames.
   CascadeReferences,
   CascadeLevels,  // Dependency rounds, not conceptual LoD or SNode depth.
   CascadeWork,
@@ -36,6 +39,7 @@ enum class Budget {
   OwnerMetadataBytes,
   OwnerAllocationWork,
   HostAllocationBytes,
+  FieldPotential,  // Optional retained field address extent, independent of record slots.
   Count
 };
 struct BudgetDemand {
@@ -53,6 +57,7 @@ struct BudgetFailure {
   std::uint64_t required{0}, capacity{0};
   const char *allocation{};
   bool capacity_known{true};
+  bool required_known{true};
   bool exhausted() const {
     return budget != Budget::Count;
   }
@@ -63,6 +68,14 @@ class CapacityError final : public std::invalid_argument {
   explicit CapacityError(BudgetFailure failure)
       : std::invalid_argument(budget_name(failure.budget)), failure(failure) {
   }
+  const BudgetFailure failure;
+};
+class HostAllocationError final : public std::bad_alloc {
+ public:
+  explicit HostAllocationError(const char *allocation) noexcept
+      : failure{Budget::HostAllocationBytes,0,0,allocation,false,false} {}
+  HostAllocationError(const char *allocation, std::size_t bytes) noexcept
+      : failure{Budget::HostAllocationBytes,bytes,0,allocation,false} {}
   const BudgetFailure failure;
 };
 struct DenseShape {
@@ -87,6 +100,7 @@ class PreparedCapacity {
       PreparedMotion motion = PreparedMotion::ForceVelocity,
       bool owned_positions = false);
   const NumericalProfile &profile() const { return profile_; }
+  bool supports_backend(taichi::Arch arch) const;
   PreparedHierarchyMode hierarchy_mode() const { return hierarchy_; }
   PreparedMotion motion() const { return motion_; }
   bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }
@@ -110,6 +124,9 @@ class PreparedCapacity {
   std::uint64_t command_capacity() const;
   std::uint64_t initial_command_capacity() const;
   std::uint64_t record_batch_capacity(Budget records) const;
+  std::uint64_t field_potential() const;
+  PreparedCapacity with_retained_extent(std::uint64_t particles, std::uint64_t fields,
+      std::uint64_t participation, std::uint64_t commands = 0) const;
   // The existing Harness/Activity array families at fixed capacity strides.
   // Native masks/map metadata, host mirrors, prospective indexes, reference
   // buffers and batch scratch require separate actual backing measurements.

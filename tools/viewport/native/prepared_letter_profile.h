@@ -46,5 +46,6 @@ assembly::PreparedStudySubmission retained_population_submission(
     field::PreparedMotion motion=field::PreparedMotion::ForceVelocity,
     field::NumericalProfile profile=field::NumericalProfile::trial(),
     const std::vector<assembly::PreparedRootClone> &initial_clones={},
-    const std::vector<std::uint64_t> *initially_live=nullptr);
+    const std::vector<std::uint64_t> *initially_live=nullptr,
+    bool composed_organizers=false);
 }

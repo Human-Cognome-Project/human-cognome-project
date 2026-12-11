@@ -116,16 +116,14 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
                                engine::numeric::Real::F64,
                                profile_.body_fraction_bits)
         .require_backend(runtime);
-  if (capacity && capacity->limits()[Budget::TickWork] &&
-      runtime.arch() != taichi::Arch::x64)
-    throw std::invalid_argument(
-        "contact-safe candidate ticks currently require x64");
-  if (capacity && capacity->limits()[Budget::PlacementWork] &&
-      runtime.arch() != taichi::Arch::x64)
-    throw std::invalid_argument("certified placement currently requires x64");
+  if (capacity && (capacity->limits()[Budget::TickWork] ||
+                   capacity->limits()[Budget::PlacementWork]) &&
+      !capacity->supports_backend(runtime.arch()))
+    throw std::invalid_argument("prepared ticks and placement require a supported backend");
   if (capacity) {
     const auto required = detail::PreparedStorage::required_scratch(
-        capacity->limits(), runtime.on_cuda(), profile_, capacity->hierarchy_mode(), capacity->motion());
+        capacity->limits(), runtime.on_cuda(), profile_, capacity->hierarchy_mode(), capacity->motion(),
+        capacity->owned_positions());
     if (required > capacity->limits()[Budget::ScratchBytes])
       throw CapacityError({Budget::ScratchBytes, required,
                            capacity->limits()[Budget::ScratchBytes]});
@@ -144,12 +142,15 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
     determined_values_.assign(particles_, 0.0f);
     universal_values_.assign(1, 0.0f);
   }
-  particle_values_.assign(storage_size(particle_components_, particles_), 0.0f);
-  group_values_.assign(storage_size(kGroupFieldCount, groups_), 0.0f);
-  edge_float_data.assign(storage_size(kEdgeFloatFieldCount, edges_), 0.0f);
-  edge_int_data.assign(storage_size(kEdgeIntFieldCount, edges_), 0);
+  const auto allocate_values = [](auto &values, std::size_t count, const char *name) {
+    detail::allocate_host(name,count*values.element_bytes(),[&] { values.assign(count,0.0f); });
+  };
+  allocate_values(particle_values_,storage_size(particle_components_,particles_),"particle-values");
+  allocate_values(group_values_,storage_size(kGroupFieldCount,groups_),"field-values");
+  detail::resize_host(edge_float_data,storage_size(kEdgeFloatFieldCount,edges_),"participation-values");
+  detail::resize_host(edge_int_data,storage_size(kEdgeIntFieldCount,edges_),"participation-indexes");
   if (!point)
-    contact_int_data.assign(storage_size(kContactIntFieldCount, contacts_), 0);
+    detail::resize_host(contact_int_data,storage_size(kContactIntFieldCount,contacts_),"contact-indexes");
 
   // Each dense array below is 2-axis {num_fields, num_items} rather than a
   // single flat {num_fields * num_items} axis: a 1-D Ndarray shape is a
@@ -832,7 +833,7 @@ void Harness::validate_prepared_bindings() const {
     throw std::logic_error("prepared host buffers changed identity or shape");
 }
 
-std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity &capacity) const {
+std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity &capacity) const try {
   if (!ready_ || !prepared_ || !prepared_->populated || !live_hierarchy_ ||
       !live_hierarchy_->installed() || !profile_.retained_float() ||
       !capacity.profile().retained_float() ||
@@ -845,7 +846,7 @@ std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity
                          Budget::CascadeCoverage, Budget::LiveResponses})
     if (capacity.limits()[dimension] < old[dimension])
       throw std::invalid_argument("retained growth cannot reduce the resident extent");
-  prepared_->check_growth_overlap(capacity);
+  prepared_->check_growth_overlap(capacity, runtime_->on_cuda());
   validate_prepared_bindings();
   runtime_->synchronize();
 
@@ -876,6 +877,10 @@ std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity
   next->demand_ = demand_;
   runtime_->synchronize();
   return next;
+} catch (const HostAllocationError &) {
+  throw;
+} catch (const std::bad_alloc &) {
+  throw HostAllocationError("retained-growth-binding");
 }
 
 void Harness::prepare_empty_execution() {

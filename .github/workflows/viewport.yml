@@ -39,6 +39,12 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Test direct-file offline page with real native capture
         run: npm run test:browser
+      - name: Build standalone loopback viewer
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/viewport-serve" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/viewport-serve"
+      - name: Test loopback live polling without a folder picker
+        run: node tests/http-watch.mjs "$RUNNER_TEMP/viewport-serve/viewport_serve"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -68,7 +68,7 @@ class MembershipFields {
   static MembershipFields collect(const LetterProjection &, bool alternatives);
   static MembershipFields collect(const LetterProjection &, bool alternatives,
       const std::shared_ptr<detail::ReservationDomain> &, detail::PreparationWork * = nullptr,
-      MembershipBasis = MembershipBasis::OwningLetter);
+      MembershipBasis = MembershipBasis::OwningLetter, bool include_zero_residual = false);
   warm::Uuid study_;
   warm::BundleRef recipe_;
   bool alternatives_{};

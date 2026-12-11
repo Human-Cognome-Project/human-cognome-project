@@ -25,7 +25,7 @@ enum class TickKernel {
 // remain borrowed from the owning Harness in the same Runtime.
 class TickExecution {
  public:
-  static void append_layout(const PreparedCapacity &, std::vector<StorageExtent> &);
+  static void append_layout(const PreparedCapacity &, std::vector<StorageExtent> &, bool cuda);
   ~TickExecution();
   TickResult tick(std::uint64_t,
                   const Parameters64 &,
@@ -93,6 +93,8 @@ class TickExecution {
   std::vector<std::array<std::int32_t,4>> position_output_;
   // Native status by working record, followed by the compact evaluated list.
   std::unique_ptr<taichi::lang::Ndarray> position_work_;
+  std::unique_ptr<taichi::lang::Ndarray> device_position_output_, device_position_counts_,
+      device_position_evaluated_;
   std::int32_t position_evaluated_{};
   std::array<std::int32_t,2> position_counts_{};
   std::array<engine::CompiledKernel, 7> numerical_;
@@ -117,7 +119,7 @@ class TickExecution {
   void check_numerics();
   void compile_copies();
   void compile_positions();
-  void publish_positions(bool enabled);
+  std::size_t publish_positions(bool enabled);
   void compile_coverage();
   void compile_validation();
   std::uint64_t tick_work_bound(TickResult &) const;

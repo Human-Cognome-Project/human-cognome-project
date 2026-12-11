@@ -7,13 +7,36 @@ const $ = id => document.getElementById(id);
 const space = $('space');
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, 1, 0.001, 10000);
+const displayedCamera = new THREE.PerspectiveCamera();
 camera.position.set(5, 4, 7);
 let renderer, controls, snapshot = null, ranges, mesh, drawn = [], selection = null, matched = [];
 let parseMs = 0, buildMs = 0, renderMs = 0, renderQueued = false, loadSerial = 0;
-const geometry = new THREE.SphereGeometry(1, 32, 24);
-const material = new THREE.MeshBasicMaterial({color: 0xffffff});
-// A separate wire selection indicator adds no particle and carries no mass.
-const highlight = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({color: 0xffffff, wireframe: true, transparent: true, opacity: 0.35}));
+let wheelStart = null, wheelFactor = null, wheelSettle = 0;
+const wheelSettleMs = 110;
+const geometry = new THREE.PlaneGeometry(2, 2);
+function billboard(material) {
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
+      #ifdef USE_INSTANCING
+        vec4 mvPosition = modelViewMatrix * instanceMatrix[3];
+        float radius = instanceMatrix[0].x;
+      #else
+        vec4 mvPosition = modelViewMatrix[3];
+        float radius = length(modelViewMatrix[0].xyz);
+      #endif
+      mvPosition.xy += position.xy * radius;
+      gl_Position = projectionMatrix * mvPosition;
+    `);
+  };
+  return material;
+}
+const material = billboard(new THREE.MeshBasicMaterial({color: 0xffffff}));
+const outline = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(
+  [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+const highlight = new THREE.LineLoop(outline, billboard(new THREE.LineBasicMaterial({
+  color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false
+})));
+const markerMatrix = new THREE.Matrix4();
 highlight.visible = false;
 scene.add(highlight);
 function error(message = '') { $('error').textContent = message; $('error').hidden = !message; }
@@ -32,10 +55,33 @@ function render() {
   requestAnimationFrame(() => {
     renderQueued = false;
     const start = performance.now();
-    renderer.render(scene, camera);
+    displayedCamera.copy(camera, false);
+    if (wheelFactor !== null)
+      displayedCamera.position.sub(controls.target).multiplyScalar(wheelFactor).add(controls.target);
+    renderer.render(scene, displayedCamera);
     renderMs = performance.now() - start;
     metrics();
   });
+}
+function clearWheel() {
+  clearTimeout(wheelSettle);
+  wheelFactor = null;
+}
+function finishWheel(event) {
+  const before = wheelStart;
+  wheelStart = null;
+  if (!event.defaultPrevented || !event.deltaY || !(before > 0)) return;
+  const after = camera.position.distanceTo(controls.target);
+  if (!(after > 0) || after === before) return;
+  const from = (wheelFactor !== null && displayedCamera.position.distanceTo(controls.target)) || before;
+  // Take half the change in zoom ratio on the next draw. A burst shares one final draw.
+  wheelFactor = Math.sqrt(from / after);
+  clearTimeout(wheelSettle);
+  wheelSettle = setTimeout(() => {
+    wheelFactor = null;
+    render();
+  }, wheelSettleMs);
+  render();
 }
 function resize() {
   if (!renderer) return;
@@ -51,6 +97,7 @@ const place = point => shift.every(v => v === 0) ? point : point.map((v, i) => v
 let pointRadius = 0.001;
 const displayRadius = particle => particle.radius > 0 ? particle.radius : pointRadius;
 function frame(particles, target = null) {
+  clearWheel();
   particles = particles.map(p => ({position: place(p.position), radius: displayRadius(p)}));
   const bounds = boundsFor(particles), centre = target ?? (particles.length === 1 ? particles[0].position : bounds.centre);
   let radius = 0.001;
@@ -76,8 +123,13 @@ function inspect(p) {
       'Conceptual LoD': p.level, Binding: `${p.binding} · ${binding.role} · ${binding.units} units`,
       Exposure: p.exposure, 'Aggregate context': p.aggregate})) row($('details'), label, value);
     for (const [label, value] of Object.entries(intentDetails(snapshot, p))) row($('details'), label, value);
-    highlight.visible = drawn.includes(p);
-    highlight.position.fromArray(place(p.position)); highlight.scale.setScalar(displayRadius(p));
+    const index = drawn.indexOf(p);
+    highlight.visible = index >= 0;
+    if (highlight.visible) {
+      mesh.getMatrixAt(index, markerMatrix);
+      highlight.position.setFromMatrixPosition(markerMatrix);
+      highlight.scale.setScalar(markerMatrix.elements[0]);
+    }
   } else highlight.visible = false;
   for (const button of $('objects').children) button.setAttribute('aria-pressed', String(button.dataset.id === p?.id));
   render();
@@ -152,9 +204,10 @@ function replaceSnapshot(next, keep = false) {
   legends(); updateDisplay(); if (!keep) frame(snapshot.particles);
   ui();
 }
-// Live watching: the page only looks at a user-chosen folder's latest.json at its own interval.
-// Each poll re-resolves the name, so the native writer's atomic rename replacement is always seen whole.
+// Both sources re-resolve latest.json on each poll and keep the last coherent capture.
 const pollKey = 'hcp-viewport-poll-ms', canWatch = typeof window.showDirectoryPicker === 'function';
+const hosted = location.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(location.hostname) &&
+  new URLSearchParams(location.search).has('live');
 let watch = null, ticker = 0;
 const store = {get: () => { try { return localStorage.getItem(pollKey); } catch { return null; } },
   set: v => { try { localStorage.setItem(pollKey, String(v)); } catch { /* optional convenience */ } }};
@@ -165,7 +218,7 @@ function ui() {
   $('mode').textContent = mode; $('mode').dataset.mode = mode;
   $('pause').disabled = $('stop').disabled = !w; $('pause').textContent = w?.paused ? 'Resume' : 'Pause';
   $('live-status').replaceChildren();
-  if (w) for (const [label, value] of Object.entries({Folder: w.name, State: mode,
+  if (w) for (const [label, value] of Object.entries({[w.http ? 'Source URL' : 'Folder']: w.name, State: mode,
     'Latest file': w.missing ? 'latest.json not found; waiting' : w.checks ? 'latest.json' : 'Not yet checked',
     'Applied tick': w.last ? `${w.last.capture.tick} · ${w.last.capture.phase}` : 'None yet',
     'Last change': w.changedAt ? new Date(w.changedAt).toLocaleTimeString() : 'None yet',
@@ -184,13 +237,13 @@ async function poll(w) {
   let stamped = false;
   try {
     let file;
-    try { file = await (await w.src.getFileHandle('latest.json')).getFile(); w.missing = false; }
+    try { file = await w.read(w.stamp); w.missing = false; }
     catch (e) { if (e?.name !== 'NotFoundError') throw e; w.missing = true; w.error = null; w.stamp = null; w.racing = 0; if (watch === w) error(); return; }
-    if (fileStamp(file) === w.stamp) { w.racing = 0; return; }
+    if (!file) { w.racing = 0; return; }
     const text = await file.text();
     w.racing = 0;
     if (watch !== w || w.paused) return;
-    w.stamp = fileStamp(file); stamped = true;
+    w.stamp = file.stamp; stamped = true;
     const start = performance.now(), next = parseSnapshot(text), elapsed = performance.now() - start;
     if (!renderer) throw new Error('WebGL renderer is unavailable.');
     // The displayed capture is the baseline, so a (re)started watch of the same session and study keeps the person's frame.
@@ -215,10 +268,24 @@ function stopWatch() {
   if (!watch) return;
   clearTimeout(watch.timer); clearInterval(ticker); watch = null; error(); ui();
 }
-// source: anything with getFileHandle(name) -> {getFile()}; the picker's directory handle in normal use.
-function startWatch(source, name) {
+function readDirectory(source) {
+  return async previous => {
+    const file = await (await source.getFileHandle('latest.json')).getFile();
+    const stamp = fileStamp(file);
+    return stamp === previous ? null : {stamp, text: () => file.text()};
+  };
+}
+async function readHttp(previous) {
+  const headers = previous === null ? {} : {'If-None-Match': previous};
+  const response = await fetch('latest.json', {headers, cache: 'no-store', credentials: 'omit', mode: 'same-origin'});
+  if (response.status === 304) return null;
+  if (response.status === 404) throw new DOMException('Waiting for latest.json', 'NotFoundError');
+  if (!response.ok) throw new Error(`HTTP ${response.status} reading the live snapshot`);
+  return {stamp: response.headers.get('ETag'), text: () => response.text()};
+}
+function startWatch(read, name, http = false) {
   stopWatch(); ticker = setInterval(ui, 1000);
-  const w = watch = {src: source, name, interval: pollInterval($('interval').value), paused: false, busy: false, racing: 0, timer: 0,
+  const w = watch = {read, name, http, interval: pollInterval($('interval').value), paused: false, busy: false, racing: 0, timer: 0,
     stamp: null, last: null, checks: 0, applied: 0, changedAt: 0, checkedAt: 0, missing: false, error: null};
   error(); ui(); poll(w);
 }
@@ -234,8 +301,13 @@ $('pause').addEventListener('click', () => {
   if (!watch.paused) poll(watch); else ui();
 });
 $('stop').addEventListener('click', stopWatch);
-if (canWatch) $('watch').addEventListener('click', async () => {
-  try { const dir = await window.showDirectoryPicker({mode: 'read'}); startWatch(dir, dir.name); }
+const watchHttp = () => startWatch(readHttp, location.origin, true);
+if (hosted) {
+  $('watch').textContent = 'Watch live feed';
+  $('live-note').textContent = 'This page checks for completed snapshots at the interval below.';
+  $('watch').addEventListener('click', watchHttp);
+} else if (canWatch) $('watch').addEventListener('click', async () => {
+  try { const dir = await window.showDirectoryPicker({mode: 'read'}); startWatch(readDirectory(dir), dir.name); }
   catch (e) { if (e?.name !== 'AbortError') error(`Could not watch folder: ${e.message}`); }
 });
 else {
@@ -265,17 +337,40 @@ try {
   renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.outputColorSpace = THREE.SRGBColorSpace;
   space.prepend(renderer.domElement); controls = new OrbitControls(camera, renderer.domElement);
-  controls.addEventListener('change', render); new ResizeObserver(resize).observe(space); resize();
-  const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2(); let down;
+  controls.addEventListener('change', () => {
+    if (wheelStart === null && wheelFactor !== null) clearWheel();
+    render();
+  });
+  renderer.domElement.addEventListener('wheel', () => { wheelStart = camera.position.distanceTo(controls.target); },
+    {capture: true, passive: true});
+  renderer.domElement.addEventListener('wheel', finishWheel, {passive: true});
+  new ResizeObserver(resize).observe(space); resize();
+  const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2(), centre = new THREE.Vector3();
+  let down;
   renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   renderer.domElement.addEventListener('pointerup', e => {
     if (!snapshot || !mesh || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || e.button !== 0) return;
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.set((e.clientX - rect.left) / rect.width * 2 - 1, -(e.clientY - rect.top) / rect.height * 2 + 1);
-    raycaster.setFromCamera(pointer, camera); const hit = raycaster.intersectObject(mesh)[0];
-    inspect(hit ? drawn[hit.instanceId] : null);
+    raycaster.setFromCamera(pointer, displayedCamera);
+    const direction = raycaster.ray.direction.transformDirection(displayedCamera.matrixWorldInverse);
+    let nearest = displayedCamera.far, hit = null;
+    for (let i = 0; i < drawn.length; ++i) {
+      mesh.getMatrixAt(i, markerMatrix);
+      centre.setFromMatrixPosition(markerMatrix).applyMatrix4(displayedCamera.matrixWorldInverse);
+      const depth = -centre.z;
+      if (depth < displayedCamera.near || depth > nearest) continue;
+      // Intersect the same camera-facing square that the shader draws.
+      const t = centre.z / direction.z, radius = markerMatrix.elements[0];
+      if (Math.abs(direction.x * t - centre.x) <= radius && Math.abs(direction.y * t - centre.y) <= radius) {
+        nearest = depth;
+        hit = drawn[i];
+      }
+    }
+    inspect(hit);
   });
 } catch (e) { error(`WebGL could not start: ${e.message}`); }
+if (hosted && renderer) watchHttp();
 // Read-only diagnostics, plus a test-only watchWith that polls a supplied object; no engine or network access.
 window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snapshot) : null,
   matched: matched.map(p => p.id), drawn: drawn.map((p, i) => {
@@ -283,10 +378,13 @@ window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snap
     const position = new THREE.Vector3(), scale = new THREE.Vector3(), rotation = new THREE.Quaternion();
     matrix.decompose(position, rotation, scale);
     const colour = new THREE.Color(); mesh.getColorAt(i, colour);
-    const projected = position.clone().project(camera), rect = renderer.domElement.getBoundingClientRect();
+    const projected = position.clone().project(displayedCamera), rect = renderer.domElement.getBoundingClientRect();
     return {id: p.id, position: position.toArray(), radius: scale.x, colour: '#' + colour.getHexString(THREE.SRGBColorSpace),
       screen: {x: rect.left + (projected.x + 1) * rect.width / 2, y: rect.top + (1 - projected.y) * rect.height / 2, z: projected.z}};
   }), selected: selection?.id ?? null, ranges: ranges ? [...ranges] : [],
+  outline: highlight.visible ? {position: highlight.position.toArray(), radius: highlight.scale.x} : null,
+  triangles: renderer?.info.render.triangles ?? 0,
+  displayed_distance: controls ? displayedCamera.position.distanceTo(controls.target) : null,
   camera: {position: camera.position.toArray(), target: controls?.target.toArray()}, display: {reference: [...displayReference], shift: [...shift]},
   metrics: {parse_ms: parseMs, build_ms: buildMs, render_submit_ms: renderMs},
   watch: {supported: canWatch, secure: isSecureContext, mode: $('mode').textContent, active: !!watch, paused: watch?.paused ?? null,
@@ -294,4 +392,4 @@ window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snap
   renderer: renderer?.getContext().getParameter(renderer.getContext().VERSION) ?? null}),
   // Test-only: browser automation cannot operate the native folder picker, so it supplies a source object
   // with the same getFileHandle(name) -> {getFile()} shape. Only the supplied object is read; no engine access.
-  watchWith: (source, name = 'test source') => startWatch(source, name)};
+  watchWith: (source, name = 'test source') => startWatch(readDirectory(source), name)};

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {preferredMembers} from './check-composed-point-frame.mjs';
 
 const events = readFileSync(process.argv[2], 'utf8').trim().split('\n').map(line => JSON.parse(line));
 assert.deepEqual(events.map(event => event.command), [
@@ -27,8 +28,8 @@ assert.deepEqual(frames.map(event => event.completed_tick), [0, 1, 1, 2, 2, 3, 3
 assert.deepEqual(frames.map(event => event.generation), [1, 1, 2, 2, 3, 3, 4, 4]);
 assert.deepEqual(frames.map(event => [event.live_occurrences.length, event.live_fields.length,
   event.participation.length]), [
-  [2133, 2996, 8823], [2133, 2996, 8823], [2134, 3007, 8833], [2134, 3007, 8833],
-  [2135, 3010, 8840], [2135, 3010, 8840], [2133, 2996, 8823], [2133, 2996, 8823],
+  [2133, 2996, 8823], [2133, 2996, 8823], [2135, 3009, 8835], [2135, 3009, 8835],
+  [2136, 3012, 8843], [2136, 3012, 8843], [2133, 2996, 8823], [2133, 2996, 8823],
 ]);
 for (const event of frames) {
   assert.equal(event.status, 'ok');
@@ -55,28 +56,39 @@ assert.deepEqual(branchPaths(finalTick), branchPaths(folded));
 
 for (const [before, after] of [[folded, partial], [partialTick, full], [fullTick, refolded]]) {
   const other = rows => rows.filter(row => !inBranch(row.id));
-  assert.deepEqual(other(after.observation.particles), other(before.observation.particles));
-  assert.deepEqual(other(after.live_occurrences), other(before.live_occurrences));
-  assert.deepEqual(other(after.source_occurrences), other(before.source_occurrences));
+  for (const [prior, next] of [
+    [other(before.observation.particles), other(after.observation.particles)],
+    [other(before.live_occurrences), other(after.live_occurrences)],
+    [other(before.source_occurrences), other(after.source_occurrences)],
+  ]) {
+    assert.equal(next.length, prior.length);
+    for (const [i, row] of prior.entries()) assert.deepEqual(next[i], row);
+  }
+  assert.deepEqual(record(after, root), record(before, root));
+  assert.deepEqual(particle(after, root).position, particle(before, root).position);
+  assert.equal(particle(after, root).exact_mass, '4');
 }
-assert.equal(particle(partial, root), undefined);
 assert.deepEqual(particle(partial, character).position, particle(folded, root).position);
 assert.deepEqual(particle(partial, c3).position, particle(folded, root).position);
 assert.deepEqual(record(full, c3), record(partialTick, c3));
 assert.deepEqual(particle(full, c3).position, particle(partialTick, c3).position);
 assert.deepEqual(particle(full, ad).position, particle(partialTick, character).position);
-assert.deepEqual(particle(refolded, root).position, particle(fullTick, character).position);
+assert.deepEqual(preferredMembers(partial), new Map([[root, [[character,0,'4']]], [character, [[c3,0,'2']]]]));
+assert.deepEqual(preferredMembers(full),
+  new Map([[root, [[character,0,'4']]], [character, [[c3,0,'2'], [ad,1,'2']]]]));
+assert.deepEqual(preferredMembers(refolded), new Map());
 
 const frenchAlphabet = (event, level) => {
   const field = event.live_fields.find(row => row.kind === 2 && row.level_node === level &&
     address(row.object) === '02.01.00.00.01');
-  return event.participation.filter(row => row.field_record === field?.record && inBranch(row.occurrence))
-    .map(row => [row.occurrence, row.exact_count]);
+  const rows = event.participation.filter(row => row.field_record === field?.record);
+  if (level === 1) assert.equal(rows.reduce((sum, row) => sum + BigInt(row.exact_count), 0n), 408n);
+  return rows.filter(row => inBranch(row.occurrence)).map(row => [row.occurrence, row.exact_count]);
 };
 assert.deepEqual(frenchAlphabet(folded, 1), [[root, '4']]);
-assert.deepEqual(frenchAlphabet(partial, 1), [[character, '4']]);
+assert.deepEqual(frenchAlphabet(partial, 1), [[root, '4']]);
 assert.deepEqual(frenchAlphabet(partial, 0), [[c3, '2']]);
-assert.deepEqual(frenchAlphabet(full, 1), [[character, '4']]);
+assert.deepEqual(frenchAlphabet(full, 1), [[root, '4']]);
 assert.deepEqual(frenchAlphabet(full, 0), [[c3, '2'], [ad, '2']]);
 assert.deepEqual(frenchAlphabet(refolded, 1), [[root, '4']]);
 assert.deepEqual(frenchAlphabet(refolded, 0), []);

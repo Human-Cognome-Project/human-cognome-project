@@ -57,6 +57,8 @@ struct FieldKey {
   warm::ObjectKey object;
   int level_node{-1};  // V3 qualifies fields by conceptual level.
   FieldUse use{FieldUse::Ordinary};
+  // Within the immutable V3 projection, the owner of a preferred member field.
+  std::optional<std::size_t> organizer{};
 };
 // A declared use compares the pinned definition. An occurrence can supply it
 // through its own definition or through a construction edge.
@@ -80,6 +82,7 @@ struct ComposedBinding {
   // Active mass inclusive of folded detail, exclusive of represented
   // descendants at this conceptual level.
   std::uint64_t represented_mass;
+  std::uint64_t exact_mass;
 };
 struct ProjectedOccurrence {
   OccurrenceKey key;

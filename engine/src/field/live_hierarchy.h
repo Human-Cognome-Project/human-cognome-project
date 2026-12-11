@@ -26,7 +26,7 @@ struct LiveHierarchyInspection {
   std::vector<int> order;
   std::size_t node_count{};
 };
-enum class LiveResponseKind { Local, Inherited, ScopedInherited };
+enum class LiveResponseKind { Local, Inherited, ScopedInherited, PreferredPoint, ContextualTarget };
 // Synchronized extraction, not combined intent or a motion decision. Values
 // are borrowed until the next synchronized operation on this Harness.
 struct LiveResponseInspection {
@@ -58,9 +58,27 @@ struct LiveIntentInspection {
   // relative candidate XYZ, operative-frame candidate XYZ. Contacts excluded.
   std::vector<double> values;
 };
+struct LiveRefreshOrganizer {
+  std::size_t member_node{};
+  UpdateRef particle;
+  // A single exact receiving share for the member field's preferred point.
+  // The organizer contributes no source mass to this field.
+  std::uint64_t receiving_count{};
+};
+struct LiveRefreshFrame {
+  std::size_t member_node{};
+  // Index of a source contribution in this node's cohort. Its occurrence
+  // uses the organizer as its frame. Contextual target rows retain their weights.
+  std::size_t contribution{};
+};
+struct LiveRefreshRecipient {
+  std::size_t node{};
+  UpdateRef particle;
+  // A contextual receiving share whose source is represented by another row.
+  std::uint64_t receiving_count{};
+};
 // Existing fields use CascadeNode::field. A pending owner instead names a
-// DefineField command and leaves field empty. No future native handle is
-// guessed.
+// DefineField command and leaves field empty.
 struct LiveRefreshNode : CascadeNode {
   int field_command{-1};
 };
@@ -80,6 +98,14 @@ struct LiveRefreshSpec {
   // CPU hierarchy with branch-local coverage. A negative child encodes a singleton
   // contribution index as -1-index. The publishing field still owns all rows.
   bool scoped_nibble_rows{};
+  // Retained FP32 preferred-point recipients in strictly increasing member-node order.
+  const LiveRefreshOrganizer *organizers{};
+  std::size_t organizer_count{};
+  const LiveRefreshFrame *frames{};
+  std::size_t frame_count{};
+  // Independent retained fields, in nondecreasing node order.
+  const LiveRefreshRecipient *recipients{};
+  std::size_t recipient_count{};
 };
 class Harness;
 namespace testing {
@@ -88,6 +114,7 @@ struct LiveHierarchyAccess;
 namespace detail {
 struct StorageExtent;
 struct PreparedCounts;
+struct PreparedSourceStorage;
 struct NativeSet;
 class LiveHierarchy {
  public:
@@ -113,7 +140,8 @@ class LiveHierarchy {
                                std::size_t commands,
                                bool source_changed,
                                UpdateResult &,
-                               std::uint64_t work_limit);
+                               std::uint64_t work_limit,
+                               PreparedSourceStorage *detached_source = nullptr);
   bool stage_refresh(UpdateResult &);
   void commit_refresh(UpdateResult &);
   void finish_refresh(std::uint64_t generation);
@@ -127,6 +155,9 @@ class LiveHierarchy {
   friend struct field::testing::LiveHierarchyAccess;
   std::uint64_t node_count() const;
   std::uint64_t reference_count() const;
+  const taichi::lang::Ndarray *frame_bindings() const;
+  int frame_depth() const;
+  int frame_count() const;
   void retag_generation(std::uint64_t);
   void copy_retained_state_from(const LiveHierarchy &);
   std::array<const engine::CompiledKernel *, 3> kernels() const;

@@ -299,7 +299,7 @@ void TickExecution::finish_admission(const std::array<std::int64_t, 16> &counts)
 }
 
 void TickExecution::append_layout(const PreparedCapacity &capacity,
-                                  std::vector<StorageExtent> &out) {
+                                  std::vector<StorageExtent> &out, bool cuda) {
   const auto &l = capacity.limits();
   const auto &profile = capacity.profile();
   if (!l[Budget::TickWork])
@@ -338,6 +338,11 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
     add("tick-position-output", p, sizeof(std::array<std::int32_t,4>));
     add("tick-position-work",p,2*sizeof(std::int32_t));
     add("tick-position-work-descriptor",1,sizeof(Ndarray)+4*sizeof(int));
+    if (cuda) {
+      add("tick-device-position-output", p, sizeof(std::array<std::int32_t,4>));
+      add("tick-device-position-counts", 3, sizeof(std::int32_t));
+      add("tick-device-position-descriptors", 3, sizeof(Ndarray)+4*sizeof(int));
+    }
   }
   add("tick-fixed-owner-control", 1, sizeof(TickExecution));
   add("tick-copy-binding-descriptors", point ? 11 : 21, sizeof(CopySlot));
@@ -364,7 +369,7 @@ engine::Runtime &TickExecution::checked_runtime(Harness &h) {
       !h.prepared_->capacity.limits()[Budget::TickWork] ||
       (!h.prepared_->capacity.independent_fields() &&
        !h.prepared_->capacity.limits()[Budget::GeometryWork]) ||
-      h.runtime_->arch() != taichi::Arch::x64 ||
+      !h.prepared_->capacity.supports_backend(h.runtime_->arch()) ||
       &h.activity_->runtime_ != h.runtime_ || h.activity_->p_ != h.particles_ ||
       h.activity_->g_ != h.groups_ ||
       h.prepared_->capacity.limits()[Budget::Particles] !=
@@ -388,7 +393,8 @@ TickExecution::TickExecution(Harness &h)
                  h.activity_->particle_activity,
                  h.particles_,
                  h.activity_->centroids,
-                 h.groups_) {
+                 h.groups_,
+                 h.profile_.retained_float()) {
   auto &r = *h.runtime_;
   const int p = std::max(h.particles_, 1), g = std::max(h.groups_, 1);
   const bool point = h.prepared_->capacity.direct_targets();
@@ -398,6 +404,11 @@ TickExecution::TickExecution(Harness &h)
     values_[Bodies] = allocate(r,f,2,kPositionComponents,p);
     position_work_ = allocate(r,i,2,2,p);
     position_output_.resize(p);
+    if (r.on_cuda()) {
+      device_position_output_ = allocate(r,i,2,p,4);
+      device_position_counts_ = allocate(r,i,1,1,2);
+      device_position_evaluated_ = allocate(r,i,1,1,1);
+    }
     compile_positions();
   } else {
     add(Bodies, h.particle_array_.get(), &h.particle_values_, f, 2,
@@ -715,25 +726,43 @@ void TickExecution::compile_positions() {
        Param::array(i,2),Param::scalar(i),Param::scalar(i)},engine::MathMode::Strict);
 }
 
-void TickExecution::publish_positions(bool enabled) {
-  if (enabled)
+std::size_t TickExecution::publish_positions(bool enabled) {
+  if (enabled) {
     position_counts_.fill(0);
+    if (device_position_counts_)
+      h_.runtime_->program().fill_ndarray_fast_u32(device_position_counts_.get(),0);
+  }
   auto call = publish_positions_.invocation(true);
   auto &ctx = call.get();
   if (!ctx.prepared) {
     const int p = int(position_output_.size());
     h_.bind(ctx,0,h_.particle_array_.get(),h_.particle_values_,{3,p});
     ctx.set_arg_ndarray({1},*values_[Bodies]);
-    ctx.set_arg_external_array_with_shape({2},reinterpret_cast<std::uintptr_t>(position_output_.data()),
-        p*sizeof(position_output_[0]),{p,4});
-    ctx.set_arg_external_array_with_shape({3},reinterpret_cast<std::uintptr_t>(position_counts_.data()),
-        sizeof(position_counts_),{2});
+    if (device_position_output_) {
+      ctx.set_arg_ndarray({2},*device_position_output_);
+      ctx.set_arg_ndarray({3},*device_position_counts_);
+    } else {
+      ctx.set_arg_external_array_with_shape({2},reinterpret_cast<std::uintptr_t>(position_output_.data()),
+          p*sizeof(position_output_[0]),{p,4});
+      ctx.set_arg_external_array_with_shape({3},reinterpret_cast<std::uintptr_t>(position_counts_.data()),
+          sizeof(position_counts_),{2});
+    }
     ctx.set_arg_ndarray({4},*position_work_);
   }
   engine::argument_int(ctx,5,position_evaluated_);
   engine::argument_int(ctx,6,enabled);
   publish_positions_.launch(ctx);
   position_evaluated_=0;
+  if (!enabled || !device_position_output_)
+    return 0;
+  engine::readback(*device_position_counts_,position_counts_.data(),sizeof(position_counts_));
+  const auto rows = std::size_t(position_counts_[0]);
+  if (rows > position_output_.size())
+    throw std::logic_error("inconsistent device position count");
+  const auto bytes = rows * sizeof(position_output_[0]);
+  if (bytes)
+    engine::readback(*device_position_output_,position_output_.data(),bytes);
+  return sizeof(position_counts_)+bytes;
 }
 
 void TickExecution::compile_coverage() {
@@ -955,6 +984,7 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   auto call = k.invocation(true);
   auto &ctx = call.get();
   const bool point = h_.prepared_->capacity.direct_targets();
+  const auto *frames = phase == 0 ? tree.frame_bindings() : nullptr;
   if (!ctx.prepared) {
     for (int input = 0; input < (point ? 19 : 24); ++input)
       tree.bind_input(ctx, input, input);
@@ -974,10 +1004,16 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
       h_.bind(ctx,23,h_.particle_array_.get(),h_.particle_values_,
               {3,int(position_output_.size())});
       ctx.set_arg_ndarray({24},*position_work_);
-      if (phase == 0)
-        ctx.set_arg_external_array_with_shape({25},reinterpret_cast<std::uintptr_t>(&position_evaluated_),
-            sizeof(position_evaluated_),{1});
+      if (phase == 0) {
+        if (device_position_evaluated_)
+          ctx.set_arg_ndarray({25},*device_position_evaluated_);
+        else
+          ctx.set_arg_external_array_with_shape({25},reinterpret_cast<std::uintptr_t>(&position_evaluated_),
+              sizeof(position_evaluated_),{1});
+      }
     }
+    if (frames)
+      ctx.set_arg_ndarray({26}, *frames);
     if (current_) {
       ctx.set_arg_ndarray({19}, *current_->arrays[Pairs]);
       ctx.set_arg_ndarray({20}, *contact_csr_[0]);
@@ -992,7 +1028,22 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
     engine::argument_float(ctx,25,p.gravity);
     engine::argument_float(ctx,27,p.contact_stiffness);
   }
-  k.launch(ctx);
+  const bool device_target = phase == 0 && device_position_evaluated_;
+  if (device_target)
+    h_.runtime_->program().fill_ndarray_fast_u32(device_position_evaluated_.get(),0);
+  if (frames) {
+    // Every pass reads the same completed field packets. Processing frames
+    // first makes the parent's accepted motion available to its members.
+    engine::argument_int(ctx, 28, tree.frame_count());
+    for (int depth = 0; depth <= tree.frame_depth(); ++depth) {
+      engine::argument_int(ctx, 27, depth);
+      k.launch(ctx);
+    }
+  } else {
+    k.launch(ctx);
+  }
+  if (device_target)
+    engine::readback(*device_position_evaluated_,&position_evaluated_,sizeof(position_evaluated_));
 }
 void TickExecution::run_physics(const Parameters64 &p) {
   const bool contacts = !h_.prepared_->capacity.independent_fields();
@@ -1066,6 +1117,17 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
   q.selection_work_bound = add(mul(8, add(p, g)), mul(8, c));
   if (!position_output_.empty())
     q.selection_work_bound = add(q.selection_work_bound,mul(6,p));
+  if (h_.live_hierarchy_ && h_.live_hierarchy_->frame_bindings()) {
+    const auto &tree = *h_.live_hierarchy_;
+    const auto depth = tree.frame_depth();
+    std::uint64_t search_steps = 1;
+    for (auto rows = tree.frame_count(); rows; rows >>= 1) ++search_steps;
+    const auto lookups = add(mul(p, depth + 1), l[Budget::CascadeCoverage]);
+    q.numerical_work_bound = add(q.numerical_work_bound, mul(32, p));
+    q.numerical_work_bound = add(q.numerical_work_bound, mul(8, mul(lookups, search_steps)));
+    q.selection_work_bound = add(q.selection_work_bound,
+        mul(8, add(mul(p, depth), l[Budget::CascadeCoverage])));
+  }
   return add(add(q.copy_values, q.numerical_work_bound),
              q.selection_work_bound);
 }
@@ -1173,6 +1235,8 @@ TickResult TickExecution::tick(std::uint64_t expected,
     if (s.failure_point == 200)
       throw std::runtime_error("injected candidate failure");
     run_physics(p);
+    if (device_position_evaluated_)
+      q.readback_bytes += sizeof(position_evaluated_);
     if (contacts && !collect_geometry(*candidate_, q.candidate))
       return q;
     const auto references = s.live.references() + hierarchy_references +
@@ -1216,7 +1280,7 @@ TickResult TickExecution::tick(std::uint64_t expected,
     // excluded until numerical, contact and native selection copies finish.
     copy(true);
     if (!position_output_.empty())
-      publish_positions(true);
+      q.readback_bytes += publish_positions(true);
     if (s.failure_point == 201)
       throw std::runtime_error("injected publication failure");
     selection_.publish();

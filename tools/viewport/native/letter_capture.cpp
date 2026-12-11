@@ -174,7 +174,7 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
           return viewport::retained_population_submission(
               std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
               input.insertion_slots,initial_exposure,field::PreparedMotion::DirectTarget,
-              field::NumericalProfile::retained(),{},point_selection ? &live : nullptr);
+              field::NumericalProfile::retained(),{},point_selection ? &live : nullptr,composed);
         }
         auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
         return viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);

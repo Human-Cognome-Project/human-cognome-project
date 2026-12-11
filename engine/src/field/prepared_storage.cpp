@@ -62,7 +62,7 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
 
 std::vector<StorageExtent> PreparedStorage::workspace_layout(
     const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
-    bool owned_positions) {
+    bool owned_positions, bool cuda) {
   const PreparedCapacity validate(l, profile, mode, profile.retained_float()
       ? PreparedMotion::DirectTarget : motion,owned_positions);
   const bool point = validate.direct_targets();
@@ -166,15 +166,15 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
            sizeof(std::uint64_t), 4);
   if (!point) CentroidCascade::append_layout(l, result);
   LiveHierarchy::append_layout(validate, result);
-  TickExecution::append_layout(validate, result);
+  TickExecution::append_layout(validate, result, cuda);
   Placement::append_layout(validate, result);
   return result;
 }
 std::size_t PreparedStorage::workspace_bytes(const BudgetDemand &l,
     NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
-    bool owned_positions) {
+    bool owned_positions, bool cuda) {
   std::size_t result = 0;
-  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions))
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions,cuda))
     add(result, entry.bytes);
   return result;
 }
@@ -231,11 +231,13 @@ std::size_t PreparedStorage::binding_reserve_bytes(bool cuda,
 std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
     NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
     bool owned_positions) {
-  auto result = workspace_bytes(l, profile, mode, motion,owned_positions);
-  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions))
+  std::size_t result = 0;
+  for (const auto &entry : workspace_layout(l, profile, mode, motion,owned_positions,cuda)) {
     if (entry.count > (std::size_t{1} << 30))
       throw std::invalid_argument(
           "prepared typed workspace exceeds supported axis");
+    add(result, entry.bytes);
+  }
   add(result, binding_reserve_bytes(
                   cuda, l[Budget::GeometryWork] != 0,
                   l[Budget::CascadeNodes] != 0, l[Budget::CascadeCoverage] != 0,
@@ -244,14 +246,58 @@ std::size_t PreparedStorage::required_scratch(const BudgetDemand &l, bool cuda,
                   owned_positions));
   return result;
 }
+PreparedSourceStorage::PreparedSourceStorage(const PreparedCapacity &c, bool source_only)
+    : capacity(c) {
+  const auto &l = capacity.limits();
+  const auto profile = capacity.profile();
+  const bool point = capacity.direct_targets();
+  const auto p = physical(l[Budget::Particles]), g = physical(l[Budget::Fields]),
+             e = physical(l[Budget::Participation]), k = physical(l[Budget::Contacts]),
+             f = physical(l[Budget::Focus]), b = physical(c.initial_command_capacity());
+  resize_host(particle_headers,p,"particle-headers");
+  resize_host(prospective_particles,p,"prospective-particle-headers");
+  resize_host(source_masses,p,"particle-source-masses");
+  resize_host(prospective_source_masses,p,"prospective-particle-source-masses");
+  resize_host(field_headers,g,"field-headers");
+  resize_host(prospective_fields,g,"prospective-field-headers");
+  resize_host(edges,e,"participation-headers");
+  resize_host(prospective_edges,e,"prospective-participation-headers");
+  resize_host(source_counts,e,"participation-source-counts");
+  resize_host(prospective_source_counts,e,"prospective-participation-source-counts");
+  contacts.resize(k);
+  prospective_contacts.resize(k);
+  focal.resize(f);
+  candidate_focus.resize(f);
+  resize_host(commands,b,"commands");
+  resize_host(resolved,b,"resolved-commands");
+  prospective_csr.resize((point ? 2 : 6) * p + 2 * g + 2 * e + (point ? 0 : 2 * k));
+  counts.resize(std::max(p, g));
+  cursors.resize(std::max(p, g));
+  validation.resize(physical(2 * l[Budget::Particles] + l[Budget::Fields] +
+                             l[Budget::Participation] + l[Budget::Contacts]));
+  destinations.resize(physical(l[Budget::Particles] + l[Budget::Fields]));
+  resize_host(candidate_edges,2 * e,"candidate-participation-indexes");
+  resize_host(candidate_shares,e,"candidate-participation-shares");
+  if (l[Budget::LiveResponses])
+    resize_host(refresh_origins,e,"participation-refresh-origins");
+  if (!source_only) {
+    new_row_values.configure(point ? profile.wide() : profile.transactional());
+    new_row_values.resize(point ? kPositionComponents * p : 12 * b);
+  }
+  if (profile.transactional()) {
+    if (!source_only) live_ratios.resize(2 * e + g);
+    candidate_ratios.resize(2 * e + g);
+  }
+}
+
 PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
-    : capacity(checked_storage(r, c)),
+    : PreparedSourceStorage(checked_storage(r, c)),
       particles(r,
                 int(c.limits()[Budget::Potential]),
                 int(c.limits()[Budget::Particles]),
                 int(c.record_batch_capacity(Budget::Particles))),
       fields(r,
-             int(physical(c.limits()[Budget::Fields])),
+             int(physical(c.field_potential())),
              int(c.limits()[Budget::Fields]),
              int(c.record_batch_capacity(Budget::Fields))) {
   const auto &l = capacity.limits();
@@ -270,43 +316,15 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
     throw CapacityError({Budget::ScratchBytes, required,
                          l[Budget::ScratchBytes]});
   manifest = workspace_layout(l, profile, capacity.hierarchy_mode(), capacity.motion(),
-      capacity.owned_positions());
+      capacity.owned_positions(),r.on_cuda());
   required_scratch_bytes_ = required;
   for (const auto &entry : manifest) add(typed_workspace_bytes_, entry.bytes);
-  particle_headers.resize(p);
-  prospective_particles.resize(p);
-  source_masses.resize(p);
-  prospective_source_masses.resize(p);
-  field_headers.resize(g);
-  prospective_fields.resize(g);
-  edges.resize(e);
-  prospective_edges.resize(e);
-  source_counts.resize(e);
-  prospective_source_counts.resize(e);
-  contacts.resize(k);
-  prospective_contacts.resize(k);
-  focal.resize(f);
-  candidate_focus.resize(f);
-  commands.resize(b);
   results.resize(claims);
   retired.resize(claims);
-  resolved.resize(b);
-  prospective_csr.resize((point ? 2 : 6) * p + 2 * g + 2 * e + (point ? 0 : 2 * k));
-  counts.resize(std::max(p, g));
-  cursors.resize(std::max(p, g));
-  validation.resize(physical(2 * l[Budget::Particles] + l[Budget::Fields] +
-                             l[Budget::Participation] + l[Budget::Contacts]));
   inspection_flags.resize(physical(l[Budget::Particles] + l[Budget::Fields]));
-  destinations.resize(physical(l[Budget::Particles] + l[Budget::Fields]));
   claim_addresses.resize(claims);
   claim_kinds.resize(claims);
   command_indexes.resize(claims);
-  candidate_edges.resize(2 * e);
-  candidate_shares.resize(e);
-  if (l[Budget::LiveResponses])
-    refresh_origins.resize(e);
-  new_row_values.configure(point ? profile.wide() : profile.transactional());
-  new_row_values.resize(point ? kPositionComponents * p : 12 * b);
   inspection_state.resize(2 * ((point ? 0 : p) + g));
   inspection_motion_values.configure(profile.wide());
   inspection_motion_values.resize((point ? 0 : 3 * p) + 6 * g);
@@ -323,9 +341,10 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   destinations_array = array(PrimitiveType::i32, 1, int(destinations.size()));
   candidate_edges_array = array(PrimitiveType::i32, 2, int(e));
   candidate_shares_array = array(PrimitiveType::f32, 1, int(e));
-  new_rows_array = array(new_row_values.wide() ? PrimitiveType::f64 : PrimitiveType::f32,
-                         point ? int(p) : 12,
-                         point ? kPositionComponents : int(b));
+  // Starts have two axes even when the retained opening has one particle.
+  new_rows_array = std::make_unique<Ndarray>(
+      &r.program(), new_row_values.wide() ? PrimitiveType::f64 : PrimitiveType::f32,
+      point ? std::vector<int>{int(p), kPositionComponents} : std::vector<int>{12, int(b)});
   candidate_status_array = array(PrimitiveType::i32, 1, 1);
   candidate_offsets_array = array(PrimitiveType::i32, 2, int(g));
   candidate_order_array = array(PrimitiveType::i32, 1, int(e));
@@ -368,8 +387,6 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
         candidate_focus_array.get()})
     r.program().fill_ndarray_fast_u32(a, 0);
   if (profile.transactional()) {
-    live_ratios.resize(2 * e + g);
-    candidate_ratios.resize(2 * e + g);
     live_ratios_array = array(PrimitiveType::u64, 1, int(2 * e + g));
     candidate_ratios_array = array(PrimitiveType::u64, 1, int(2 * e + g));
     r.program().fill_ndarray_fast_u32(live_ratios_array.get(), 0);
@@ -402,13 +419,13 @@ void PreparedStorage::check_growth_scratch(std::size_t next_bytes, std::uint64_t
     throw CapacityError({Budget::ScratchBytes, required, scratch, "retained-growth-overlap"});
 }
 
-void PreparedStorage::check_growth_overlap(const PreparedCapacity &next) const {
-  check_growth_scratch(required_scratch(next.limits(), false, next.profile(), next.hierarchy_mode(),
+void PreparedStorage::check_growth_overlap(const PreparedCapacity &next, bool cuda) const {
+  check_growth_scratch(required_scratch(next.limits(), cuda, next.profile(), next.hierarchy_mode(),
                                           next.motion(), next.owned_positions()),
                        next.limits()[Budget::ScratchBytes]);
   auto typed = typed_workspace_bytes_;
   add(typed, workspace_bytes(next.limits(), next.profile(), next.hierarchy_mode(),
-                             next.motion(), next.owned_positions()));
+                             next.motion(), next.owned_positions(),cuda));
   const auto address_limit = address_space_limit();
   if (typed > address_limit)
     throw CapacityError({Budget::ScratchBytes, typed, address_limit, "retained-growth-address-space"});
@@ -419,15 +436,23 @@ void PreparedStorage::check_growth_overlap(const PreparedStorage &next) const {
   check_growth_scratch(next.required_scratch_bytes_, next.capacity.limits()[Budget::ScratchBytes]);
 }
 
-void PreparedStorage::copy_retained_source_from(const PreparedStorage &old) {
-  old.particles.copy_live_claims_to(particles);
-  old.fields.copy_live_claims_to(fields);
+void PreparedSourceStorage::copy_retained_ledger_from(const PreparedSourceStorage &old) {
   copy_retained_rows(old.particle_headers, particle_headers);
   copy_retained_rows(old.field_headers, field_headers);
   copy_retained_rows(old.source_masses, source_masses);
   std::copy_n(old.edges.begin(), old.live.edges, edges.begin());
   std::copy_n(old.source_counts.begin(), old.live.edges, source_counts.begin());
   std::copy_n(old.focal.begin(), old.live.focus, focal.begin());
+  live = old.live;
+  populated = old.populated;
+  generation = old.generation;
+  completed_ticks = old.completed_ticks;
+}
+
+void PreparedStorage::copy_retained_source_from(const PreparedStorage &old) {
+  old.particles.copy_live_claims_to(particles);
+  old.fields.copy_live_claims_to(fields);
+  copy_retained_ledger_from(old);
   // The exact-ratio payload is two E-wide columns and one F-wide column.
   const auto old_e = old.edges.size(), e = edges.size();
   std::copy_n(old.live_ratios.begin(), old.live.edges, live_ratios.begin());
@@ -435,10 +460,6 @@ void PreparedStorage::copy_retained_source_from(const PreparedStorage &old) {
   std::copy_n(old.live_ratios.begin() + 2 * old_e, old.field_headers.size(),
               live_ratios.begin() + 2 * e);
   engine::upload(*live_ratios_array, live_ratios.data(), live_ratios.size() * sizeof(std::uint64_t));
-  live = old.live;
-  populated = old.populated;
-  generation = old.generation;
-  completed_ticks = old.completed_ticks;
 }
 
 bool PreparedStorage::prepare_commands(std::size_t count, BudgetFailure &failure) {
@@ -484,7 +505,7 @@ bool PreparedStorage::prepare_commands(std::size_t count, BudgetFailure &failure
   }
   return true;
 }
-BudgetFailure PreparedStorage::check(const PreparedCounts &n,
+BudgetFailure PreparedSourceStorage::check(const PreparedCounts &n,
                                      std::size_t batch, bool bootstrap) const {
   BudgetDemand demand;
   demand[Budget::Particles] = n.particles;
@@ -496,7 +517,7 @@ BudgetFailure PreparedStorage::check(const PreparedCounts &n,
   demand[bootstrap ? Budget::BootstrapCommands : Budget::Batch] = batch;
   return capacity.check(demand);
 }
-bool PreparedStorage::prepare_ratios(bool prospective, std::size_t count,
+bool PreparedSourceStorage::prepare_ratios(bool prospective, std::size_t count,
                                      std::uint64_t &visits) {
   const auto &rows = prospective ? prospective_edges : edges;
   const auto &counts = prospective ? prospective_source_counts : source_counts;

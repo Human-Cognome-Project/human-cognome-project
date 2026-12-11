@@ -54,6 +54,7 @@ struct PointEvaluationCapture {
 };
 thread_local double *sync_ms{};
 thread_local std::size_t refused_allocation_bytes{};
+thread_local bool refuse_growth_allocation{};
 struct SyncTiming {
   explicit SyncTiming(double &ms) { sync_ms = &ms; }
   ~SyncTiming() { sync_ms = nullptr; }
@@ -70,6 +71,20 @@ void *wrap_new(std::size_t bytes) {
     throw std::bad_alloc();
   }
   return real_new(bytes);
+}
+
+std::unique_ptr<field::Harness> real_growth(const field::Harness *,const field::PreparedCapacity &)
+    __asm__("__real__ZNK5field7Harness23prepare_retained_growthERKNS_16PreparedCapacityE");
+std::unique_ptr<field::Harness> wrap_growth(const field::Harness *,const field::PreparedCapacity &)
+    __asm__("__wrap__ZNK5field7Harness23prepare_retained_growthERKNS_16PreparedCapacityE");
+std::unique_ptr<field::Harness> wrap_growth(const field::Harness *h,const field::PreparedCapacity &capacity) {
+  if (!std::exchange(refuse_growth_allocation,false)) return real_growth(h,capacity);
+  refused_allocation_bytes=capacity.limits()[field::Budget::Participation] *
+                          sizeof(field::detail::RelationshipHeader);
+  struct Reset {
+    ~Reset() { refused_allocation_bytes=0; }
+  } reset;
+  return real_growth(h,capacity);
 }
 
 void real_synchronize(engine::Runtime *) __asm__("__real__ZN6engine7Runtime11synchronizeEv");
@@ -1066,12 +1081,13 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
       ActiveAssembly::assemble(std::move(recipe),owner,false,{}, {}, MembershipBasis::ExposedAndOwning));
   struct Measurement {
     std::size_t slots{};
-    std::uint64_t allocation_work{};
+    std::uint64_t command_work{}, allocation_work{};
   };
   const auto run = [&](std::uint64_t work, std::size_t fail_bytes,
                        Budget expected, std::uint64_t expected_required) -> Measurement {
     auto request=viewport::retained_population_submission(source,path,0,aggregate,
         field::PreparedMotion::DirectTarget,field::NumericalProfile::retained());
+    request.opening_extent.reset();  // Exercise command-only growth on the installed binding.
     const auto byte_limit=request.resources->budget().bytes;
     auto resources=std::make_shared<ReservationDomain>(ReservationBudget{byte_limit,work});
     request.resources=resources;
@@ -1081,6 +1097,7 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
     const auto &handle=*submitted.handle;
     const auto observe=[&] { return viewport::observe(session,owner,handle); };
     const auto before=observe();
+    const auto opened_work=resources->result().charged_work;
     PreparedLodEdit edit{parts,*before.prepared_generation};
     refused_allocation_bytes=fail_bytes;
     const auto updated=session.lod_prepared(handle,owner,edit).publication;
@@ -1093,7 +1110,9 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
             after.report.prepared_exposure==parts &&
             after.command_workspace_slots > before.command_workspace_slots,
             "exact command transaction refused");
-      return {after.command_workspace_slots,resources->result().charged_work};
+      return {after.command_workspace_slots,
+              opened_work+after.command_workspace_slots*sizeof(field::UpdateCommand),
+              resources->result().charged_work};
     }
 
     const auto &failure=updated.failure;
@@ -1122,11 +1141,12 @@ void command_growth_limits(const engine::InstanceSettings &settings, field::Host
   };
   const auto exact=run(UINT64_MAX,0,Budget::Count,0);
   run(exact.allocation_work,0,Budget::Count,0);
-  run(exact.allocation_work-1,0,Budget::OwnerAllocationWork,exact.allocation_work);
+  run(exact.command_work-1,0,Budget::OwnerAllocationWork,exact.command_work);
   const auto resolved_bytes=exact.slots*sizeof(engine::RecordHandle);
   run(UINT64_MAX,resolved_bytes,Budget::HostAllocationBytes,resolved_bytes);
   std::cout << "command_growth_limits,commands=" << exact.slots
-            << ",owner_work_limit=" << exact.allocation_work
+            << ",owner_command_work_limit=" << exact.command_work
+            << ",owner_edit_work_limit=" << exact.allocation_work
             << ",allocator_requested=" << resolved_bytes << ",allocator_capacity=unknown,smaller_retry=1 PASS\n";
 }
 
@@ -1368,6 +1388,274 @@ void retained_binding_growth(const engine::InstanceSettings &settings, field::Ho
             << ",edit_bodies=" << staged->present_particles() << ",next_tick=" << edited_tick.completed_ticks
             << ",evaluated=" << staged->demand().particles_evaluated << " PASS\n";
 }
+
+void retained_owner_growth(const engine::InstanceSettings &settings, field::HostPath path) {
+  letter_fixture::Fixture fixture;
+  constexpr auto aggregate = warm::Exposure::Aggregate;
+  constexpr auto parts = warm::Exposure::Parts;
+  auto recipe = normalize_structural_letters(fixture.base,
+      {{1,fixture.ref(fixture.english),parts}, {2,fixture.ref(fixture.english),parts},
+       {3,fixture.ref(fixture.accented),parts}});
+  const auto owner = recipe.owner;
+  const auto source = std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(std::move(recipe),owner,false,{}, {},MembershipBasis::ExposedAndOwning));
+  {
+    ActiveSession session(settings);
+    const std::vector<std::uint64_t> exposed{1};
+    auto request = viewport::retained_population_submission(source,path,0,aggregate,
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},&exposed);
+    check(request.opening_extent && request.opening_extent->particles==1 &&
+          request.capacity.limits()[Budget::Particles]>1,
+          "single-root opening did not retain a larger declared catalogue");
+    const auto submitted=session.submit_prepared(std::move(request),owner);
+    check(submitted.handle.has_value(),"single-particle retained opening was refused");
+    const auto state=viewport::observe(session,owner,*submitted.handle);
+    check(state.tick==0 && state.report.prepared.capacity==1 && state.body_records.size()==1 &&
+          state.comparisons.size()==2 && state.native_participation_rows==2 &&
+          session.prepared_source(*submitted.handle,owner).shared_recipe().selections.size()==3,
+          "single-particle opening changed the selected exposure or the declared catalogue");
+    std::cout << "retained_single_particle_opening,bodies=1,fields=2,rows=2,catalogue=3 PASS\n";
+  }
+  const auto exact = [](const auto &state) {
+    std::map<std::pair<std::string,int>,std::uint64_t> result;
+    for (const auto &row : state.report.prepared.participation)
+      result.emplace(std::pair{row.occurrence,row.group},row.exact_count);
+    return result;
+  };
+  const auto check_allocation = [](const field::UpdateResult &result) {
+    const auto &failure=result.failure;
+    check(!refuse_growth_allocation && result.status==field::UpdateStatus::CapacityExhausted &&
+          failure.budget==Budget::HostAllocationBytes && failure.allocation &&
+          std::string_view(failure.allocation)=="participation-headers" &&
+          failure.required_known && failure.required>0 && !failure.capacity_known,
+          "staged host allocation failure did not retain the exact allocation");
+  };
+  enum class Case { Growth, Spare, ScratchRefusal, InsertionAllocation, ExchangeAllocation };
+  std::uint64_t exact_hierarchy_work = 0;
+  for (const auto test : {Case::Growth,Case::Spare,Case::ScratchRefusal,
+                          Case::InsertionAllocation,Case::ExchangeAllocation}) {
+    const bool exchange=test==Case::ExchangeAllocation;
+    const std::vector<std::uint64_t> exposed=exchange ? std::vector<std::uint64_t>{1,2,3}
+                                                     : std::vector<std::uint64_t>{1,2};
+    ActiveSession session(settings);
+    auto request = viewport::retained_population_submission(source,path,0,aggregate,
+        field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},&exposed);
+    check(request.opening_extent && request.opening_extent->particles==exposed.size() &&
+          (exchange || (request.opening_extent->fields==2 && request.opening_extent->participation==4 &&
+                        request.capacity.limits()[Budget::Particles]>2)),
+          "retained planner did not separate the opening exposure from the catalogue");
+    if (test==Case::Spare) request.opening_extent=PreparedResidentExtent{3,2,6};
+    if (test==Case::ScratchRefusal) {
+      auto limits = request.capacity.limits();
+      limits[Budget::ScratchBytes] = 32*1024*1024;  // One bound execution fits this fixture.
+      request.capacity = field::PreparedCapacity(limits,request.capacity.profile(),
+          request.capacity.hierarchy_mode(),request.capacity.motion());
+    }
+    const auto resources=request.resources;
+    auto &pose = request.restart.emplace();
+    for (const auto &body : request.bindings.bodies) {
+      if (!exchange && body.occurrence.source.entry==3) continue;
+      const auto x=double(body.occurrence.source.entry-1);
+      pose.positions.push_back({body.occurrence.source,body.definition,
+          request.bindings.layout.at(body.node).units,{2*x,4*x,-2*x}});
+    }
+    const auto submitted = session.submit_prepared(std::move(request),owner);
+    if (!submitted.handle)
+      throw std::runtime_error("exposure-sized owner fixture refused opening (preparation " +
+          std::to_string(int(submitted.preparation_status)) + ", publication " +
+          std::to_string(int(submitted.publication.status)) + ", budget " +
+          field::budget_name(submitted.failure.budget) + ")");
+    const auto &handle = *submitted.handle;
+    const auto observe = [&] { return viewport::observe(session,owner,handle); };
+    const auto before = observe();
+    if (exchange) {
+      PreparedLodEdit edit{parts,*before.prepared_generation};
+      refuse_growth_allocation=true;
+      const auto refused=session.lod_prepared(handle,owner,edit);
+      check_allocation(refused.publication);
+      const auto after=observe();
+      check(after.tick==before.tick && after.prepared_generation==before.prepared_generation &&
+            after.report.prepared_exposure==before.report.prepared_exposure &&
+            std::equal(before.body_records.begin(),before.body_records.end(),
+                       after.body_records.begin(),after.body_records.end(),field::detail::same_handle) &&
+            exact(after)==exact(before),"failed detached allocation changed the installed exposure");
+      PreparedOccurrenceEdit remove{{source->study(),{3,{}}},false};
+      remove.expected_generation=*after.prepared_generation;
+      check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Ok &&
+            session.tick_prepared(handle,owner,{}).status==field::TickStatus::Ok,
+            "smaller edit failed after refusing an exposure exchange");
+      std::cout << "retained_exchange_allocation_refusal,required=" << refused.publication.failure.required
+                << ",smaller_retry=1 PASS\n";
+      continue;
+    }
+    check(before.report.prepared.capacity==(test==Case::Spare ? 3 : 2) && before.native_participation_rows==4,
+          "operator opened with backing for the folded branch");
+    const auto opening_host=resources->result().live_bytes;
+
+    PreparedOccurrenceEdit insert{{source->study(),{4,{}}},true};
+    insert.expected_generation = *before.prepared_generation;
+    insert.clone_from = OccurrenceKey{source->study(),{1,{}}};
+    insert.insertion_point = field::FrameAnchor{10,0,0};
+    if (test==Case::Growth) {
+      for (const auto &[bytes,name] : {std::pair{3*sizeof(detail::AdmissionOccurrenceCommand),
+                                               "retained-candidate-occurrences"},
+                                      std::pair{6*sizeof(field::LiveRefreshContribution),
+                                               "retained-candidate-contributions"}}) {
+        refused_allocation_bytes=bytes;
+        const auto refused=session.edit_prepared(handle,owner,insert);
+        const auto &failure=refused.publication.failure;
+        const auto unchanged=observe();
+        check(!refused_allocation_bytes && !refused.queued &&
+              refused.publication.status==field::UpdateStatus::CapacityExhausted &&
+              failure.budget==Budget::HostAllocationBytes && failure.required==bytes &&
+              failure.allocation && std::string_view(failure.allocation)==name &&
+              unchanged.tick==before.tick && unchanged.prepared_generation==before.prepared_generation &&
+              exact(unchanged)==exact(before) && resources->result().live_bytes==opening_host,
+              "candidate allocation refusal left scratch or changed the installed execution");
+      }
+    }
+    insert.placement_work=0;
+    const auto rejected=session.edit_prepared(handle,owner,insert);
+    const auto preserved=observe();
+    const auto &failure=rejected.publication.failure;
+    check(!rejected.queued && rejected.publication.status==field::UpdateStatus::CapacityExhausted &&
+          failure.budget==Budget::PlacementWork && failure.required==11 && failure.capacity==0 &&
+          preserved.tick==before.tick && preserved.prepared_generation==before.prepared_generation &&
+          exact(preserved)==exact(before),"invalid placement request occupied the pending slot");
+    insert.placement_work=UINT64_MAX;
+    insert.hierarchy_work=0;
+    const auto hierarchy_rejected=session.edit_prepared(handle,owner,insert);
+    check(!hierarchy_rejected.queued && hierarchy_rejected.publication.status==field::UpdateStatus::CapacityExhausted &&
+          hierarchy_rejected.publication.failure.budget==Budget::CascadeWork &&
+          hierarchy_rejected.publication.failure.capacity==0,"invalid hierarchy work occupied the pending slot");
+    const auto check_work_refusal = [&](const PreparedOccurrenceEditResult &refused, std::uint64_t budget) {
+      const auto &work=refused.publication.failure;
+      const auto unchanged=observe();
+      check(!refused.queued && refused.publication.status==field::UpdateStatus::CapacityExhausted &&
+            work.budget==Budget::CascadeWork && work.capacity==budget && work.required>budget &&
+            unchanged.tick==before.tick && unchanged.prepared_generation==before.prepared_generation &&
+            exact(unchanged)==exact(before) &&
+            std::equal(before.body_records.begin(),before.body_records.end(),
+                       unchanged.body_records.begin(),unchanged.body_records.end(),field::detail::same_handle),
+            "positive hierarchy budget queued an insertion that could never publish");
+      return work.required;
+    };
+    std::uint64_t next_work = 0;
+    if (test==Case::Growth || test==Case::Spare) {
+      // The previous 1,971-unit estimate omits work on the candidate ledger.
+      for (const auto budget : {1740u,1772u,1900u,1971u,2016u}) {
+        insert.hierarchy_work=budget;
+        const auto refused=session.edit_prepared(handle,owner,insert);
+        next_work=check_work_refusal(refused,budget);
+        std::cout << "retained_insertion_hierarchy_preflight,spare=" << (test==Case::Spare)
+                  << ",required=" << next_work << ",capacity=" << budget << " PASS\n";
+      }
+    }
+    // Walk the charge boundaries on the proposed extent. Require the same
+    // threshold with pre-existing spare backing, then publish at equality.
+    if (test==Case::Growth || test==Case::Spare) {
+      insert.hierarchy_work=(test==Case::Growth ? next_work : exact_hierarchy_work)-1;
+      next_work=check_work_refusal(session.edit_prepared(handle,owner,insert),insert.hierarchy_work);
+    }
+    insert.hierarchy_work=next_work ? next_work : UINT64_MAX;
+    refuse_growth_allocation=test==Case::InsertionAllocation;
+    auto queued=session.edit_prepared(handle,owner,insert);
+    if (test==Case::Growth)
+      while (!queued.queued) {
+        insert.hierarchy_work=check_work_refusal(queued,insert.hierarchy_work);
+        queued=session.edit_prepared(handle,owner,insert);
+      }
+    check(queued.queued && refuse_growth_allocation==(test==Case::InsertionAllocation),
+          "owner did not queue the request before constructing a replacement");
+    const auto queued_host=resources->result().live_bytes;
+    if (test==Case::Growth) exact_hierarchy_work=insert.hierarchy_work;
+    if (test==Case::Growth || test==Case::Spare) {
+      check(queued.publication.structural_visits==exact_hierarchy_work &&
+            !queued.publication.upload_bytes && !queued.publication.readback_bytes &&
+            !queued.publication.synchronizations,"queue preflight used a different work boundary or native binding");
+      std::cout << "retained_insertion_preflight,spare=" << (test==Case::Spare)
+                << ",placement_required=11,placement_capacity=0,hierarchy_work=" << exact_hierarchy_work
+                << ",same_tick_retry=1 PASS\n";
+    }
+    const auto first = session.tick_prepared(handle,owner,{});
+    check(first.status==field::TickStatus::Ok && first.completed_ticks==1 && first.positions &&
+          first.positions->changed==2 && first.insertion,
+          "growth interfered with the completed numerical tick");
+    const auto delivered = session.position_updates(handle,owner,first);
+    check(delivered.size()==2,"queued growth lost completed position rows");
+    for (std::size_t i=0; i<delivered.size(); ++i) {
+      const auto row=delivered.at(i);
+      check(row.xyz==std::optional{std::array{1.f,2.f,-1.f}} &&
+            std::any_of(before.body_records.begin(),before.body_records.end(),[&](const auto &body) {
+              return field::detail::same_handle(body,row.body);
+            }),"queued growth delivered a changed position for the wrong claim");
+    }
+    const auto after = observe();
+    if (test==Case::Growth)
+      check(queued_host>resources->result().live_bytes &&
+            resources->result().live_bytes>opening_host,
+            "publication retained candidate scratch or lost the new occurrence rows");
+    check(std::equal(before.body_records.begin(),before.body_records.end(),after.body_records.begin(),
+                     field::detail::same_handle),"growth changed a surviving native claim");
+    const auto original = exact(before), current = exact(after);
+    for (const auto &[key,count] : original)
+      check(current.at(key)==count,"queued growth changed a surviving exact contribution");
+    if (test==Case::ScratchRefusal || test==Case::InsertionAllocation) {
+      const auto &refusal = first.insertion->failure;
+      if (test==Case::InsertionAllocation) {
+        check_allocation(*first.insertion);
+        check(refusal.required==6*sizeof(field::detail::RelationshipHeader),
+              "insertion allocation refusal reported the wrong byte count");
+      } else
+        check(first.insertion->status==field::UpdateStatus::CapacityExhausted &&
+              refusal.budget==Budget::ScratchBytes && refusal.allocation &&
+              std::string_view(refusal.allocation)=="retained-growth-overlap",
+              "staged workspace overlap did not report its scratch budget");
+      check(after.prepared_generation==before.prepared_generation && after.report.prepared.capacity==2 &&
+            after.body_records.size()==2 && current==original,
+            "refused growth replaced the installed binding");
+      PreparedOccurrenceEdit remove{{source->study(),{1,{}}},false};
+      remove.expected_generation=*after.prepared_generation;
+      check(session.edit_prepared(handle,owner,remove).publication.status==field::UpdateStatus::Ok,
+            "smaller retained edit failed after growth refusal");
+      insert.expected_generation=*observe().prepared_generation;
+      check(session.edit_prepared(handle,owner,insert).queued,"smaller insertion did not queue after refusal");
+      const auto retry=session.tick_prepared(handle,owner,{});
+      check(retry.status==field::TickStatus::Ok && retry.insertion &&
+            retry.insertion->status==field::UpdateStatus::Ok && observe().body_records.size()==2,
+            "smaller insertion failed on the surviving binding");
+      std::cout << "retained_owner_growth_refusal,budget=" << field::budget_name(refusal.budget)
+                << ",required=" << refusal.required << ",smaller_retry=1 PASS\n";
+    } else {
+      check(first.insertion->status==field::UpdateStatus::Ok &&
+            *after.prepared_generation==*before.prepared_generation+1 && after.report.prepared.capacity==3 &&
+            after.body_records.size()==3 && after.native_participation_rows==6,
+            "the owner did not publish the exact grown resident extent");
+      const auto next=session.tick_prepared(handle,owner,{});
+      check(next.status==field::TickStatus::Ok && observe().report.demand.particles_evaluated==3,
+            "the tick after insertion did not use the grown binding");
+      std::cout << "retained_owner_growth,opening_bodies=2,opening_fields=2,opening_rows=4,edit_bodies=3,edit_rows=6"
+                << ",opening_manifest=" << before.reserved_native_bytes << ",edit_manifest=" << after.reserved_native_bytes
+                << ",delivered_positions=2,next_tick_evaluated=3 PASS\n";
+      if (test==Case::Growth) {
+        PreparedOccurrenceEdit folded{{source->study(),{3,{}}},true};
+        folded.expected_generation=*after.prepared_generation;
+        folded.insertion_point=field::FrameAnchor{20,0,0};
+        const auto field_growth=session.edit_prepared(handle,owner,folded);
+        check(field_growth.queued && !field_growth.publication.upload_bytes,
+              "opening the folded root did not pass detached source preflight");
+        const auto published=session.tick_prepared(handle,owner,{});
+        const auto with_folded=observe();
+        check(published.status==field::TickStatus::Ok && published.insertion &&
+              published.insertion->status==field::UpdateStatus::Ok &&
+              with_folded.body_records.size()==4 && with_folded.comparisons.size()>after.comparisons.size(),
+              "detached preflight failed to grow the field ledger extent");
+        std::cout << "retained_insertion_field_growth,fields_before=" << after.comparisons.size()
+                  << ",fields_after=" << with_folded.comparisons.size() << " PASS\n";
+      }
+    }
+  }
+}
 }
 int main(int argc, char **argv) {
   try {
@@ -1382,6 +1670,7 @@ int main(int argc, char **argv) {
     settings.cpu_threads = workers;
     if (growth_only) {
       retained_binding_growth(settings,path);
+      retained_owner_growth(settings,path);
       return 0;
     }
     if (removal_only) {

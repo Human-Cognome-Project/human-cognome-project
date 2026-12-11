@@ -653,6 +653,7 @@ assembly::PreparedStudySubmission retained_restart_submission(
   if (composed!=(source->shared_recipe().recipe_version==3))
     throw UsageError("checkpoint recipe version differs from the prepared study");
   auto state=prepare_retained_restart(saved,source->shared_recipe());
+  bool composed_organizers=false;
   if (composed) {
     auto selections=source->shared_recipe().selections;
     std::map<std::uint64_t,warm::Selection *> entries;
@@ -672,16 +673,22 @@ assembly::PreparedStudySubmission retained_restart_submission(
     } catch (const warm::Error &) {
       throw UsageError("checkpoint disclosure does not cover the pinned composition");
     }
-    std::size_t position=0;
-    for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
-      const auto row=source->projected_occurrence(i);
-      if (!row.active || !row.composition->represented_mass) continue;
-      if (position>=state.positions.size() ||
-          !(state.positions[position].occurrence==row.key.source))
-        throw UsageError("saved positions differ from the composed disclosure");
-      ++position;
-    }
-    if (position!=state.positions.size())
+    const auto matches_positions=[&](bool include_organizers) {
+      std::size_t position=0;
+      for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
+        const auto row=source->projected_occurrence(i);
+        if (!row.active || (!include_organizers && !row.composition->represented_mass)) continue;
+        if (position>=state.positions.size() ||
+            !(state.positions[position].occurrence==row.key.source)) return false;
+        ++position;
+      }
+      return position==state.positions.size();
+    };
+    composed_organizers=motion==field::PreparedMotion::DirectTarget && !saved.packed->wide &&
+        matches_positions(true);
+    // Earlier V5 files can contain a disclosure without a pose for a
+    // zero-residual occurrence. Keep their original particle bindings.
+    if (!composed_organizers && !matches_positions(false))
       throw UsageError("saved positions differ from the composed disclosure");
   }
   if (saved.population) {
@@ -717,7 +724,7 @@ assembly::PreparedStudySubmission retained_restart_submission(
         ? field::NumericalProfile::retained() : field::NumericalProfile::trial();
     auto request=retained_population_submission(std::move(source),path,saved.population->insertion_slots,
         composed ? std::nullopt : std::optional{exposure},motion,profile,
-        saved.population->clones,subset ? &declared : nullptr);
+        saved.population->clones,subset ? &declared : nullptr,composed_organizers);
     if (saved.packed && !std::equal(saved.packed->space.begin(),saved.packed->space.end(),
           request.bindings.layout.begin(),request.bindings.layout.end(),[](const auto &a,const auto &b) {
             return a.node.parent == b.node.parent && a.node.role == b.node.role && a.units == b.units;

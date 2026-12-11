@@ -96,18 +96,23 @@ try {
   check(JSON.stringify((await state()).camera.target) !== JSON.stringify(beforePan.target), 'pan changes camera target');
   const beforeZoom = (await state()).camera;
   await page.mouse.wheel(0, -120);
-  check(JSON.stringify((await state()).camera.position) !== JSON.stringify(beforeZoom.position), 'zoom changes camera distance');
+  await page.waitForFunction(({position}) => window.HCPViewport.inspect().camera.position.some((v, i) => v !== position[i]), beforeZoom);
+  const distance = ({position, target}) => Math.hypot(...position.map((v, i) => v - target[i]));
+  const zoomDistance = distance(beforeZoom) * 0.95 ** 1.2;
+  check(Math.abs(distance((await state()).camera) - zoomDistance) < 1e-10, 'wheel keeps the exact zoom destination');
+  await page.waitForFunction(expected => Math.abs(window.HCPViewport.inspect().displayed_distance - expected) < 1e-10, zoomDistance);
   await page.locator('#focus').click();
   check(cameraPoint((await state()).camera.target, native.frame.camera_target), 'study focus uses captured target');
   check(digest(JSON.stringify((await state()).snapshot)) === before, 'camera and filters preserve captured model');
   await page.locator('#frame-all').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
   current = await state();
   const candidate = current.drawn.find(p => p.screen.z > -1 && p.screen.z < 1 && p.screen.y > canvas.y + 70 && p.screen.y < canvas.y + canvas.height - 90);
-  assert.ok(candidate, 'visible sphere for picking');
+  assert.ok(candidate, 'visible marker for picking');
   await page.mouse.click(canvas.x + 10, canvas.y + canvas.height / 2);
   check((await state()).selected === null, 'empty-space picking clears selection');
   await page.mouse.click(candidate.screen.x, candidate.screen.y);
-  check(!!(await state()).selected, 'sphere raycast selects captured occurrence');
+  check(!!(await state()).selected, 'click selects a visible captured marker');
   await load('{invalid', 'invalid.json');
   await page.waitForFunction(() => !document.getElementById('error').hidden);
   check(digest(JSON.stringify((await state()).snapshot)) === before, 'invalid file retains identified prior snapshot');
@@ -131,6 +136,59 @@ try {
   check(await page.locator('#objects img').count() === 0, 'labels remain text');
   const unknown = (await state()).drawn[0];
   check(unknown.colour === '#9ba4b4', 'unknown mass grey');
+
+  const overlap = structuredClone(synthetic);
+  overlap.capture.generation = '13345678-1234-1234-1234-123456789abc';
+  const look = (await state()).camera;
+  const direction = look.position.map((v, i) => v - look.target[i]);
+  const length = Math.hypot(...direction);
+  overlap.particles = [
+    {...synthetic.particles[0], position: direction.map(v => Math.fround(0.5 * v / length)), radius: 0.125},
+    {...synthetic.particles[1], position: [0, 0, 0], radius: 0.375}
+  ];
+  await load(overlap); await waitStudy(overlap.capture.study, overlap.capture.generation, overlap.capture.tick);
+  await page.locator('#objects button').nth(1).click();
+  await page.locator('#frame-selection').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const pick = async (marker, x = marker.screen.x, y = marker.screen.y) => {
+    await page.mouse.click(canvas.x + 10, canvas.y + canvas.height / 2);
+    assert.ok(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName === 'CANVAS', [x, y]));
+    await page.mouse.click(x, y);
+    const picked = await state();
+    assert.equal(picked.selected, marker.id); checks++;
+    assert.deepEqual(picked.outline, {position: marker.position, radius: marker.radius}); checks++;
+  };
+  current = await state();
+  const [front, back] = current.drawn;
+  check(current.triangles === 4, 'each marker submits two triangles');
+  check(Math.hypot(front.screen.x - back.screen.x, front.screen.y - back.screen.y) < 0.01 &&
+    front.screen.z < back.screen.z, 'two markers overlap at different depths');
+  await pick(front);
+  const backDepth = Math.hypot(...current.camera.position);
+  const corner = 0.85 * back.radius * canvas.height / (2 * backDepth * Math.tan(Math.PI / 8));
+  await pick(back, back.screen.x + corner, back.screen.y + corner);
+  const centreX = canvas.x + canvas.width / 2, centreY = canvas.y + canvas.height / 2;
+  await page.mouse.move(centreX, centreY);
+  await page.mouse.down(); await page.mouse.move(centreX - 83, centreY + 11, {steps: 5}); await page.mouse.up();
+  await page.mouse.down({button: 'right'});
+  await page.mouse.move(centreX - 63, centreY + 24, {steps: 3}); await page.mouse.up({button: 'right'});
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction(() => {
+    const {camera, displayed_distance} = window.HCPViewport.inspect();
+    const desired = Math.hypot(...camera.position.map((v, i) => v - camera.target[i]));
+    return Math.abs(displayed_distance - desired) < 1e-10;
+  });
+  const moved = await state();
+  const [nearer, farther] = [...moved.drawn].sort((a, b) => a.screen.z - b.screen.z);
+  await pick(nearer);
+  // The rear marker's centre can still be occluded. Pick its corner away from the nearer marker.
+  const viewAxis = moved.camera.position.map((v, i) => v - moved.camera.target[i]);
+  const depth = viewAxis.reduce((sum, v, i) => sum + v * (moved.camera.position[i] - farther.position[i]), 0) /
+    Math.hypot(...viewAxis);
+  const offset = 0.75 * farther.radius * canvas.height / (2 * depth * Math.tan(Math.PI / 8));
+  await pick(farther, farther.screen.x + (farther.screen.x < nearer.screen.x ? -offset : offset),
+    farther.screen.y + (farther.screen.y < nearer.screen.y ? -offset : offset));
+
   const empty = structuredClone(synthetic); empty.capture.generation = '22345678-1234-1234-1234-123456789abc'; empty.particles = [];
   await load(empty); await waitStudy(empty.capture.study, empty.capture.generation, empty.capture.tick);
   check((await state()).drawn.length === 0 && await page.locator('#objects button').count() === 0, 'old generation objects fully removed');
@@ -415,6 +473,33 @@ try {
   intentFixture.intent.work_required = '0';
   await load(intentFixture); await page.locator('#objects button').first().click();
   check((await page.locator('#details').textContent()).includes('Observation unavailable'), 'legacy unavailability displayed separately from refusal and absence');
+
+  const wheelPage = await context.newPage();
+  wheelPage.on('pageerror', e => errors.push(e.message));
+  await wheelPage.clock.install();
+  await openViewport(wheelPage);
+  await wheelPage.locator('#file').setInputFiles(snapshotPath);
+  await wheelPage.waitForFunction(() => window.HCPViewport.inspect().snapshot);
+  await wheelPage.clock.pauseAt(await wheelPage.evaluate(() => Date.now() + 1000));
+  const initial = (await wheelPage.evaluate(() => window.HCPViewport.inspect())).displayed_distance;
+  const sendWheel = deltaY => wheelPage.evaluate(deltaY => document.querySelector('canvas').dispatchEvent(
+    new WheelEvent('wheel', {deltaY, cancelable: true, bubbles: true})), deltaY);
+  await sendWheel(-120);
+  await wheelPage.clock.runFor(32);
+  let eased = await wheelPage.evaluate(() => window.HCPViewport.inspect());
+  const destination = initial * 0.95 ** 1.2;
+  check(Math.abs(eased.displayed_distance - Math.sqrt(initial * destination)) < 1e-10,
+    'the first wheel frame shows the intermediate zoom ratio');
+  await sendWheel(120);
+  await wheelPage.clock.runFor(32);
+  const reversed = await wheelPage.evaluate(() => window.HCPViewport.inspect());
+  check(reversed.displayed_distance > eased.displayed_distance && reversed.displayed_distance < initial,
+    'a reverse wheel event starts from the displayed distance');
+  await wheelPage.clock.runFor(150);
+  eased = await wheelPage.evaluate(() => window.HCPViewport.inspect());
+  check(Math.abs(eased.displayed_distance - initial) < 1e-10, 'the wheel burst settles to the exact destination');
+  await wheelPage.close();
+
   check(errors.length === 0, 'no browser exceptions'); check(externalRequests.length === 0, 'no network requests');
   const evidence = {checks, browser: browser.version(), transport: inMemory ? 'in-memory exact page assets, offline browser context' : 'file://, offline browser context',
     direct_file_navigation: inMemory ? 'unexecuted here: managed Chromium blocks file:// navigation' : 'passed',

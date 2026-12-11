@@ -59,9 +59,11 @@ permitted to open the page; this tool does not change browser policies.
 
 - Drag to orbit, right-drag to pan, scroll to zoom. **Frame all** fits the
   filter-matched objects; **Frame selection** fits one selected object.
+  Wheel zoom eases between camera distances while retaining the wheel's
+  zoom gain and destination.
   **Study focus** centres the camera on the capture-time focal centroid.
   Camera actions never change the study's selected focal fields or LoD.
-- Click a sphere or use the searchable object list to inspect an occurrence,
+- Click a marker or use the searchable object list to inspect an occurrence,
   scoped definition, local position, actual radius, both masses and its explicit
   conceptual/exposure binding. The list also reaches occluded and zero-radius
   objects. Capture metadata has its own scroll area.
@@ -69,10 +71,10 @@ permitted to open the page; this tool does not change browser policies.
   captured conceptual level. Filtering preserves the original ranges and
   legends. Equal masses use the midpoint colour. Unavailable mass is grey and
   excluded from the range; zero mass is a known value.
-- Sphere radius comes directly from the model. Missing and zero radii receive
-  no substitute sphere and have distinct visible undrawn counts. Colours are
-  unlit so the legend and sphere colours have the same mapping. Selection adds
-  a wire indicator at the same reported radius.
+- Each camera-facing square is centred at the captured position and its side
+  equals the model diameter. Missing and zero radii use the adjustable fallback
+  marker. Marks are unlit and depth tested. Clicking overlapping markers selects
+  the visible one, and the outline follows its displayed square.
 - Counts distinguish total, filter-matched and drawable objects, missing
   extent and zero radius. Camera clipping/occlusion is separate. There is no
   subsampling or imposed particle-count cap; capacity has only been tested at
@@ -94,6 +96,30 @@ aggregates, 0.125 otherwise. The native preparation performs its existing unit
 conversion; the viewer uses the resulting radii. The example establishes real
 report integration, not a claim about natural language coherence or settling.
 
+### Open a live capture at a localhost URL
+
+Build the standalone loopback viewer with CMake on Linux or in WSL.
+Pass the output directory of a running or paused `viewport_live_study`
+started with `--watch-dir`.
+
+```sh
+cmake -S tools/viewport -B /tmp/hcp-viewport-serve -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/hcp-viewport-serve
+/tmp/hcp-viewport-serve/viewport_serve /path/to/capture-folder
+```
+
+Paste the printed `http://127.0.0.1:PORT/?live` URL into a WebGL2-capable
+browser on the same desktop. The server chooses the port when it starts.
+The page opens the latest completed snapshot immediately and keeps following
+updates at the configured interval. It preserves the camera, filters and
+selected occurrence on updates from the same session and study.
+
+The server reads the bundled viewer and the directory's `latest.json` over
+loopback. In WSL, use the printed URL in Windows through localhost forwarding.
+**Open snapshot** still opens a saved capture. Use **Watch live feed** to return
+to HTTP polling. Stop the server with Ctrl+C in its terminal. The study has
+its own controls and lifecycle.
+
 ### Watch a running capture
 
 **Accepted and merged in #159 on 2026-10-21.** A running native capture can write
@@ -101,6 +127,18 @@ each coherent capture, atomically, as `latest.json` in its output directory
 every K ticks (K is the native tick frequency). Choose **Watch folder** and
 select that directory to see each new capture as it appears, while keeping the
 same spatial frame to watch whether a coherent pattern forms.
+
+`viewport_live_study --watch-dir DIR` uses an existing directory and writes
+each completed observation atomically as `DIR/latest.json`. Select that
+directory in **Watch folder** while the study runs. The live JSON line protocol
+continues on stdout so the same session can be stepped or paced normally.
+
+For ordinary retained FP32 studies, add `--cuda` to the live operator to request
+device execution with bulk transfers. Use a matched [CUDA build](../../engine/README.md#local-cuda-build)
+with Warm integration and the viewport enabled, and source that build's
+`engine-env.sh`. The opening event reports the actual backend and CUDA device,
+and each completed observation reports its backend. A CUDA request that
+initializes without a usable CUDA device fails before prepared submission.
 
 - **Browser.** Needs the File System Access API, so a Chromium-based desktop
   browser. The page asks for **read-only** access to the one folder you choose,
@@ -162,7 +200,7 @@ same spatial frame to watch whether a coherent pattern forms.
   it behave exactly like opening a new file: the generation is replaced,
   selection and filters are cleared and the camera frames it.
 - **Colour is relative within each update.** Mass ranges and legends are
-  computed per capture, as for any opened file, so a sphere's colour compares
+  computed per capture, as for any opened file, so a marker's colour compares
   it only with the same level of that capture. Colours can shift between
   updates as the masses change; read the legend values, not the hue alone.
 - **Bad or missing files.** If `latest.json` is malformed, unsupported or
@@ -345,12 +383,11 @@ the default browser test and the separate viewport CI workflow exercise it
 where allowed. No browser policy was changed.
 
 The browser checks real instance positions/radii/colours, stable legends,
-filter counts, camera invariance, object-list and sphere selection, generation
+filter counts, camera invariance, object-list and marker selection, generation
 replacement, malformed/unsupported files and synthetic unavailable/zero/large
 integer/escaped-label cases. Synthetic cases establish UI behavior only.
-Watch-mode checks (52 additional, 125 in all) feed the retained tick 0 and 8
-captures (123 under `HCP_VIEWPORT_IN_MEMORY=1`, which skips the direct-file and
-local-storage checks), and clearly labelled mutated UI fixtures, through a page-side
+Watch-mode checks feed the retained tick 0 and 8 captures and clearly labelled
+mutated UI fixtures through a page-side
 folder source: same-study camera/filter/selection preservation, updated values
 and per-capture colours, invalid/unsupported/missing files with recovery,
 unchanged files not re-read, interval and its minimum, pause/resume, stop,

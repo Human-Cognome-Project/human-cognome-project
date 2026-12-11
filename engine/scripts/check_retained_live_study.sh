@@ -449,17 +449,21 @@ if [[ $exit_mode == population-* ]]; then
   test "$mass" -eq 8
   test "$(json_number native_inventory_bytes)" -lt "$(json_number scratch_allowance_bytes)"
   admission=$(printf '%s\n' "$event" | sed -nE 's/.*"admission":\{([^}]*)\}.*/\1/p')
+  resident=$(printf '%s\n' "$event" | sed -nE 's/.*"capacities":\{([^}]*)\}.*/\1/p')
   if [[ $exposure == aggregate ]]; then
     [[ "$particles" == *'/02.01.00.00.1Y","exact_mass":"4"'* ]]
     test "$(json_number admitted_bodies)" -eq 3
     [[ "$admission" == *'"fields":11,'* && "$admission" == *'"participation":14,'* ]]
+    [[ "$resident" == *'"fields":11,'* && "$resident" == *'"participation":14,'* &&
+       "$resident" == *'"particles":3,'* ]]
   else
     [[ "$particles" == *'/00.00.00.00.49","exact_mass":"2"'* &&
        "$particles" == *'/00.00.00.00.3n","exact_mass":"2"'* ]]
     test "$(json_number admitted_bodies)" -eq 4
     [[ "$admission" == *'"fields":17,'* && "$admission" == *'"participation":30,'* ]]
+    [[ "$resident" == *'"fields":17,'* && "$resident" == *'"participation":30,'* &&
+       "$resident" == *'"particles":4,'* ]]
     test "$(json_number batch)" -gt 16
-    test "$(json_number participation)" -eq 44
   fi
 
   step=population-tick
@@ -545,6 +549,12 @@ if [[ $exit_mode == catalogue* ]]; then
 
   step=catalogue-bootstrap
   receive '"command":"create"'
+  if [[ $exit_mode == catalogue ]]; then
+    resident=$(printf '%s\n' "$event" | sed -nE 's/.*"capacities":\{([^}]*)\}.*/\1/p')
+    [[ "$event" == *'"completed_tick":0,'* && "$event" == *'"status":"ok"'* &&
+       "$resident" == *'"fields":6,'* && "$resident" == *'"participation":6,'* &&
+       "$resident" == *'"particles":1,'* ]]
+  fi
   study=$(json_text study)
   [[ "$study" =~ ^[a-f0-9-]{36}$ ]]
   test "$(state)" = '2|2|1'

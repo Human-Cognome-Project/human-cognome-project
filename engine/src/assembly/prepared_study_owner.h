@@ -23,7 +23,8 @@ class PreparedStudyOwner {
       const std::shared_ptr<const ActiveAssembly> &, const warm::Uuid &session,
       const AdmissionBindings &, const std::shared_ptr<ReservationDomain> &,
       std::uint64_t plan_work, std::uint64_t metadata_work,
-      bool editable_occurrences = false, const PreparedLodAlternative * = nullptr);
+      bool editable_occurrences = false, const PreparedLodAlternative * = nullptr,
+      const field::PreparedCapacity *catalogue_capacity = nullptr);
   ~PreparedStudyOwner();
   PreparedStudyOwner(const PreparedStudyOwner &) = delete;
   PreparedStudyOwner &operator=(const PreparedStudyOwner &) = delete;
@@ -92,18 +93,24 @@ class PreparedStudyOwner {
   };
   AssociationView associations(const warm::Uuid &, const ExecutionHandle &) const;
  private:
+  friend class assembly::ActiveSession;
   friend struct viewport::PreparedOwnerAccess;
   friend class PreparedOccurrenceWorkspace;
   friend class PreparedLodWorkspace;
   ActiveReport report_metadata(const warm::Uuid &, const ExecutionHandle &) const;
   PreparedStudyOwner(field::Harness &, const std::shared_ptr<const ActiveAssembly> &,
-      ReservedUnique<StructuralAdmissionPlan>, const std::shared_ptr<ReservationDomain> &);
+      ReservedUnique<StructuralAdmissionPlan>, const std::shared_ptr<ReservationDomain> &,
+      const field::PreparedCapacity *catalogue_capacity);
   void reserve_metadata(const warm::Uuid &, const AdmissionBindings &, PreparationWork &);
   static std::size_t pinned_template(const ReservedVector<AdmissionOccurrenceCommand> &,
       std::size_t preferred, const warm::ToolRef &, PreparationWork &);
   void authorize(const warm::Uuid &, const ExecutionHandle &) const;
   void require_published(const warm::Uuid &, const ExecutionHandle &) const;
-  field::Harness &h_;
+  field::Harness &harness() const { return installed_ ? **installed_ : *borrowed_; }
+  const field::PreparedCapacity &catalogue_capacity() const;
+  field::Harness *borrowed_;
+  std::unique_ptr<field::Harness> *installed_{};
+  std::optional<field::PreparedCapacity> catalogue_capacity_;
   std::shared_ptr<ReservationDomain> domain_;
   std::shared_ptr<const ActiveAssembly> source_;
   ReservedUnique<StructuralAdmissionPlan> plan_; // Preparing/retry only; no published plan loan.
@@ -114,6 +121,7 @@ class PreparedStudyOwner {
   ReservedVector<engine::RecordHandle> bodies_, fields_;
   ReservedVector<ScaleBinding> scales_; // Pointer-free reporting metadata.
   ReservedVector<AdmissionLayout> composed_layout_; // Borrows session-owned nodes.
+  bool composed_organizers_{};
   ReservedVector<FieldKey> composed_focus_;
   // Moved from the private plan after all native claim checks. No key copy or
   // allocation at publication. Original command ordinals are historical only;
@@ -125,8 +133,10 @@ class PreparedStudyOwner {
   PreparedOccurrenceEditResult edit_lod_presence(const PreparedOccurrenceEdit &);
   struct PendingInsertion {
     std::uint64_t placement_work, placement_cells, hierarchy_work;
+    std::optional<field::PreparedCapacity> growth{};
   };
-  field::UpdateResult stage_insertion(const PendingInsertion &, bool commit);
+  std::optional<field::PreparedCapacity> lod_growth() const;
+  field::UpdateResult stage_insertion(field::Harness &, const PendingInsertion &, bool commit);
   field::UpdateResult complete_insertion();
   std::optional<PendingInsertion> pending_insertion_;
   PreparedOccurrenceEditResult commit_lod(PreparedOccurrenceEditResult, std::uint64_t,

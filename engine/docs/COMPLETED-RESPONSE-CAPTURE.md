@@ -23,7 +23,7 @@ No source acquisition, numerical replay, host solve or new native storage is add
 `response_trace` is omitted unless requested. Success includes only the first
 native `count` rows, in actual committed response order, plus the prepared native
 capacity. Each row preserves the full body claim, child/parent packet slots,
-local/inherited displacement kind, exact numerator/denominator as decimal strings,
+response path kind, exact numerator/denominator as decimal strings,
 delta XYZ, recipient XYZ, body mass, source mass, production eligibility and native
 extraction validity. `packets` maps actual live packet slots to comparison IDs;
 `execution.comparisons` supplies each full field claim and explicit level/precision.
@@ -38,7 +38,12 @@ exact numerator as represented mass and include singleton and zero-displacement
 rows in the denominator. Keep separate fields at equal centres and preserve
 ordered shares that belong to one field.
 
-Local and inherited describe native displacement paths. Nonfinite operands serialize as
+Local and inherited describe native displacement paths. A `preferred_point` row in
+a retained FP32 capture names one member-field packet in both packet slots. Its
+exact fraction belongs to the organizer as a recipient. The member field's
+source mass comes from the component reduction.
+
+Nonfinite operands serialize as
 null with the native extraction flag retained; finite extraction does not certify
 positive mass, inverse-power arithmetic or a valid combined target. Exact coincidence
 is retained. Contact is absent from this existing response surface.

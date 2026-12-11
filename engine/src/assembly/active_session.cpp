@@ -18,6 +18,7 @@ void require(bool ok) {
 // borrowed request preflight runs before staging or native allocation.
 bool preflight_prepared_request(const PreparedStudySubmission &request,
                                 const warm::Bundle &recipe,
+                                const field::PreparedCapacity &resident,
                                 PreparedSubmissionResult &out) {
   const auto &source = request.source;
   const auto &b = request.bindings;
@@ -73,10 +74,10 @@ bool preflight_prepared_request(const PreparedStudySubmission &request,
       return false;
     }
   }
-  const auto &limits = request.capacity.limits();
+  const auto &limits = resident.limits();
   const auto scratch = field::detail::PreparedStorage::required_scratch(
-      limits,false,request.capacity.profile(),request.capacity.hierarchy_mode(),
-      request.capacity.motion(),request.capacity.owned_positions());
+      limits,false,resident.profile(),resident.hierarchy_mode(),
+      resident.motion(),resident.owned_positions());
   if (scratch > limits[field::Budget::ScratchBytes]) {
     out.preparation_status = detail::AdmissionPlanStatus::CapacityExhausted;
     out.failure = {field::Budget::ScratchBytes,scratch,limits[field::Budget::ScratchBytes]};
@@ -185,9 +186,11 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
   if (!source || !request.resources) return out;
   if (authorization != source->owner()) throw warm::Unauthorized("active owner required");
   const auto &recipe = source->shared_recipe();
+  const bool supported_backend = request.capacity.supports_backend(runtime_->arch()) &&
+      (!runtime_->on_cuda() || request.path == field::HostPath::BulkCopy);
   if ((recipe.recipe_version != 2 && recipe.recipe_version != 3) ||
       !source->inputs_available() || source->local() ||
-      !request.capacity.profile().transactional() || runtime_->arch() != taichi::Arch::x64) {
+      !request.capacity.profile().transactional() || !supported_backend) {
     out.preparation_status = detail::AdmissionPlanStatus::Unsupported;
     return out;
   }
@@ -205,7 +208,18 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
   if (request.capacity.profile().retained_float())
     request.capacity = field::PreparedCapacity(request.capacity.limits(),request.capacity.profile(),
         request.capacity.hierarchy_mode(),request.capacity.motion(),true);
-  if (!preflight_prepared_request(request,recipe,out)) return out;
+  auto resident = request.capacity;
+  if (const auto &extent = request.opening_extent) {
+    using field::Budget;
+    const auto &limits = request.capacity.limits();
+    if (!request.capacity.profile().retained_float() || !request.lod_alternative ||
+        !extent->particles || extent->particles > limits[Budget::Particles] ||
+        !extent->fields || extent->fields > limits[Budget::Fields] ||
+        !extent->participation || extent->participation > limits[Budget::Participation])
+      return out;
+    resident = resident.with_retained_extent(extent->particles,extent->fields,extent->participation);
+  }
+  if (!preflight_prepared_request(request,recipe,resident,out)) return out;
   const auto start = std::chrono::steady_clock::now();
   // Reserve the publication map node before native publication. A successful
   // bootstrap transfers this node without allocation; failures never enter the
@@ -226,10 +240,11 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
     }
   }
   e.layout.node = runtime_->program().add_snode_tree(std::move(root),false);
-  e.harness = std::make_unique<field::Harness>(*runtime_,request.capacity,request.path);
+  e.harness = std::make_unique<field::Harness>(*runtime_,resident,request.path);
   auto prepared = detail::PreparedStudyOwner::prepare(*e.harness,source,session_,b,
       request.resources,request.plan_work,request.metadata_work,request.editable_occurrences,
-      request.lod_alternative ? &*request.lod_alternative : nullptr);
+      request.lod_alternative ? &*request.lod_alternative : nullptr,
+      request.opening_extent ? &request.capacity : nullptr);
   out.preparation_status = prepared.status;
   out.plan_work = prepared.plan_work;
   out.metadata_work = prepared.metadata_work;
@@ -242,6 +257,8 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
     return out;
   }
   e.prepared = std::move(prepared.owner);
+  e.prepared->installed_ = &e.harness;
+  e.prepared->borrowed_ = nullptr;
   auto handle = e.prepared->handle(); // Detached return storage before commit.
   out.publication = e.prepared->bootstrap(authorization,handle,request.placement_work,
       request.placement_cells,request.hierarchy_work,request.restart ? &*request.restart : nullptr);
