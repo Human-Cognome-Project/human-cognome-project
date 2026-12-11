@@ -1037,8 +1037,10 @@ int main(int argc, char **argv) {
     check(argc==1+int(settings.cuda)+int(transport_only),"expected --cuda or --transport-control");
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
-    transport_control(runtime);
-    if (transport_only) return 0;
+    if (transport_only) {
+      transport_control(runtime);
+      return 0;
+    }
     rounding_control(runtime);
     weak_movement_control(runtime,RetainedRounding::NearestEven);
     weak_movement_control(runtime,RetainedRounding::Directional);
