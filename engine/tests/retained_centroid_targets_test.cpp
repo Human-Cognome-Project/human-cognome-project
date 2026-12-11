@@ -781,7 +781,8 @@ void transport_control(engine::Runtime &runtime) {
   const std::array profiles{NumericalProfile::retained(),
       NumericalProfile::retained(RetainedRounding::Directional,published),
       NumericalProfile::retained(RetainedRounding::Directional,requested)};
-  const auto h=std::ldexp(1.,-19);
+  const auto ulp=std::ldexp(1.,-20);
+  const auto h=2*ulp;
   for (int mode=0;mode<3;++mode) {
     const std::string suffix(1,char('A'+mode));
     // Body order is construct, parent, offset child, its counterpart, and
@@ -810,15 +811,17 @@ void transport_control(engine::Runtime &runtime) {
           "the pinned family and branch did not consume the expected reply");
 
     for (const double sign : {1.,-1.}) {
-      const auto weak=axis_control(runtime,"weak-"+suffix+(sign>0?"+":"-"),profiles[mode],both,
-          std::array{10.*sign,10.*sign,18.*sign,2.*sign,6.*sign},
+      // The child receives +ulp, -ulp, -2*ulp and a settled row. Its
+      // local request is -ulp/2. The parent's own request is +ulp/4.
+      const auto weak=axis_control(runtime,"weak-"+suffix+(sign>0?"+":"-"),profiles[mode],direct,
+          std::array{10.*sign,10.*sign,(10.+h)*sign,(10.-h)*sign,(10.-2*h)*sign},
           std::array<std::uint64_t,5>{1,1,1,1,1},
-          {{{1},0},{{0,2}},{{1,2}},{{1,3}},{{1,4}}});
+          {{{1},0},{{0,2}},{{0}},{{0}},{{1,2}},{{1,3}},{{1,4}}});
       check(weak[0].positions[0]==sign*(10.+(mode?h:0.)) &&
             weak[0].positions[1]==sign*(10.+(mode==1?h:mode==2?-h:0.)),
             "signed sub-step transport did not first differ at the child");
       if (mode==2) {
-        const auto request=7.*std::ldexp(1.,-27);
+        const auto request=ulp/4;
         check(weak[0].requests[0]==sign*request && weak[0].requests[1]==-sign*request,
               "the parent request was not composed before child publication");
       }
@@ -833,9 +836,8 @@ void transport_control(engine::Runtime &runtime) {
       const auto name=std::string(peer?"both":"inclusive")+"-gap"+std::to_string(int(gap))+
           "-units"+std::to_string(int(units));
       const auto sample=axis_control(runtime,name,profiles[2],response,
-          std::array{10.,10.,10.+2*gap,10.-2*gap,10.-gap},
-          std::array<std::uint64_t,5>{1,1,1,1,1},
-          {{{1},0},{{0,2},-1,false,float(units)},{{1,2}},{{1,3}},{{1,4}}},1);
+          std::array{10.,10.+2*gap,0.,0.},std::array<std::uint64_t,4>{1,1,1,1},
+          {{{0}},{{0,1},-1,false,float(units)},{{3},2}},1);
       const double scale=centroid_stream_strength*units*units*units/(gap*gap);
       check(sample[0].requests[0]==scale*(peer?.875:1.),
             "distance stream or settled receiving share differs from the scale control");
