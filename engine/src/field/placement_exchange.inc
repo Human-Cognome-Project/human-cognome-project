@@ -234,6 +234,7 @@ void Placement::target_exchange(int begin, int end) {
 void Placement::build_point_exchange() {
   IRBuilder b;
   const bool point=h_.prepared_->capacity.direct_targets();
+  const bool scoped=h_.prepared_->capacity.composed_objects();
   const int components=point ? 3 : 6;
   const auto output_type=point ? h_.real_type() : PrimitiveType::f64;
   auto *bodies=b.create_ndarray_arg_load({0},h_.real_type(),2,0);
@@ -259,6 +260,13 @@ void Placement::build_point_exchange() {
     b.create_local_store(status,b.get_int32(0));
     placement::Math math(b,status);
     const auto sum=exchange_moments(b,math);
+    std::array<AllocaStmt *,3> local_sum{};
+    if (scoped) {
+      for (auto &term : local_sum) {
+        term=b.create_local_var(PrimitiveType::f64);
+        b.create_local_store(term,math.f(0));
+      }
+    }
     auto *outgoing=b.create_range_for(first,end,false,1,0,true);
     {
       auto group_guard=b.get_loop_guard(outgoing);
@@ -267,6 +275,14 @@ void Placement::build_point_exchange() {
       auto *exact=b.create_cast(input(1,i),PrimitiveType::f64);
       if (point) {
         accumulate_exchange(b,math,sum,bodies,row,exact,nullptr,components);
+        if (scoped) {
+          const auto part=[&](int column) {
+            return b.create_global_load(b.create_external_ptr(bodies,{b.get_int32(column),row}));
+          };
+          for (int k=0;k<3;++k)
+            b.create_local_store(local_sum[k],b.create_add(b.create_local_load(local_sum[k]),
+                b.create_mul(exact,b.create_cast(part(kLocalX+k),PrimitiveType::f64))));
+        }
       } else {
         auto *mass=math.checked(b.create_cast(b.create_global_load(
             b.create_external_ptr(bodies,{b.get_int32(kMass),row})),PrimitiveType::f64),-128,128);
@@ -285,21 +301,36 @@ void Placement::build_point_exchange() {
     {
       auto group_guard=b.get_loop_guard(incoming);
       auto *rank=b.get_loop_index(incoming);
-      auto *single=b.create_logical_and(branch_anchor,
-          b.create_cmp_eq(b.create_sub(end,first),b.get_int32(1)));
-      const auto direct=b.create_if(single);
-      for (bool copy : {true,false}) {
-        auto use=b.get_if_guard(direct,copy);
-        auto *row=copy ? b.create_cast(input(0,first),PrimitiveType::i32) : nullptr;
-        for (int k=0;k<components;++k) {
-          auto *value=copy ? b.create_cast(b.create_global_load(
-              b.create_external_ptr(bodies,{b.get_int32(kPosX+k),row})),PrimitiveType::f64) : state[k];
-          if (point)
-            b.create_global_store(b.create_external_ptr(requests,{rank,b.get_int32(k)}),
-                                  b.create_cast(value,output_type));
-          else
-            b.create_global_store(b.create_external_ptr(requests,{b.get_int32(3+k),rank}),value);
+      const auto write_start = [&] {
+        const auto direct=b.create_if(b.create_logical_and(branch_anchor,
+            b.create_cmp_eq(b.create_sub(end,first),b.get_int32(1))));
+        for (bool copy : {true,false}) {
+          auto use=b.get_if_guard(direct,copy);
+          auto *row=copy ? b.create_cast(input(0,first),PrimitiveType::i32) : nullptr;
+          for (int k=0;k<components;++k) {
+            auto *value=copy ? b.create_cast(b.create_global_load(
+                b.create_external_ptr(bodies,{b.get_int32(kPosX+k),row})),PrimitiveType::f64) : state[k];
+            if (point)
+              b.create_global_store(b.create_external_ptr(requests,{rank,b.get_int32(k)}),
+                                    b.create_cast(value,output_type));
+            else
+              b.create_global_store(b.create_external_ptr(requests,{b.get_int32(3+k),rank}),value);
+          }
         }
+        if (scoped) {
+          auto *count=b.create_local_load(sum[6]);
+          for (int k=0;k<3;++k)
+            b.create_global_store(b.create_external_ptr(requests,{rank,b.get_int32(kLocalX+k)}),
+                b.create_cast(b.create_div(b.create_local_load(local_sum[k]),count),output_type));
+        }
+      };
+      if (scoped) {
+        auto *restored=b.create_global_load(
+            b.create_external_ptr(requests,{rank,b.get_int32(kLocalPosition)}));
+        auto fresh=b.get_if_guard(b.create_if(b.create_cmp_eq(restored,b.get_float32(0))),true);
+        write_start();
+      } else {
+        write_start();
       }
     }
   }
@@ -334,10 +365,11 @@ PlacementResult Placement::stage_exchange(std::uint64_t expected,
     const PlacementIntrinsic *inputs, std::size_t body_count,
     const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     std::uint64_t work, std::uint64_t cells,
-    const PlacementExchangeGroup *groups, std::size_t group_count, const std::uint64_t *transfer_counts) {
+    const PlacementExchangeGroup *groups, std::size_t group_count, const std::uint64_t *transfer_counts,
+    const ScopedStart *scoped_starts) {
   if (h_.prepared_->capacity.independent_fields())
     return stage_point_exchange(expected,commands,command_count,inputs,body_count,
-                                outgoing,outgoing_count,work,groups,group_count,transfer_counts);
+                                outgoing,outgoing_count,work,groups,group_count,transfer_counts,scoped_starts);
   if (!outgoing || !outgoing_count) {
     PlacementResult result;
     result.status = PlacementStatus::InvalidInput;
@@ -352,7 +384,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
     const UpdateCommand *commands, std::size_t count, const PlacementIntrinsic *inputs,
     std::size_t bodies, const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     std::uint64_t work, const PlacementExchangeGroup *groups, std::size_t group_count,
-    const std::uint64_t *transfer_counts) {
+    const std::uint64_t *transfer_counts, const ScopedStart *scoped_starts) {
   auto &s=*h_.prepared_;
   const auto &limits=s.capacity.limits();
   const bool branch_anchor=transfer_counts!=nullptr;
@@ -411,7 +443,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
   std::uint64_t sort_width=0;
   for (auto width=std::min(outgoing_count,row_limit); width>1; width>>=1) ++sort_width;
-  const auto required=(point ? kPositionComponents*bodies : s.new_row_values.size())+request_values_.size()+
+  const auto required=(point ? h_.particle_components()*bodies : s.new_row_values.size())+request_values_.size()+
       page_count*point_exchange_values_.size()+keep_values_.size()+
       8*count+(64+4*sort_width)*outgoing_count+64*(bodies+group_count);
   if (work>limits[Budget::PlacementWork] || required>work)
@@ -468,6 +500,27 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
   const auto stride=s.capacity.command_capacity();
   try {
     h_.validate_prepared_bindings();
+    if (s.capacity.composed_objects()) {
+      auto &values=s.new_row_values.legacy();
+      const auto width=h_.particle_components();
+      std::fill_n(values.begin(),bodies*width,0.f);
+      for (std::size_t row=0;scoped_starts && row<bodies;++row) {
+        const auto &start=scoped_starts[row];
+        if (!start.established) continue;
+        for (int k=0;k<3;++k) {
+          if (!std::isfinite(start.anchor[k]) || !std::isfinite(start.offset[k])) {
+            out.status=PlacementStatus::InvalidNumerics;
+            return out;
+          }
+          values[row*width+k]=start.anchor[k];
+          values[row*width+kLocalX+k]=start.offset[k];
+        }
+        values[row*width+kLocalPosition]=1.f;
+      }
+      const auto bytes=bodies*width*sizeof(float);
+      engine::upload(*s.new_rows_array,values.data(),bytes);
+      out.upload_bytes+=bytes;
+    }
     if (!point) {
       std::fill(request_values_.begin(),request_values_.end(),0);
       for (std::size_t i=0;i<bodies;++i) {

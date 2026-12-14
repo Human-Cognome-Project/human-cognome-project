@@ -146,6 +146,7 @@ PreparedStudyOwner::PreparedStudyOwner(field::Harness &h,
       fields_(ReservationAllocator<engine::RecordHandle>(domain.get())),
       scales_(ReservationAllocator<ScaleBinding>(domain.get())),
       composed_layout_(ReservationAllocator<AdmissionLayout>(domain.get())),
+      dormant_offsets_(std::less<>{},DormantOffsets::allocator_type(domain.get())),
       composed_focus_(ReservationAllocator<FieldKey>(domain.get())),
       occurrences_(ReservationAllocator<AdmissionOccurrenceCommand>(domain.get())),
       field_sources_(ReservationAllocator<AdmissionFieldCommand>(domain.get())),
@@ -319,6 +320,8 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
     mapping.particles.push_back({std::move(occurrence),body.exact_mass,{},{},0,0});
   }
   const auto &s = harness().prepared_storage();
+  if (s.capacity.composed_objects())
+    harness().live_hierarchy_->inspect_frame_parents(report.frame_parents);
   if (report.recipe_version == 3 || s.capacity.independent_fields()) {
     std::vector<std::string> ids(mapping.capacity);
     for (const auto &body : mapping.particles)
@@ -347,6 +350,7 @@ ActiveReport PreparedStudyOwner::report(const warm::Uuid &authorization,
     out.determined64 = harness().determined64();
   } else {
     out.particles = harness().particle_data;
+    out.local_coordinates = harness().prepared_storage().capacity.composed_objects();
     out.groups = harness().group_data;
     out.determined = harness().determined();
   }

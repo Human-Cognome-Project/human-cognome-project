@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include "engine/transfer.h"
@@ -37,6 +38,8 @@ enum Config {
 };
 constexpr int response_source_column = 4;
 constexpr int peer_mass_column = 2;
+constexpr int packet_relative_column = 16;
+constexpr int peer_relative_column = 6;
 enum RefreshPlan {
   PriorSlot,
   Repair,
@@ -73,6 +76,8 @@ std::size_t child_capacity(const PreparedCapacity &capacity) {
 int config_columns(bool distance) { return Columns + int(distance); }
 int response_columns(bool separates) { return 4 + int(separates); }
 int weight_columns(bool separates) { return 2 + int(separates); }
+int packet_rows(bool composed) { return composed ? 24 : 8; }
+int peer_rows(bool composed) { return composed ? 9 : 3; }
 ArgLoadStmt *array(IRBuilder &b, int i, DataType t, int rank = 1) {
   return b.create_ndarray_arg_load({i}, t, rank, 0);
 }
@@ -129,8 +134,8 @@ struct Args {
       *a_order, *b_offsets, *b_order;
   Stmt *nodes, *gravity, *op, *stiffness;
   ArgLoadStmt *visits, *group_flags;
-  const bool wide;
-  Args(IRBuilder &b, bool wide, bool point) : wide(wide) {
+  const bool wide, composed;
+  Args(IRBuilder &b, bool wide, bool point, bool composed = false) : wide(wide), composed(composed) {
     const auto d = real_type(wide), i = PrimitiveType::i32,
                u = PrimitiveType::u64;
     values = array(b, 0, d, 2);
@@ -197,6 +202,135 @@ std::array<Stmt *, 4> packet(IRBuilder &b, const Args &a, Stmt *node) {
         {b.create_add(b.create_mul(s, b.get_int32(4)), b.get_int32(k)), node});
   return out;
 }
+using AxisValues = std::array<Stmt *,3>;
+struct LocalPoint {
+  AxisValues anchor{}, offset{};
+  Stmt *scoped{};
+  AxisValues relative{};
+};
+Stmt *packet_row(IRBuilder &b, Stmt *selector, int column) {
+  return b.create_add(b.create_mul(selector,b.get_int32(4)),b.get_int32(column));
+}
+LocalPoint packet_position(IRBuilder &b, ArgLoadStmt *values, Stmt *node,
+                           Stmt *selector, bool composed) {
+  LocalPoint out;
+  for (int k=0;k<3;++k) {
+    out.anchor[k]=read(b,values,{packet_row(b,selector,k),node});
+    if (composed) {
+      out.offset[k]=read(b,values,{packet_row(b,selector,8+k),node});
+      out.relative[k]=read(b,values,{packet_row(b,selector,packet_relative_column+k),node});
+    }
+  }
+  if (composed) out.scoped=read(b,values,{packet_row(b,selector,11),node});
+  return out;
+}
+LocalPoint body_position(IRBuilder &b, ArgLoadStmt *values, Stmt *body, bool composed) {
+  LocalPoint out;
+  for (int k=0;k<3;++k) {
+    out.anchor[k]=read(b,values,cell(b,kPosX+k,body));
+    if (composed) out.offset[k]=read(b,values,cell(b,kLocalX+k,body));
+  }
+  if (composed) out.scoped=read(b,values,cell(b,kLocalPosition,body));
+  return out;
+}
+Stmt *local_delta(IRBuilder &b, const LocalPoint &to, const LocalPoint &from, int axis) {
+  auto *base=b.create_sub(to.anchor[axis],from.anchor[axis]);
+  if (!to.offset[axis] && !from.offset[axis]) return base;
+  auto *zero=b.get_float32(0);
+  auto *tail=b.create_sub(to.offset[axis] ? to.offset[axis] : zero,
+                          from.offset[axis] ? from.offset[axis] : zero);
+  return b.create_select(b.create_cmp_ne(tail,zero),b.create_add(base,tail),base);
+}
+Stmt *common_coordinate(IRBuilder &b, const LocalPoint &point, int axis) {
+  if (!point.offset[axis]) return point.anchor[axis];
+  return b.create_select(b.create_cmp_ne(point.offset[axis],b.get_float32(0)),
+      b.create_add(point.anchor[axis],point.offset[axis]),point.anchor[axis]);
+}
+#include "field/live_composed_coordinates.inc"
+
+// The first source is the reduction origin. Each source contributes exactly
+// once in that frame, even if its own anchor differs.
+class PositionReduction {
+ public:
+  PositionReduction(IRBuilder &b, bool wide, bool composed,
+                    const ComposedCoordinates *geometry = nullptr, Stmt *reference = nullptr)
+      : b_(b), wide_(wide), composed_(composed), geometry_(geometry), reference_(reference) {
+    for (int k=0;k<3;++k) {
+      anchor_[k]=initial();
+      sum_[k]=initial();
+      if (composed_) offset_[k]=initial();
+    }
+    if (composed_) scoped_=initial();
+  }
+  void add(Stmt *index, const LocalPoint &position, Stmt *mass, Stmt *body = nullptr) {
+    {
+      auto first=b_.get_if_guard(b_.create_if(b_.create_cmp_eq(index,b_.get_int32(0))),true);
+      for (int k=0;k<3;++k) {
+        b_.create_local_store(anchor_[k],position.anchor[k]);
+        if (composed_) b_.create_local_store(offset_[k],position.offset[k]);
+      }
+    }
+    if (composed_)
+      b_.create_local_store(scoped_,
+          b_.create_max(b_.create_local_load(scoped_),position.scoped));
+    const auto difference = delta_from_origin(position, body);
+    for (int k=0;k<3;++k)
+      b_.create_local_store(sum_[k],b_.create_add(b_.create_local_load(sum_[k]),
+          b_.create_mul(mass,difference[k])));
+  }
+  LocalPoint origin() const {
+    LocalPoint out;
+    for (int k=0;k<3;++k) {
+      out.anchor[k]=b_.create_local_load(anchor_[k]);
+      if (composed_) out.offset[k]=b_.create_local_load(offset_[k]);
+    }
+    if (composed_) out.scoped=b_.create_local_load(scoped_);
+    return out;
+  }
+  AxisValues delta_from_origin(const LocalPoint &position, Stmt *body) const {
+    if (geometry_ && body) return geometry_->delta(body, reference_);
+    const auto first = origin();
+    AxisValues difference{};
+    for (int axis = 0; axis < 3; ++axis)
+      difference[axis] = local_delta(b_, position, first, axis);
+    return difference;
+  }
+  bool scoped_geometry() const { return geometry_ != nullptr; }
+  AxisValues sum() const {
+    return {b_.create_local_load(sum_[0]),b_.create_local_load(sum_[1]),b_.create_local_load(sum_[2])};
+  }
+  LocalPoint mean(Stmt *mass) const {
+    return at_offset(origin(),sum(),mass);
+  }
+  LocalPoint at_offset(const LocalPoint &origin, const AxisValues &weighted, Stmt *mass) const {
+    auto out=origin;
+    for (int k=0;k<3;++k) {
+      auto *relative=b_.create_div(weighted[k],mass);
+      if (geometry_) out.relative[k]=relative;
+      auto *global=b_.create_add(origin.anchor[k],relative);
+      out.anchor[k]=global;
+      if (composed_) {
+        auto *preserve=b_.create_cmp_ne(origin.scoped,b_.get_float32(0));
+        out.anchor[k]=b_.create_select(preserve,origin.anchor[k],global);
+        out.offset[k]=b_.create_select(preserve,
+            b_.create_add(origin.offset[k],relative),b_.get_float32(0));
+      }
+    }
+    return out;
+  }
+ private:
+  AllocaStmt *initial() {
+    auto *value=b_.create_local_var(real_type(wide_));
+    b_.create_local_store(value,real_constant(b_,wide_,0));
+    return value;
+  }
+  IRBuilder &b_;
+  bool wide_, composed_;
+  const ComposedCoordinates *geometry_;
+  Stmt *reference_;
+  std::array<AllocaStmt *,3> anchor_{}, offset_{}, sum_{};
+  AllocaStmt *scoped_{};
+};
 std::array<Stmt *, 4> substitute(IRBuilder &b,
                                  Stmt *node,
                                  Stmt *changed,
@@ -287,41 +421,66 @@ std::array<Stmt *, 3> contribution(IRBuilder &b,
 // Subtract the occurrence's exact share from the completed, anchored position
 // sum before division. The inclusive centre has already lost the sum's low bits.
 Stmt *return_peer(IRBuilder &b, const Args &a, ArgLoadStmt *peers, Stmt *ref,
-                 const std::array<Stmt *, 3> &origin, const std::array<Stmt *, 3> &sum,
-                 const std::array<Stmt *, 3> &source) {
+                 const PositionReduction &reduction, const LocalPoint &source, Stmt *body = nullptr) {
   const auto type = real_type(a.wide);
   auto *mass = read(b, a.weights, cell(b, peer_mass_column, ref));
   auto *has_peer = b.create_cmp_gt(mass, b.get_uint64(0));
   auto *divisor = b.create_cast(b.create_select(has_peer, mass, b.get_uint64(1)), type);
   auto *share = b.create_cast(read(b, a.weights, cell(b, 0, ref)), type);
   Stmt *changed = b.get_int32(0);
+  const auto origin=reduction.origin();
+  auto sum=reduction.sum();
+  const auto source_delta=reduction.delta_from_origin(source,body);
+  for (int k=0;k<3;++k)
+    sum[k]=b.create_sub(sum[k],b.create_mul(share,source_delta[k]));
+  const auto peer=reduction.at_offset(origin,sum,divisor);
   for (int k = 0; k < 3; ++k) {
-    auto *self = b.create_mul(share, b.create_sub(source[k], origin[k]));
-    Stmt *point = b.create_add(origin[k], b.create_div(b.create_sub(sum[k], self), divisor));
-    point = b.create_select(has_peer,point,source[k]);
+    auto *point=b.create_select(has_peer,peer.anchor[k],source.anchor[k]);
     mark_nonfinite(b,a.stats,point,Errors,a.wide);
     changed = b.create_logical_or(changed,b.create_cmp_ne(point,read(b,peers,cell(b,k,ref))));
     write(b,peers,cell(b,k,ref),point);
+    if (a.composed) {
+      auto *local=b.create_select(has_peer,peer.offset[k],source.offset[k]);
+      mark_nonfinite(b,a.stats,local,Errors,false);
+      changed=b.create_logical_or(changed,
+          b.create_cmp_ne(local,read(b,peers,cell(b,3+k,ref))));
+      write(b,peers,cell(b,3+k,ref),local);
+      if (reduction.scoped_geometry()) {
+        auto *relative=b.create_select(has_peer,peer.relative[k],source_delta[k]);
+        mark_nonfinite(b,a.stats,relative,Errors,false);
+        changed=b.create_logical_or(changed,
+            b.create_cmp_ne(relative,read(b,peers,cell(b,peer_relative_column+k,ref))));
+        write(b,peers,cell(b,peer_relative_column+k,ref),relative);
+      }
+    }
   }
   return b.create_logical_and(has_peer,changed);
 }
 
-std::array<Stmt *, 3> completed_source_position(IRBuilder &b, const Args &a,
+LocalPoint completed_source_position(IRBuilder &b, const Args &a,
     Stmt *body, ArgLoadStmt *accepted, ArgLoadStmt *position_work) {
-  std::array<Stmt *, 3> xyz{};
-  if (!accepted) {
-    for (int k=0; k<3; ++k) xyz[k]=read(b,a.bodies,cell(b,kPosX+k,body));
-    return xyz;
-  }
+  if (!accepted) return body_position(b,a.bodies,body,a.composed);
+  LocalPoint xyz;
   std::array<AllocaStmt *, 3> position{};
+  std::array<AllocaStmt *, 3> local{};
   for (auto &axis : position) axis=b.create_local_var(PrimitiveType::f32);
+  if (a.composed) {
+    for (auto &axis : local) axis=b.create_local_var(PrimitiveType::f32);
+    xyz.scoped=read(b,accepted,cell(b,kLocalPosition,body));
+  }
   auto *written=b.create_if(read(b,position_work,cell(b,0,body)));
   for (bool candidate : {true,false}) {
     auto guard=b.get_if_guard(written,candidate);
     for (int k=0; k<3; ++k)
       b.create_local_store(position[k],read(b,candidate ? a.bodies : accepted,cell(b,kPosX+k,body)));
+    if (a.composed)
+      for (int k=0;k<3;++k)
+        b.create_local_store(local[k],read(b,candidate ? a.bodies : accepted,cell(b,kLocalX+k,body)));
   }
-  for (int k=0; k<3; ++k) xyz[k]=b.create_local_load(position[k]);
+  for (int k=0; k<3; ++k) {
+    xyz.anchor[k]=b.create_local_load(position[k]);
+    if (a.composed) xyz.offset[k]=b.create_local_load(local[k]);
+  }
   return xyz;
 }
 
@@ -331,8 +490,13 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
                     ArgLoadStmt *position_work, ArgLoadStmt *evaluated,
                     ArgLoadStmt *frames, Stmt *frame, Stmt *frame_count) {
   const auto type = real_type(a.wide);
-  std::array<Stmt *, 3> position{};
-  std::array<Stmt *, 3> next_position{};
+  const auto position=body_position(b,accepted ? accepted : a.bodies,body,a.composed);
+  std::optional<ComposedCoordinates> geometry;
+  if (a.composed && frames)
+    geometry.emplace(b, frames, frame_count, [&](Stmt *record) {
+      return body_position(b, accepted, record, true);
+    });
+  AxisValues next_position{}, next_local{};
   std::array<AllocaStmt *, 3> sum{};
   auto *weight = b.create_local_var(distance ? PrimitiveType::u64 : type);
   auto *pinned = frames ? b.create_local_var(PrimitiveType::i32) : nullptr;
@@ -346,7 +510,6 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
   b.create_local_store(weight, distance ? b.get_uint64(0) : a.real(b,0));
   if (share_carry) b.create_local_store(share_carry,b.get_uint64(0));
   for (int axis = 0; axis < 3; ++axis) {
-    position[axis] = read(b, accepted ? accepted : a.bodies, cell(b, kPosX + axis, body));
     sum[axis] = b.create_local_var(type);
     b.create_local_store(sum[axis], a.real(b,0));
   }
@@ -370,8 +533,14 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     }
     b.create_local_store(weight,next_weight);
     std::array<Stmt *, 3> offsets{};
-    for (int axis = 0; axis < 3; ++axis)
-      offsets[axis] = b.create_sub(target[axis], position[axis]);
+    auto centre=LocalPoint{{target[0],target[1],target[2]}, {}, nullptr};
+    if (a.composed)
+      centre=packet_position(b,a.values,node,read(b,a.selector,{node}),true);
+    const auto reference_delta=geometry
+        ? geometry->delta(reference_body(b,a.cfg,a.sources,node),body) : AxisValues{};
+    for (int axis=0;axis<3;++axis)
+      offsets[axis]=geometry ? b.create_add(reference_delta[axis],centre.relative[axis])
+                             : local_delta(b,centre,position,axis);
     auto *kind = read(b,a.influences,cell(b,3,ref));
     if (frames) {
       auto pin=b.get_if_guard(b.create_if(b.create_cmp_eq(kind,
@@ -379,7 +548,7 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
       b.create_local_store(pinned,b.get_int32(1));
       Stmt *nonzero=b.get_int32(0);
       for (int axis=0; axis<3; ++axis)
-        nonzero=b.create_logical_or(nonzero,b.create_cmp_ne(target[axis],a.real(b,0)));
+        nonzero=b.create_logical_or(nonzero,b.create_cmp_ne(common_coordinate(b,centre,axis),a.real(b,0)));
       b.create_local_store(feedback,b.create_logical_and(advancing,nonzero));
     }
     if (distance) {
@@ -395,9 +564,15 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
         auto inward = centroid_distance_response(b, offsets, target[3], centroid_stream_strength, a.wide);
         if (peers) {
           auto *remaining = read(b,a.weights,cell(b,peer_mass_column,ref));
-          std::array<Stmt *, 3> peer_delta{};
-          for (int axis = 0; axis < 3; ++axis)
-            peer_delta[axis] = b.create_sub(read(b,peers,cell(b,axis,ref)),position[axis]);
+          LocalPoint peer;
+          AxisValues peer_delta{};
+          for (int axis = 0; axis < 3; ++axis) {
+            peer.anchor[axis]=read(b,peers,cell(b,axis,ref));
+            if (a.composed) peer.offset[axis]=read(b,peers,cell(b,3+axis,ref));
+            peer_delta[axis]=geometry ? b.create_add(reference_delta[axis],
+                read(b,peers,cell(b,peer_relative_column+axis,ref))) :
+                local_delta(b,peer,position,axis);
+          }
           const auto outward = centroid_distance_response(b, peer_delta, b.create_cast(remaining,type),
                                                          centroid_stream_strength, a.wide);
           for (int axis = 0; axis < 3; ++axis)
@@ -421,69 +596,132 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     total=b.create_add(b.create_cast(total,type),b.create_mul(a.real(b,0x1p64),
         b.create_cast(b.create_local_load(share_carry),type)));
   auto *divisor = b.create_select(b.create_cmp_gt(total, a.real(b,0)), total, a.real(b,1));
-  std::array<AllocaStmt *, 3> shifts{};
+  std::array<AllocaStmt *, 3> shifts{}, local_shifts{}, anchor_projection{};
+  AllocaStmt *parent_moved = nullptr;
+  AllocaStmt *pinned_frame = nullptr;
+  if (geometry) {
+    parent_moved=b.create_local_var(PrimitiveType::i32);
+    pinned_frame=b.create_local_var(PrimitiveType::i32);
+    b.create_local_store(parent_moved,b.get_int32(0));
+    b.create_local_store(pinned_frame,b.get_int32(0));
+    for (int axis=0;axis<3;++axis) {
+      anchor_projection[axis]=b.create_local_var(type);
+      b.create_local_store(anchor_projection[axis],position.anchor[axis]);
+    }
+  }
   if (frames) {
     for (auto &shift : shifts) {
       shift = b.create_local_var(type);
       b.create_local_store(shift, a.real(b, 0));
     }
+    if (a.composed)
+      for (auto &shift : local_shifts) {
+        shift=b.create_local_var(type);
+        b.create_local_store(shift,a.real(b,0));
+      }
     auto framed = b.get_if_guard(b.create_if(b.create_cmp_ge(frame, b.get_int32(0))), true);
     auto *parent = read(b, frames, cell(b, FrameParent, frame));
     auto *pinned_parent=b.create_if(read(b,frames,cell(b,FramePinned,frame)));
     {
       auto recenter=b.get_if_guard(pinned_parent,true);
+      if (geometry) b.create_local_store(pinned_frame,b.get_int32(1));
       // The construct stays at the origin. Return the correction to that
       // origin through the family frames from the completed member packet.
-      const auto centre=packet(b,a,read(b,frames,cell(b,FramePacket,frame)));
-      for (int axis=0; axis<3; ++axis)
-        b.create_local_store(shifts[axis],b.create_sub(a.real(b,0),centre[axis]));
+      auto *node=read(b,frames,cell(b,FramePacket,frame));
+      const auto centre=packet_position(b,a.values,node,read(b,a.selector,{node}),a.composed);
+      for (int axis=0; axis<3; ++axis) {
+        b.create_local_store(shifts[axis],b.create_sub(a.real(b,0),centre.anchor[axis]));
+        if (a.composed)
+          b.create_local_store(local_shifts[axis],b.create_sub(a.real(b,0),centre.offset[axis]));
+      }
     }
     {
       auto transport=b.get_if_guard(pinned_parent,false);
+      if (geometry) {
+        const auto accepted_parent=completed_source_position(b,a,parent,accepted,position_work);
+        for (int axis=0;axis<3;++axis)
+          b.create_local_store(anchor_projection[axis],common_coordinate(b,accepted_parent,axis));
+        b.create_local_store(parent_moved,b.create_cmp_gt(
+            read(b,position_work,cell(b,0,parent)),b.get_int32(1)));
+      }
       auto evaluated_parent = b.get_if_guard(b.create_if(b.create_cmp_gt(
           read(b, position_work, cell(b, 0, parent)), b.get_int32(0))), true);
       for (int axis = 0; axis < 3; ++axis) {
         const auto coordinate = cell(b, kPosX + axis, parent);
         b.create_local_store(shifts[axis],
             b.create_sub(read(b, a.bodies, coordinate), read(b, accepted, coordinate)));
+        if (a.composed) {
+          const auto local=cell(b,kLocalX+axis,parent);
+          b.create_local_store(local_shifts[axis],
+              b.create_sub(read(b,a.bodies,local),read(b,accepted,local)));
+        }
       }
     }
   }
   Stmt *changed = b.get_int32(0), *attempted = b.get_int32(0);
   Stmt *valid = b.get_int32(1);
   const bool directional = profile.retained_rounding == RetainedRounding::Directional;
-  const auto moved_coordinate = [&](Stmt *next, int axis) {
+  const auto moved_coordinate = [&](Stmt *next, Stmt *previous) {
     return directional ? b.create_cmp_ne(b.create_bit_cast(next, PrimitiveType::u32),
-                                         b.create_bit_cast(position[axis], PrimitiveType::u32))
-                       : b.create_cmp_ne(next, position[axis]);
+                                         b.create_bit_cast(previous, PrimitiveType::u32))
+                       : b.create_cmp_ne(next, previous);
   };
   for (int axis = 0; axis < 3; ++axis) {
     Stmt *correction = b.create_div(b.create_local_load(sum[axis]), divisor);
+    Stmt *anchor_shift=a.real(b,0);
+    Stmt *is_local=a.composed ? b.create_cmp_ne(position.scoped,b.get_float32(0)) : nullptr;
     if (frames) {
-      auto *shift = b.create_local_load(shifts[axis]);
+      Stmt *shift = b.create_local_load(shifts[axis]);
+      if (a.composed) {
+        auto *fine=b.create_local_load(local_shifts[axis]);
+        auto *whole=b.create_select(b.create_cmp_ne(fine,b.get_float32(0)),
+                                     b.create_add(shift,fine),shift);
+        if (geometry) {
+          // A connector's coordinate is relative to its immediate parent.
+          // Only the pinned construct supplies an explicit origin correction.
+          auto *own_frame=b.create_logical_and(is_local,
+              b.create_logical_not(b.create_local_load(pinned_frame)));
+          shift=b.create_select(own_frame,a.real(b,0),whole);
+        } else {
+          anchor_shift=b.create_select(is_local,shift,a.real(b,0));
+          shift=b.create_select(is_local,fine,whole);
+        }
+      }
       // Target differences already use a common frame. Compose the local
       // correction and the one accepted parent displacement before rounding.
       correction = b.create_select(b.create_cmp_ne(shift, a.real(b, 0)),
                                    b.create_add(correction, shift), correction);
       correction = b.create_select(b.create_local_load(pinned),a.real(b,0),correction);
     }
-    auto *target = b.create_add(position[axis], correction);
+    Stmt *start=position.anchor[axis];
+    if (a.composed)
+      start=b.create_select(is_local,position.offset[axis],start);
+    auto *target = b.create_add(start, correction);
     if (!accepted)
       mark_nonfinite(b, a.stats, target, Errors, a.wide);
     auto *rounded = !profile.retained_float() ? publish_position(b, target, profile.body_fraction_bits)
-        : directional ? publish_retained_directional(b, position[axis], correction, target)
+        : directional ? publish_retained_directional(b, start, correction, target)
                       : publish_retained_float(b, target);
-    auto *next = b.create_select(advancing, rounded, position[axis]);
+    Stmt *next = b.create_select(advancing, rounded, start);
+    if (a.composed) {
+      next_local[axis]=b.create_select(is_local,next,position.offset[axis]);
+      Stmt *anchor=b.create_select(b.create_cmp_ne(anchor_shift,b.get_float32(0)),
+          b.create_add(position.anchor[axis],anchor_shift),position.anchor[axis]);
+      if (geometry) anchor=b.create_local_load(anchor_projection[axis]);
+      anchor=b.create_select(advancing,anchor,position.anchor[axis]);
+      next=b.create_select(is_local,anchor,next);
+      valid=b.create_logical_and(valid,supported_real(b,next_local[axis],false));
+    }
     if (accepted) {
       valid = b.create_logical_and(valid, supported_real(b,target,false));
       valid = b.create_logical_and(valid, supported_real(b,next,false));
     } else {
       mark_nonfinite(b, a.stats, next, Errors, a.wide);
-      changed = b.create_logical_or(changed, moved_coordinate(next, axis));
+      changed = b.create_logical_or(changed, moved_coordinate(next, position.anchor[axis]));
     }
     if (!directional)
       attempted = b.create_logical_or(attempted,
-          b.create_logical_and(advancing, b.create_cmp_ne(target, position[axis])));
+          b.create_logical_and(advancing, b.create_cmp_ne(target, start)));
     if (accepted)
       next_position[axis] = next;
     else
@@ -493,12 +731,24 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     auto *ordinal = b.create_atomic_add(b.create_external_ptr(evaluated,{b.get_int32(0)}),
                                         b.get_int32(1));
     write(b,position_work,cell(b,1,ordinal),body);
-    write(b,position_work,cell(b,0,body),b.create_select(valid,b.get_int32(1),b.get_int32(-1)));
     for (int axis = 0; axis < 3; ++axis) {
-      auto *next = b.create_select(valid,next_position[axis],position[axis]);
-      changed = b.create_logical_or(changed, moved_coordinate(next, axis));
+      auto *next = b.create_select(valid,next_position[axis],position.anchor[axis]);
+      changed = b.create_logical_or(changed, moved_coordinate(next, position.anchor[axis]));
       write(b, a.bodies, cell(b, kPosX + axis, body), next);
+      if (a.composed) {
+        auto *local=b.create_select(valid,next_local[axis],position.offset[axis]);
+        changed=b.create_logical_or(changed,moved_coordinate(local,position.offset[axis]));
+        write(b,a.bodies,cell(b,kLocalX+axis,body),local);
+      }
     }
+  }
+  if (geometry)
+    changed=b.create_logical_or(changed,b.create_logical_and(valid,
+        b.create_logical_and(advancing,b.create_local_load(parent_moved))));
+  if (accepted) {
+    // Valid candidates publish even when the projected word stays fixed.
+    auto *state=b.create_select(changed,b.get_int32(2),b.get_int32(1));
+    write(b,position_work,cell(b,0,body),b.create_select(valid,state,b.get_int32(-1)));
   }
   if (directional)
     attempted = changed;
@@ -578,8 +828,8 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
       throw std::overflow_error("live hierarchy workspace overflow");
     out.push_back({name, n, bytes, copies, n * bytes * copies});
   };
-  add("live-publication-slots", 8 * h, profile.bytes(), 1);
-  add("live-publication-inspection", 8 * h, profile.bytes(), 1);
+  add("live-publication-slots", packet_rows(capacity.composed_objects()) * h, profile.bytes(), 1);
+  add("live-publication-inspection", packet_rows(capacity.composed_objects()) * h, profile.bytes(), 1);
   add("live-publication-selectors", h, 4);
   add("live-previous-publication", 4 * h, profile.bytes(), 1);
   add("live-previous-inspection", 4 * h, profile.bytes(), 1);
@@ -592,13 +842,17 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   add("live-response-controls", response_columns(separates) * r, 4);
   add("live-response-ratios", weight_columns(separates) * r, 8);
   if (separates) {
-    add("live-peer-centres", 3 * r, sizeof(float));
+    add("live-peer-centres", peer_rows(capacity.composed_objects()) * r, sizeof(float));
     add("live-peer-descriptor", 1, sizeof(Ndarray) + 4 * sizeof(int), 1);
   }
   add("live-response-offsets", 2 * p, 4);
   if (reserves_frames(capacity)) {
     const auto links = l[Budget::CascadeLinks];
     add("live-member-frames", FrameColumns * links, sizeof(int));
+    if (capacity.composed_objects()) {
+      add("refresh-composed-frames", FrameColumns * links, sizeof(int), 1);
+      add("refresh-composed-frame-descriptor", 1, sizeof(Ndarray)+4*sizeof(int), 1);
+    }
     add("refresh-member-frames", FrameColumns * links, sizeof(int), 1);
     add("live-member-frame-descriptor", 1, sizeof(Ndarray) + 4 * sizeof(int), 1);
   }
@@ -615,7 +869,7 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   add("live-node-identities", h, sizeof(CascadeNode), 1);
   add("live-source-identities", s, sizeof(CascadeSourceRow), 1);
   add("live-logical-order", h, sizeof(int), 1);
-  add("refresh-slots", 8 * h, profile.bytes(), 1);
+  add("refresh-slots", packet_rows(capacity.composed_objects()) * h, profile.bytes(), 1);
   add("refresh-selectors", h, sizeof(int), 1);
   add("refresh-history", 4 * h, profile.bytes(), 1);
   add("refresh-node-controls", config_columns(distance) * h, sizeof(int));
@@ -645,7 +899,7 @@ struct LiveHierarchy::Impl {
   Harness &h;
   const int H, S, U, R, P, G, L;
   const int frame_capacity;
-  const bool distance, separates;
+  const bool distance, separates, composed;
   bool bound{};
   bool scoped_nibble_rows{};
   // Local qualification only; normal builds continue to refuse CUDA C3.
@@ -675,6 +929,7 @@ struct LiveHierarchy::Impl {
     std::vector<CascadeSourceRow> source_headers;
     std::vector<CascadeCoverage> exact;
     std::array<std::unique_ptr<Ndarray>, 9> arrays;
+    std::unique_ptr<Ndarray> frame_candidates;
     engine::CompiledKernel candidate, commit;
     std::size_t count{}, responses{}, frame_count{};
     int frame_depth{};
@@ -719,6 +974,7 @@ struct LiveHierarchy::Impl {
         L(int(child_capacity(capacity))),
         frame_capacity(reserves_frames(capacity) ? int(capacity.limits()[Budget::CascadeLinks]) : 0),
         distance(capacity.distance_targets()), separates(capacity.separates_peers()),
+        composed(capacity.composed_objects()),
         cfg(config_columns(distance) * H),
         children(L),
         sources(2 * S),
@@ -752,7 +1008,7 @@ struct LiveHierarchy::Impl {
       inspection.slots.resize(8 * H);
       inspection.previous.resize(4 * H);
     } else {
-      inspection.slots32.resize(8 * H);
+      inspection.slots32.resize(packet_rows(composed) * H);
       inspection.previous32.resize(4 * H);
     }
     inspection.selectors.resize(H);
@@ -779,7 +1035,7 @@ struct LiveHierarchy::Impl {
         PrimitiveType::i64, real, PrimitiveType::i32,
         PrimitiveType::i32};
     const std::array<std::vector<int>, 19> shapes{
-        {{8, H},
+        {{packet_rows(composed), H},
          {H},
          {config_columns(distance), H},
          {L},
@@ -813,7 +1069,7 @@ struct LiveHierarchy::Impl {
     }
     if (separates) {
       peer_points = std::make_unique<Ndarray>(&h.runtime_->program(), PrimitiveType::f32,
-                                             std::vector<int>{3,R});
+                                             std::vector<int>{peer_rows(composed),R});
       h.runtime_->program().fill_ndarray_fast_u32(peer_points.get(), 0);
       prepare_initial_peers();
     }
@@ -870,6 +1126,10 @@ struct LiveHierarchy::Impl {
     const bool point = h.prepared_->capacity.direct_targets();
     if (!c.prepared)
       c.set_arg_ndarray({point ? 23 : 30}, *response_observation);
+    if (composed && frame_array) {
+      if (!c.prepared) c.set_arg_ndarray({25},*frame_array);
+      engine::argument_int(c,26,frame_count);
+    }
     bind_execution(c,0,0,0);
     engine::argument_int(c, point ? 24 : 31, count);
     response_kernel.launch(c);
@@ -946,8 +1206,13 @@ struct LiveHierarchy::Impl {
 
 void LiveHierarchy::Impl::prepare_initial_peers() {
   IRBuilder b;
-  Args a(b,false,true);
+  Args a(b,false,true,composed);
   auto *peers=array(b,23,PrimitiveType::f32,2);
+  std::optional<ComposedCoordinates> geometry;
+  if (composed && frame_array)
+    geometry.emplace(b,array(b,24,PrimitiveType::i32,2),
+        b.create_arg_load({25},PrimitiveType::i32,false,0),
+        [&](Stmt *body) { return body_position(b,a.bodies,body,true); });
   write(b,a.stats,{b.get_int32(Errors)},b.get_int64(0));
   {
     auto *loop=b.create_range_for(b.get_int32(0),b.get_int32(H),false,h.runtime_->cpu_threads());
@@ -956,13 +1221,8 @@ void LiveHierarchy::Impl::prepare_initial_peers() {
     auto *cover_count=read(b,a.cfg,cell(b,CoverCount,node));
     auto present=b.get_if_guard(b.create_if(cover_count),true);
     const auto real=PrimitiveType::f32;
-    std::array<AllocaStmt *,3> anchor{}, sum{};
-    for (int k=0; k<3; ++k) {
-      anchor[k]=b.create_local_var(real);
-      sum[k]=b.create_local_var(real);
-      b.create_local_store(anchor[k],b.get_float32(0));
-      b.create_local_store(sum[k],b.get_float32(0));
-    }
+    PositionReduction reduction(b,false,a.composed,geometry ? &*geometry : nullptr,
+        geometry ? reference_body(b,a.cfg,a.sources,node) : nullptr);
     {
       // Centroid streams use independent fields with a direct source ledger.
       auto *begin=read(b,a.cfg,cell(b,SourceBegin,node));
@@ -974,19 +1234,7 @@ void LiveHierarchy::Impl::prepare_initial_peers() {
       auto *body=read(b,a.sources,cell(b,0,source));
       const auto position=completed_source_position(b,a,body,nullptr,nullptr);
       auto *mass=b.create_cast(read(b,a.ratios,cell(b,0,source)),real);
-      for (int k=0; k<3; ++k) {
-        {
-          auto first=b.get_if_guard(b.create_if(b.create_cmp_eq(index,b.get_int32(0))),true);
-          b.create_local_store(anchor[k],position[k]);
-        }
-        auto *offset=b.create_sub(position[k],b.create_local_load(anchor[k]));
-        b.create_local_store(sum[k],b.create_add(b.create_local_load(sum[k]),b.create_mul(mass,offset)));
-      }
-    }
-    std::array<Stmt *,3> origin{}, completed_sum{};
-    for (int k=0; k<3; ++k) {
-      origin[k]=b.create_local_load(anchor[k]);
-      completed_sum[k]=b.create_local_load(sum[k]);
+      reduction.add(index,position,mass,body);
     }
     auto *begin=read(b,a.cfg,cell(b,CoverBegin,node));
     auto *recipients=b.create_range_for(b.get_int32(0),cover_count,false,1,0,true);
@@ -994,10 +1242,14 @@ void LiveHierarchy::Impl::prepare_initial_peers() {
     auto *index=b.create_add(begin,b.get_loop_index(recipients));
     auto *ref=read(b,a.coverage,{b.create_add(b.get_int32(U),index)});
     auto *source=read(b,a.influences,cell(b,response_source_column,ref));
-    return_peer(b,a,peers,ref,origin,completed_sum,completed_source_position(b,a,source,nullptr,nullptr));
+    return_peer(b,a,peers,ref,reduction,completed_source_position(b,a,source,nullptr,nullptr),source);
   }
   auto signature_args=signature(false,true);
   signature_args.push_back(engine::Param::array(PrimitiveType::f32,2));
+  if (geometry) {
+    signature_args.push_back(engine::Param::array(PrimitiveType::i32,2));
+    signature_args.push_back(engine::Param::scalar(PrimitiveType::i32));
+  }
   initialize_peers=engine::CompiledKernel(*h.runtime_,"live_hierarchy_seed_peers",b.extract_ir(),
                                             signature_args,engine::MathMode::Strict);
 }
@@ -1006,6 +1258,11 @@ void LiveHierarchy::Impl::seed_peer_points() {
   auto call=initialize_peers.invocation(true);
   auto &ctx=call.get();
   if (!ctx.prepared) ctx.set_arg_ndarray({23},*peer_points);
+  if (composed && frame_array) {
+    if (!ctx.prepared) ctx.set_arg_ndarray({24},*frame_array);
+    // Membership claims are installed before the refresh ledger is swapped.
+    engine::argument_int(ctx,25,refresh->frame_count);
+  }
   bind_execution(ctx,0,0,0);
   initialize_peers.launch(ctx);
   h.runtime_->synchronize();
@@ -1081,9 +1338,14 @@ void LiveHierarchy::Impl::prepare_response_observation() {
   IRBuilder b;
   const bool scoped_responses = h.prepared_->capacity.scoped_responses();
   const bool point = h.prepared_->capacity.direct_targets();
-  Args a(b, h.profile_.wide(),point);
+  Args a(b, h.profile_.wide(),point,composed);
   auto *out = array(b, point ? 23 : 30, PrimitiveType::f64, 2);
   auto *n = b.create_arg_load({point ? 24 : 31}, PrimitiveType::i32, false, 0);
+  std::optional<ComposedCoordinates> geometry;
+  if (composed && frame_array)
+    geometry.emplace(b,array(b,25,PrimitiveType::i32,2),
+        b.create_arg_load({26},PrimitiveType::i32,false,0),
+        [&](Stmt *body) { return body_position(b,a.bodies,body,true); });
   auto *loop = b.create_range_for(b.get_int32(0), n, false, h.runtime_->cpu_threads());
   {
     auto scope = b.get_loop_guard(loop);
@@ -1097,20 +1359,26 @@ void LiveHierarchy::Impl::prepare_response_observation() {
     auto *scoped = scoped_responses
         ? b.create_cmp_eq(kind,b.get_int32(int(LiveResponseKind::ScopedInherited))) : nullptr;
     auto child = packet(b, a, node), ancestor = packet(b, a, parent);
+    const auto recipient=body_position(b,a.bodies,body,a.composed);
+    const auto centre=a.composed ?
+        packet_position(b,a.values,node,read(b,a.selector,{node}),true) : LocalPoint{};
+    const auto relative=geometry ? field_delta(b,a,*geometry,node,body,centre.relative) : AxisValues{};
     Stmt *valid = b.get_int32(1);
     for (auto *v : child) valid = b.create_logical_and(valid, supported_real(b, v, a.wide));
     for (auto *v : ancestor) valid = b.create_logical_and(valid, supported_real(b, v, a.wide));
     for (int k = 0; k < 3; ++k) {
-      auto *position = read(b, a.bodies, cell(b, kPosX + k, body));
+      auto *position = common_coordinate(b,recipient,k);
       auto *left = b.create_select(inherited, ancestor[k], child[k]);
       auto *right = b.create_select(inherited, child[k], position);
       if (scoped) right = b.create_select(scoped,position,right);
-      auto *d = b.create_sub(left, right);
+      auto *d = geometry ? relative[k]
+          : a.composed ? local_delta(b,centre,recipient,k) : b.create_sub(left,right);
       valid = b.create_logical_and(valid, supported_real(b, position, a.wide));
       valid = b.create_logical_and(valid, supported_real(b, d, a.wide));
-      valid = b.create_logical_and(valid, b.create_logical_not(
-          b.create_logical_and(b.create_cmp_eq(d, a.real(b,0)),
-                               b.create_cmp_ne(left, right))));
+      if (!a.composed)
+        valid = b.create_logical_and(valid, b.create_logical_not(
+            b.create_logical_and(b.create_cmp_eq(d, a.real(b,0)),
+                                 b.create_cmp_ne(left, right))));
       write(b, out, cell(b, k, ref), b.create_cast(d, PrimitiveType::f64));
       write(b, out, cell(b, 3 + k, ref), b.create_cast(position, PrimitiveType::f64));
     }
@@ -1139,6 +1407,10 @@ void LiveHierarchy::Impl::prepare_response_observation() {
   auto params = signature(h.profile_.wide(),point);
   params.push_back(engine::Param::array(PrimitiveType::f64, 2));
   params.push_back(engine::Param::scalar(PrimitiveType::i32));
+  if (geometry) {
+    params.push_back(engine::Param::array(PrimitiveType::i32,2));
+    params.push_back(engine::Param::scalar(PrimitiveType::i32));
+  }
   response_kernel = engine::CompiledKernel(*h.runtime_,
       "live_response_observation_" + std::to_string(h.activity_->centroids.cells->id),
       b.extract_ir(), params, engine::MathMode::Strict);
@@ -1160,7 +1432,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
   }
   {
     IRBuilder b;
-    Args a(b, h.profile_.wide(),direct_targets);
+    Args a(b, h.profile_.wide(),direct_targets,composed);
     auto *reset = b.create_if(b.create_cmp_eq(a.op, b.get_int32(0)));
     {
       auto guard = b.get_if_guard(reset, true);
@@ -1193,7 +1465,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
   }
   {
     IRBuilder b;
-    Args a(b, h.profile_.wide(),direct_targets);
+    Args a(b, h.profile_.wide(),direct_targets,composed);
     auto *accepted = owned_positions ? array(b,23,PrimitiveType::f32,2) : nullptr;
     auto *position_work = owned_positions ? array(b,24,PrimitiveType::i32,2) : nullptr;
     auto *evaluated = owned_positions ? array(b,25,PrimitiveType::i32) : nullptr;
@@ -1257,10 +1529,17 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
   }
   {
     IRBuilder b;
-    Args a(b, h.profile_.wide(),direct_targets);
+    Args a(b, h.profile_.wide(),direct_targets,composed);
     auto *accepted = owned_positions ? array(b,23,PrimitiveType::f32,2) : nullptr;
     auto *position_work = owned_positions ? array(b,24,PrimitiveType::i32,2) : nullptr;
-    auto *peers = separates ? array(b,int(position_signature.size()),PrimitiveType::f32,2) : nullptr;
+    const int peer_index=int(position_signature.size());
+    auto *peers = separates ? array(b,peer_index,PrimitiveType::f32,2) : nullptr;
+    const int frame_index=peer_index+int(separates);
+    std::optional<ComposedCoordinates> geometry;
+    if (composed && owned_positions && frame_array)
+      geometry.emplace(b,array(b,frame_index,PrimitiveType::i32,2),
+          b.create_arg_load({frame_index+1},PrimitiveType::i32,false,0),
+          [&](Stmt *body) { return completed_source_position(b,a,body,accepted,position_work); });
     auto *loop =
         b.create_struct_for(centroid_selection.cells, false, threads, 1);
     auto scope = b.get_loop_guard(loop);
@@ -1293,13 +1572,8 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
            node});
     auto *mass = b.create_local_var(h.real_type());
     b.create_local_store(mass, a.real(b,0));
-    std::array<AllocaStmt *, 3> anchor{}, sum{};
-    for (int k = 0; k < 3; ++k) {
-      anchor[k] = b.create_local_var(h.real_type());
-      sum[k] = b.create_local_var(h.real_type());
-      b.create_local_store(anchor[k], a.real(b,0));
-      b.create_local_store(sum[k], a.real(b,0));
-    }
+    PositionReduction reduction(b,a.wide,a.composed,geometry ? &*geometry : nullptr,
+        geometry ? reference_body(b,a.cfg,a.sources,node) : nullptr);
     auto *branch = b.create_if(read(b, a.cfg, cell(b, ChildCount, node)));
     for (int parent = 0; parent < 2; ++parent) {
       auto mode = b.get_if_guard(branch, parent == 1);
@@ -1312,11 +1586,14 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       auto member = b.get_loop_guard(members);
       auto *index = b.get_loop_index(members);
       auto *ref = b.create_add(begin, index);
+      LocalPoint position;
+      Stmt *source_body=nullptr;
       const auto from_body = [&](Stmt *source) {
         std::array<Stmt *, 4> value{};
         auto *body = read(b, a.sources, cell(b, 0, source));
-        const auto position=completed_source_position(b,a,body,accepted,position_work);
-        std::copy(position.begin(),position.end(),value.begin());
+        source_body=body;
+        position=completed_source_position(b,a,body,accepted,position_work);
+        std::copy(position.anchor.begin(),position.anchor.end(),value.begin());
         value[3] = direct_targets || !a.wide
             ? static_cast<Stmt *>(b.create_cast(read(b, a.ratios, cell(b, 0, source)), h.real_type()))
             : b.create_mul(
@@ -1330,7 +1607,10 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       };
       std::array<Stmt *, 4> value{};
       if (parent && !scoped_rows) {
-        value = packet(b, a, read(b, a.children, {ref}));
+        auto *child=read(b,a.children,{ref});
+        value = packet(b, a, child);
+        if (a.composed)
+          position=packet_position(b,a.values,child,read(b,a.selector,{child}),true);
         count(b, a.stats, ChildReads);
       } else if (parent) {
         auto *child = read(b, a.children, {ref});
@@ -1360,30 +1640,17 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
             b.create_if(b.create_cmp_le(value[3], a.real(b,0))), true);
         count(b, a.stats, Errors);
       }
-      for (int k = 0; k < 3; ++k) {
-        {
-          auto first = b.get_if_guard(
-              b.create_if(b.create_cmp_eq(index, b.get_int32(0))), true);
-          b.create_local_store(anchor[k], value[k]);
-        }
-        b.create_local_store(
-            sum[k],
-            b.create_add(
-                b.create_local_load(sum[k]),
-                b.create_mul(
-                    value[3],
-                    b.create_sub(value[k], b.create_local_load(anchor[k])))));
-      }
+      if (!a.composed) position={{value[0],value[1],value[2]}, {}, nullptr};
+      reduction.add(index,position,value[3],parent ? nullptr : source_body);
       b.create_local_store(mass,
                            b.create_add(b.create_local_load(mass), value[3]));
     }
     std::array<Stmt *, 4> next{};
     next[3] = b.create_local_load(mass);
+    const auto centre=reduction.mean(next[3]);
     Stmt *changed = b.create_cmp_ne(next[3], old[3]);
     for (int k = 0; k < 3; ++k) {
-      auto *trial =
-          b.create_add(b.create_local_load(anchor[k]),
-                       b.create_div(b.create_local_load(sum[k]), next[3]));
+      auto *trial=centre.anchor[k];
       next[k] = !a.wide ? static_cast<Stmt *>(trial) : b.create_bit_cast(
           b.create_and(b.create_bit_cast(trial, PrimitiveType::u64),
                        read(b, a.masks, {node})),
@@ -1391,7 +1658,20 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       mark_nonfinite(b, a.stats, trial, Errors, a.wide);
       mark_nonfinite(b, a.stats, next[k], Errors, a.wide);
       changed = b.create_logical_or(changed, b.create_cmp_ne(next[k], old[k]));
+      if (a.composed) {
+        mark_nonfinite(b,a.stats,centre.offset[k],Errors,false);
+        if (geometry) {
+          mark_nonfinite(b,a.stats,centre.relative[k],Errors,false);
+          changed=b.create_logical_or(changed,b.create_cmp_ne(
+              centre.relative[k],read(b,a.values,{packet_row(b,selector,packet_relative_column+k),node})));
+        }
+        changed=b.create_logical_or(changed,b.create_cmp_ne(
+            centre.offset[k],read(b,a.values,{packet_row(b,selector,8+k),node})));
+      }
     }
+    if (a.composed)
+      changed=b.create_logical_or(changed,b.create_cmp_ne(
+          centre.scoped,read(b,a.values,{packet_row(b,selector,11),node})));
     mark_nonfinite(b, a.stats, next[3], Errors, a.wide);
     {
     auto publish = b.get_if_guard(b.create_if(changed), true);
@@ -1403,9 +1683,17 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
             {b.create_add(b.create_mul(slot, b.get_int32(4)), b.get_int32(k)),
              node},
             next[k]);
-      write(b, a.groups, cell(b, k, field), next[k]);
+      write(b, a.groups, cell(b, k, field),
+            a.composed && k<3 ? common_coordinate(b,centre,k) : next[k]);
       if (k < 3)
         write(b, a.group_delta, cell(b, 3 + k, field), old[k]);
+    }
+    if (a.composed) {
+      for (int k=0;k<3;++k) {
+        write(b,a.values,{packet_row(b,slot,8+k),node},centre.offset[k]);
+        if (geometry) write(b,a.values,{packet_row(b,slot,packet_relative_column+k),node},centre.relative[k]);
+      }
+      write(b,a.values,{packet_row(b,slot,11),node},centre.scoped);
     }
     b.create_atomic_xor(b.create_external_ptr(a.selector, {node}),
                         b.get_int32(1));
@@ -1435,13 +1723,8 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
         auto *index=b.create_add(begin,b.get_loop_index(recipients));
         auto *ref=read(b,a.coverage,{b.create_add(b.get_int32(U),index)});
         auto *source=read(b,a.influences,cell(b,response_source_column,ref));
-        std::array<Stmt *,3> origin{}, completed_sum{};
-        for (int k=0; k<3; ++k) {
-          origin[k]=b.create_local_load(anchor[k]);
-          completed_sum[k]=b.create_local_load(sum[k]);
-        }
-        auto *peer_changed=return_peer(b,a,peers,ref,origin,completed_sum,
-            completed_source_position(b,a,source,accepted,position_work));
+        auto *peer_changed=return_peer(b,a,peers,ref,reduction,
+            completed_source_position(b,a,source,accepted,position_work),source);
         auto wake=b.get_if_guard(b.create_if(b.create_logical_or(changed,peer_changed)),true);
         particle_selection.activate(b,body);
       } else {
@@ -1537,6 +1820,10 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     }
     auto poll_signature=position_signature;
     if (peers) poll_signature.push_back(engine::Param::array(PrimitiveType::f32,2));
+    if (geometry) {
+      poll_signature.push_back(engine::Param::array(PrimitiveType::i32,2));
+      poll_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
+    }
     kernels[1] = engine::CompiledKernel(
         *h.runtime_, "live_hierarchy_poll_" + suffix, b.extract_ir(),
         poll_signature, engine::MathMode::Strict);
@@ -1653,6 +1940,15 @@ Ndarray *LiveHierarchy::peer_returns() const {
 int LiveHierarchy::frame_depth() const {
   return impl_->frame_depth;
 }
+
+void LiveHierarchy::inspect_frame_parents(std::vector<int> &parents) const {
+  const auto &a=*impl_;
+  if (!a.composed || !a.frame_count) return;
+  parents.assign(a.P,-1);
+  const auto width=std::size_t(a.frame_capacity);
+  for (std::size_t row=0;row<a.frame_count;++row)
+    parents[a.frames[FrameMember*width+row]]=a.frames[FrameParent*width+row];
+}
 int LiveHierarchy::frame_count() const {
   return int(impl_->frame_count);
 }
@@ -1752,6 +2048,15 @@ const LiveResponseInspection &LiveHierarchy::inspect_responses(std::uint64_t lim
   // One fixed dispatch unit, one response evaluation, and one unit per scalar
   // transferred (including padding). This is not an instruction/time bound.
   out.work_required = 1 + a.responses + 16 * std::uint64_t(a.R);
+  out.connector_work = 0;
+  if (a.composed && a.frame_count) {
+    std::uint64_t search_steps=1;
+    for (auto rows=a.frame_count;rows;rows>>=1) ++search_steps;
+    const auto steps=2*(std::uint64_t(a.frame_depth)+1)*search_steps;
+    const auto room=UINT64_MAX-out.work_required;
+    out.connector_work=a.responses > room/steps ? room : a.responses*steps;
+    out.work_required+=out.connector_work;
+  }
   limit = std::min(limit, a.h.prepared_->capacity.limits()[Budget::CascadeWork]);
   if (limit < out.work_required) {
     out.failure = {Budget::CascadeWork, out.work_required, limit};

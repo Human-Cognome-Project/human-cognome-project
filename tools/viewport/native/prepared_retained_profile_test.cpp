@@ -535,6 +535,10 @@ void composed_organizers() {
     return result;
   };
   const auto folded=observe();
+  const auto capture=viewport::snapshot(folded,
+      viewport::context(*source,handle,folded.tick,"Composed organizer"));
+  check(capture.at("numerics").at("position_projection")=="composed_frames",
+        "composed capture omitted its coordinate projection");
   const auto upper_record=field_record(folded,GroupKind::Membership,upper);
   const std::map<std::string,std::uint64_t> upper_shares{{id(7),4},{id(9),4}};
   check(shares(folded,upper_record)==upper_shares,"opening doubled a summarized upper share");
@@ -560,6 +564,13 @@ void composed_organizers() {
         "shared glyph, preferred member or exact upper sources differ");
   const auto &responses=expanded.response_trace;
   check(responses.at("status")=="ok","composed response observation refused");
+  const auto trace_count=std::stoull(responses.at("count").get<std::string>());
+  const auto trace_capacity=std::stoull(responses.at("capacity").get<std::string>());
+  const auto connector_work=std::stoull(responses.at("connector_work").get<std::string>());
+  check(connector_work>0 &&
+        std::stoull(responses.at("work_required").get<std::string>())==
+            1+trace_count+16*trace_capacity+connector_work,
+        "composed response trace omitted connector work");
   const auto &rows=responses.at("rows");
   check(std::count_if(rows.begin(),rows.end(),[&](const auto &row) {
     return row.at("body").at("record")==root.record && row.at("kind")=="preferred_point" &&
@@ -594,6 +605,81 @@ void composed_organizers() {
         shares(refolded,upper_record)==upper_shares,
         "refold changed accepted organizer state or upper source counts");
   std::cout << "PASS: composed opening, selective frames, exact upper shares and stable refold\n";
+}
+
+void composed_roundtrip() {
+  using namespace assembly;
+  const auto owner=warm::new_uuid();
+  auto recipe=composed_fixture::single_level_cover(warm::new_uuid(),owner,warm::new_uuid());
+  recipe.selections.front().parts={{7,{}},{7,{0}},{7,{1}}};
+  const auto source=std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(std::move(recipe),owner,false));
+  for (const auto &setting : {std::pair{field::HostPath::CpuDirect,5.},
+                              std::pair{field::HostPath::BulkCopy,100000000.}}) {
+    const auto [path,origin]=setting;
+    auto request=viewport::retained_population_submission(source,path,0,{},
+        field::PreparedMotion::DirectTarget,
+        field::NumericalProfile::retained(field::RetainedRounding::Directional),{},nullptr,true,
+        field::RetainedResponse::CohesionAndSeparation);
+    auto &restart=request.restart.emplace();
+    for (const auto &body : request.bindings.bodies) {
+      const auto &id=body.occurrence.source;
+      const auto x=id.path.empty() ? origin : origin+(id.path.front()==0 ? -1. : 1.);
+      restart.positions.push_back({id,body.definition,1.,{x,0,0}});
+    }
+    engine::InstanceSettings settings;
+    settings.read_environment=false;
+    settings.cpu_threads=2;
+    ActiveSession session(settings);
+    const auto submitted=session.submit_prepared(std::move(request),owner);
+    check(submitted.handle.has_value(),"composed geometry setup failed");
+    const auto handle=*submitted.handle;
+    const auto inspect=[&] {
+      return viewport::observe(session,owner,handle,{},viewport::ResponseRequest{1000000});
+    };
+    const auto initial=inspect();
+    const auto x=[](const auto &state,std::size_t rank) {
+      return state.report.particle_value(state.body_records.at(rank).record);
+    };
+    check(x(initial,1)==origin-1 && x(initial,2)==origin+1,"expected distinct accepted constituent positions");
+
+    PreparedComposedEdit edit{7,*initial.prepared_generation,{}};
+    check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
+          "composed geometry fold failed");
+    const auto folded=inspect();
+    check(folded.body_records.size()==1 && x(folded,0)==origin,
+          "fold did not keep the organizer at its accepted position");
+    edit.expected_generation=*folded.prepared_generation;
+    edit.paths={{},{0},{1}};
+    edit.placement_work=1;
+    check(session.exchange_composed(handle,owner,edit).publication.status==
+          field::UpdateStatus::CapacityExhausted,"constrained reopen must refuse placement");
+    check(inspect().prepared_generation==folded.prepared_generation,
+          "refused reopening changed the accepted geometry generation");
+    edit.placement_work=UINT64_MAX;
+    check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
+          "reopen after a placement refusal failed");
+    const auto reopened=inspect();
+    check(reopened.tick==0 && x(reopened,1)==origin-1 && x(reopened,2)==origin+1,
+          "reopen lost the distinct constituent positions");
+    const auto inputs=[](const auto &state) {
+      std::vector<std::tuple<int,std::string,std::string,std::array<float,3>>> result;
+      for (const auto &row : state.response_trace.at("rows")) {
+        const auto &body=row.at("body").at("record");
+        int rank=0;
+        while (state.body_records.at(rank).record!=body) ++rank;
+        result.emplace_back(rank,row.at("kind").template get<std::string>(),
+            row.at("numerator").template get<std::string>(),
+            row.at("delta").template get<std::array<float,3>>());
+      }
+      std::sort(result.begin(),result.end());
+      return result;
+    };
+    check(inputs(initial)==inputs(reopened),"native response lost the reopened geometry");
+    const auto step=session.tick_prepared(handle,owner,{});
+    check(step.status==field::TickStatus::Ok && step.positions && step.positions->changed,
+          "the reopened local positions were not used in the ordinary tick");
+  }
 }
 
 void composed_construct(bool cuda) {
@@ -800,6 +886,7 @@ int main(int argc, char **argv) {
     }
     if (argc==2 && std::string_view(argv[1])=="--composed-organizers") {
       composed_organizers();
+      composed_roundtrip();
       return 0;
     }
     if (argc==2 && std::string_view(argv[1])=="--composed-construct") {

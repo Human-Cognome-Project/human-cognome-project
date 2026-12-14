@@ -98,8 +98,8 @@ Harness::Harness(engine::Runtime &runtime, int particle_count, int group_count,
     : runtime_(&runtime),
       profile_(capacity ? capacity->profile() : NumericalProfile{}),
       particles_(particle_count),
-      particle_components_(capacity && capacity->direct_targets() ? kPositionComponents
-                                                                  : kParticleFieldCount),
+      particle_components_(capacity && capacity->composed_objects() ? kComposedPositionComponents :
+          capacity && capacity->direct_targets() ? kPositionComponents : kParticleFieldCount),
       groups_(group_count),
       edges_(edge_count),
       contacts_(contact_count),
@@ -863,7 +863,7 @@ std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity
     detail::copy_retained_array(*edge_float_array_, *next->edge_float_array_);
   } else {
     detail::copy_retained_rows(particle_values_.legacy(), next->particle_values_.legacy(),
-                               kPositionComponents);
+                               particle_components_);
     detail::copy_retained_rows(group_values_.legacy(), next->group_values_.legacy(), kGroupFieldCount);
   }
   next->activity_->copy_retained_state_from(*activity_);

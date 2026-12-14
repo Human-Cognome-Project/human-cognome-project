@@ -83,8 +83,8 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
                r.determined64.empty()),
        "viewport: mixed numeric report containers");
   need((wide ? r.particles64.size() : r.particles.size()) ==
-               std::size_t(r.direct_targets ? field::kPositionComponents :
-                                              field::kParticleFieldCount) *
+               std::size_t(r.local_coordinates ? field::kComposedPositionComponents :
+                   r.direct_targets ? field::kPositionComponents : field::kParticleFieldCount) *
                    std::max(N, std::size_t(1)) &&
            (wide ? r.groups64.size() : r.groups.size()) ==
                std::size_t(field::kGroupFieldCount) *
@@ -131,7 +131,7 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
          "viewport: invalid exposed occurrence mapping");
     const auto scalar = [&](int f) {
       const auto i = std::size_t(f) * N + o.slot;
-      return number(wide ? r.particles64.at(i) : r.particles.at(i));
+      return number(r.particle_value(i));
     };
     need(v.exact_mass > 0, "viewport: invalid exact occurrence mass");
     const auto &d = c.occurrences.at(std::string(o.id));
@@ -182,15 +182,15 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
   }
   if (p.focal_groups.empty())
     for (int axis = 0; axis < 3; ++axis) target[axis] = -number(r.frame_anchor[axis]);
+  Json numerics{
+      {"profile", wide ? "trial_f64" : r.numerical_profile.retained_float() ? "retained_f32" : "legacy_f32"},
+      {"storage_bits", wide ? 64 : 32},
+      {"body_fraction_bits", r.numerical_profile.transactional() ? r.numerical_profile.body_fraction_bits : 23},
+      {"field_fraction_bits", r.numerical_profile.transactional() ? r.numerical_profile.field_fraction_bits : 23}};
+  if (r.local_coordinates) numerics["position_projection"] = "composed_frames";
   return {{"schema", "hcp-study-snapshot"},
           {"version", 1},
-          {"numerics",
-           {{"profile", wide ? "trial_f64" : r.numerical_profile.retained_float() ? "retained_f32" : "legacy_f32"},
-            {"storage_bits", wide ? 64 : 32},
-            {"body_fraction_bits",
-             r.numerical_profile.transactional() ? r.numerical_profile.body_fraction_bits : 23},
-            {"field_fraction_bits",
-             r.numerical_profile.transactional() ? r.numerical_profile.field_fraction_bits : 23}}},
+          {"numerics", std::move(numerics)},
           {"capture",
            {{"session", std::string(r.handle.session.str())},
             {"study", std::string(r.handle.study.str())},

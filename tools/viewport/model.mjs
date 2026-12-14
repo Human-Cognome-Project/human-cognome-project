@@ -79,11 +79,19 @@ export function validateSnapshot(value) {
     requireValue(e && q.generation === e.prepared_generation && q.tick === capture.tick &&
       q.frame.every((x,i) => Number.isFinite(x) && x === frame.reference[i]), 'Response frame/generation/tick mismatch.');
     if (q.status === 'ok') {
+      const count = BigInt(q.count), capacity = BigInt(q.capacity), required = BigInt(q.work_required);
+      const baseWork = 1n + count + 16n * capacity;
+      if (q.connector_work !== undefined) decimal(q.connector_work);
+      // Earlier composed writers included the connector charge only in the total.
+      const connectorWork = q.connector_work === undefined ? required - baseWork : BigInt(q.connector_work);
+      const validConnectorWork = connectorWork === 0n ||
+        (count > 0n && connectorWork >= 8n * count && connectorWork % (2n * count) === 0n &&
+          q.rows.some(row => row.kind === 'preferred_point' || row.kind === 'pinned_point'));
       requireValue(e.mode === 'installed_hierarchy' && q.generation !== null &&
-        BigInt(q.count) === BigInt(q.rows.length) && BigInt(q.count) <= BigInt(q.capacity) &&
-        BigInt(q.work_required) === 1n+BigInt(q.count)+16n*BigInt(q.capacity) &&
-        BigInt(q.work_used) === BigInt(q.work_required) && BigInt(q.work_used) <= BigInt(q.work_limit) &&
-        BigInt(q.readback_bytes) === 112n*BigInt(q.capacity), 'Invalid response shape/work metadata.');
+        count === BigInt(q.rows.length) && count <= capacity &&
+        validConnectorWork && required === baseWork + connectorWork &&
+        BigInt(q.work_used) === required && required <= BigInt(q.work_limit) &&
+        BigInt(q.readback_bytes) === 112n * capacity, 'Invalid response shape/work metadata.');
       const packets=new Map(), comparisons=new Set();
       for (const p of q.packets) {
         decimal(p.comparison);
@@ -95,18 +103,19 @@ export function validateSnapshot(value) {
       for (const row of q.rows) {
         decimal(row.numerator); decimal(row.denominator);
         decimal(row.body.context); decimal(row.body.incarnation);
-        const localPacket = row.kind === 'local' || row.kind === 'preferred_point';
+        const point = row.kind === 'preferred_point' || row.kind === 'pinned_point';
+        const localPacket = row.kind === 'local' || point;
         requireValue(e.body_records.some(b => Object.keys(b).every(k => b[k] === row.body[k])) &&
           packets.has(row.child) && packets.has(row.parent) &&
           (!localPacket || row.child === row.parent) &&
-          (row.kind !== 'preferred_point' || value.numerics?.profile === 'retained_f32') &&
+          (!point || value.numerics?.profile === 'retained_f32') &&
           (row.kind !== 'scoped_inherited' || row.child !== row.parent), 'Invalid response recipient/path mapping.');
         const values=[...row.delta,...row.recipient,row.body_mass,row.source_mass];
         requireValue(values.every(x => x === null || Number.isFinite(x)) &&
           (!row.extraction_valid || values.every(Number.isFinite)), 'Invalid response extraction values.');
       }
     } else requireValue(q.rows.length === 0 && q.packets.length === 0 && q.work_used === '0' &&
-      q.readback_bytes === '0' && q.capacity === '0' && q.count === '0' &&
+      q.readback_bytes === '0' && q.capacity === '0' && q.count === '0' && q.connector_work === undefined &&
       (q.status !== 'unavailable' || q.work_required === '0') &&
       (q.generation !== null || (e.mode === 'flat' && q.status === 'unavailable')),
       'Failed response observation contains results.');
@@ -120,14 +129,24 @@ export function validateSnapshot(value) {
       if (b.role !== 'primary_step') requireValue(b.units === bindings[b.parent].units, 'Compression/naming must inherit units.');
     }
   });
+  const numerics = value.numerics;
+  const wide = numerics?.profile === 'trial_f64';
+  const declaredProjection = numerics?.position_projection === 'composed_frames';
+  requireValue(!declaredProjection || numerics.profile === 'retained_f32',
+    'Composed positions require retained FP32 storage.');
+  // Composed captures previously identified their projection by source profile.
+  const composedPositions = numerics?.profile === 'retained_f32' &&
+    (declaredProjection || (value.source.kind === 'retained_warm_to_active' &&
+      value.source.profile === 'retained-composed'));
+  const nativeScalar = v => Number.isFinite(v) && (wide || Math.fround(v) === v);
   const ids = new Set(), slots = new Set();
   for (const p of particles) {
     requireValue(!ids.has(p.id) && !slots.has(p.slot), 'Duplicate particle identity or slot.');
     ids.add(p.id); slots.add(p.slot);
     requireValue(p.id.startsWith(`${capture.study}/`) && p.aggregate.startsWith(`${capture.study}/`), 'Mixed study occurrence identities.');
     requireValue(bindings[p.binding] && p.level === bindings[p.binding].level, 'Missing or inconsistent conceptual binding.');
-    requireValue([...p.position, p.radius ?? null, p.mass ?? null].every(v => v === null ||
-      (Number.isFinite(v) && (value.numerics?.profile === 'trial_f64' || Math.fround(v) === v))),
+    requireValue(p.position.every(composedPositions ? Number.isFinite : nativeScalar) &&
+      [p.radius, p.mass].every(v => v == null || nativeScalar(v)),
     'Particle scalars must preserve the declared native representation.');
     decimal(p.exact_mass);
   }

@@ -32,6 +32,10 @@ struct PlacementIntrinsic {
 struct PlacementExchangeGroup {
   std::size_t outgoing_begin{}, outgoing_count{}, incoming_begin{}, incoming_count{};
 };
+struct ScopedStart {
+  std::array<float,3> anchor{}, offset{};
+  bool established{};
+};
 struct PlacementCertificate {
   PlacementIntrinsic intrinsic;
   std::array<double, 3> position{};

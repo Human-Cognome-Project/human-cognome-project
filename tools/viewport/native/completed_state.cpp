@@ -141,6 +141,7 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
   out.report = std::forward<Binding>(binding).mapping;
   auto &r = out.report;
   r.numerical_profile = h.numerical_profile();
+  r.local_coordinates = s.capacity.composed_objects();
   r.frame_anchor = h.frame_anchor();
   r.demand = h.demand();
   r.particles.clear();
@@ -219,6 +220,8 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
         trace["status"] = "ok";
         trace["capacity"] = std::to_string(v.capacity);
         trace["count"] = std::to_string(v.responses);
+        if (v.connector_work)
+          trace["connector_work"] = std::to_string(v.connector_work);
         for (const auto &[slot,comparison] : packets)
           trace["packets"].push_back({{"slot",slot},{"comparison",std::to_string(comparison)}});
         std::map<int,const engine::RecordHandle *> bodies;

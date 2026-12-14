@@ -910,8 +910,18 @@ assembly::PreparedStudySubmission retained_population_submission(
     const auto visits=reserve_extent(Budget::TickWork,lookups,8*(search_steps+1));
     limits[Budget::TickWork]=add_extent(Budget::TickWork,limits[Budget::TickWork],
         add_extent(Budget::TickWork,visits,32*reserved_particles));
+    if (composed_organizers) {
+      const auto peer_walks=response==field::RetainedResponse::CohesionAndSeparation ? 2 : 1;
+      const auto differences=add_extent(Budget::TickWork,limits[Budget::CascadeReferences],
+          reserve_extent(Budget::TickWork,limits[Budget::LiveResponses],peer_walks));
+      const auto connector_lookups=reserve_extent(Budget::TickWork,differences,
+          2*(maximum_frame_depth+1));
+      const auto connector_work=reserve_extent(Budget::TickWork,connector_lookups,8*search_steps);
+      limits[Budget::TickWork]=add_extent(Budget::TickWork,limits[Budget::TickWork],connector_work);
+    }
   }
-  constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
+  const auto mode = composed_organizers ? field::PreparedHierarchyMode::ComposedObjects :
+                                          field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
       limits,false,profile,mode,motion,profile.retained_float(),response) + 256*1024*1024;
   const auto command_limit = std::max(batch, commands);

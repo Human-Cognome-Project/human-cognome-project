@@ -126,7 +126,8 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   extent("destination-records", p + g, sizeof(int), 2);
   extent("native-claim-inputs", 3 * physical(claims), sizeof(int), 1);
   if (point)
-    extent("admission-positions", kPositionComponents * physical(p), profile.bytes(), 2);
+    extent("admission-positions", (validate.composed_objects() ? kComposedPositionComponents :
+        kPositionComponents) * physical(p), profile.bytes(), 2);
   else
     extent("new-fixture-rows", 12 * physical(b), profile.transactional() ? sizeof(double) : sizeof(float), 2);
   extent("candidate-status", 1, sizeof(int), 2);
@@ -284,7 +285,8 @@ PreparedSourceStorage::PreparedSourceStorage(const PreparedCapacity &c, bool sou
     resize_host(refresh_origins,e,"participation-refresh-origins");
   if (!source_only) {
     new_row_values.configure(point ? profile.wide() : profile.transactional());
-    new_row_values.resize(point ? kPositionComponents * p : 12 * b);
+    new_row_values.resize(point ? (capacity.composed_objects() ? kComposedPositionComponents :
+        kPositionComponents) * p : 12 * b);
   }
   if (profile.transactional()) {
     if (!source_only) live_ratios.resize(2 * e + g);
@@ -346,7 +348,8 @@ PreparedStorage::PreparedStorage(engine::Runtime &r, const PreparedCapacity &c)
   // Starts have two axes even when the retained opening has one particle.
   new_rows_array = std::make_unique<Ndarray>(
       &r.program(), new_row_values.wide() ? PrimitiveType::f64 : PrimitiveType::f32,
-      point ? std::vector<int>{int(p), kPositionComponents} : std::vector<int>{12, int(b)});
+      point ? std::vector<int>{int(p), capacity.composed_objects() ? kComposedPositionComponents :
+        kPositionComponents} : std::vector<int>{12, int(b)});
   candidate_status_array = array(PrimitiveType::i32, 1, 1);
   candidate_offsets_array = array(PrimitiveType::i32, 2, int(g));
   candidate_order_array = array(PrimitiveType::i32, 1, int(e));

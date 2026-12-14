@@ -94,6 +94,11 @@ enum ParticleField {
   kParticleFieldCount
 };
 inline constexpr int kPositionComponents = 3;
+// A composed record holds a study-frame anchor and a position in its local
+// numerical frame. Coordinates from either frame are expressed in base units.
+inline constexpr int kLocalX = kPositionComponents;
+inline constexpr int kLocalPosition = kLocalX + 3;
+inline constexpr int kComposedPositionComponents = kLocalPosition + 1;
 
 enum GroupField {
   // Read by the force pass: the centroid as of the end of the previous tick.
@@ -481,9 +486,10 @@ class Harness {
                                         std::size_t outgoing_count = 0,
                                         const PlacementExchangeGroup *exchange_groups = nullptr,
                                         std::size_t exchange_group_count = 0,
-                                        const FrameAnchor *starts = nullptr,
-                                        bool branch_anchor = false,
-                                        const std::uint64_t *transfer_counts = nullptr);
+      const FrameAnchor *starts = nullptr,
+      bool branch_anchor = false,
+      const std::uint64_t *transfer_counts = nullptr,
+      const ScopedStart *scoped_starts = nullptr);
   UpdateResult update_prepared_impl(std::uint64_t,
                                     const UpdateCommand *,
                                     std::size_t,
