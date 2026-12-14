@@ -607,6 +607,7 @@ void composed_construct(bool cuda) {
   recipe.nodes.push_back({-1,warm::ScaleRole::Root});
   const std::array<const char *,5> names{
       "02.00.00.00.00","02.01.00.00.00","02.02.00.00.00","02.03.00.00.00","02.zz.zz.00.00"};
+  const std::array<double,5> units{1,4,16,64,256};
   const std::array<double,5> starting{6,5,5,2,0};
   const std::array<double,5> expected{6,5,4.5,1.5,0};
   for (std::size_t i=0; i<names.size(); ++i) {
@@ -623,6 +624,8 @@ void composed_construct(bool cuda) {
   for (std::size_t i=0; i+2<names.size(); ++i)
     recipe.tools[i].member_of.push_back(recipe.tools[i+1].ref);
   warm::apply_default_composed_units(recipe);
+  for (std::size_t i=0; i<units.size(); ++i)
+    check(recipe.nodes[i].units==units[i],"construct control default scale differs");
   {
     auto wrong=recipe;
     wrong.structural_occurrences.back().frame->exact_mass=3;
@@ -641,7 +644,7 @@ void composed_construct(bool cuda) {
   auto &start=request.restart.emplace();
   for (const auto &body : request.bindings.bodies) {
     const auto &id=body.occurrence.source;
-    start.positions.push_back({id,body.definition,double(1U<<body.node),{starting[id.entry-1],0,0}});
+    start.positions.push_back({id,body.definition,units.at(body.node),{starting[id.entry-1],0,0}});
   }
   engine::InstanceSettings settings;
   settings.read_environment=false;
@@ -672,7 +675,7 @@ void composed_construct(bool cuda) {
   const auto after=viewport::observe(session,owner,handle);
   for (std::size_t i=0; i<names.size(); ++i) {
     const auto actual=position(after,i);
-    std::cout << "construct_frame node=" << i << " units=" << (1U<<i)
+    std::cout << "construct_frame node=" << i << " units=" << units[i]
               << " before=" << starting[i] << " after=" << actual << '\n';
     check(actual==expected[i],"construct feedback or inherited shift differs");
   }

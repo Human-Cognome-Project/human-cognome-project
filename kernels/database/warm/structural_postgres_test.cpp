@@ -374,7 +374,7 @@ void composed_recipe(Toolbox &store, const Bundle &legacy, bool before_migration
             reopened.selections[1].exposure == Exposure::Aggregate &&
             manager.pinned(ticket,consumer).bundle.selections[1].parts == b.selections[1].parts,
         "exact warm pins retain inactive expansion through a new rolled-up selection");
-  const std::array<double,6> expected_units{1.,2.,2.,4.,4.,64.};
+  const std::array<double,6> expected_units{1.,4.,4.,16.,16.,64.};
   check(reopened.nodes.size() == expected_units.size(), "new scale layout survives publication");
   for (std::size_t node=0; node<expected_units.size(); ++node)
     check(reopened.nodes[node].units == expected_units[node],

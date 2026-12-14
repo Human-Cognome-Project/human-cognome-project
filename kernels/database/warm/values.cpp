@@ -199,7 +199,7 @@ void apply_default_composed_units(Bundle &b) {
     need(node.parent>=0 && std::size_t(node.parent)<i &&
          node.role!=ScaleRole::Root,"invalid composed scale parent");
     if (!node.units)
-      node.units=*b.nodes[node.parent].units * (node.role==ScaleRole::PrimaryStep ? 2. : 1.);
+      node.units=*b.nodes[node.parent].units * (node.role==ScaleRole::PrimaryStep ? 4. : 1.);
   }
 }
 

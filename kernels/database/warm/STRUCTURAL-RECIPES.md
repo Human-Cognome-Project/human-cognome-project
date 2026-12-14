@@ -71,7 +71,7 @@ Different entries can expose different levels. Each declared occurrence
 selects a node in the defined space. Nodes supply their parent, scale role
 and finite positive units. Secondary compression and naming-equivalent
 attachments inherit their parent's units. A new publication with omitted
-units starts at 1 and doubles at each declared primary step, including steps
+units starts at 1 and multiplies by four at each declared primary step, including steps
 within one composed object. Warm writes the resolved units into the recipe
 and preserves supplied explicit values. Construction path depth does not
 determine node depth or exposure. Contact endpoints and optional focus use
