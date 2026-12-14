@@ -284,39 +284,6 @@ std::array<Stmt *, 3> contribution(IRBuilder &b,
   return out;
 }
 
-std::array<Stmt *, 3> distance_response(IRBuilder &b, const Args &a,
-    const std::array<Stmt *, 3> &delta, Stmt *mass, Stmt *units) {
-  const auto type = real_type(a.wide);
-  std::array<AllocaStmt *, 3> displacement{};
-  auto *zero = a.real(b, 0);
-  Stmt *largest = zero;
-  for (int k = 0; k < 3; ++k) {
-    displacement[k] = b.create_local_var(type);
-    b.create_local_store(displacement[k], zero);
-    const auto magnitude = b.create_abs(delta[k]);
-    largest = b.create_select(b.create_cmp_gt(magnitude, largest), magnitude, largest);
-  }
-  {
-    auto separated = b.get_if_guard(b.create_if(b.create_logical_and(
-        b.create_cmp_gt(largest, zero), b.create_cmp_gt(mass, zero))), true);
-    std::array<Stmt *, 3> direction{};
-    Stmt *sum = zero;
-    for (int k = 0; k < 3; ++k) {
-      direction[k] = b.create_div(delta[k], largest);
-      sum = b.create_add(sum, b.create_mul(direction[k], direction[k]));
-    }
-    // Normalize in the interaction's units, then return common-frame XYZ.
-    auto *length = b.create_sqrt(sum);
-    auto *distance = b.create_mul(b.create_div(largest, units), length);
-    auto *strength = b.create_mul(a.real(b, centroid_stream_strength), mass);
-    auto *scale = b.create_mul(b.create_div(b.create_div(strength, distance), distance), units);
-    for (int k = 0; k < 3; ++k)
-      b.create_local_store(displacement[k], b.create_mul(scale, b.create_div(direction[k], length)));
-  }
-  return {b.create_local_load(displacement[0]), b.create_local_load(displacement[1]),
-          b.create_local_load(displacement[2])};
-}
-
 // Subtract the occurrence's exact share from the completed, anchored position
 // sum before division. The inclusive centre has already lost the sum's low bits.
 Stmt *return_peer(IRBuilder &b, const Args &a, ArgLoadStmt *peers, Stmt *ref,
@@ -425,14 +392,14 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
         auto attraction = b.get_if_guard(b.create_if(b.create_logical_and(
             b.create_cmp_ne(kind,b.get_int32(int(LiveResponseKind::PreferredPoint))),
             b.create_cmp_ne(kind,b.get_int32(int(LiveResponseKind::PinnedPoint))))),true);
-        auto *units = b.create_bit_cast(read(b,a.cfg,cell(b,InteractionUnits,node)),type);
-        auto inward = distance_response(b,a,offsets,target[3],units);
+        auto inward = centroid_distance_response(b, offsets, target[3], centroid_stream_strength, a.wide);
         if (peers) {
           auto *remaining = read(b,a.weights,cell(b,peer_mass_column,ref));
           std::array<Stmt *, 3> peer_delta{};
           for (int axis = 0; axis < 3; ++axis)
             peer_delta[axis] = b.create_sub(read(b,peers,cell(b,axis,ref)),position[axis]);
-          auto outward = distance_response(b,a,peer_delta,b.create_cast(remaining,type),units);
+          const auto outward = centroid_distance_response(b, peer_delta, b.create_cast(remaining,type),
+                                                         centroid_stream_strength, a.wide);
           for (int axis = 0; axis < 3; ++axis)
             inward[axis] = b.create_sub(inward[axis],outward[axis]);
         }

@@ -663,7 +663,46 @@ void weak_movement_control(engine::Runtime &runtime, RetainedRounding rounding) 
   }
 }
 
-void stream_control(engine::Runtime &runtime, float units, RetainedResponse response) {
+void base_distance_control(engine::Runtime &runtime) {
+  using namespace taichi::lang;
+  IRBuilder b;
+  auto *output = b.create_ndarray_arg_load({0}, PrimitiveType::f32, 2, 0);
+  auto *loop = b.create_range_for(b.get_int32(0), b.get_int32(3), false, 1);
+  {
+    auto row = b.get_loop_guard(loop);
+    auto *i = b.get_loop_index(loop);
+    auto *d = b.create_cast(i, PrimitiveType::f32);
+    auto *zero = b.get_float32(0);
+    const auto inclusive = detail::centroid_distance_response(b, {d,zero,zero}, b.get_float32(2),
+                                                               centroid_stream_strength, false);
+    const auto peer = detail::centroid_distance_response(
+        b, {b.create_mul(d,b.get_float32(2)),zero,zero}, b.get_float32(1), centroid_stream_strength, false);
+    auto *outward = b.create_sub(zero, peer[0]);
+    // The moving field and a settled field each have one receiving share.
+    auto *weighted = b.create_div(b.create_add(inclusive[0], outward), b.get_float32(2));
+    const std::array<Stmt *,3> values{inclusive[0],outward,weighted};
+    for (int k=0; k<3; ++k)
+      b.create_global_store(b.create_external_ptr(output,{i,b.get_int32(k)}),values[k]);
+  }
+  engine::CompiledKernel kernel(runtime,"fixed_pose_base_distance",b.extract_ir(),
+      {engine::Param::array(PrimitiveType::f32,2)},engine::MathMode::Strict);
+  Ndarray raw(&runtime.program(),PrimitiveType::f32,{3,3});
+  auto call=kernel.invocation(false);
+  auto &ctx=call.get();
+  ctx.set_arg_ndarray({0},raw);
+  kernel.launch(ctx);
+  runtime.synchronize();
+  std::array<std::array<float,3>,3> result{};
+  engine::readback(raw,result.data(),sizeof(result));
+  constexpr float k=centroid_stream_strength;
+  const std::array<std::array<float,3>,3> expected{{{0,0,0},{2*k,-k/4,7*k/8},{k/2,-k/16,7*k/32}}};
+  check(result==expected,"base separation did not quarter each stream before publication");
+  for (std::size_t i=0; i<result.size(); ++i)
+    std::cout << "base_distance=" << i << " inclusive=" << std::hexfloat << result[i][0]
+              << " peer=" << result[i][1] << " weighted=" << result[i][2] << std::defaultfloat << '\n';
+}
+
+auto stream_control(engine::Runtime &runtime, float units, RetainedResponse response) {
   constexpr int organizer=0, opposite=1, left=2, right=3, anchor=4;
   constexpr int singleton=5, coincident_a=6, coincident_b=7;
   constexpr int bodies=8, fields=5;
@@ -766,7 +805,7 @@ void stream_control(engine::Runtime &runtime, float units, RetainedResponse resp
   check(initial_left.centre==FrameAnchor{} && initial_right.centre==FrameAnchor{},"family centre must be zero");
   if (peers) check(initial_left.peer==starts[opposite] && initial_right.peer==starts[organizer],
                    "incorrect tick-zero peer return");
-  const float strength=centroid_stream_strength*units*units*units;
+  constexpr float strength=centroid_stream_strength;
   const auto close=[](double value,double expected) {
     const auto rounded=retained(float(expected));
     const auto ulp=std::abs(std::nextafter(rounded,std::numeric_limits<float>::infinity())-rounded);
@@ -774,6 +813,7 @@ void stream_control(engine::Runtime &runtime, float units, RetainedResponse resp
   };
   auto prior=starts;
   auto input=initial_right;
+  std::array<std::array<FrameAnchor,bodies>,4> steps;
   for (int tick=1;tick<=4;++tick) {
     Parameters64 parameters;
     parameters.dt=tick%2 ? 1e-6 : 1.;
@@ -781,6 +821,7 @@ void stream_control(engine::Runtime &runtime, float units, RetainedResponse resp
     check(advanced.status==TickStatus::Ok && advanced.completed_ticks==std::uint64_t(tick),
           "centroid-stream tick failed");
     const auto next=positions();
+    steps[tick-1]=next;
     if (tick==1) {
       const auto x=-1.+strength*(peers ? 52./45 : 6./5);
       const auto y=strength*(peers ? 7./45 : 8./45);
@@ -825,6 +866,7 @@ void stream_control(engine::Runtime &runtime, float units, RetainedResponse resp
     input=right_input;
     prior=next;
   }
+  return steps;
 }
 }  // namespace
 
@@ -850,9 +892,10 @@ int main(int argc, char **argv) {
     control(runtime, Control::Rounding, 1 + std::ldexp(1.f, -22));
     control(runtime, Control::Nested, 8);
     control(runtime, Control::FrameAllocation, 8);
-    for (float units : {2.f,64.f}) {
-      stream_control(runtime,units,RetainedResponse::Cohesion);
-      stream_control(runtime,units,RetainedResponse::CohesionAndSeparation);
+    base_distance_control(runtime);
+    for (auto response : {RetainedResponse::Cohesion, RetainedResponse::CohesionAndSeparation}) {
+      const auto two=stream_control(runtime,2.f,response);
+      check(two==stream_control(runtime,4.f,response),"a rung-unit change altered the fixed-pose trajectory");
     }
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
