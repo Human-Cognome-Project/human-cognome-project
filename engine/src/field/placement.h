@@ -89,7 +89,8 @@ class Placement {
       const UpdateCommand *, std::size_t, const PlacementIntrinsic *, std::size_t,
       const FrameAnchor *, std::uint64_t);
   PlacementResult stage_starts(bool bootstrap, const UpdateCommand *, std::size_t,
-      const PlacementIntrinsic *, std::size_t, const FrameAnchor *, std::uint64_t);
+      const PlacementIntrinsic *, std::size_t, const FrameAnchor *, const LiveRefreshSpec &,
+      std::uint64_t);
   PlacementResult attempt(std::uint64_t, const UpdateCommand *, std::size_t,
                           const PlacementIntrinsic *, std::size_t,
                           std::uint64_t, std::uint64_t, bool publication,

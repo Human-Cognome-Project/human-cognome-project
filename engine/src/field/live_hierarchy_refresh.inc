@@ -71,6 +71,39 @@ std::vector<engine::Param> refresh_signature(bool wide, bool point) {
           Param::array(i),    Param::array(PrimitiveType::i64, 2),
           Param::scalar(i)};
 }
+// The refresh arrays address prospective records. Existing claims remain
+// readable while a new row is still stored by its placement command.
+Stmt *candidate_component(IRBuilder &b, const RefreshArgs &a, Stmt *body, int lane,
+                          bool point, int fraction_bits) {
+  const auto type=real_type(a.wide);
+  auto *result=b.create_local_var(type);
+  auto *state=read(b,a.validation,{body});
+  auto *placed=b.create_if(b.create_cmp_gt(state,b.get_int32(1)));
+  {
+    auto incoming=b.get_if_guard(placed,true);
+    auto *command=b.create_sub(state,b.get_int32(2));
+    auto *value=read(b,a.starts,point
+        ? std::vector<Stmt *>{command,b.get_int32(lane)} : cell(b,lane,command));
+    if (a.wide && lane <= kPosZ) value=publish_position(b,value,fraction_bits);
+    b.create_local_store(result,b.create_cast(value,type));
+  }
+  {
+    auto retained=b.get_if_guard(placed,false);
+    b.create_local_store(result,read(b,a.bodies,cell(b,lane,body)));
+  }
+  return b.create_local_load(result);
+}
+
+LocalPoint candidate_point(IRBuilder &b, const RefreshArgs &a, Stmt *body, int fraction_bits) {
+  LocalPoint position;
+  for (int axis=0;axis<3;++axis) {
+    position.anchor[axis]=candidate_component(b,a,body,kPosX+axis,true,fraction_bits);
+    position.offset[axis]=candidate_component(b,a,body,kLocalX+axis,true,fraction_bits);
+  }
+  position.scoped=candidate_component(b,a,body,kLocalPosition,true,fraction_bits);
+  return position;
+}
+
 void refresh_finite(IRBuilder &b, const RefreshArgs &a, Stmt *v) {
   auto bad = b.get_if_guard(
       b.create_if(b.create_logical_not(supported_real(b, v, a.wide))), true);
@@ -103,10 +136,51 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         std::make_unique<Ndarray>(&h.runtime_->program(), types[i], shapes[i]);
     h.runtime_->program().fill_ndarray_fast_u32(r.arrays[i].get(), 0);
   }
+  if (composed && frame_array) {
+    r.frame_candidates=std::make_unique<Ndarray>(&h.runtime_->program(),PrimitiveType::i32,
+        std::vector<int>{FrameColumns,frame_capacity});
+    h.runtime_->program().fill_ndarray_fast_u32(r.frame_candidates.get(),0);
+  }
   {
     IRBuilder b;
     RefreshArgs a(b, h.profile_.wide(), point);
     write(b, a.status, {b.get_int32(0)}, b.get_int32(0));
+    const int fraction_bits=h.profile_.body_fraction_bits;
+    std::optional<ComposedCoordinates> geometry;
+    if (r.frame_candidates) {
+      auto *links=array(b,23,PrimitiveType::i32,2);
+      auto *count=b.create_arg_load({24},PrimitiveType::i32,false,0);
+      auto *depth=b.create_arg_load({25},PrimitiveType::i32,false,0);
+      const auto read_position=[&](Stmt *body) { return candidate_point(b,a,body,fraction_bits); };
+      geometry.emplace(b,links,count,read_position);
+      // Convert descendants before their new parents so both placement points
+      // are still in the coordinate representation supplied by placement.
+      auto *levels=b.create_range_for(b.get_int32(0),depth,false,1,0,true);
+      auto by_depth=b.get_loop_guard(levels);
+      auto *level=b.create_sub(depth,b.get_loop_index(levels));
+      auto *rows=b.create_range_for(b.get_int32(0),count,false,1,0,true);
+      auto by_record=b.get_loop_guard(rows);
+      auto *link=b.get_loop_index(rows);
+      auto *body=read(b,links,cell(b,FrameMember,link));
+      auto *state=read(b,a.validation,{body});
+      auto fresh=b.get_if_guard(b.create_if(b.create_logical_and(
+          b.create_cmp_eq(read(b,links,cell(b,FrameDepth,link)),level),
+          b.create_cmp_gt(state,b.get_int32(1)))),true);
+      auto *row=b.create_sub(state,b.get_int32(2));
+      auto needs_frame=b.get_if_guard(b.create_if(b.create_cmp_eq(
+          read(b,a.starts,{row,b.get_int32(kLocalPosition)}),b.get_float32(0))),true);
+      const auto child=read_position(body);
+      const auto parent=read_position(geometry->parent(link));
+      for (int axis=0;axis<3;++axis) {
+        auto *offset=local_delta(b,child,parent,axis);
+        auto *anchor=common_coordinate(b,parent,axis);
+        refresh_finite(b,a,offset);
+        refresh_finite(b,a,anchor);
+        write(b,a.starts,{row,b.get_int32(kPosX+axis)},anchor);
+        write(b,a.starts,{row,b.get_int32(kLocalX+axis)},offset);
+      }
+      write(b,a.starts,{row,b.get_int32(kLocalPosition)},b.get_float32(1));
+    }
     // One edit-time ordered pass. Unchanged child packets are copied, never
     // solved from bodies to hide their pending native publication lag.
     auto *loop = b.create_range_for(b.get_int32(0), a.count, false, 1, 0, true);
@@ -145,7 +219,8 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
           b.create_if(read(b, a.plan, cell(b, Repair, node))), true);
       auto *mass = b.create_local_var(real);
       b.create_local_store(mass, a.real(b,0));
-      PositionReduction reduction(b,a.wide,composed);
+      PositionReduction reduction(b,a.wide,composed,geometry ? &*geometry : nullptr,
+          geometry ? reference_body(b,a.cfg,a.sources,node) : nullptr);
       auto *branch = b.create_if(read(b, a.cfg, cell(b, ChildCount, node)));
       for (int parent = 0; parent < 2; ++parent) {
         auto mode = b.get_if_guard(branch, parent == 1);
@@ -159,29 +234,14 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         auto *index = b.get_loop_index(members);
         auto *ref = b.create_add(begin, index);
         LocalPoint position;
+        Stmt *source_body=nullptr;
         const auto from_body = [&](Stmt *source) {
           std::array<Stmt *, 4> value{};
           auto *body = read(b, a.sources, cell(b, 0, source));
           const bool exact_weight = h.prepared_->capacity.direct_targets() || !a.wide;
-          const auto body_component=[&](int field) {
-            auto *v = b.create_local_var(real);
-            auto *state = read(b, a.validation, {body});
-            auto *fresh = b.create_if(b.create_cmp_gt(state, b.get_int32(1)));
-            {
-              auto yes = b.get_if_guard(fresh, true);
-              auto *command = b.create_sub(state, b.get_int32(2));
-              Stmt *x = read(b,a.starts,point
-                  ? std::vector<Stmt *>{command,b.get_int32(field)}
-                  : cell(b,field,command));
-              if (a.wide && field <= kPosZ)
-                x = publish_position(b, x, h.profile_.body_fraction_bits);
-              b.create_local_store(v, b.create_cast(x,real));
-            }
-            {
-              auto no = b.get_if_guard(fresh, false);
-              b.create_local_store(v, read(b, a.bodies, cell(b, field, body)));
-            }
-            return b.create_local_load(v);
+          source_body=body;
+          const auto body_component=[&](int lane) {
+            return candidate_component(b,a,body,lane,point,fraction_bits);
           };
           for (int k=0;k<3;++k) {
             value[k]=position.anchor[k]=body_component(kPosX+k);
@@ -239,7 +299,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
                              b.get_int32(1));
         }
         if (!composed) position={{value[0],value[1],value[2]}, {}, nullptr};
-        reduction.add(index,position,value[3]);
+        reduction.add(index,position,value[3],parent ? nullptr : source_body);
         b.create_local_store(mass,
                              b.create_add(b.create_local_load(mass), value[3]));
       }
@@ -270,6 +330,11 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
       if (composed) {
         for (int k=0;k<3;++k) {
           refresh_finite(b,a,centre.offset[k]);
+          if (geometry) {
+            refresh_finite(b,a,centre.relative[k]);
+            different=b.create_logical_or(different,b.create_cmp_ne(centre.relative[k],
+                read(b,a.values,{packet_row(b,b.create_local_load(sel),packet_relative_column+k),node})));
+          }
           different=b.create_logical_or(different,b.create_cmp_ne(centre.offset[k],
               read(b,a.values,{packet_row(b,b.create_local_load(sel),8+k),node})));
         }
@@ -293,8 +358,10 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
       }
       if (composed)
         for (int slot=0;slot<2;++slot) {
-          for (int k=0;k<3;++k)
+          for (int k=0;k<3;++k) {
             write(b,a.values,cell(b,8+slot*4+k,node),centre.offset[k]);
+            if (geometry) write(b,a.values,cell(b,packet_relative_column+slot*4+k,node),centre.relative[k]);
+          }
           write(b,a.values,cell(b,11+slot*4,node),centre.scoped);
         }
     }
@@ -308,11 +375,17 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
                       b.create_mul(b.create_local_load(sel), b.get_int32(4)),
                       b.get_int32(k)),
                   node}));
+    auto candidate_signature=refresh_signature(h.profile_.wide(),point);
+    if (geometry) {
+      candidate_signature.push_back(engine::Param::array(PrimitiveType::i32,2));
+      candidate_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
+      candidate_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
+    }
     r.candidate = engine::CompiledKernel(
         *h.runtime_,
         "live_refresh_candidate_" +
             std::to_string(h.activity_->centroids.cells->id),
-        b.extract_ir(), refresh_signature(h.profile_.wide(),point), engine::MathMode::Strict);
+        b.extract_ir(), candidate_signature, engine::MathMode::Strict);
   }
   {
     IRBuilder b;
@@ -412,6 +485,11 @@ void LiveHierarchy::Impl::launch_refresh(bool commit) {
     c.set_arg_ndarray({19}, *h.activity_->group_flags);
     c.set_arg_ndarray({20}, *s.destinations_array);
     c.set_arg_ndarray({21}, *owned[19]);
+  }
+  if (!commit && r.frame_candidates) {
+    if (!c.prepared) c.set_arg_ndarray({23},*r.frame_candidates);
+    engine::argument_int(c,24,r.frame_count);
+    engine::argument_int(c,25,r.frame_depth);
   }
   engine::argument_int(c, 22, r.count);
   kernel.launch(c);
@@ -1021,6 +1099,28 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         }
       }
     }
+    if (a.composed && r.frame_count) {
+      // The candidate and live readers both search in native record order.
+      // The prospective frame index already in response-span scratch makes
+      // it possible to permute the compact table in place.
+      int destination=0;
+      const auto width=std::size_t(a.frame_capacity);
+      for (int body=0;body<a.P;++body) {
+        charge();
+        const int row=r.offsets[body]-1;
+        if (row < 0) continue;
+        if (row != destination) {
+          charge(FrameColumns);
+          const auto displaced=r.frames[destination];
+          for (int column=0;column<FrameColumns;++column)
+            std::swap(r.frames[column*width+row],r.frames[column*width+destination]);
+          r.offsets[displaced]=row+1;
+          r.offsets[body]=destination+1;
+        }
+        ++destination;
+      }
+      charge(std::uint64_t(r.frame_depth)*r.frame_count);
+    }
     // Stable packet-slot order preserves the producer summation order across
     // serialization-only permutations. Local ordered rows precede that node's
     // inherited edge, exactly as in C3-1 installation.
@@ -1199,6 +1299,14 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
     charge(refresh_native_work(a.H,spec.node_count,a.P,a.G) +
            8 * out.repair_visits + candidate.focus * 8);
     if (a.separates) charge(a.H+ns+nc);
+    if (a.composed && r.frame_count) {
+      charge(16*std::uint64_t(a.H));
+      std::uint64_t search_steps=1;
+      for (auto rows=r.frame_count;rows;rows>>=1) ++search_steps;
+      const auto steps=2*(std::uint64_t(r.frame_depth)+1)*search_steps;
+      const auto paths=out.repair_visits+(a.separates ? ns+nc : 0);
+      charge(paths > UINT64_MAX/steps ? UINT64_MAX : paths*steps);
+    }
     r.count = spec.node_count;
     r.responses = nr;
     r.scoped_nibble_rows = spec.scoped_nibble_rows;
@@ -1228,6 +1336,11 @@ bool LiveHierarchy::stage_refresh(UpdateResult &out) {
   upload(6, r.ratios);
   upload(7, r.masks);
   upload(8, r.plan);
+  if (r.frame_candidates && r.frame_count) {
+    const auto bytes=r.frames.size()*sizeof(int);
+    engine::upload(*r.frame_candidates,r.frames.data(),bytes);
+    out.upload_bytes+=bytes;
+  }
   a.launch_refresh(false);
   a.h.runtime_->synchronize();
   ++out.synchronizations;

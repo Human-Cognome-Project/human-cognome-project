@@ -28,12 +28,20 @@ struct ActiveReport {
   std::vector<double> particles64, groups64, determined64;
   double particle_value(std::size_t index) const {
     if (numerical_profile.wide()) return particles64.at(index);
-    const auto value=particles.at(index);
-    if (!local_coordinates || index>=std::size_t(prepared.capacity)*field::kPositionComponents)
-      return value;
-    // Materialize only for observation. Native differences use the two FP32
-    // components before adding the origin.
-    return double(value)+particles.at(index+std::size_t(prepared.capacity)*field::kLocalX);
+    const auto width=std::size_t(prepared.capacity);
+    if (!local_coordinates || index>=width*field::kPositionComponents)
+      return particles.at(index);
+    const auto axis=index/width;
+    auto body=int(index%width);
+    double local=0;
+    if (!frame_parents.empty()) {
+      while (frame_parents.at(body)>=0) {
+        local+=particles.at((field::kLocalX+axis)*width+body);
+        body=frame_parents[body];
+      }
+    }
+    return double(particles.at(axis*width+body))+
+        (double(particles.at((field::kLocalX+axis)*width+body))+local);
   }
   double group_value(std::size_t index) const {
     return numerical_profile.wide() ? groups64.at(index) : groups.at(index);
@@ -45,6 +53,7 @@ struct ActiveReport {
   std::vector<PreparedRootClone> prepared_clones{};
   int recipe_version{1};
   bool direct_targets{}, local_coordinates{};
+  std::vector<int> frame_parents{};
 };
 // Owns all native bindings. Destruction drains work, destroys studies/kernels
 // while their Program is alive, then finalizes it. Logical assemblies/pins are

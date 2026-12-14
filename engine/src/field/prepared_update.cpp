@@ -816,7 +816,7 @@ UpdateResult Harness::stage_current_admission(
   PlacementResult empty;
   empty.status=PlacementStatus::Ok;
   const auto placed = branch_anchor && !bodies ? empty : (starts || (bootstrap && independent))
-      ? placement_->stage_starts(bootstrap,commands,count,intrinsics,bodies,starts,placement_work)
+      ? placement_->stage_starts(bootstrap,commands,count,intrinsics,bodies,starts,hierarchy,placement_work)
       : outgoing
       ? placement_->stage_exchange(expected, commands, count, intrinsics, bodies,
                                     outgoing, outgoing_count, placement_work, placement_cells,

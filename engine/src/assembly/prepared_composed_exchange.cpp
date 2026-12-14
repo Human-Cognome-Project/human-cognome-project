@@ -199,9 +199,11 @@ std::optional<std::size_t> PreparedStudyOwner::stage_composed_geometry(std::uint
     auto after=existing && selected ? before : next_parent;
     if (saved!=dormant_offsets_.end() && !existing) {
       for (int k=0;k<3;++k) {
-        before.offset[k]+=saved->second[k];
-        after.offset[k]+=saved->second[k];
+        before.anchor[k]=old_parent.anchor[k]+old_parent.offset[k];
+        after.anchor[k]=next_parent.anchor[k]+next_parent.offset[k];
       }
+      before.offset=saved->second;
+      after.offset=saved->second;
       if (selected && after.established) {
         const auto command=references[next].command;
         require_mapping(command>=0 && std::size_t(command)<starts.size());
@@ -211,8 +213,11 @@ std::optional<std::size_t> PreparedStudyOwner::stage_composed_geometry(std::uint
     }
     if (existing && !selected && old_parent.established) {
       LocalOffset offset{};
+      const auto record=bodies_[old].record;
+      const bool in_parent=h.particle(field::kLocalPosition,record)!=0;
       for (int k=0;k<3;++k) {
-        offset[k]=(before.anchor[k]-old_parent.anchor[k])+(before.offset[k]-old_parent.offset[k]);
+        offset[k]=in_parent ? before.offset[k] :
+            (before.anchor[k]-old_parent.anchor[k])+(before.offset[k]-old_parent.offset[k]);
         if (!std::isfinite(offset[k])) return {};
       }
       work.charge(sizeof(DormantOffsets::value_type));

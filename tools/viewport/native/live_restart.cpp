@@ -662,7 +662,9 @@ CheckpointSave save_retained_restart(const std::string &path,const CompletedStat
           position[axis]=report.particles64.at(index);
           bits[axis]=checkpoint_bits<std::uint64_t>(position[axis]);
         } else {
-          const auto narrow=checkpoint_bits<std::uint32_t>(report.particles.at(index));
+          const bool framed=!report.frame_parents.empty() && report.frame_parents.at(body.slot)>=0;
+          const auto narrow=framed ? checkpoint_bits<std::uint32_t>(float(report.particle_value(index)))
+                                   : checkpoint_bits<std::uint32_t>(report.particles.at(index));
           position[axis]=widen_checkpoint_float(narrow);
           bits[axis]=narrow;
         }

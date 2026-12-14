@@ -323,7 +323,7 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
       (point ? (composed ? kComposedPositionComponents : kPositionComponents) * p :
           (kParticleFieldCount + 1 + 3) * p + 1) +
           (kGroupFieldCount + 6) * g + 11 +
-          (live ? (composed ? 20 : 12) * n : 0),
+          (live ? (composed ? 28 : 12) * n : 0),
       profile.bytes());
   add("tick-candidate-flags",
       (point ? 0 : ParticleStateCount * p) + GroupStateCount * g + (live ? n : 0),
@@ -337,7 +337,7 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
     add("tick-geometry-control", 3, sizeof(Geometry));
   }
   if (peers)
-    add("tick-peer-candidate",(composed ? 6 : 3)*l[Budget::LiveResponses],profile.bytes());
+    add("tick-peer-candidate",(composed ? 9 : 3)*l[Budget::LiveResponses],profile.bytes());
   add("tick-validation", 2, sizeof(std::int64_t));
   if (capacity.owned_positions()) {
     add("tick-position-output", p, sizeof(std::array<std::int32_t,4>));
@@ -1006,6 +1006,8 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   auto &ctx = call.get();
   const bool point = h_.prepared_->capacity.direct_targets();
   const auto *frames = phase == 0 ? tree.frame_bindings() : nullptr;
+  const auto *poll_frames = phase == 1 && position_work_ &&
+      h_.prepared_->capacity.composed_objects() ? tree.frame_bindings() : nullptr;
   if (!ctx.prepared) {
     for (int input = 0; input < (point ? 19 : 24); ++input)
       tree.bind_input(ctx, input, input);
@@ -1035,6 +1037,8 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
     }
     if (frames)
       ctx.set_arg_ndarray({26}, *frames);
+    if (poll_frames)
+      ctx.set_arg_ndarray({25+int(bool(values_[Peers]))},*poll_frames);
     if (values_[Peers] && phase!=2) {
       const int peer_argument=phase==1 ? (position_work_ ? 25 : 23)
                                      : (frames ? 29 : position_work_ ? 26 : 23);
@@ -1054,6 +1058,8 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
     engine::argument_float(ctx,25,p.gravity);
     engine::argument_float(ctx,27,p.contact_stiffness);
   }
+  if (poll_frames)
+    engine::argument_int(ctx,26+int(bool(values_[Peers])),tree.frame_count());
   const bool device_target = phase == 0 && device_position_evaluated_;
   if (device_target)
     h_.runtime_->program().fill_ndarray_fast_u32(device_position_evaluated_.get(),0);
@@ -1151,6 +1157,12 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
     const auto lookups = add(mul(p, depth + 1), l[Budget::CascadeCoverage]);
     q.numerical_work_bound = add(q.numerical_work_bound, mul(32, p));
     q.numerical_work_bound = add(q.numerical_work_bound, mul(8, mul(lookups, search_steps)));
+    if (h_.prepared_->capacity.composed_objects()) {
+      const auto field_differences=add(l[Budget::CascadeReferences],
+          mul(l[Budget::LiveResponses],h_.prepared_->capacity.separates_peers() ? 2 : 1));
+      const auto connector_lookups=mul(mul(2,depth+1),field_differences);
+      q.numerical_work_bound=add(q.numerical_work_bound,mul(8,mul(search_steps,connector_lookups)));
+    }
     q.selection_work_bound = add(q.selection_work_bound,
         mul(8, add(mul(p, depth), l[Budget::CascadeCoverage])));
   }

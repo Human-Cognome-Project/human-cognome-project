@@ -603,7 +603,9 @@ void composed_roundtrip() {
   recipe.selections.front().parts={{7,{}},{7,{0}},{7,{1}}};
   const auto source=std::make_shared<const ActiveAssembly>(
       ActiveAssembly::assemble(std::move(recipe),owner,false));
-  for (const auto path : {field::HostPath::CpuDirect,field::HostPath::BulkCopy}) {
+  for (const auto &setting : {std::pair{field::HostPath::CpuDirect,5.},
+                              std::pair{field::HostPath::BulkCopy,100000000.}}) {
+    const auto [path,origin]=setting;
     auto request=viewport::retained_population_submission(source,path,0,{},
         field::PreparedMotion::DirectTarget,
         field::NumericalProfile::retained(field::RetainedRounding::Directional),{},nullptr,true,
@@ -611,7 +613,7 @@ void composed_roundtrip() {
     auto &restart=request.restart.emplace();
     for (const auto &body : request.bindings.bodies) {
       const auto &id=body.occurrence.source;
-      const auto x=id.path.empty() ? 5. : id.path.front()==0 ? 4. : 6.;
+      const auto x=id.path.empty() ? origin : origin+(id.path.front()==0 ? -1. : 1.);
       restart.positions.push_back({id,body.definition,1.,{x,0,0}});
     }
     engine::InstanceSettings settings;
@@ -628,13 +630,13 @@ void composed_roundtrip() {
     const auto x=[](const auto &state,std::size_t rank) {
       return state.report.particle_value(state.body_records.at(rank).record);
     };
-    check(x(initial,1)==4 && x(initial,2)==6,"expected distinct accepted constituent positions");
+    check(x(initial,1)==origin-1 && x(initial,2)==origin+1,"expected distinct accepted constituent positions");
 
     PreparedComposedEdit edit{7,*initial.prepared_generation,{}};
     check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
           "composed geometry fold failed");
     const auto folded=inspect();
-    check(folded.body_records.size()==1 && x(folded,0)==5,
+    check(folded.body_records.size()==1 && x(folded,0)==origin,
           "fold did not keep the organizer at its accepted position");
     edit.expected_generation=*folded.prepared_generation;
     edit.paths={{},{0},{1}};
@@ -647,7 +649,7 @@ void composed_roundtrip() {
     check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
           "reopen after a placement refusal failed");
     const auto reopened=inspect();
-    check(reopened.tick==0 && x(reopened,1)==4 && x(reopened,2)==6,
+    check(reopened.tick==0 && x(reopened,1)==origin-1 && x(reopened,2)==origin+1,
           "reopen lost the distinct constituent positions");
     const auto inputs=[](const auto &state) {
       std::vector<std::tuple<int,std::string,std::string,std::array<float,3>>> result;

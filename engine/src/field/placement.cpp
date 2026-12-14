@@ -566,7 +566,7 @@ PlacementResult Placement::check_starts(const PreparedCapacity &capacity, bool b
     for (double value : positions[i])
       if (!coordinate(value) ||
           (fp32 && (std::abs(value)>std::numeric_limits<float>::max() ||
-                    (bootstrap && !NumericalProfile::exact_float(value))))) {
+                    (bootstrap && !capacity.composed_objects() && !NumericalProfile::exact_float(value))))) {
         out.status=PlacementStatus::InvalidNumerics;
         return out;
       }
@@ -583,7 +583,7 @@ PlacementResult Placement::check_starts(const PreparedCapacity &capacity, bool b
 }
 PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *commands, std::size_t count,
     const PlacementIntrinsic *intrinsics, std::size_t bodies, const FrameAnchor *positions,
-    std::uint64_t work) {
+    const LiveRefreshSpec &hierarchy, std::uint64_t work) {
   auto &s=*h_.prepared_;
   auto out=check_starts(s.capacity,bootstrap,commands,count,intrinsics,bodies,positions,work);
   if (out.status!=PlacementStatus::Ok) return out;
@@ -595,10 +595,32 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     std::fill(rows.doubles().begin(),rows.doubles().end(),0.);
   else if (s.capacity.composed_objects())
     std::fill_n(rows.legacy().begin(), bodies * width, 0.f);
+  if (point && positions && s.capacity.composed_objects()) {
+    if (hierarchy.frame_count && (!hierarchy.frames || !hierarchy.contributions || !hierarchy.nodes)) {
+      out.status=PlacementStatus::InvalidInput;
+      return out;
+    }
+    for (std::size_t f=0;f<hierarchy.frame_count;++f) {
+      const auto &frame=hierarchy.frames[f];
+      if (frame.contribution>=hierarchy.contribution_count) {
+        out.status=PlacementStatus::InvalidInput;
+        return out;
+      }
+      const int command=hierarchy.contributions[frame.contribution].occurrence.command;
+      if (command<0 || std::size_t(command)>=bodies) {
+        out.status=PlacementStatus::InvalidInput;
+        return out;
+      }
+      rows[width*command+kLocalPosition]=1.f;
+    }
+  }
   const auto stride=s.capacity.command_capacity();
   std::minstd_rand spread;
   for (std::size_t i=0; i<bodies; ++i) {
     const auto &in=intrinsics[i];
+    const bool composed_start=point && positions && s.capacity.composed_objects();
+    const bool has_parent=composed_start && double(rows[width*i+kLocalPosition])!=0.;
+    if (composed_start) rows[width*i+kLocalPosition]=0.f;
     if (!point) {
       rows[kMass*stride+in.command]=in.mass;
       rows[kRadius*stride+in.command]=in.radius;
@@ -607,7 +629,15 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
       const double value = seed ? double(spread()-1)/std::minstd_rand::max()-0.5
                                 : positions[i][axis];
       const auto index=point ? width*i+axis : (kPosX+axis)*stride+in.command;
-      rows[index] = in.pinned_origin ? 0. : value;
+      const double start = in.pinned_origin ? 0. : value;
+      rows[index] = start;
+      if (has_parent) {
+        // Preserve the explicit input through the native parent-relative conversion.
+        rows[width*i+kLocalX+axis] = start-double(float(start));
+      } else if (composed_start && bootstrap && !NumericalProfile::exact_float(start)) {
+        out.status=PlacementStatus::InvalidNumerics;
+        return out;
+      }
     }
   }
   try {

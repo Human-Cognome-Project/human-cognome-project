@@ -133,6 +133,7 @@ class LiveHierarchy {
   void force(double);
   void poll(double, double contact_stiffness);
   const LiveHierarchyInspection &inspect();
+  void inspect_frame_parents(std::vector<int> &) const;
   const LiveResponseInspection &inspect_responses(std::uint64_t work_limit);
   const LiveIntentInspection &inspect_intent(double gravity, std::uint64_t work_limit);
   std::size_t binding_bytes() const;

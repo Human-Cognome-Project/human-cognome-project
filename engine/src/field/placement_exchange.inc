@@ -261,10 +261,7 @@ void Placement::build_point_exchange() {
     placement::Math math(b,status);
     const auto sum=exchange_moments(b,math);
     std::array<AllocaStmt *,3> local_sum{};
-    AllocaStmt *local{};
     if (scoped) {
-      local=b.create_local_var(PrimitiveType::f32);
-      b.create_local_store(local,b.get_float32(0));
       for (auto &term : local_sum) {
         term=b.create_local_var(PrimitiveType::f64);
         b.create_local_store(term,math.f(0));
@@ -282,7 +279,6 @@ void Placement::build_point_exchange() {
           const auto part=[&](int column) {
             return b.create_global_load(b.create_external_ptr(bodies,{b.get_int32(column),row}));
           };
-          b.create_local_store(local,b.create_add(b.create_local_load(local),part(kLocalPosition)));
           for (int k=0;k<3;++k)
             b.create_local_store(local_sum[k],b.create_add(b.create_local_load(local_sum[k]),
                 b.create_mul(exact,b.create_cast(part(kLocalX+k),PrimitiveType::f64))));
@@ -326,8 +322,6 @@ void Placement::build_point_exchange() {
           for (int k=0;k<3;++k)
             b.create_global_store(b.create_external_ptr(requests,{rank,b.get_int32(kLocalX+k)}),
                 b.create_cast(b.create_div(b.create_local_load(local_sum[k]),count),output_type));
-          b.create_global_store(b.create_external_ptr(requests,{rank,b.get_int32(kLocalPosition)}),
-              b.create_cast(b.create_cmp_gt(b.create_local_load(local),b.get_float32(0)),output_type));
         }
       };
       if (scoped) {
