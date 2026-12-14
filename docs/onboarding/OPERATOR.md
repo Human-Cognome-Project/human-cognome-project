@@ -447,8 +447,8 @@ and a refused save preserves any existing checkpoint.
 Use `--centroid-streams cohesion` for the distance-dependent inclusive
 response, or `--centroid-streams both` to also use the opposing peer centre
 returned by each field at the preceding completed tick. Select the mode each
-time the study opens. In both modes the kernel evaluates inverse-square
-displacement in each field's units and publishes a common-frame FP32 target.
+time the study opens. Both streams evaluate inverse-square displacement in
+the study's shared base distance unit and publish a common-frame FP32 target.
 
 Use `--retained-rounding directional` for the signed movement trial. Positive
 net requests round the completed coordinate up to the next representable

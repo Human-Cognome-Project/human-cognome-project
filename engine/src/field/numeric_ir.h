@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <limits>
 
 #include "engine/precision.h"
@@ -12,6 +13,39 @@ inline taichi::lang::Stmt *real_constant(taichi::lang::IRBuilder &b, bool wide,
                                          double value) {
   return wide ? static_cast<taichi::lang::Stmt *>(b.get_float64(value))
               : b.get_float32(float(value));
+}
+inline std::array<taichi::lang::Stmt *, 3> centroid_distance_response(
+    taichi::lang::IRBuilder &b, const std::array<taichi::lang::Stmt *, 3> &delta,
+    taichi::lang::Stmt *mass, double coefficient, bool wide) {
+  using namespace taichi::lang;
+  auto *zero = real_constant(b, wide, 0);
+  Stmt *largest = zero;
+  std::array<AllocaStmt *, 3> displacement{};
+  for (int k = 0; k < 3; ++k) {
+    displacement[k] = b.create_local_var(real_type(wide));
+    b.create_local_store(displacement[k], zero);
+    auto *magnitude = b.create_abs(delta[k]);
+    largest = b.create_select(b.create_cmp_gt(magnitude, largest), magnitude, largest);
+  }
+  {
+    auto separated = b.get_if_guard(b.create_if(b.create_logical_and(
+        b.create_cmp_gt(largest, zero), b.create_cmp_gt(mass, zero))), true);
+    std::array<Stmt *, 3> direction{};
+    Stmt *sum = zero;
+    for (int k = 0; k < 3; ++k) {
+      direction[k] = b.create_div(delta[k], largest);
+      sum = b.create_add(sum, b.create_mul(direction[k], direction[k]));
+    }
+    // Delta and the returned displacement use the study's shared base unit.
+    auto *length = b.create_sqrt(sum);
+    auto *distance = b.create_mul(largest, length);
+    auto *strength = b.create_mul(real_constant(b, wide, coefficient), mass);
+    auto *scale = b.create_div(b.create_div(strength, distance), distance);
+    for (int k = 0; k < 3; ++k)
+      b.create_local_store(displacement[k], b.create_mul(scale, b.create_div(direction[k], length)));
+  }
+  return {b.create_local_load(displacement[0]), b.create_local_load(displacement[1]),
+          b.create_local_load(displacement[2])};
 }
 inline taichi::lang::Stmt *source_ratio(taichi::lang::IRBuilder &b,
                                         taichi::lang::ArgLoadStmt *ratios,
