@@ -51,7 +51,7 @@ struct TickExecutionAccess {
   static std::vector<float> peer_points(const Harness &h) {
     auto *const points=LiveHierarchyAccess::peers(*h.live_hierarchy_);
     if (!points) return {};
-    std::vector<float> xyz(3*points->shape.at(1));
+    std::vector<float> xyz(points->get_nelement());
     engine::readback(*points,xyz.data(),xyz.size()*sizeof(float));
     return xyz;
   }
@@ -868,6 +868,127 @@ auto stream_control(engine::Runtime &runtime, float units, RetainedResponse resp
   }
   return steps;
 }
+// Captured folded-language candidate positions on either side of the
+// 685be87d tick 19,786 refusal (#476). The original source order is retained.
+void parent_centroid_range(engine::Runtime &runtime) {
+  constexpr int members = 4, organizer = members, bodies = members + 1;
+  constexpr int field = bodies;
+  constexpr auto mode = PreparedHierarchyMode::ComposedObjects;
+  constexpr auto motion = PreparedMotion::DirectTarget;
+  constexpr auto response = RetainedResponse::CohesionAndSeparation;
+  const auto profile = NumericalProfile::retained();
+  const std::array<std::uint64_t,bodies> shares{6440, 452, 436, 972, 8300};
+  using Words = std::array<std::uint32_t,3>;
+  const std::array<std::array<Words,members>,2> position_words{{
+      {{{0x78fbc8e0,0x765e8fc2,0xf892299a}, {0xf9e1d79c,0x75e3b290,0xf9946efc},
+        {0xf9c9ce0a,0x793f73ae,0x79bf1128}, {0xf9dd8326,0xf8db9826,0x79e16cf4}}},
+      {{{0x78fcabc6,0x765f5260,0xf892ad6c}, {0xf9e2a310,0x75e479f8,0xf994f466},
+        {0xf9ca83ee,0x794020b8,0x79bfbd56}, {0xf9de4ad8,0xf8dc5d36,0x79e2381e}}}
+  }};
+  // Inclusive centre followed by the four self-excluded centres, in base units.
+  const std::array<std::array<Words,bodies>,2> expected{{
+      {{{0xf0850000,0xf1c76800,0x70a70000}, {0xf9d9f1e6,0xf74114f4,0x797d0a2b},
+        {0x77d01b60,0xf3df01a0,0x7788cb28}, {0x77b30230,0xf729ef9c,0xf7a97b24},
+        {0x786b0cc8,0x7768e8b6,0xf86f3387}}},
+      {{{0xf08c0000,0xf1c81000,0x70a80000}, {0xf9dab654,0xf741bdc8,0x797dee62},
+        {0x77d0d6c4,0xf3dfc480,0x77894620}, {0x77b3a36c,0xf72a8931,0xf7aa13de},
+        {0x786be0a0,0x7769b9bb,0xf8700b1a}}}
+  }};
+
+  auto limits = capacity(1, true, bodies).limits();
+  limits[Budget::CascadeLinks] = members;
+  limits[Budget::CascadeCoverage] = limits[Budget::LiveResponses] = bodies;
+  limits[Budget::OpeningCommands] = limits[Budget::BootstrapCommands] = bodies + 1 + members;
+  limits[Budget::ScratchBytes] = detail::PreparedStorage::required_scratch(
+      limits, runtime.on_cuda(), profile, mode, motion, true, response) + 32 * 1024 * 1024;
+  for (std::size_t pose = 0; pose < position_words.size(); ++pose) {
+    Harness h(runtime, PreparedCapacity(limits, profile, mode, motion, true, response));
+    std::array<FrameAnchor,bodies> starts{};
+    std::array<PlacementIntrinsic,bodies> intrinsic{};
+    std::vector<UpdateCommand> commands(bodies + 1 + members);
+    for (int i = 0; i < bodies; ++i) {
+      commands[i].operation = UpdateOp::DefineParticle;
+      commands[i].address = i;
+      commands[i].exact_mass = shares[i];
+      intrinsic[i] = {std::uint64_t(i), std::uint64_t(i), double(shares[i]), 0, {}, i == organizer};
+      if (i == organizer) continue;
+      for (int k = 0; k < 3; ++k) starts[i][k] = coordinate(position_words[pose][i][k]);
+    }
+    commands[field].operation = UpdateOp::DefineField;
+    commands[field].address = 0;
+    LiveRefreshNode node;
+    node.field_command = field;
+    node.comparison = 1;
+    node.units = 128;
+    node.calculation = node.storage = Real::F32;
+    node.retained_fraction_bits = 23;
+    node.cohort_count = members;
+    std::array<LiveRefreshFrame,members> frames{};
+    std::array<LiveRefreshContribution,members> contributions{};
+    const LiveRefreshOrganizer pinned{0, UpdateRef::pending(organizer), shares[organizer], true};
+    for (int i = 0; i < members; ++i) {
+      const auto command = field + 1 + i;
+      auto &edge = commands[command];
+      edge.operation = UpdateOp::InsertParticipation;
+      edge.first = UpdateRef::pending(i);
+      edge.second = UpdateRef::pending(field);
+      edge.position = edge.ordinal = i;
+      edge.exact_count = shares[i];
+      edge.share = 1;
+      contributions[i] = {edge.first, {}, command};
+      frames[i] = {0, std::size_t(i)};
+    }
+    const LiveRefreshSpec spec{&node, 1, nullptr, 0, contributions.data(), contributions.size(),
+                              false, &pinned, 1, frames.data(), frames.size()};
+    const auto admitted = testing::TickExecutionAccess::admit(h, commands, intrinsic, starts, spec, true);
+    if (admitted.status != UpdateStatus::Ok) {
+      std::cerr << "admission pose=" << pose << " status=" << int(admitted.status)
+                << " budget=" << budget_name(admitted.failure.budget) << " required="
+                << admitted.failure.required << " capacity=" << admitted.failure.capacity
+                << " visits=" << admitted.structural_visits << " bytes=" << admitted.upload_bytes << '\n';
+      throw std::runtime_error("four-family composed admission failed");
+    }
+    std::array<int,bodies> address_by_record{};
+    for (const auto &handle : h.prepared_storage().particle_headers)
+      if (handle.record >= 0) address_by_record.at(handle.record) = int(handle.address);
+
+    const auto check_centres = [&] {
+      const auto &packets = h.inspect_live_hierarchy();
+      const auto pitch = packets.nodes.size(), row = std::size_t(packets.order.at(0));
+      const auto bank = 4 * packets.selectors[row];
+      check(packets.slots32[(bank + 3) * pitch + row] == shares[organizer],
+            "four-family inclusive mass changed");
+      for (int k = 0; k < 3; ++k) {
+        const auto position = packets.slots32[(bank + k) * pitch + row] +
+                              packets.slots32[(bank + 8 + k) * pitch + row];
+        check(word(position) == expected[pose][0][k], "four-family inclusive centre word differed");
+      }
+      const auto &responses = h.inspect_live_responses(UINT64_MAX);
+      check(responses.status == CascadeStatus::Ok && responses.responses == bodies,
+            "four-family response inspection failed");
+      const auto peer_points = testing::TickExecutionAccess::peer_points(h);
+      for (std::size_t ref = 0; ref < responses.responses; ++ref) {
+        const auto i = address_by_record.at(responses.identities[ref]);
+        check(responses.fractions[ref] == shares[i], "four-family receiving share changed");
+        for (int k = 0; k < 3; ++k) {
+          const auto position = peer_points[k * responses.capacity + ref] +
+                                peer_points[(3 + k) * responses.capacity + ref];
+          const auto expected_word = i == organizer ? 0 : expected[pose][1 + i][k];
+          check(word(position) == expected_word, "four-family peer centre word differed");
+        }
+      }
+    };
+    check_centres();
+    Parameters64 parameters;
+    parameters.dt = 0;
+    const auto tick = h.tick_prepared(h.prepared_storage().generation, parameters);
+    check(tick.status == TickStatus::Ok && tick.completed_ticks == 1 &&
+          h.demand().centroids_recomputed == 1, "four-family native reduction tick failed");
+    check_centres();
+    std::cout << "four-family position words at " << (19785 + pose)
+              << " preserved the inclusive and peer centres through admission and tick\n";
+  }
+}
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -875,10 +996,19 @@ int main(int argc, char **argv) {
     engine::InstanceSettings settings;
     settings.read_environment = false;
     settings.cpu_threads = 2;
-    settings.cuda = argc == 2 && std::string_view(argv[1]) == "--cuda";
-    check(argc == 1 || settings.cuda, "expected --cuda or no arguments");
+    int argument = 1;
+    settings.cuda = argc > argument && std::string_view(argv[argument]) == "--cuda";
+    argument += settings.cuda;
+    const bool parent_range = argc > argument &&
+        std::string_view(argv[argument]) == "--parent-centroid-range";
+    argument += parent_range;
+    check(argc == argument, "expected [--cuda] [--parent-centroid-range]");
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    if (parent_range) {
+      parent_centroid_range(runtime);
+      return 0;
+    }
     rounding_control(runtime);
     weak_movement_control(runtime,RetainedRounding::NearestEven);
     weak_movement_control(runtime,RetainedRounding::Directional);
