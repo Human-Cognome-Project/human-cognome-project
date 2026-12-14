@@ -194,7 +194,7 @@ int main(int argc, char **argv) {
         publication=store.publish(store.prepare(std::move(target),definitions),{});
         const auto reread=store.acquire(publication.selection,consumer,publication.revision);
         try {
-          const std::array<double,9> units{1,2,4,8,16,32,64,128,2};
+          const std::array<double,9> units{1,4,16,64,256,1024,4096,16384,4};
           require(reread.bundle.nodes.size()==units.size() &&
               reread.bundle.structural_occurrences.size()==expected.size(),
               "published organized recipe size differs");
@@ -245,7 +245,7 @@ int main(int argc, char **argv) {
       require(published.recipe_version == 3 && published.structural_occurrences.size() == paths &&
           published.selections.size() == roots.size() && published.tools.size() == acquired.bundle.tools.size(),
           "published definition or occurrence count differs");
-      require(published.nodes.size()==2 && published.nodes[0].units==1. && published.nodes[1].units==2.,
+      require(published.nodes.size()==2 && published.nodes[0].units==1. && published.nodes[1].units==4.,
           "published catalogue did not bind the default composed scale");
       std::map<warm::ObjectKey, const warm::Tool *> old;
       for (const auto &tool : acquired.bundle.tools) old.emplace(tool.ref.object, &tool);

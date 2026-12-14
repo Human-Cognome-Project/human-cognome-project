@@ -472,7 +472,7 @@ An organizing Warm recipe binds the folded letters, languages, branches,
 families and pinned construct on successive primary nodes. For the
 multilingual probe, the declared floor is the nibble at 1 unit, followed by
 byte, multibyte scalar, folded letter, language, branch, family and construct
-at 2, 4, 8, 16, 32, 64 and 128 units. The ASCII naming binding shares the byte
+at 4, 16, 64, 256, 1,024, 4,096 and 16,384 units. The ASCII naming binding shares the byte
 rung. The folded selection exposes the letter and organizer particles.
 
 Apply [Warm migration 004](../../kernels/database/warm/migrations/004-composed-organizing-frames.sql)
