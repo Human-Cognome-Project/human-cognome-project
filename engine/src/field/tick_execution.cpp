@@ -1158,8 +1158,11 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
     q.numerical_work_bound = add(q.numerical_work_bound, mul(32, p));
     q.numerical_work_bound = add(q.numerical_work_bound, mul(8, mul(lookups, search_steps)));
     if (h_.prepared_->capacity.composed_objects()) {
-      const auto field_differences=add(l[Budget::CascadeReferences],
+      const auto sources = l[Budget::CascadeReferences];
+      // Each field sizes its working unit before the weighted reduction.
+      const auto field_differences=add(mul(2,sources),
           mul(l[Budget::LiveResponses],h_.prepared_->capacity.separates_peers() ? 2 : 1));
+      q.numerical_work_bound = add(q.numerical_work_bound, mul(8, add(n, sources)));
       const auto connector_lookups=mul(mul(2,depth+1),field_differences);
       q.numerical_work_bound=add(q.numerical_work_bound,mul(8,mul(search_steps,connector_lookups)));
     }

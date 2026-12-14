@@ -221,6 +221,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
       b.create_local_store(mass, a.real(b,0));
       PositionReduction reduction(b,a.wide,composed,geometry ? &*geometry : nullptr,
           geometry ? reference_body(b,a.cfg,a.sources,node) : nullptr);
+      reduction.select_working_unit(a.cfg, a.sources, a.ratios, node);
       auto *branch = b.create_if(read(b, a.cfg, cell(b, ChildCount, node)));
       for (int parent = 0; parent < 2; ++parent) {
         auto mode = b.get_if_guard(branch, parent == 1);
@@ -1299,12 +1300,16 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
     charge(refresh_native_work(a.H,spec.node_count,a.P,a.G) +
            8 * out.repair_visits + candidate.focus * 8);
     if (a.separates) charge(a.H+ns+nc);
-    if (a.composed && r.frame_count) {
+    if (a.composed && a.frame_array) {
       charge(16*std::uint64_t(a.H));
       std::uint64_t search_steps=1;
       for (auto rows=r.frame_count;rows;rows>>=1) ++search_steps;
       const auto steps=2*(std::uint64_t(r.frame_depth)+1)*search_steps;
-      const auto paths=out.repair_visits+(a.separates ? ns+nc : 0);
+      // Sizing and reduction each read the source connectors. Peer
+      // returns reuse that unit and walk the recipient's connector once.
+      const auto source_pass = out.repair_visits + (a.separates ? ns : 0);
+      const auto paths = 2 * source_pass + (a.separates ? nc : 0);
+      charge(source_pass * 8);
       charge(paths > UINT64_MAX/steps ? UINT64_MAX : paths*steps);
     }
     r.count = spec.node_count;

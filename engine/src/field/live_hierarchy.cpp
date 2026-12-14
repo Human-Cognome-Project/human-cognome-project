@@ -262,6 +262,44 @@ class PositionReduction {
     }
     if (composed_) scoped_=initial();
   }
+  void select_working_unit(ArgLoadStmt *cfg, ArgLoadStmt *sources,
+                           ArgLoadStmt *shares, Stmt *node) {
+    if (!geometry_) return;
+
+    // Size this field in its shared connector frame. A coarse FP32 probe keeps
+    // even the largest connector words and exact 64-bit shares in range. Its
+    // sum of absolute terms bounds every axis of every ordered subtotal.
+    auto *bound = initial();
+    auto *begin = read(b_, cfg, cell(b_, SourceBegin, node));
+    auto *length = read(b_, cfg, cell(b_, SourceCount, node));
+    {
+      // The first source is the reference and has zero displacement.
+      auto *loop = b_.create_range_for(b_.get_int32(1), length, false, 1, 0, true);
+      auto member = b_.get_loop_guard(loop);
+      auto *row = b_.create_add(begin, b_.get_loop_index(loop));
+      auto *body = read(b_, sources, cell(b_, 0, row));
+      auto *share = b_.create_cast(read(b_, shares, cell(b_, 0, row)), PrimitiveType::f32);
+      const auto delta = geometry_->delta(body, reference_, b_.get_float32(0x1p-126f));
+      auto *extent = b_.create_max(b_.create_abs(delta[0]),
+          b_.create_max(b_.create_abs(delta[1]), b_.create_abs(delta[2])));
+      b_.create_local_store(bound,
+          b_.create_add(b_.create_local_load(bound), b_.create_mul(share, extent)));
+    }
+
+    // Undo the probe's exponent and reserve a bit for peer subtraction.
+    // Choose a power of two so conversion itself does not round normal words.
+    auto *bits = b_.create_bit_cast(b_.create_local_load(bound), PrimitiveType::u32);
+    auto *exponent = b_.create_cast(b_.create_shr(bits, b_.get_uint32(23)), PrimitiveType::i32);
+    auto *shift = b_.create_min(b_.create_max(b_.create_sub(exponent, b_.get_int32(127)),
+                                           b_.get_int32(0)), b_.get_int32(126));
+    const auto power_of_two = [&](Stmt *biased) {
+      return b_.create_bit_cast(b_.create_shl(b_.create_cast(biased, PrimitiveType::u32),
+                                            b_.get_uint32(23)), PrimitiveType::f32);
+    };
+    unit_ = power_of_two(b_.create_add(b_.get_int32(127), shift));
+    inverse_unit_ = power_of_two(b_.create_sub(b_.get_int32(127), shift));
+  }
+
   void add(Stmt *index, const LocalPoint &position, Stmt *mass, Stmt *body = nullptr) {
     {
       auto first=b_.get_if_guard(b_.create_if(b_.create_cmp_eq(index,b_.get_int32(0))),true);
@@ -288,7 +326,7 @@ class PositionReduction {
     return out;
   }
   AxisValues delta_from_origin(const LocalPoint &position, Stmt *body) const {
-    if (geometry_ && body) return geometry_->delta(body, reference_);
+    if (geometry_ && body) return geometry_->delta(body, reference_, inverse_unit_);
     const auto first = origin();
     AxisValues difference{};
     for (int axis = 0; axis < 3; ++axis)
@@ -296,6 +334,9 @@ class PositionReduction {
     return difference;
   }
   bool scoped_geometry() const { return geometry_ != nullptr; }
+  Stmt *base_units(Stmt *offset) const {
+    return unit_ ? b_.create_mul(offset, unit_) : offset;
+  }
   AxisValues sum() const {
     return {b_.create_local_load(sum_[0]),b_.create_local_load(sum_[1]),b_.create_local_load(sum_[2])};
   }
@@ -305,7 +346,7 @@ class PositionReduction {
   LocalPoint at_offset(const LocalPoint &origin, const AxisValues &weighted, Stmt *mass) const {
     auto out=origin;
     for (int k=0;k<3;++k) {
-      auto *relative=b_.create_div(weighted[k],mass);
+      auto *relative=base_units(b_.create_div(weighted[k],mass));
       if (geometry_) out.relative[k]=relative;
       auto *global=b_.create_add(origin.anchor[k],relative);
       out.anchor[k]=global;
@@ -328,6 +369,7 @@ class PositionReduction {
   bool wide_, composed_;
   const ComposedCoordinates *geometry_;
   Stmt *reference_;
+  Stmt *unit_{}, *inverse_unit_{};
   std::array<AllocaStmt *,3> anchor_{}, offset_{}, sum_{};
   AllocaStmt *scoped_{};
 };
@@ -446,7 +488,8 @@ Stmt *return_peer(IRBuilder &b, const Args &a, ArgLoadStmt *peers, Stmt *ref,
           b.create_cmp_ne(local,read(b,peers,cell(b,3+k,ref))));
       write(b,peers,cell(b,3+k,ref),local);
       if (reduction.scoped_geometry()) {
-        auto *relative=b.create_select(has_peer,peer.relative[k],source_delta[k]);
+        auto *relative=b.create_select(has_peer,peer.relative[k],
+                                        reduction.base_units(source_delta[k]));
         mark_nonfinite(b,a.stats,relative,Errors,false);
         changed=b.create_logical_or(changed,
             b.create_cmp_ne(relative,read(b,peers,cell(b,peer_relative_column+k,ref))));
@@ -1223,6 +1266,7 @@ void LiveHierarchy::Impl::prepare_initial_peers() {
     const auto real=PrimitiveType::f32;
     PositionReduction reduction(b,false,a.composed,geometry ? &*geometry : nullptr,
         geometry ? reference_body(b,a.cfg,a.sources,node) : nullptr);
+    reduction.select_working_unit(a.cfg, a.sources, a.ratios, node);
     {
       // Centroid streams use independent fields with a direct source ledger.
       auto *begin=read(b,a.cfg,cell(b,SourceBegin,node));
@@ -1574,6 +1618,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     b.create_local_store(mass, a.real(b,0));
     PositionReduction reduction(b,a.wide,a.composed,geometry ? &*geometry : nullptr,
         geometry ? reference_body(b,a.cfg,a.sources,node) : nullptr);
+    reduction.select_working_unit(a.cfg, a.sources, a.ratios, node);
     auto *branch = b.create_if(read(b, a.cfg, cell(b, ChildCount, node)));
     for (int parent = 0; parent < 2; ++parent) {
       auto mode = b.get_if_guard(branch, parent == 1);

@@ -262,7 +262,9 @@ target_link_libraries(live_hierarchy_test PRIVATE study_assembly membership_fiel
 add_executable(retained_centroid_targets_test tests/retained_centroid_targets_test.cpp)
 target_link_libraries(retained_centroid_targets_test PRIVATE field_core)
 add_test(NAME retained_centroid_targets_cpu COMMAND retained_centroid_targets_test)
-set_tests_properties(retained_centroid_targets_cpu PROPERTIES
+add_test(NAME retained_parent_centroid_range_cpu
+    COMMAND retained_centroid_targets_test --parent-centroid-range)
+set_tests_properties(retained_centroid_targets_cpu retained_parent_centroid_range_cpu PROPERTIES
     ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 300)
 # Observe transfers/initialization and inject installation failures in this test
 # executable only. These mangled names use the Linux Itanium ABI.
@@ -841,8 +843,10 @@ if(HCP_WITH_CUDA_QUALIFICATION)
   add_test(NAME accepted_motion_cuda
       COMMAND cumulative_publication_test --backend cuda --motion-only)
   add_test(NAME retained_centroid_targets_cuda COMMAND retained_centroid_targets_test --cuda)
+  add_test(NAME retained_parent_centroid_range_cuda
+      COMMAND retained_centroid_targets_test --cuda --parent-centroid-range)
   set_tests_properties(native_handoff_cuda weighted_handoff_cuda strict_math_cuda
-      accepted_motion_cuda retained_centroid_targets_cuda
+      accepted_motion_cuda retained_centroid_targets_cuda retained_parent_centroid_range_cuda
       PROPERTIES ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}"
       LABELS "cuda-qualification" RUN_SERIAL TRUE TIMEOUT 900)
 endif()

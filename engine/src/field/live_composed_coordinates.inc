@@ -27,7 +27,7 @@ class ComposedCoordinates {
 
   // Compare two paths up to their first common connector. Subtract connectors
   // at the same depth before adding their difference to the finer terms.
-  AxisValues delta(Stmt *to, Stmt *from) const {
+  AxisValues delta(Stmt *to, Stmt *from, Stmt *inverse_unit = nullptr) const {
     std::array<AllocaStmt *, 3> sum{};
     for (auto &axis : sum) axis=variable(b_.get_float32(0),PrimitiveType::f32);
     {
@@ -77,8 +77,13 @@ class ComposedCoordinates {
           }
         }
         for (int axis = 0; axis < 3; ++axis) {
-          auto *difference = b_.create_sub(b_.create_local_load(term[0][axis]),
-                                           b_.create_local_load(term[1][axis]));
+          Stmt *left = b_.create_local_load(term[0][axis]);
+          Stmt *right = b_.create_local_load(term[1][axis]);
+          if (inverse_unit) {
+            left = b_.create_mul(left, inverse_unit);
+            right = b_.create_mul(right, inverse_unit);
+          }
+          auto *difference = b_.create_sub(left, right);
           b_.create_local_store(sum[axis], b_.create_add(b_.create_local_load(sum[axis]), difference));
         }
       }
