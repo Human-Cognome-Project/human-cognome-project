@@ -2048,12 +2048,14 @@ const LiveResponseInspection &LiveHierarchy::inspect_responses(std::uint64_t lim
   // One fixed dispatch unit, one response evaluation, and one unit per scalar
   // transferred (including padding). This is not an instruction/time bound.
   out.work_required = 1 + a.responses + 16 * std::uint64_t(a.R);
+  out.connector_work = 0;
   if (a.composed && a.frame_count) {
     std::uint64_t search_steps=1;
     for (auto rows=a.frame_count;rows;rows>>=1) ++search_steps;
     const auto steps=2*(std::uint64_t(a.frame_depth)+1)*search_steps;
     const auto room=UINT64_MAX-out.work_required;
-    out.work_required+=a.responses > room/steps ? room : a.responses*steps;
+    out.connector_work=a.responses > room/steps ? room : a.responses*steps;
+    out.work_required+=out.connector_work;
   }
   limit = std::min(limit, a.h.prepared_->capacity.limits()[Budget::CascadeWork]);
   if (limit < out.work_required) {

@@ -43,6 +43,27 @@ test('native response paths preserve sparse identities and exact ratios without 
   for (const c of preferred.execution.comparisons)
     Object.assign(c,{calculation_bits:32,storage_bits:32,fraction_bits:23});
   assert.equal(parseSnapshot(JSON.stringify(preferred)).response_trace.rows[0].kind,'preferred_point');
+  const framed=structuredClone(preferred);
+  Object.assign(framed.response_trace,{work_required:'42',work_used:'42',connector_work:'8'});
+  assert.deepEqual(parseSnapshot(JSON.stringify(framed)).response_trace,framed.response_trace);
+  const oldFramed=structuredClone(framed);
+  delete oldFramed.response_trace.connector_work;
+  validateSnapshot(oldFramed);
+  const badFrame=edit => {const v=structuredClone(framed);edit(v.response_trace);assert.throws(() => validateSnapshot(v));};
+  badFrame(q => q.connector_work='7');
+  badFrame(q => q.connector_work='18446744073709551616');
+  badFrame(q => q.work_limit='41');
+  badFrame(q => q.work_used='41');
+  badFrame(q => q.readback_bytes='336');
+  badFrame(q => Object.assign(q,{work_required:'43',work_used:'43',connector_work:'9'}));
+  badFrame(q => q.rows[0].kind='local');
+  const unframed=structuredClone(f);
+  Object.assign(unframed.response_trace,{work_required:'42',work_used:'42'});
+  assert.throws(() => validateSnapshot(unframed));
+  framed.response_trace.rows[0].kind='pinned_point';
+  validateSnapshot(framed);
+  framed.response_trace.rows[0].parent=11;
+  assert.throws(() => validateSnapshot(framed));
   preferred.response_trace.rows[0].parent=11;assert.throws(() => validateSnapshot(preferred));
   const refused=structuredClone(f);Object.assign(refused.response_trace,{status:'budget_refused',
     work_limit:'33',work_used:'0',readback_bytes:'0',capacity:'0',count:'0',packets:[],rows:[]});
@@ -95,6 +116,23 @@ test('optional typed numerical metadata preserves double detail and rejects cont
   assert.throws(() => validateSnapshot(f));
   f.particles[0].position[0] = Math.fround(precise);
   assert.equal(validateSnapshot(f), f);
+});
+test('composed positions retain a wide projection of native FP32 connectors', () => {
+  const f = fixture(), projected = 1 + 2 ** -24;
+  f.numerics = {profile: 'retained_f32', storage_bits: 32, body_fraction_bits: 22, field_fraction_bits: 23};
+  f.particles[0].position[0] = projected;
+  assert.throws(() => validateSnapshot(f));
+  f.numerics.position_projection = 'composed_frames';
+  assert.equal(parseSnapshot(JSON.stringify(f)).particles[0].position[0], projected);
+  f.particles[0].mass = projected;
+  assert.throws(() => validateSnapshot(f));
+  f.particles[0].mass = 2;
+  f.particles[0].radius = projected;
+  assert.throws(() => validateSnapshot(f));
+  f.particles[0].radius = 0.5;
+  delete f.numerics.position_projection;
+  f.source = {kind: 'retained_warm_to_active', profile: 'retained-composed'};
+  assert.equal(parseSnapshot(JSON.stringify(f)).particles[0].position[0], projected);
 });
 test('stable independent per-level ranges, equal/unknown handling, zero is known', () => {
   const f = fixture(), ranges = rangesFor(f);

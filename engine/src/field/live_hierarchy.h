@@ -33,7 +33,7 @@ struct LiveResponseInspection {
   CascadeStatus status{CascadeStatus::Unready};
   BudgetFailure failure{};
   std::uint64_t generation{}, completed_ticks{}, responses{}, capacity{},
-      work_required{}, work_used{}, readback_bytes{};
+      work_required{}, work_used{}, readback_bytes{}, connector_work{};
   std::array<double, 3> frame_anchor{};
   // Column-major: delta XYZ, recipient XYZ, body mass, source field mass,
   // structural eligibility, normal-or-zero validity. Only responses rows live.

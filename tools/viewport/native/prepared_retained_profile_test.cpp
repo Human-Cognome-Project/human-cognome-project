@@ -535,6 +535,10 @@ void composed_organizers() {
     return result;
   };
   const auto folded=observe();
+  const auto capture=viewport::snapshot(folded,
+      viewport::context(*source,handle,folded.tick,"Composed organizer"));
+  check(capture.at("numerics").at("position_projection")=="composed_frames",
+        "composed capture omitted its coordinate projection");
   const auto upper_record=field_record(folded,GroupKind::Membership,upper);
   const std::map<std::string,std::uint64_t> upper_shares{{id(7),4},{id(9),4}};
   check(shares(folded,upper_record)==upper_shares,"opening doubled a summarized upper share");
@@ -560,6 +564,13 @@ void composed_organizers() {
         "shared glyph, preferred member or exact upper sources differ");
   const auto &responses=expanded.response_trace;
   check(responses.at("status")=="ok","composed response observation refused");
+  const auto trace_count=std::stoull(responses.at("count").get<std::string>());
+  const auto trace_capacity=std::stoull(responses.at("capacity").get<std::string>());
+  const auto connector_work=std::stoull(responses.at("connector_work").get<std::string>());
+  check(connector_work>0 &&
+        std::stoull(responses.at("work_required").get<std::string>())==
+            1+trace_count+16*trace_capacity+connector_work,
+        "composed response trace omitted connector work");
   const auto &rows=responses.at("rows");
   check(std::count_if(rows.begin(),rows.end(),[&](const auto &row) {
     return row.at("body").at("record")==root.record && row.at("kind")=="preferred_point" &&

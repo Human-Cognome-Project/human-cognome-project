@@ -48,6 +48,12 @@ null with the native extraction flag retained; finite extraction does not certif
 positive mass, inverse-power arithmetic or a valid combined target. Exact coincidence
 is retained. Contact is absent from this existing response surface.
 
+A composed snapshot declares `numerics.position_projection: "composed_frames"`.
+Its particle positions materialize the native FP32 connector coordinates in
+double precision for observation. The storage width still describes the native
+records. Earlier composed captures identify this projection through the
+`retained-composed` source profile.
+
 The completed generation, tick and operative-frame anchor must match the same
 snapshot. Native borrowed arrays are copied before optional intent inspection can
 invalidate them. Stale capture metadata is rejected. The browser validates full
@@ -79,9 +85,14 @@ physical operations and the independent intent request continue normally.
 The C++ owner observer can request responses without intent, or both separately.
 Legacy flat sessions report unavailable with null prepared generation.
 
-For native row count N and prepared response capacity R, the existing native
-query charges `1 + N + 16*R`, limited by both the caller and CascadeWork, and
-requests `112*R` readback bytes. A short limit returns `budget_refused` with no
+For native row count N and prepared response capacity R, the native query charges
+`1 + N + 16*R` plus the work of walking any composed connectors. Successful
+captures with a nonzero connector charge include it as `connector_work`. Earlier
+composed captures recorded the charge in the total alone. The reader accepts
+that earlier per-row charge when the capture has a native organizer response
+and a total consistent with the connector walk. The caller limit and CascadeWork
+bound the query. It requests `112*R` readback bytes in either case. A short limit
+returns `budget_refused` with no
 rows, packet table, used work or readback. Old borrowed payload is never copied
 on failure. No general host-serialization time/instruction bound follows: JSON,
 identity maps and detached report allocation remain separately requested observer

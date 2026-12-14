@@ -15,7 +15,8 @@
         "profile": {"enum": ["legacy_f32", "retained_f32", "trial_f64"]},
         "storage_bits": {"enum": [32, 64]},
         "body_fraction_bits": {"type": "integer", "minimum": 0, "maximum": 52},
-        "field_fraction_bits": {"type": "integer", "minimum": 0, "maximum": 52}
+        "field_fraction_bits": {"type": "integer", "minimum": 0, "maximum": 52},
+        "position_projection": {"const": "composed_frames"}
       },
       "oneOf": [
         {"properties": {"profile": {"const": "legacy_f32"}, "storage_bits": {"const": 32}, "body_fraction_bits": {"const": 23}, "field_fraction_bits": {"const": 23}}},
@@ -33,6 +34,7 @@
         "work_limit": {"$ref": "#/$defs/decimal"}, "work_required": {"$ref": "#/$defs/decimal"},
         "work_used": {"$ref": "#/$defs/decimal"}, "readback_bytes": {"$ref": "#/$defs/decimal"},
         "capacity": {"$ref": "#/$defs/decimal"}, "count": {"$ref": "#/$defs/decimal"},
+        "connector_work": {"$ref": "#/$defs/decimal"},
         "packets": {"type": "array", "items": {
           "type": "object", "additionalProperties": false, "required": ["slot", "comparison"],
           "properties": {"slot": {"type": "integer", "minimum": 0}, "comparison": {"$ref": "#/$defs/decimal"}}
@@ -43,7 +45,7 @@
           "properties": {
             "body": {"$ref": "#/$defs/nativeRecord"},
             "child": {"type": "integer", "minimum": 0}, "parent": {"type": "integer", "minimum": 0},
-            "kind": {"enum": ["local", "inherited", "scoped_inherited", "preferred_point"]},
+            "kind": {"enum": ["local", "inherited", "scoped_inherited", "preferred_point", "pinned_point"]},
             "numerator": {"$ref": "#/$defs/decimal"}, "denominator": {"$ref": "#/$defs/decimal"},
             "delta": {"$ref": "#/$defs/extractedPoint"}, "recipient": {"$ref": "#/$defs/extractedPoint"},
             "body_mass": {"type": ["number", "null"]}, "source_mass": {"type": ["number", "null"]},
