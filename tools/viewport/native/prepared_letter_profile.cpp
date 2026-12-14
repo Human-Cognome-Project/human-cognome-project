@@ -911,7 +911,8 @@ assembly::PreparedStudySubmission retained_population_submission(
     limits[Budget::TickWork]=add_extent(Budget::TickWork,limits[Budget::TickWork],
         add_extent(Budget::TickWork,visits,32*reserved_particles));
   }
-  constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
+  const auto mode = composed_organizers ? field::PreparedHierarchyMode::ComposedObjects :
+                                          field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(
       limits,false,profile,mode,motion,profile.retained_float(),response) + 256*1024*1024;
   const auto command_limit = std::max(batch, commands);

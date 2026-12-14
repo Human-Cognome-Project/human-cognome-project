@@ -339,7 +339,7 @@ void Harness::prepare_update_execution() {
         auto fresh = b.get_if_guard(
             b.create_if(b.create_cmp_gt(state, b.get_int32(1))), true);
         auto *command = b.create_sub(state, b.get_int32(2));
-        for (int field = 0; field < (point ? kPositionComponents : kForceX); ++field) {
+        for (int field = 0; field < (point ? particle_components_ : kForceX); ++field) {
           auto *value = read(b, starts, point ? std::vector<Stmt *>{command,b.get_int32(field)}
                                              : cell(b,field,command));
           write(b, particles, cell(b, field, target),
@@ -778,7 +778,8 @@ UpdateResult Harness::stage_current_admission(
     bool bootstrap, const UpdateRef *focus, std::size_t focus_count,
     const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     const PlacementExchangeGroup *exchange_groups, std::size_t exchange_group_count,
-    const FrameAnchor *starts, bool branch_anchor, const std::uint64_t *transfer_counts) {
+    const FrameAnchor *starts, bool branch_anchor, const std::uint64_t *transfer_counts,
+    const ScopedStart *scoped_starts) {
   UpdateResult out;
   if (!prepared_ || !ready_) {
     out.status = UpdateStatus::Unready;
@@ -798,6 +799,7 @@ UpdateResult Harness::stage_current_admission(
   const bool independent = prepared_->capacity.independent_fields();
   if (branch_anchor && (!independent || bootstrap || !commit || starts ||
                         (bodies && (!outgoing || !transfer_counts)))) return out;
+  if (scoped_starts && (!branch_anchor || !prepared_->capacity.composed_objects())) return out;
   if (bootstrap && (prepared_->populated || prepared_->live.references() ||
                     live_hierarchy_installed() || (!independent && !focus_count) ||
                     (focus_count && !focus))) {
@@ -818,7 +820,7 @@ UpdateResult Harness::stage_current_admission(
       : outgoing
       ? placement_->stage_exchange(expected, commands, count, intrinsics, bodies,
                                     outgoing, outgoing_count, placement_work, placement_cells,
-                                    exchange_groups, exchange_group_count,transfer_counts)
+                                    exchange_groups, exchange_group_count,transfer_counts,scoped_starts)
       : placement_->stage(expected, commands, count, intrinsics,
                                          bodies, placement_work, placement_cells,
                                          bootstrap, focus, focus_count);

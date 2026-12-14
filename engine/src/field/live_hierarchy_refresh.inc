@@ -89,7 +89,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
       real, PrimitiveType::i32, real,
       PrimitiveType::i32, PrimitiveType::i32, PrimitiveType::i32,
       PrimitiveType::u64, PrimitiveType::u64, PrimitiveType::i32};
-  const std::array<std::vector<int>, 9> shapes{{{8, H},
+  const std::array<std::vector<int>, 9> shapes{{{packet_rows(composed), H},
                                                 {H},
                                                 {4, H},
                                                 {config_columns(distance), H},
@@ -122,7 +122,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
     }
     write(b, a.selected, {node}, b.create_local_load(sel));
     write(b, a.plan, cell(b, PacketChanged, node), b.get_int32(0));
-    for (int k = 0; k < 8; ++k) {
+    for (int k = 0; k < packet_rows(composed); ++k) {
       auto *v = b.create_local_var(real);
       b.create_local_store(v, a.real(b,0));
       {
@@ -145,13 +145,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
           b.create_if(read(b, a.plan, cell(b, Repair, node))), true);
       auto *mass = b.create_local_var(real);
       b.create_local_store(mass, a.real(b,0));
-      std::array<AllocaStmt *, 3> anchor{}, sum{};
-      for (int k = 0; k < 3; ++k) {
-        anchor[k] = b.create_local_var(real);
-        sum[k] = b.create_local_var(real);
-        b.create_local_store(anchor[k], a.real(b,0));
-        b.create_local_store(sum[k], a.real(b,0));
-      }
+      PositionReduction reduction(b,a.wide,composed);
       auto *branch = b.create_if(read(b, a.cfg, cell(b, ChildCount, node)));
       for (int parent = 0; parent < 2; ++parent) {
         auto mode = b.get_if_guard(branch, parent == 1);
@@ -164,12 +158,12 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         auto member = b.get_loop_guard(members);
         auto *index = b.get_loop_index(members);
         auto *ref = b.create_add(begin, index);
+        LocalPoint position;
         const auto from_body = [&](Stmt *source) {
           std::array<Stmt *, 4> value{};
           auto *body = read(b, a.sources, cell(b, 0, source));
           const bool exact_weight = h.prepared_->capacity.direct_targets() || !a.wide;
-          for (int k = 0; k < (exact_weight ? 3 : 4); ++k) {
-            const int field = k == 3 ? kMass : kPosX + k;
+          const auto body_component=[&](int field) {
             auto *v = b.create_local_var(real);
             auto *state = read(b, a.validation, {body});
             auto *fresh = b.create_if(b.create_cmp_gt(state, b.get_int32(1)));
@@ -179,7 +173,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
               Stmt *x = read(b,a.starts,point
                   ? std::vector<Stmt *>{command,b.get_int32(field)}
                   : cell(b,field,command));
-              if (a.wide && k < 3)
+              if (a.wide && field <= kPosZ)
                 x = publish_position(b, x, h.profile_.body_fraction_bits);
               b.create_local_store(v, b.create_cast(x,real));
             }
@@ -187,8 +181,14 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
               auto no = b.get_if_guard(fresh, false);
               b.create_local_store(v, read(b, a.bodies, cell(b, field, body)));
             }
-            value[k] = b.create_local_load(v);
+            return b.create_local_load(v);
+          };
+          for (int k=0;k<3;++k) {
+            value[k]=position.anchor[k]=body_component(kPosX+k);
+            if (composed) position.offset[k]=body_component(kLocalX+k);
           }
+          if (!exact_weight) value[3]=body_component(kMass);
+          if (composed) position.scoped=body_component(kLocalPosition);
           value[3] = exact_weight
               ? static_cast<Stmt *>(b.create_cast(read(b, a.ratios, cell(b, 0, source)), real))
               : b.create_mul(
@@ -203,6 +203,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         if (parent && !scoped_rows) {
           auto *child = read(b, a.children, {ref});
           auto *slot = read(b, a.selected, {child});
+          if (composed) position=packet_position(b,a.values,child,slot,true);
           for (int k = 0; k < 4; ++k)
             value[k] = read(b, a.values,
                             {b.create_add(b.create_mul(slot, b.get_int32(4)),
@@ -237,29 +238,16 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
           b.create_atomic_or(b.create_external_ptr(a.status, {b.get_int32(0)}),
                              b.get_int32(1));
         }
-        for (int k = 0; k < 3; ++k) {
-          {
-            auto first = b.get_if_guard(
-                b.create_if(b.create_cmp_eq(index, b.get_int32(0))), true);
-            b.create_local_store(anchor[k], value[k]);
-          }
-          b.create_local_store(
-              sum[k],
-              b.create_add(
-                  b.create_local_load(sum[k]),
-                  b.create_mul(
-                      value[3],
-                      b.create_sub(value[k], b.create_local_load(anchor[k])))));
-        }
+        if (!composed) position={{value[0],value[1],value[2]}, {}, nullptr};
+        reduction.add(index,position,value[3]);
         b.create_local_store(mass,
                              b.create_add(b.create_local_load(mass), value[3]));
       }
       std::array<Stmt *, 4> next{};
       next[3] = b.create_local_load(mass);
+      const auto centre=reduction.mean(next[3]);
       for (int k = 0; k < 3; ++k) {
-        auto *trial =
-            b.create_add(b.create_local_load(anchor[k]),
-                         b.create_div(b.create_local_load(sum[k]), next[3]));
+        auto *trial=centre.anchor[k];
         refresh_finite(b, a, trial);
         next[k] = !a.wide ? static_cast<Stmt *>(trial) : b.create_bit_cast(
             b.create_and(b.create_bit_cast(trial, PrimitiveType::u64),
@@ -279,6 +267,15 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
                                    b.get_int32(k)),
                       node})));
       }
+      if (composed) {
+        for (int k=0;k<3;++k) {
+          refresh_finite(b,a,centre.offset[k]);
+          different=b.create_logical_or(different,b.create_cmp_ne(centre.offset[k],
+              read(b,a.values,{packet_row(b,b.create_local_load(sel),8+k),node})));
+        }
+        different=b.create_logical_or(different,b.create_cmp_ne(centre.scoped,
+            read(b,a.values,{packet_row(b,b.create_local_load(sel),11),node})));
+      }
       auto changed = b.get_if_guard(b.create_if(different), true);
       write(b, a.plan, cell(b, PacketChanged, node), b.get_int32(1));
       for (int k = 0; k < 4; ++k) {
@@ -294,12 +291,19 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         for (int slot = 0; slot < 2; ++slot)
           write(b, a.values, cell(b, slot * 4 + k, node), next[k]);
       }
+      if (composed)
+        for (int slot=0;slot<2;++slot) {
+          for (int k=0;k<3;++k)
+            write(b,a.values,cell(b,8+slot*4+k,node),centre.offset[k]);
+          write(b,a.values,cell(b,11+slot*4,node),centre.scoped);
+        }
     }
     auto *field = read(b, a.cfg, cell(b, Field, node));
+    const auto position=packet_position(b,a.values,node,b.create_local_load(sel),composed);
     for (int k = 0; k < 4; ++k)
       write(b, a.derived,
             {b.create_add(field, b.get_int32(k * std::max(G, 1)))},
-            read(b, a.values,
+            k<3 ? common_coordinate(b,position,k) : read(b, a.values,
                  {b.create_add(
                       b.create_mul(b.create_local_load(sel), b.get_int32(4)),
                       b.get_int32(k)),
@@ -328,16 +332,17 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
       {
         auto changed = b.get_if_guard(
             b.create_if(read(b, a.plan, cell(b, PacketChanged, node))), true);
-        for (int k = 0; k < 8; ++k)
+        for (int k = 0; k < packet_rows(composed); ++k)
           write(b, a.live, cell(b, k, node),
                 read(b, a.values, cell(b, k, node)));
         write(b, a.selector, {node}, read(b, a.selected, {node}));
         auto *sel = read(b, a.selected, {node});
+        const auto position=packet_position(b,a.values,node,sel,composed);
         for (int k = 0; k < 4; ++k) {
           write(b, a.history, cell(b, k, node),
                 read(b, a.previous, cell(b, k, node)));
           write(b, a.groups, cell(b, k, field),
-                read(b, a.values,
+                k<3 ? common_coordinate(b,position,k) : read(b, a.values,
                      {b.create_add(b.create_mul(sel, b.get_int32(4)),
                                    b.get_int32(k)),
                       node}));
@@ -364,7 +369,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
     }
     {
       auto no = b.get_if_guard(present, false);
-      for (int k = 0; k < 8; ++k)
+      for (int k = 0; k < packet_rows(composed); ++k)
         write(b, a.live, cell(b, k, node), a.real(b,0));
       for (int k = 0; k < 4; ++k)
         write(b, a.history, cell(b, k, node), a.real(b,0));

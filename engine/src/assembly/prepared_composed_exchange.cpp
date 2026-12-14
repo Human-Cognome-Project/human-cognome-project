@@ -2,9 +2,11 @@
 #include "assembly/projection_access.h"
 #include "field/cascade_source.h"
 #include "field/prepared_storage.h"
+#include "engine/transfer.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <map>
 
 namespace assembly::detail {
@@ -122,6 +124,104 @@ Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entr
   }
   return transfers;
 }
+}
+
+std::optional<std::size_t> PreparedStudyOwner::stage_composed_geometry(std::uint64_t entry,
+    const StructuralAdmissionPlan &plan, const ReservedVector<UpdateRef> &references,
+    ReservedVector<field::ScopedStart> &starts, DormantOffsets &retiring,
+    ReservedVector<std::size_t> &reopening, PreparationWork &work) {
+  auto &h=harness();
+  if (!h.prepared_storage().capacity.composed_objects()) return 0;
+  const auto &projection=source_->projection_;
+  const auto &rows=ProjectionAccess::rows(projection);
+  const auto first=std::lower_bound(rows.begin(),rows.end(),entry,[&](const auto &row,auto value) {
+    work.charge(1);
+    return row.source.entry<value;
+  });
+  const auto last=std::upper_bound(first,rows.end(),entry,[&](auto value,const auto &row) {
+    work.charge(1);
+    return value<row.source.entry;
+  });
+  const auto begin=std::size_t(first-rows.begin());
+  const auto end=std::size_t(last-rows.begin());
+  const auto find=[&](const auto &set,const warm::OccurrenceId &key) {
+    const auto at=std::lower_bound(set.begin(),set.end(),key,[&](const auto &row,const auto &id) {
+      work.copy_key(row.occurrence); work.copy_key(id);
+      return row.occurrence<id;
+    });
+    return at!=set.end() && work.equal(at->occurrence,key) ? std::size_t(at-set.begin()) : set.size();
+  };
+  struct Transition { std::size_t before, after; };
+  auto indices=table<Transition>(domain_.get(),work,end-begin);
+  bool moves_geometry=false;
+  for (std::size_t i=begin;i<end;++i) {
+    const auto before=find(occurrences_,rows[i].source);
+    const auto after=find(plan.occurrences(),rows[i].source);
+    const bool old=before!=occurrences_.size(), next=after!=plan.occurrences().size();
+    if ((old && !next) || (!old && next && dormant_offsets_.count(i)))
+      moves_geometry=true;
+    indices.push_back({before,after});
+  }
+  if (!moves_geometry) return 0;
+  std::size_t bytes=0;
+  if (h.path_==field::HostPath::BulkCopy) {
+    bytes=h.particle_values_.bytes();
+    work.charge(bytes);
+    h.runtime_->synchronize();
+    engine::readback(*h.particle_array_,h.particle_values_.data(),bytes);
+  }
+  const auto read=[&](std::size_t index) {
+    const int slot=bodies_[index].record;
+    field::ScopedStart result;
+    for (int k=0;k<3;++k) {
+      result.anchor[k]=h.particle(field::kPosX+k,slot);
+      result.offset[k]=h.particle(field::kLocalX+k,slot);
+    }
+    result.established=true;
+    return result;
+  };
+  auto before_positions=table<field::ScopedStart>(domain_.get(),work,end-begin);
+  auto after_positions=table<field::ScopedStart>(domain_.get(),work,end-begin);
+  const auto from_parent=[&](const auto &positions,std::optional<std::uint32_t> parent) {
+    if (!parent) return field::ScopedStart{};
+    require_mapping(*parent>=begin && *parent-begin<positions.size());
+    return positions[*parent-begin];
+  };
+  for (std::size_t i=begin;i<end;++i) {
+    work.charge(1);
+    const auto parent=ProjectionAccess::composition(projection,i).parent;
+    const auto [old,next]=indices[i-begin];
+    const bool existing=old!=occurrences_.size(), selected=next!=plan.occurrences().size();
+    const auto saved=dormant_offsets_.find(i);
+    const auto old_parent=from_parent(before_positions,parent);
+    const auto next_parent=from_parent(after_positions,parent);
+    auto before=existing ? read(old) : old_parent;
+    auto after=existing && selected ? before : next_parent;
+    if (saved!=dormant_offsets_.end() && !existing) {
+      for (int k=0;k<3;++k) {
+        before.offset[k]+=saved->second[k];
+        after.offset[k]+=saved->second[k];
+      }
+      if (selected && after.established) {
+        const auto command=references[next].command;
+        require_mapping(command>=0 && std::size_t(command)<starts.size());
+        starts[command]=after;
+        reopening.push_back(i);
+      }
+    }
+    if (existing && !selected && old_parent.established) {
+      LocalOffset offset{};
+      for (int k=0;k<3;++k) {
+        offset[k]=(before.anchor[k]-old_parent.anchor[k])+(before.offset[k]-old_parent.offset[k]);
+        if (!std::isfinite(offset[k])) return {};
+      }
+      work.charge(sizeof(DormantOffsets::value_type));
+      retiring.emplace(i,offset);
+    }
+    before_positions.push_back(before);
+    after_positions.push_back(after);
+  }
+  return bytes;
 }
 
 PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
@@ -485,8 +585,18 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     const field::LiveRefreshSpec hierarchy{nodes.data(),nodes.size(),nullptr,0,
         contributions.data(),contributions.size(),false,organizers.data(),organizers.size(),
         frames.data(),frames.size(),recipients.data(),recipients.size()};
+    DormantOffsets retiring(std::less<>{},dormant_offsets_.get_allocator());
+    auto reopening=table<std::size_t>(domain,work,s.capacity.composed_objects() ? groups.size() : 0);
+    auto restored=table<field::ScopedStart>(domain,work,s.capacity.composed_objects() ? groups.size() : 0);
+    restored.resize(s.capacity.composed_objects() ? groups.size() : 0);
+    const auto geometry_readback=stage_composed_geometry(request.entry,plan,body_refs,
+        restored,retiring,reopening,work);
     out.preparation=work.result();
     out.preparation_ms=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
+    if (!geometry_readback) {
+      out.publication.status=UpdateStatus::InvalidNumerics;
+      return out;
+    }
     const auto tick=s.completed_ticks;
     committing=true;
     out.publication=harness().stage_current_admission(generation_,commands.data(),commands.size(),
@@ -494,7 +604,9 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
         request.hierarchy_work,true,false,focus.empty()?&empty_focus:focus.data(),focus.size(),
         anchors.empty()?nullptr:anchors.data(),anchors.size(),
         groups.empty()?nullptr:groups.data(),groups.size(),nullptr,true,
-        weights.empty()?nullptr:weights.data());
+        weights.empty()?nullptr:weights.data(),reopening.empty()?nullptr:restored.data());
+    out.publication.readback_bytes+=*geometry_readback;
+    out.publication.synchronizations+=*geometry_readback!=0;
     if (out.publication.status==UpdateStatus::Ok) {
       require_mapping(s.failure_point!=7 && s.completed_ticks==tick &&
                       s.generation==out.publication.generation);
@@ -518,6 +630,9 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       occurrences_.swap(plan.occurrences_);
       field_sources_.swap(plan.fields_);
       source_.swap(next);
+      for (const auto index : reopening) dormant_offsets_.erase(index);
+      for (const auto &row : retiring) dormant_offsets_.erase(row.first);
+      dormant_offsets_.merge(retiring);
       generation_=out.publication.generation;
       require_mapping(ready());
     }

@@ -596,6 +596,79 @@ void composed_organizers() {
   std::cout << "PASS: composed opening, selective frames, exact upper shares and stable refold\n";
 }
 
+void composed_roundtrip() {
+  using namespace assembly;
+  const auto owner=warm::new_uuid();
+  auto recipe=composed_fixture::single_level_cover(warm::new_uuid(),owner,warm::new_uuid());
+  recipe.selections.front().parts={{7,{}},{7,{0}},{7,{1}}};
+  const auto source=std::make_shared<const ActiveAssembly>(
+      ActiveAssembly::assemble(std::move(recipe),owner,false));
+  for (const auto path : {field::HostPath::CpuDirect,field::HostPath::BulkCopy}) {
+    auto request=viewport::retained_population_submission(source,path,0,{},
+        field::PreparedMotion::DirectTarget,
+        field::NumericalProfile::retained(field::RetainedRounding::Directional),{},nullptr,true,
+        field::RetainedResponse::CohesionAndSeparation);
+    auto &restart=request.restart.emplace();
+    for (const auto &body : request.bindings.bodies) {
+      const auto &id=body.occurrence.source;
+      const auto x=id.path.empty() ? 5. : id.path.front()==0 ? 4. : 6.;
+      restart.positions.push_back({id,body.definition,1.,{x,0,0}});
+    }
+    engine::InstanceSettings settings;
+    settings.read_environment=false;
+    settings.cpu_threads=2;
+    ActiveSession session(settings);
+    const auto submitted=session.submit_prepared(std::move(request),owner);
+    check(submitted.handle.has_value(),"composed geometry setup failed");
+    const auto handle=*submitted.handle;
+    const auto inspect=[&] {
+      return viewport::observe(session,owner,handle,{},viewport::ResponseRequest{1000000});
+    };
+    const auto initial=inspect();
+    const auto x=[](const auto &state,std::size_t rank) {
+      return state.report.particle_value(state.body_records.at(rank).record);
+    };
+    check(x(initial,1)==4 && x(initial,2)==6,"expected distinct accepted constituent positions");
+
+    PreparedComposedEdit edit{7,*initial.prepared_generation,{}};
+    check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
+          "composed geometry fold failed");
+    const auto folded=inspect();
+    check(folded.body_records.size()==1 && x(folded,0)==5,
+          "fold did not keep the organizer at its accepted position");
+    edit.expected_generation=*folded.prepared_generation;
+    edit.paths={{},{0},{1}};
+    edit.placement_work=1;
+    check(session.exchange_composed(handle,owner,edit).publication.status==
+          field::UpdateStatus::CapacityExhausted,"constrained reopen must refuse placement");
+    check(inspect().prepared_generation==folded.prepared_generation,
+          "refused reopening changed the accepted geometry generation");
+    edit.placement_work=UINT64_MAX;
+    check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
+          "reopen after a placement refusal failed");
+    const auto reopened=inspect();
+    check(reopened.tick==0 && x(reopened,1)==4 && x(reopened,2)==6,
+          "reopen lost the distinct constituent positions");
+    const auto inputs=[](const auto &state) {
+      std::vector<std::tuple<int,std::string,std::string,std::array<float,3>>> result;
+      for (const auto &row : state.response_trace.at("rows")) {
+        const auto &body=row.at("body").at("record");
+        int rank=0;
+        while (state.body_records.at(rank).record!=body) ++rank;
+        result.emplace_back(rank,row.at("kind").template get<std::string>(),
+            row.at("numerator").template get<std::string>(),
+            row.at("delta").template get<std::array<float,3>>());
+      }
+      std::sort(result.begin(),result.end());
+      return result;
+    };
+    check(inputs(initial)==inputs(reopened),"native response lost the reopened geometry");
+    const auto step=session.tick_prepared(handle,owner,{});
+    check(step.status==field::TickStatus::Ok && step.positions && step.positions->changed,
+          "the reopened local positions were not used in the ordinary tick");
+  }
+}
+
 void composed_construct(bool cuda) {
   using namespace assembly;
   const auto owner=warm::new_uuid(), author=warm::new_uuid(), epoch=warm::new_uuid();
@@ -800,6 +873,7 @@ int main(int argc, char **argv) {
     }
     if (argc==2 && std::string_view(argv[1])=="--composed-organizers") {
       composed_organizers();
+      composed_roundtrip();
       return 0;
     }
     if (argc==2 && std::string_view(argv[1])=="--composed-construct") {

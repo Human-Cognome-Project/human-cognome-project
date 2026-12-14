@@ -146,6 +146,7 @@ PreparedStudyOwner::PreparedStudyOwner(field::Harness &h,
       fields_(ReservationAllocator<engine::RecordHandle>(domain.get())),
       scales_(ReservationAllocator<ScaleBinding>(domain.get())),
       composed_layout_(ReservationAllocator<AdmissionLayout>(domain.get())),
+      dormant_offsets_(std::less<>{},DormantOffsets::allocator_type(domain.get())),
       composed_focus_(ReservationAllocator<FieldKey>(domain.get())),
       occurrences_(ReservationAllocator<AdmissionOccurrenceCommand>(domain.get())),
       field_sources_(ReservationAllocator<AdmissionFieldCommand>(domain.get())),
@@ -347,6 +348,7 @@ ActiveReport PreparedStudyOwner::report(const warm::Uuid &authorization,
     out.determined64 = harness().determined64();
   } else {
     out.particles = harness().particle_data;
+    out.local_coordinates = harness().prepared_storage().capacity.composed_objects();
     out.groups = harness().group_data;
     out.determined = harness().determined();
   }

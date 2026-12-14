@@ -83,8 +83,8 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
                r.determined64.empty()),
        "viewport: mixed numeric report containers");
   need((wide ? r.particles64.size() : r.particles.size()) ==
-               std::size_t(r.direct_targets ? field::kPositionComponents :
-                                              field::kParticleFieldCount) *
+               std::size_t(r.local_coordinates ? field::kComposedPositionComponents :
+                   r.direct_targets ? field::kPositionComponents : field::kParticleFieldCount) *
                    std::max(N, std::size_t(1)) &&
            (wide ? r.groups64.size() : r.groups.size()) ==
                std::size_t(field::kGroupFieldCount) *
@@ -131,7 +131,7 @@ Json snapshot(const assembly::ActiveReport &r, const CaptureContext &c) {
          "viewport: invalid exposed occurrence mapping");
     const auto scalar = [&](int f) {
       const auto i = std::size_t(f) * N + o.slot;
-      return number(wide ? r.particles64.at(i) : r.particles.at(i));
+      return number(r.particle_value(i));
     };
     need(v.exact_mass > 0, "viewport: invalid exact occurrence mass");
     const auto &d = c.occurrences.at(std::string(o.id));

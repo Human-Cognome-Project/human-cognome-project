@@ -37,6 +37,8 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
   profile_.validate();
   if (owned_positions_ && !profile.retained_float())
     throw std::invalid_argument("owned position results require retained FP32");
+  if (composed_objects() && !profile.retained_float())
+    throw std::invalid_argument("composed coordinates require retained FP32");
   if (profile.retained_float() && (!independent_fields() || !direct_targets()))
     throw std::invalid_argument("retained FP32 requires independent direct targets");
   if (distance_targets() && !profile.retained_float())
@@ -150,7 +152,8 @@ std::array<DenseShape, 22> PreparedCapacity::numerical_shapes() const {
   const auto p = limits_[Budget::Particles], g = limits_[Budget::Fields],
              e = limits_[Budget::Participation], c = limits_[Budget::Contacts];
   return {
-      {shape("particles", direct_targets() ? kPositionComponents : kParticleFieldCount, p, profile_.bytes()),
+      {shape("particles", composed_objects() ? kComposedPositionComponents :
+          direct_targets() ? kPositionComponents : kParticleFieldCount, p, profile_.bytes()),
        shape("groups", kGroupFieldCount, g, profile_.bytes()),
        shape("edge-floats", kEdgeFloatFieldCount, e),
        shape("edge-integers", kEdgeIntFieldCount, e, sizeof(int)),

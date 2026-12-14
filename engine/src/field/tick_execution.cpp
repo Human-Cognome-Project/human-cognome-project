@@ -311,6 +311,7 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
   const bool live = l[Budget::LiveResponses] != 0;
   const bool point = capacity.direct_targets();
   const bool peers = capacity.separates_peers();
+  const bool composed = capacity.composed_objects();
   const auto add = [&](const char *name, std::uint64_t count,
                        std::size_t bytes) {
     if (count > SIZE_MAX / bytes)
@@ -319,9 +320,10 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
         {name, std::size_t(count), bytes, 1, std::size_t(count) * bytes});
   };
   add("tick-candidate-real",
-      (point ? kPositionComponents * p : (kParticleFieldCount + 1 + 3) * p + 1) +
+      (point ? (composed ? kComposedPositionComponents : kPositionComponents) * p :
+          (kParticleFieldCount + 1 + 3) * p + 1) +
           (kGroupFieldCount + 6) * g + 11 +
-          (live ? 12 * n : 0),
+          (live ? (composed ? 20 : 12) * n : 0),
       profile.bytes());
   add("tick-candidate-flags",
       (point ? 0 : ParticleStateCount * p) + GroupStateCount * g + (live ? n : 0),
@@ -335,7 +337,7 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
     add("tick-geometry-control", 3, sizeof(Geometry));
   }
   if (peers)
-    add("tick-peer-candidate",3*l[Budget::LiveResponses],profile.bytes());
+    add("tick-peer-candidate",(composed ? 6 : 3)*l[Budget::LiveResponses],profile.bytes());
   add("tick-validation", 2, sizeof(std::int64_t));
   if (capacity.owned_positions()) {
     add("tick-position-output", p, sizeof(std::array<std::int32_t,4>));
@@ -404,7 +406,7 @@ TickExecution::TickExecution(Harness &h)
   copies_.reserve((point ? 11 : 21) + h.prepared_->capacity.separates_peers());
   const auto f = h.real_type(), i = PrimitiveType::i32;
   if (h.prepared_->capacity.owned_positions()) {
-    values_[Bodies] = allocate(r,f,2,kPositionComponents,p);
+    values_[Bodies] = allocate(r,f,2,h.particle_components(),p);
     position_work_ = allocate(r,i,2,2,p);
     position_output_.resize(p);
     if (r.on_cuda()) {
@@ -451,11 +453,11 @@ TickExecution::TickExecution(Harness &h)
                         : id == Visits || id == HierarchyCounters
                             ? DataType(PrimitiveType::i64)
                             : DataType(f);
-      add(id, input, nullptr, type, item[2], item[3],
+      add(id, input, nullptr, type, item[2], id==Packets ? input->shape.at(0) : item[3],
           id == HierarchyCounters ? 10 : n);
     }
     if (auto *peers=tree.peer_returns())
-      add(Peers,peers,nullptr,PrimitiveType::f32,2,3,peers->shape.at(1));
+      add(Peers,peers,nullptr,PrimitiveType::f32,2,peers->shape.at(0),peers->shape.at(1));
     hierarchy_ =
         tree.build_kernels(selection_.particles(), selection_.centroids(),
                            bool(position_work_));
@@ -685,6 +687,7 @@ void TickExecution::compile_positions() {
   auto *accepted = array(b,0,f,2), *candidate = array(b,1,f,2);
   auto *rows = array(b,2,i,2), *counts = array(b,3,i), *work = array(b,4,i,2);
   auto *evaluated = b.create_arg_load({5},i,false,0);
+  const bool composed=h_.prepared_->capacity.composed_objects();
   auto *loop = b.create_range_for(b.get_int32(0),evaluated,false,h_.runtime_->cpu_threads());
   {
     auto loop_guard = b.get_loop_guard(loop);
@@ -709,19 +712,32 @@ void TickExecution::compile_positions() {
     {
       auto guard = b.get_if_guard(invalid_branch,false);
       std::array<Stmt *,3> next{};
+      std::array<Stmt *,3> local{};
       Stmt *changed = b.get_int32(0);
       for (int axis=0;axis<3;++axis) {
         const auto index = at(b,axis,body);
         next[axis] = read(b,candidate,index);
         changed = b.create_logical_or(changed,b.create_cmp_ne(
             b.create_bit_cast(next[axis],i),b.create_bit_cast(read(b,accepted,index),i)));
+        if (composed) {
+          const auto fine=at(b,kLocalX+axis,body);
+          local[axis]=read(b,candidate,fine);
+          changed=b.create_logical_or(changed,b.create_cmp_ne(
+              b.create_bit_cast(local[axis],i),b.create_bit_cast(read(b,accepted,fine),i)));
+        }
       }
       auto publish = b.get_if_guard(b.create_if(changed),true);
       auto *row = append();
       write(b,rows,{row,b.get_int32(0)},claim);
       for (int axis=0;axis<3;++axis) {
         write(b,accepted,at(b,axis,body),next[axis]);
-        write(b,rows,{row,b.get_int32(axis+1)},b.create_bit_cast(next[axis],i));
+        Stmt *position=next[axis];
+        if (composed) {
+          write(b,accepted,at(b,kLocalX+axis,body),local[axis]);
+          position=b.create_select(b.create_cmp_ne(local[axis],b.get_float32(0)),
+              b.create_add(position,local[axis]),position);
+        }
+        write(b,rows,{row,b.get_int32(axis+1)},b.create_bit_cast(position,i));
       }
     }
   }
@@ -741,7 +757,7 @@ std::size_t TickExecution::publish_positions(bool enabled) {
   auto &ctx = call.get();
   if (!ctx.prepared) {
     const int p = int(position_output_.size());
-    h_.bind(ctx,0,h_.particle_array_.get(),h_.particle_values_,{3,p});
+    h_.bind(ctx,0,h_.particle_array_.get(),h_.particle_values_,{h_.particle_components(),p});
     ctx.set_arg_ndarray({1},*values_[Bodies]);
     if (device_position_output_) {
       ctx.set_arg_ndarray({2},*device_position_output_);
@@ -1007,7 +1023,7 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
       ctx.set_arg_ndarray({entry[0]}, *values_[entry[1]]);
     if (phase != 2 && position_work_) {
       h_.bind(ctx,23,h_.particle_array_.get(),h_.particle_values_,
-              {3,int(position_output_.size())});
+              {h_.particle_components(),int(position_output_.size())});
       ctx.set_arg_ndarray({24},*position_work_);
       if (phase == 0) {
         if (device_position_evaluated_)

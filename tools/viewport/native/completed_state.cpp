@@ -141,6 +141,7 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
   out.report = std::forward<Binding>(binding).mapping;
   auto &r = out.report;
   r.numerical_profile = h.numerical_profile();
+  r.local_coordinates = s.capacity.composed_objects();
   r.frame_anchor = h.frame_anchor();
   r.demand = h.demand();
   r.particles.clear();

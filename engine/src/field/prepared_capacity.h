@@ -85,7 +85,7 @@ struct DenseShape {
 
 enum class PreparedHierarchyMode {
   ExpressedTree, ScopedNibbleBootstrap, ScopedEndpointBootstrap, ScopedCatalogue,
-  CrossLanguageCatalogue, IndependentFields
+  CrossLanguageCatalogue, IndependentFields, ComposedObjects
 };
 enum class PreparedMotion { ForceVelocity, DirectTarget };
 enum class RetainedResponse { CentreOffset, Cohesion, CohesionAndSeparation };
@@ -110,7 +110,10 @@ class PreparedCapacity {
   RetainedResponse retained_response() const { return response_; }
   bool distance_targets() const { return response_ != RetainedResponse::CentreOffset; }
   bool separates_peers() const { return response_ == RetainedResponse::CohesionAndSeparation; }
-  bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }
+  bool composed_objects() const { return hierarchy_ == PreparedHierarchyMode::ComposedObjects; }
+  bool independent_fields() const {
+    return hierarchy_ == PreparedHierarchyMode::IndependentFields || composed_objects();
+  }
   bool direct_targets() const { return motion_ == PreparedMotion::DirectTarget; }
   bool owned_positions() const { return owned_positions_; }
   bool scoped_rows() const {

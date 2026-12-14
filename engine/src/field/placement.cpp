@@ -542,7 +542,8 @@ PlacementResult Placement::check_starts(const PreparedCapacity &capacity, bool b
     return out;
   }
   if (work==UINT64_MAX) work=limits[Budget::PlacementWork];
-  const auto required=(point ? kPositionComponents*bodies :
+  const auto required=(point ? (capacity.composed_objects() ? kComposedPositionComponents :
+      kPositionComponents)*bodies :
       12*std::max(std::uint64_t{1},capacity.initial_command_capacity()))+
       std::uint64_t(bodies)*(8+(independent ? 0 : 4*std::uint64_t(bodies)));
   if (work>limits[Budget::PlacementWork] || required>work) {
@@ -589,8 +590,11 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
   const bool point=s.capacity.direct_targets();
   const bool seed=bootstrap && !positions && s.capacity.independent_fields();
   auto &rows=s.new_row_values;
+  const auto width = h_.particle_components();
   if (!point)
     std::fill(rows.doubles().begin(),rows.doubles().end(),0.);
+  else if (s.capacity.composed_objects())
+    std::fill_n(rows.legacy().begin(), bodies * width, 0.f);
   const auto stride=s.capacity.command_capacity();
   std::minstd_rand spread;
   for (std::size_t i=0; i<bodies; ++i) {
@@ -602,12 +606,12 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
     for (int axis=0; axis<3; ++axis) {
       const double value = seed ? double(spread()-1)/std::minstd_rand::max()-0.5
                                 : positions[i][axis];
-      const auto index=point ? kPositionComponents*i+axis : (kPosX+axis)*stride+in.command;
+      const auto index=point ? width*i+axis : (kPosX+axis)*stride+in.command;
       rows[index] = in.pinned_origin ? 0. : value;
     }
   }
   try {
-    const auto bytes=point ? kPositionComponents*bodies*rows.element_bytes() : rows.bytes();
+    const auto bytes=point ? width*bodies*rows.element_bytes() : rows.bytes();
     engine::upload(*s.new_rows_array,rows.data(),bytes);
     h_.runtime_->synchronize();
     out.upload_bytes=bytes;

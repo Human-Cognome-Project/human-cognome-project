@@ -27,7 +27,13 @@ struct ActiveReport {
   field::NumericalProfile numerical_profile{};
   std::vector<double> particles64, groups64, determined64;
   double particle_value(std::size_t index) const {
-    return numerical_profile.wide() ? particles64.at(index) : particles.at(index);
+    if (numerical_profile.wide()) return particles64.at(index);
+    const auto value=particles.at(index);
+    if (!local_coordinates || index>=std::size_t(prepared.capacity)*field::kPositionComponents)
+      return value;
+    // Materialize only for observation. Native differences use the two FP32
+    // components before adding the origin.
+    return double(value)+particles.at(index+std::size_t(prepared.capacity)*field::kLocalX);
   }
   double group_value(std::size_t index) const {
     return numerical_profile.wide() ? groups64.at(index) : groups.at(index);
@@ -38,7 +44,7 @@ struct ActiveReport {
   std::optional<warm::Exposure> prepared_exposure{};
   std::vector<PreparedRootClone> prepared_clones{};
   int recipe_version{1};
-  bool direct_targets{};
+  bool direct_targets{}, local_coordinates{};
 };
 // Owns all native bindings. Destruction drains work, destroys studies/kernels
 // while their Program is alive, then finalizes it. Logical assemblies/pins are
