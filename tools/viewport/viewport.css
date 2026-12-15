@@ -295,6 +295,9 @@ body:has(#error:not([hidden])) main {
   border-color: var(--accent);
   background: #203a3c;
 }
+#objects button[aria-pressed=false][data-stacked=true] {
+  border-color: #526274;
+}
 #objects small {
   display: block;
   color: var(--muted);
@@ -374,6 +377,9 @@ main.reviewing {
 }
 #hit-path {
   overflow-wrap: anywhere;
+}
+#inspection-actions[hidden], #inspection-scope-label[hidden] {
+  display: none;
 }
 #hit-choices button[data-hit-branch] {
   background: #182c3a;

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {intentDetails} from './model.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {rangesFor, massColour, coloursByParticipant, selectParticles, boundsFor, classifyUpdate, referenceShift, pollInterval, fileStamp, resolveSelection, watchState, defaultPollMs} from './model.mjs';
-import {parseViewportCapture, TailHistory, auraRadius, sphereOverlap, focusKey, hitTree} from './review-model.mjs';
+import {parseViewportCapture, TailHistory, auraRadius, sphereOverlap, focusKey, hitTree, trackKey} from './review-model.mjs';
 import {reviewSelection, reviewHits, reviewEffects, occurrenceName, fieldName} from './review-panel.mjs';
 import {ReviewOverlays, representable} from './review-overlays.mjs';
 
@@ -15,7 +15,8 @@ const reviewOverlays = new ReviewOverlays(scene);
 camera.position.set(5, 4, 7);
 let renderer, controls, snapshot = null, ranges, mesh, drawn = [], selection = null, matched = [];
 let capture = null, documentCapture = null, captureIndex = 0, effects = null, inspectedId = null;
-const flags = new Map(), highlightedFields = new Map(), back = [];
+let inspectionScope = 'occurrence';
+const selectionStack = new Map(), highlightedFields = new Map(), trailTargets = new Map(), back = [];
 let history = new TailHistory();
 const palette = ['#7be0fc', '#ffb77b', '#cbb4fe', '#a9edac', '#fcaecf', '#f3e299'];
 let hits = [], hitBranches, hitPath = [];
@@ -144,7 +145,7 @@ function frame(particles, target = null) {
 function inspect(p) {
   selection = p;
   $('inspection').hidden = !p || capture?.enriched;
-  $('frame-selection').disabled = !p && ![...flags.keys()].some(id => capture?.particles.has(id));
+  $('frame-selection').disabled = !p && ![...selectionStack.keys()].some(id => capture?.particles.has(id));
   $('details').replaceChildren();
   if (p) {
     const binding = snapshot.bindings[p.binding];
@@ -160,11 +161,13 @@ function inspect(p) {
       mesh.getMatrixAt(index, markerMatrix);
       highlight.position.setFromMatrixPosition(markerMatrix);
       highlight.scale.setScalar(markerMatrix.elements[0]);
-      highlight.material.color.set(capture?.enriched && !flags.has(p.id) ? '#b9a9eb' : '#ffffff');
+      highlight.material.color.set(capture?.enriched && !selectionStack.has(p.id) ? '#b9a9eb' : '#ffffff');
     }
   } else highlight.visible = false;
-  for (const button of $('objects').children)
-    button.setAttribute('aria-pressed', String(capture?.enriched ? flags.has(button.dataset.id) : button.dataset.id === p?.id));
+  for (const button of $('objects').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.id === (capture?.enriched ? inspectedId : p?.id)));
+    button.dataset.stacked = String(selectionStack.has(button.dataset.id));
+  }
   render();
 }
 const participantMode = () => $('colour-mode').value === 'participants';
@@ -268,7 +271,7 @@ function updateDisplay(refreshSelection = true) {
       }
       button.append(`${p.label || 'Unlabelled'} · LoD ${p.level}`);
       const small = document.createElement('small'); small.textContent = `${p.id} · ${p.exposure}`;
-      button.append(small); button.addEventListener('click', () => choose([p.id])); $('objects').append(button);
+      button.append(small); button.addEventListener('click', () => inspectOccurrence(p.id)); $('objects').append(button);
     }
   }
   // Re-resolve by occurrence ID: a live update supplies new objects for the same identity.
@@ -277,13 +280,17 @@ function updateDisplay(refreshSelection = true) {
   else inspect(selection ? resolveSelection(matched, selection.id) : null);
   buildMs = performance.now() - start; metrics(); render();
 }
-function choose(ids) {
-  if (!capture.enriched) return inspect(capture.particles.get(ids[0]) ?? null);
+function inspectOccurrence(id) {
+  if (!capture.enriched) return inspect(capture.particles.get(id) ?? null);
+  inspectedId = id ?? null;
+  inspectionScope = 'occurrence';
+  updateReviewSelection();
+}
+function addToStack(ids) {
   for (const id of ids) {
     const object = capture.occurrences.get(id);
-    if (object) flags.set(id, object);
+    if (object?.exposed) selectionStack.set(id, object);
   }
-  inspectedId = ids[0] ?? null;
   updateReviewSelection();
 }
 function rebuildHitTree() {
@@ -291,21 +298,25 @@ function rebuildHitTree() {
   hitBranches = hitTree(capture, hits.filter(id => drawnIds.has(id)));
 }
 function showHits() {
-  hitPath = reviewHits(capture, hitBranches, hitPath, flags, choose, path => {
+  hitPath = reviewHits(capture, hitBranches, hitPath, inspectedId, selectionStack, actions, path => {
     hitPath = path;
     showHits();
     $('hit-count').focus();
   });
 }
+function matchingField(id, target) {
+  const field = capture.fields.get(id);
+  return field && (!target || (field.object === target.object && field.organizer === target.organizer))
+    ? field : null;
+}
 function activeField(id) {
-  const f = capture.fields.get(id), highlight = highlightedFields.get(id);
-  return f && (!highlight || (f.object === highlight.object && f.organizer === highlight.organizer)) ? f : null;
+  return matchingField(id, highlightedFields.get(id));
 }
 const actions = {
-  toggleOccurrence(id) {
-    flags.delete(id); updateReviewSelection();
+  inspectOccurrence, addToStack,
+  removeFromStack(id) {
+    selectionStack.delete(id); updateReviewSelection();
   },
-  inspectOccurrence: id => choose([id]),
   toggleField(id) {
     if (highlightedFields.has(id)) highlightedFields.delete(id);
     else {
@@ -318,11 +329,22 @@ const actions = {
     updateDisplay(false);
   },
   highlighted: id => highlightedFields.has(id),
+  tracking: key => trailTargets.has(key),
+  toggleTrail(target) {
+    const key = trackKey(target);
+    if (trailTargets.has(key)) trailTargets.delete(key);
+    else trailTargets.set(key, target);
+    updateEffects();
+  },
+  stopTrail(key) {
+    trailTargets.delete(key); updateEffects();
+  },
   goTo
 };
 function updateReviewSelection() {
+  if (!selectionStack.size) inspectionScope = 'occurrence';
   inspect(capture.particles.get(inspectedId) ?? null);
-  reviewSelection(capture, flags, inspectedId, actions);
+  reviewSelection(capture, selectionStack, inspectedId, inspectionScope, actions);
   $('review-values').replaceChildren(...[...$('details').children].map(node => node.cloneNode(true)));
   showHits();
   updateEffects();
@@ -352,19 +374,19 @@ function updateEffects() {
   }
   const tailEnabled = $('tail-enabled').checked, lengthText = $('tail-length').value;
   const length = /^[1-9][0-9]*$/.test(lengthText) ? BigInt(lengthText) : 0n;
-  const targets = [...flags].map(([id, object]) => ({kind: 'occurrence', id, label: occurrenceName(object)}));
-  for (const {field} of fields) targets.push({kind: 'field', id: field.comparison, label: fieldName(capture, field)});
-  for (const {id, label} of unavailableFields) targets.push({kind: 'field', id, label, available: false});
+  const targets = [...trailTargets.values()].map(target =>
+    target.kind === 'field' ? {...target, available: !!matchingField(target.id, target)} : target);
   history.update(capture, targets, length, documentCapture.tickOffset);
-  const tails = tailEnabled && length > 0n ? targets.map(target => ({...target, result: history.tail(target, spaceOwner)})) : [];
-  const selected = drawn.filter(p => flags.has(p.id) && p !== selection)
+  const tails = targets.map(target => ({...target, result: history.tail(target, spaceOwner)}));
+  const selected = drawn.filter(p => selectionStack.has(p.id) && p !== selection)
     .map(p => ({point: place(viewPosition(p)), radius: displayRadius(p)}));
   const pinned = drawn.filter(p => capture.occurrences.get(p.id).pinned).map(p => place(viewPosition(p)));
   effects = {fields, unavailableFields, overlaps, targets, tails, threshold, tailEnabled, local: spaceOwner};
   reviewEffects(capture, effects, actions);
-  if (tailEnabled && length <= 0n) $('tail-status').textContent = 'Enter a positive whole number of completed ticks.';
+  $('tail-length').setAttribute('aria-invalid', String(length <= 0n));
+  $('tail-length-note').hidden = length > 0n;
   reviewOverlays.update({fields, overlaps: overlaps.filter(o => o.pair.every(f => f.representable)),
-    tails, pinned, selected, place, units: viewUnits});
+    tails: tailEnabled ? tails : [], pinned, selected, place, units: viewUnits});
   render();
 }
 function noteView() {
@@ -375,7 +397,7 @@ function noteView() {
 }
 function saveView() {
   back.push({units: viewUnits, origin: viewOrigin, reference: [...displayReference], spaceOwner, destination: viewDestination,
-    inspectedId, hits, hitPath, position: camera.position.toArray(), target: controls.target.toArray(),
+    inspectedId, inspectionScope, hits, hitPath, position: camera.position.toArray(), target: controls.target.toArray(),
     quaternion: camera.quaternion.toArray(), near: camera.near, far: camera.far});
 }
 function studySpace() {
@@ -402,7 +424,7 @@ function goTo({kind, id}) {
     frame(particles, [0, 0, 0]);
   } else {
     const object = capture.occurrences.get(id), p = capture.particles.get(id);
-    inspectedId = id;
+    inspectedId = id; inspectionScope = 'occurrence';
     const direct = [...capture.connectors.values()].filter(c => c.parent === id);
     if (direct.length) {
       viewUnits = powerOfTwo(direct.reduce((m, c) => Math.max(m, Math.hypot(...c.offset)), 0));
@@ -442,6 +464,7 @@ function returnView() {
   displayReference = previous.reference;
   shift = referenceShift(displayReference, snapshot.frame.reference);
   inspectedId = previous.inspectedId;
+  inspectionScope = previous.inspectionScope;
   hits = previous.hits.filter(id => capture.particles.has(id));
   hitPath = previous.hitPath;
   camera.position.fromArray(previous.position);
@@ -462,12 +485,13 @@ function replaceSnapshot(nextCapture, keep = false) {
   const fixed = keep ? displayReference : next.frame.reference; // a new capture starts a new display frame
   snapshot = deepFreeze(next); capture = nextCapture; ranges = rangesFor(snapshot);
   if (!sameFocus) {
-    flags.clear(); highlightedFields.clear(); inspectedId = null; history = new TailHistory();
+    selectionStack.clear(); highlightedFields.clear(); trailTargets.clear();
+    inspectedId = null; inspectionScope = 'occurrence'; history = new TailHistory();
     back.length = 0;
   } else {
-    for (const id of flags.keys()) {
+    for (const id of selectionStack.keys()) {
       const object = capture.occurrences.get(id);
-      if (object) flags.set(id, object);
+      if (object) selectionStack.set(id, object);
     }
   }
   if (!keep) {
@@ -660,9 +684,9 @@ $('frame-all').addEventListener('click', () => {
 });
 $('frame-selection').addEventListener('click', () => {
   if (!capture) return;
-  const particles = capture.enriched && flags.size ? [...flags.keys()].map(id => capture.particles.get(id)).filter(Boolean)
-    : selection ? [selection] : [];
+  const particles = [...selectionStack.keys()].map(id => capture.particles.get(id)).filter(Boolean);
   if (particles.length) frame(particles);
+  else if (selection) frame([selection]);
 });
 $('focus').addEventListener('click', () => {
   if (!snapshot) return;
@@ -676,6 +700,10 @@ $('back').addEventListener('click', returnView);
 $('frame-auras').addEventListener('click', frameAuras);
 $('threshold').value = '1';
 for (const id of ['threshold', 'tail-enabled', 'tail-length']) $(id).addEventListener('input', updateEffects);
+$('inspection-scope').addEventListener('change', () => {
+  inspectionScope = $('inspection-scope').value;
+  updateReviewSelection();
+});
 $('tick-view').addEventListener('change', () => {
   captureIndex = Number($('tick-view').value);
   replaceSnapshot(documentCapture.captures[captureIndex], true);
@@ -718,7 +746,7 @@ try {
     hitPath = [];
     if (capture.enriched) rebuildHitTree();
     if (capture.enriched && hits.length > 1) showHits();
-    else choose(hits.slice(0, 1));
+    else inspectOccurrence(hits[0]);
   });
 } catch (e) { error(`WebGL could not start: ${e.message}`); }
 if (hosted && renderer) watchHttp();
@@ -744,12 +772,13 @@ window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snap
   renderer: renderer?.getContext().getParameter(renderer.getContext().VERSION) ?? null}),
   review: () => !capture?.enriched ? null : ({
     tick: String(BigInt(snapshot.capture.tick) + documentCapture.tickOffset),
-    selected: [...flags.keys()], inspected: inspectedId, hits: [...hits], hitPath: [...hitPath],
+    selected: [...selectionStack.keys()], inspected: inspectedId, inspectionScope, hits: [...hits], hitPath: [...hitPath],
     space: spaceOwner, units: viewUnits,
     fields: effects.fields.map(({field, radius, point, representable}) => ({
       id: field.comparison, mass: field.mass, position: field.position, point, radius, representable,
       members: [...field.members]})),
     overlaps: effects.overlaps.map(({ids, kind}) => ({ids, kind})),
+    trailsVisible: effects.tailEnabled,
     tracked: effects.targets.map(target => ({kind: target.kind, id: target.id,
       ticks: history.observations(target).map(s => String(s.tick))})),
     tails: effects.tails.map(({kind, id, result}) => ({kind, id, result: result && {...result,

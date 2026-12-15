@@ -1,4 +1,4 @@
-import {selectionPaths, shortId} from './review-model.mjs';
+import {selectionPaths, shortId, trackKey} from './review-model.mjs';
 
 const $ = id => document.getElementById(id);
 function element(tag, text, className) {
@@ -25,9 +25,24 @@ export function fieldName(capture, field) {
   return `${name} · field ${field.comparison}`;
 }
 
+function trackButton(target, actions) {
+  const control = button('Track trail', () => actions.toggleTrail(target));
+  control.dataset.trailKey = trackKey(target);
+  control.setAttribute('aria-label', `Track trail for ${target.label}`);
+  control.setAttribute('aria-pressed', String(actions.tracking(control.dataset.trailKey)));
+  return control;
+}
+
+function fieldTrail(capture, field, actions) {
+  return trackButton({kind: 'field', id: field.comparison, object: field.object, organizer: field.organizer,
+    label: fieldName(capture, field)}, actions);
+}
+
 function occurrenceEntry(object, actions) {
-  const entry = element('div', occurrenceName(object), 'review-entry');
+  const entry = element('div', null, 'review-entry');
   entry.dataset.occurrence = object.id;
+  entry.append(object.exposed ? button(occurrenceName(object), () => actions.inspectOccurrence(object.id)) :
+    occurrenceName(object));
   entry.append(element('small', `LoD ${object.level} · ${object.pinned ? 'Pinned organizer · ' : ''}${object.exposed ? 'Exposed' : 'Folded'}`));
   if (object.parent) entry.append(element('small', `Component ${object.parent.ordinal} · exact share ${object.parent.exact_share}`));
   if (object.exposed) {
@@ -78,6 +93,7 @@ function definitions(capture, id, actions, ancestors = new Set([id])) {
 
 function fieldEntry(capture, field, selected, actions) {
   const entry = element('div', null, 'review-entry');
+  entry.dataset.fieldEntry = field.comparison;
   const toggle = button(fieldName(capture, field), () => actions.toggleField(field.comparison));
   toggle.dataset.field = field.comparison;
   toggle.setAttribute('aria-pressed', String(actions.highlighted(field.comparison)));
@@ -85,35 +101,56 @@ function fieldEntry(capture, field, selected, actions) {
   if (selected) entry.append(element('small', selected));
   const organizer = capture.occurrences.get(field.organizer);
   entry.append(element('small', organizer ? `Organizer ${occurrenceName(organizer)}` : 'No dedicated organizer reported'));
-  if (field.position) entry.append(button('Go to centre', () => actions.goTo({kind: 'field', id: field.comparison})));
+  const row = element('div', null, 'row');
+  row.append(fieldTrail(capture, field, actions));
+  if (field.position) row.append(button('Go to centre', () => actions.goTo({kind: 'field', id: field.comparison})));
   else entry.append(element('small', 'Centre unavailable'));
+  entry.append(row);
   return entry;
 }
 
-export function reviewSelection(capture, flags, inspectedId, actions) {
-  const inspected = capture.occurrences.get(inspectedId) ?? flags.get(inspectedId);
-  const ids = [...flags.keys()].filter(id => capture.occurrences.has(id));
-  if (!ids.length && capture.occurrences.has(inspectedId)) ids.push(inspectedId);
-  $('selection-count').textContent = flags.size ? `${flags.size} selected` : 'Choose an occurrence.';
+export function reviewSelection(capture, stack, inspectedId, scope, actions) {
+  const inspected = capture.occurrences.get(inspectedId) ?? stack.get(inspectedId);
+  const ids = (scope === 'stack' ? [...stack.keys()] : [inspectedId]).filter(id => capture.occurrences.has(id));
+  $('selection-count').textContent = `Selection stack · ${stack.size}`;
   $('inspection-name').textContent = inspected ? `Inspecting ${occurrenceName(inspected)}` : '';
   $('inspection-name').hidden = !inspected;
-  $('selection-review').hidden = !ids.length;
+  const inspectionActions = $('inspection-actions');
+  inspectionActions.replaceChildren();
+  inspectionActions.hidden = !inspected;
+  if (inspected) {
+    const exposed = capture.particles.has(inspectedId);
+    const add = button(stack.has(inspectedId) ? 'In stack' : 'Add to stack', () => actions.addToStack([inspectedId]));
+    add.id = 'add-to-stack'; add.disabled = stack.has(inspectedId) || !exposed;
+    const track = trackButton({kind: 'occurrence', id: inspectedId, label: occurrenceName(inspected)}, actions);
+    track.id = 'track-occurrence'; track.dataset.targetId = inspectedId;
+    track.disabled = !exposed && !actions.tracking(track.dataset.trailKey);
+    inspectionActions.append(add, track);
+  }
+  $('selection-review').hidden = !ids.length && !stack.size;
+  $('inspection-scope-label').hidden = !stack.size;
+  $('inspection-scope').value = scope;
   for (const name of ['selected-set', 'available-fields', 'meta-stack', 'object-stack', 'contents'])
     $(name).replaceChildren();
-  for (const [id, object] of flags) {
+  for (const [id, object] of stack) {
     const entry = element('div', null, 'review-entry');
+    entry.dataset.stackMember = id;
     const inspect = button(occurrenceName(object), () => actions.inspectOccurrence(id));
     inspect.title = id;
     inspect.setAttribute('aria-pressed', String(id === inspectedId));
-    const remove = button(`Remove ${occurrenceName(object)}`, () => actions.toggleOccurrence(id));
+    const remove = button(`Remove ${occurrenceName(object)}`, () => actions.removeFromStack(id));
     if (!capture.particles.has(id)) entry.append(element('small', 'Pose unavailable at this tick'));
     entry.append(inspect, remove);
     $('selected-set').append(entry);
   }
-  if (!ids.length) return;
+  if (!ids.length) {
+    if (stack.size) $('available-fields').append(element('p', scope === 'stack' ?
+      'Stack details unavailable at this tick.' : 'Choose an occurrence to inspect.', 'muted'));
+    return;
+  }
   const {meta, fields, objects} = selectionPaths(capture, ids);
-  const relation = selected => flags.size < 2 ? '' : selected.size === flags.size
-    ? `Shared by all ${flags.size}` : `For ${[...selected].map(id => '#' + shortId(id)).join(', ')}`;
+  const relation = selected => scope !== 'stack' || stack.size < 2 ? '' : selected.size === stack.size
+    ? `Shared by all ${stack.size}` : `For ${[...selected].map(id => '#' + shortId(id)).join(', ')}`;
   for (const id of ids) {
     const object = capture.occurrences.get(id);
     const branch = occurrenceEntry(object, actions);
@@ -155,7 +192,7 @@ export function reviewSelection(capture, flags, inspectedId, actions) {
     ? 'No field membership reported.' : 'Membership unavailable in this capture.', 'muted'));
 }
 
-export function reviewHits(capture, root, requestedPath, flags, choose, open) {
+export function reviewHits(capture, root, requestedPath, inspectedId, stack, actions, open) {
   const path = [];
   let node = root;
   for (const id of requestedPath) {
@@ -176,11 +213,12 @@ export function reviewHits(capture, root, requestedPath, flags, choose, open) {
   choices.dataset.path = key;
   choices.replaceChildren();
   if (path.length) choices.append(button('Up one organizer', () => open(path.slice(0, -1))));
-  if (count > 1) choices.append(button(`Select ${count.toLocaleString()} hits`, () => choose([...node.ids])));
+  if (count > 1) choices.append(button(`Add ${count.toLocaleString()} hits to stack`, () => actions.addToStack([...node.ids])));
   function hit(id) {
-    const choice = button(occurrenceName(capture.occurrences.get(id)), () => choose([id]));
+    const choice = button(occurrenceName(capture.occurrences.get(id)), () => actions.inspectOccurrence(id));
     choice.dataset.hit = id;
-    choice.setAttribute('aria-pressed', String(flags.has(id)));
+    choice.setAttribute('aria-pressed', String(id === inspectedId));
+    if (stack.has(id)) choice.append(element('small', 'In stack'));
     choices.append(choice);
   }
   if (node.hit) hit(path.at(-1));
@@ -204,7 +242,7 @@ function formatPoint(point) {
 }
 
 export function reviewEffects(capture, effects, actions) {
-  const {fields, unavailableFields, overlaps, threshold, tails, tailEnabled, local} = effects;
+  const {fields, unavailableFields, overlaps, threshold, tails, local} = effects;
   const coefficient = capture.coefficient;
   $('stream-law').textContent = coefficient > 0
     ? `Individual inverse-square stream · r = √(kM/T) · k = ${coefficient}`
@@ -217,6 +255,11 @@ export function reviewEffects(capture, effects, actions) {
   if (local && fields.length) $('overlaps').textContent = 'Use Frame auras to compare field centres in study space.';
   for (const toggle of $('review').querySelectorAll('[data-field]'))
     toggle.setAttribute('aria-pressed', String(actions.highlighted(toggle.dataset.field)));
+  for (const toggle of $('review').querySelectorAll('[data-trail-key]')) {
+    const tracking = actions.tracking(toggle.dataset.trailKey);
+    toggle.setAttribute('aria-pressed', String(tracking));
+    if (toggle.id === 'track-occurrence') toggle.disabled = !capture.particles.has(toggle.dataset.targetId) && !tracking;
+  }
   $('active-fields').replaceChildren();
   if (!fields.length && !unavailableFields.length)
     $('active-fields').append(element('p', 'Choose a membership field to highlight its participants.', 'muted'));
@@ -234,7 +277,7 @@ export function reviewEffects(capture, effects, actions) {
     entry.append(element('strong', fieldName(capture, field)));
     const row = element('div', null, 'row');
     if (field.position) row.append(button('Go to centre', () => actions.goTo({kind: 'field', id: field.comparison})));
-    row.append(button('Remove highlight', () => actions.toggleField(field.comparison)));
+    row.append(fieldTrail(capture, field, actions), button('Remove highlight', () => actions.toggleField(field.comparison)));
     entry.append(row);
     entry.append(element('small', `Source mass ${field.mass ?? 'unavailable'} · ${field.members.size} participants`));
     if (field.position) entry.append(element('small', `◆ Inclusive barycentre ${formatPoint(field.position)}`));
@@ -254,16 +297,20 @@ export function reviewEffects(capture, effects, actions) {
     $('active-fields').append(entry);
   }
   $('tail-status').replaceChildren();
-  if (!tailEnabled) return;
-  if (!tails.length) $('tail-status').append(element('p', 'Choose occurrences or highlight a field.'));
-  for (const {label, result} of tails) {
-    let status = `${label} · Pose unavailable in this frame`;
+  if (!tails.length) $('tail-status').append(element('p', 'Use Track trail on an occurrence or field.', 'muted'));
+  for (const target of tails) {
+    const {kind, id, label, result} = target;
+    const entry = element('div', null, 'review-entry');
+    entry.dataset.trail = id; entry.dataset.trailKind = kind;
+    let status = 'Pose unavailable in this frame';
     if (result) {
       const {tick, recorded, estimate} = result;
-      status = recorded.length ? `${label} · ${recorded.length + 1} recorded poses`
-        : `${label} · Start at tick ${tick}`;
+      status = recorded.length ? `${recorded.length + 1} recorded poses` : `Start at tick ${tick}`;
       if (estimate) status += ` · Estimate from tick ${estimate.previousTick} · ${estimate.elapsed} ticks between samples`;
     }
-    $('tail-status').append(element('p', status));
+    const stop = button('Stop trail', () => actions.stopTrail(trackKey(target)));
+    stop.setAttribute('aria-label', `Stop trail for ${label}`);
+    entry.append(element('strong', label), element('small', status), stop);
+    $('tail-status').append(entry);
   }
 }

@@ -219,12 +219,13 @@ export function selectionPaths(capture, selection) {
     objects: [...objectPaths.values()]};
 }
 
-const trackKey = target => JSON.stringify([target.kind, target.id]);
+export const trackKey = ({kind, id, object, organizer}) => JSON.stringify([kind, id, object, organizer]);
 
 export class TailHistory {
   tracks = new Map();
   timeline = null;
   tick = null;
+  reference = null;
   segment = 0;
   length = 32n;
 
@@ -233,6 +234,7 @@ export class TailHistory {
     const timeline = epoch(capture.snapshot);
     if (timeline !== this.timeline || tick < this.tick) ++this.segment;
     this.timeline = timeline; this.tick = tick;
+    this.reference = capture.snapshot.frame.reference;
     if (length > 0n) this.length = length;
     const keys = new Set(targets.map(trackKey));
     for (const key of this.tracks.keys()) if (!keys.has(key)) this.tracks.delete(key);
@@ -267,10 +269,11 @@ export class TailHistory {
     }).filter(sample => sample.position);
     const latest = positioned.at(-1);
     if (!latest) return null;
-    const current = latest.position;
+    const viewShift = space ? [0, 0, 0] : referenceShift(this.reference, latest.reference);
+    const current = latest.position.map((x, i) => x + viewShift[i]);
     const recorded = positioned.slice(0, -1).map(p => {
       const shift = space ? [0, 0, 0] : referenceShift(latest.reference, p.reference);
-      return {tick: p.tick, segment: p.segment, relative: current.map((x, i) => (p.position[i] - x) + shift[i])};
+      return {tick: p.tick, segment: p.segment, relative: latest.position.map((x, i) => (p.position[i] - x) + shift[i])};
     }).filter(point => coordinates(point.relative));
     const tail = {current, tick: latest.tick, segment: latest.segment, recorded, estimate: null};
     const last = recorded.findLast(p => p.segment === latest.segment);

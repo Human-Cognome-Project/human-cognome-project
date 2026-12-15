@@ -126,8 +126,11 @@ test('tails use completed tick spacing, frame differences and actual recorded po
   changed.particles.delete(id);
   changed.connectors.delete(id);
   changed.snapshot.capture.tick = '9';
+  changed.snapshot.frame.reference = [16, 0, 0];
   history.update(changed, [target], 12n);
   assert.deepEqual(history.observations(target).map(s => s.tick), [0n, 2n, 8n, 8n]);
+  assert.deepEqual(history.tail(target).current, [-12, 0, 0]);
+  assert.equal(history.tail(target).estimate, null);
   changed.particles.set(id, visible);
   changed.snapshot.capture.tick = '10';
   history.update(changed, [target], 12n);

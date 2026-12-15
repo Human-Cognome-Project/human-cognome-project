@@ -141,12 +141,11 @@ come from their own pose. The browser joins field records and exact shares
 within the same completed capture. Standalone snapshots can still be opened.
 
 - Click a stack of marks and open its organizer branches to narrow the hit
-  list. Each branch counts distinct hits. An occurrence on several recorded
-  paths uses the same flag throughout the picker.
-  Inspecting another occurrence keeps the earlier selection flags. Use
-  **Remove** to clear a flag. The meta stack shows organizers and fields,
-  while the object stack and contents show the definitions and occurrences
-  down to the recorded floor.
+  list. Each branch counts distinct hits. Click an occurrence to inspect it
+  and use **Add to stack** to keep it in the selection. An occurrence on
+  several paths has one stack entry. Use **Remove** to clear it. Choose
+  **Selection stack** under **Details for** to inspect the set's common
+  paths, fields and contents.
 - Choose **Participant spread** under **Marker colour** to sample the palette
   evenly across the displayable occurrences of each level in capture order.
   The colours stay with that cohort while filtering and advancing ticks.
@@ -154,16 +153,18 @@ within the same completed capture. Standalone snapshots can still be opened.
 - Choose membership fields to see their captured participants and inclusive
   centres. A diamond marks a field centre and a square marks a pinned
   organizer. **Go to centre** and **Go to space** move the camera. **Back**
-  restores the inspection and camera with the current selection flags.
+  restores the inspection and camera with the current stack and trail choices.
 - Enter a positive minimum displayed strength and choose **Frame auras**.
   Each sphere uses the captured field mass and stream coefficient. A bright
   cap pair or contained sphere marks a three-dimensional intersection.
-- Select an occurrence or highlight a field to start recording its displayed
-  poses. Advance the tick selector or let a watched capture update. The tail
-  draws observed poses in blue and the tick-spaced estimate as a dashed gold
-  line. Length controls the sample window in completed ticks. Deselecting
-  releases that identity's samples. Discontinuous timelines draw as separate
-  segments. Leaving the study focus clears its flags and histories.
+- Use **Track trail** on an inspected occurrence or field to start recording
+  its displayed poses. Advance the tick selector or let a watched capture
+  update. **Show trails** controls drawing while the enabled tracks keep
+  sampling. Observed poses draw in blue and the tick-spaced estimate draws
+  as a dashed gold line. Length controls the sample window in completed
+  ticks. **Stop trail** releases that target's samples from the Motion
+  trails panel. Discontinuous timelines draw as separate segments. Leaving
+  the study focus clears its tracks and histories.
 
 ### Watch a running capture
 

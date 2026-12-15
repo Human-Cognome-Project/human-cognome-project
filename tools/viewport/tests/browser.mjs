@@ -520,20 +520,40 @@ try {
   await page.mouse.click(screen.x, screen.y);
   assert.deepEqual(new Set((await inspection()).hits), new Set([a.id, b.id])); checks++;
   check(!(await state()).drawn.some(p => p.id === organizer.id), 'the picker retains a filtered organizer as a heading');
-  const ticket = (key, id) => page.locator(`#hit-choices [data-${key}="${id}"]`);
-  await ticket('hit-branch', organizer.id).click();
+  const hitButton = (key, id) => page.locator(`#hit-choices [data-${key}="${id}"]`);
+  const objectButton = id => page.locator(`#objects button[data-id="${id}"]`);
+  const enabledTrail = (kind, id) => page.locator(`#tail-status [data-trail-kind="${kind}"][data-trail="${id}"]`);
+  const trailTicks = (state, kind, id) => state.tracked.find(t => t.kind === kind && t.id === id)?.ticks;
+  await hitButton('hit-branch', organizer.id).click();
   check((await page.locator('#hit-count').textContent()).includes('2 of 2'), 'branch counts distinct drawn hits across both paths');
-  check(await ticket('hit', organizer.id).count() === 0 && await ticket('hit', a.id + '/0').count() === 0,
+  check(await hitButton('hit', organizer.id).count() === 0 && await hitButton('hit', a.id + '/0').count() === 0,
     'an organizer heading and folded component cannot be picked as hits');
-  await ticket('hit', a.id).click();
-  await ticket('hit-branch', b.id).click();
-  check(await ticket('hit', a.id).getAttribute('aria-pressed') === 'true', 'aliases use the same selection flag');
-  await ticket('hit', b.id).click();
-  await ticket('hit', b.id).click();
+  await hitButton('hit', a.id).click();
+  check((await inspection()).inspected === a.id && (await inspection()).selected.length === 0,
+    'clicking a drawn hit inspects an occurrence');
+  await hitButton('hit-branch', b.id).click();
+  check(await hitButton('hit', a.id).getAttribute('aria-pressed') === 'true', 'the alias shows the same inspected identity');
+  await hitButton('hit', b.id).click();
+  check((await inspection()).inspected === b.id && (await inspection()).selected.length === 0,
+    'inspecting a second occurrence leaves the stack empty');
+  await hitButton('hit', a.id).click();
+  await page.locator('#add-to-stack').click();
+  check((await inspection()).tracked.length === 0, 'adding an occurrence leaves its trail off');
+  await page.locator('#track-occurrence').click();
+  await hitButton('hit', b.id).click();
+  assert.deepEqual((await inspection()).selected, [a.id]); checks++;
+  await page.locator('#add-to-stack').click();
+  await page.locator('#track-occurrence').click();
   assert.deepEqual((await inspection()).selected, [a.id, b.id]); checks++;
-  check((await inspection()).inspected === b.id, 're-inspecting a flagged occurrence preserves both flags');
+  for (const id of [a.id, b.id]) {
+    assert.deepEqual(trailTicks(await inspection(), 'occurrence', id), ['19785']); checks++;
+  }
+  await page.locator('#inspection-scope').selectOption('stack');
   check((await page.locator('#object-stack').textContent()).includes('Shared definition path'), 'set shows a common definition path');
   check((await page.locator('#contents').textContent()).includes('Folded'), 'declared folded contents are listed');
+  await page.locator('#available-fields [data-field-entry="50"]').getByRole('button', {name: /Track trail/}).click();
+  assert.deepEqual(trailTicks(await inspection(), 'field', '50'), ['19785']); checks++;
+  check((await inspection()).fields.length === 0, 'tracking a field leaves its highlight off');
   await page.locator('#available-fields [data-field="50"]').click();
   check(await page.locator('[data-active-field="50"] [data-member]').count() === 2, 'actual field membership is listed');
   const savedFlags = (await inspection()).selected;
@@ -565,27 +585,47 @@ try {
   await page.mouse.up();
   check(!cameraPoint((await state()).camera.position, beforeAuraOrbit.position) && (await inspection()).overlaps[0].kind === 'lens',
     'aura overlap persists under orbit');
-  await page.locator('#tail-enabled').check();
-  check((await page.locator('#tail-status').textContent()).includes('Start at tick 19785'), 'the tail marks its selected start');
-  await page.locator('#tick-view').selectOption('1');
-  await page.locator('#tick-view').selectOption('2');
-  check((await selectedColours()).every(p => p.baseColour === base.get(p.id)), 'accepted ticks preserve the participant colours');
-  const trail = (await inspection()).tails.find(t => t.id === a.id);
-  check(trail.result.estimate.elapsed === '6' && trail.result.recorded.join() === '19785,19787',
-    'the estimate uses completed tick spacing and retains recorded turns');
-  await page.locator('#search').fill('unmatched');
-  check((await inspection()).tracked.find(t => t.id === a.id).ticks.length === 3,
-    'filtering out a selected occurrence preserves its history');
-  await page.locator('#search').fill('');
+  check((await page.locator('#tail-status').textContent()).includes('Start at tick 19785'), 'each enabled trail marks its start');
   const beforeChange = (await state()).camera;
   await page.locator('[data-active-field="50"]').getByRole('button', {name: 'Go to centre'}).click();
   await page.locator('#selected-set').getByRole('button', {name: 'Remove З · #0'}).click();
+  await page.locator('#search').fill('Organizer');
+  await objectButton(organizer.id).click();
+  check((await inspection()).inspected === organizer.id && (await inspection()).inspectionScope === 'occurrence',
+    'browsing an object switches the detail view to that occurrence');
   await page.locator('#back').click();
-  const tracked = (await inspection()).tracked;
-  check(!tracked.some(t => t.id === a.id) && tracked.find(t => t.id === b.id).ticks.length === 3,
-    'deselect releases only the departed member history');
   assert.equal((await inspection()).inspected, b.id, 'Back restores the inspected occurrence'); checks++;
+  assert.equal((await inspection()).inspectionScope, 'stack', 'Back restores the inspection scope'); checks++;
   assert.deepEqual((await state()).camera, beforeChange, 'Back restores the camera exactly'); checks++;
+  assert.deepEqual((await inspection()).selected, [b.id], 'Back preserves a deliberate stack removal'); checks++;
+  assert.deepEqual(trailTicks(await inspection(), 'occurrence', a.id), ['19785'], 'removing from the stack preserves the trail'); checks++;
+  await objectButton(organizer.id).click();
+  for (const field of [50, 60])
+    await page.locator(`[data-active-field="${field}"]`).getByRole('button', {name: 'Remove highlight'}).click();
+  check((await inspection()).fields.length === 0 && (await state()).drawn.every(p => p.id === organizer.id),
+    'the filter hides the tracked occurrences after highlights are removed');
+  await page.locator('#tail-enabled').uncheck();
+  await page.locator('#tick-view').selectOption('1');
+  const hidden = await inspection();
+  check(!hidden.trailsVisible && hidden.inspected === organizer.id, 'the master switch hides trails during third-object inspection');
+  for (const [kind, id] of [['occurrence', a.id], ['occurrence', b.id], ['field', '50']]) {
+    assert.deepEqual(trailTicks(hidden, kind, id), ['19785', '19787']); checks++;
+  }
+  await enabledTrail('occurrence', a.id).getByRole('button', {name: /Stop trail/}).click();
+  check(trailTicks(await inspection(), 'occurrence', a.id) === undefined, 'stopping a trail away from its target releases its samples');
+  await page.locator('#tail-enabled').check();
+  await page.locator('#tick-view').selectOption('2');
+  const finalTrails = await inspection();
+  const trail = finalTrails.tails.find(t => t.id === b.id);
+  check(trail.result.estimate.elapsed === '6' && trail.result.recorded.join() === '19785,19787',
+    'the remaining occurrence trail advances and estimates from the accepted tick difference');
+  assert.deepEqual(trailTicks(finalTrails, 'field', '50'), ['19785', '19787', '19793']); checks++;
+  await page.locator('#search').fill('');
+  check((await selectedColours()).every(p => p.baseColour === base.get(p.id)), 'accepted ticks preserve the participant colours');
+  await objectButton(a.id).click();
+  await page.locator('#track-occurrence').click();
+  assert.deepEqual(trailTicks(await inspection(), 'occurrence', a.id), ['19793'], 're-enabling a trail starts a new history'); checks++;
+  assert.deepEqual((await inspection()).selected, [b.id]); checks++;
   const newStudy = '97ce2241-3ee0-41c7-9bca-459da1d3ad21';
   await load(JSON.stringify(review).replaceAll(review.captures[0].observation.capture.study, newStudy));
   await page.waitForFunction(study => window.HCPViewport.inspect().snapshot.capture.study === study, newStudy);

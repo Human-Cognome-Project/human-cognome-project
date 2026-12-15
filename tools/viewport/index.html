@@ -50,16 +50,20 @@
           <p id="hit-path" class="muted" hidden></p>
           <div id="hit-choices" class="review-list"></div>
         </div>
-        <p id="selection-count" aria-live="polite">Choose an occurrence.</p>
         <p id="inspection-name" hidden></p>
+        <div id="inspection-actions" class="row" hidden></div>
+        <p id="selection-count" aria-live="polite">Selection stack · 0</p>
         <div id="selected-set" class="review-list"></div>
       </section>
       <section id="selection-review" hidden>
+        <label id="inspection-scope-label" hidden>Details for
+          <select id="inspection-scope"><option value="occurrence">Current occurrence</option><option value="stack">Selection stack</option></select>
+        </label>
         <details open><summary>Membership fields</summary><div id="available-fields" class="review-list"></div></details>
         <details><summary>Meta stack</summary><div id="meta-stack" class="review-list"></div></details>
         <details><summary>Object stack</summary><div id="object-stack" class="review-list"></div></details>
         <details open><summary>Contents</summary><div id="contents" class="review-list"></div></details>
-        <details><summary>Captured occurrence values</summary><dl id="review-values"></dl></details>
+        <details><summary>Current occurrence values</summary><dl id="review-values"></dl></details>
       </section>
       <section>
         <h2>Field highlights</h2>
@@ -70,10 +74,11 @@
         <div id="active-fields" class="review-list"></div>
       </section>
       <section>
-        <h2>Motion tail</h2>
-        <label class="check"><input id="tail-enabled" type="checkbox">Show motion tail</label>
+        <h2>Motion trails</h2>
+        <label class="check"><input id="tail-enabled" type="checkbox" checked>Show trails</label>
         <label>Length in completed ticks<input id="tail-length" type="number" min="1" step="1" value="32"></label>
-        <div id="tail-status" aria-live="polite"></div>
+        <p id="tail-length-note" class="muted" hidden>Enter a positive whole number of completed ticks.</p>
+        <div id="tail-status" class="review-list" aria-live="polite"></div>
       </section>
     </aside>
   </main>
