@@ -120,6 +120,52 @@ loopback. In WSL, use the printed URL in Windows through localhost forwarding.
 to HTTP polling. Stop the server with Ctrl+C in its terminal. The study has
 its own controls and lifecycle.
 
+### Inspect a retained exposure
+
+Issue `inspect` to a paused composed `viewport_live_study`. Its event contains
+the completed observation, native comparison and participation rows, the
+declared occurrence inventory, and exposed parent-local offsets. Take one
+event per pose you want to review and save each as a JSON file. Use the saved
+checkpoint's study tick as the offset when the native session starts at zero.
+
+```sh
+node tools/viewport/export-review.mjs /path/to/review/latest.json 19785 \
+  pose-0.json pose-0.json pose-1.json pose-8.json pose-32.json
+/tmp/hcp-viewport-serve/viewport_serve /path/to/review
+```
+
+The first input supplies the declared inventory. Each following input
+supplies one accepted pose in ascending tick order. Use `-` for the inventory
+input when only older native event files are available. Connector offsets
+come from their own pose. The browser joins field records and exact shares
+within the same completed capture. Standalone snapshots can still be opened.
+
+- Click a stack of marks and open its organizer branches to narrow the hit
+  list. Each branch counts distinct hits. Click an occurrence to inspect it
+  and use **Add to stack** to keep it in the selection. An occurrence on
+  several paths has one stack entry. Use **Remove** to clear it. Choose
+  **Selection stack** under **Details for** to inspect the set's common
+  paths, fields and contents.
+- Choose **Participant spread** under **Marker colour** to sample the palette
+  evenly across the displayable occurrences of each level in capture order.
+  The colours stay with that cohort while filtering and advancing ticks.
+  Field highlights and selection outlines remain available over the base colours.
+- Choose membership fields to see their captured participants and inclusive
+  centres. A diamond marks a field centre and a square marks a pinned
+  organizer. **Go to centre** and **Go to space** move the camera. **Back**
+  restores the inspection and camera with the current stack and trail choices.
+- Enter a positive minimum displayed strength and choose **Frame auras**.
+  Each sphere uses the captured field mass and stream coefficient. A bright
+  cap pair or contained sphere marks a three-dimensional intersection.
+- Use **Track trail** on an inspected occurrence or field to start recording
+  its displayed poses. Advance the tick selector or let a watched capture
+  update. **Show trails** controls drawing while the enabled tracks keep
+  sampling. Observed poses draw in blue and the tick-spaced estimate draws
+  as a dashed gold line. Length controls the sample window in completed
+  ticks. **Stop trail** releases that target's samples from the Motion
+  trails panel. Discontinuous timelines draw as separate segments. Leaving
+  the study focus clears its tracks and histories.
+
 ### Watch a running capture
 
 **Accepted and merged in #159 on 2026-10-21.** A running native capture can write

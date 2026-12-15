@@ -9,7 +9,7 @@ namespace {
 enum class Preset { EditableEnglish, WholeFieldEnglish, UnicodeI, Retained };
 void help() {
   std::cout << "viewport_live_study [--dt X] [--pace-ms MS] [--paused] [--threads N] [--direct | --cuda] [--whole-field | --unicode-i | --retained] [--letter ADDRESS] [--exposure aggregate|parts] [--focus-byte ADDRESS] [--composed-surface FILE] [--load FILE] [--response-work-limit N] [--commands FILE] [--watch-dir DIR]\n"
-      "Commands: dt [X]; run [MS]; pause; observe; list; add ENTRY [TEMPLATE_ENTRY]; add ENTRY DEFINITION REVISION; remove ENTRY; lod aggregate|parts; tick [N [GEOMETRY_WORK]]; quit\n"
+      "Commands: dt [X]; run [MS]; pause; observe; inspect; list; add ENTRY [TEMPLATE_ENTRY]; add ENTRY DEFINITION REVISION; remove ENTRY; lod aggregate|parts; tick [N [GEOMETRY_WORK]]; quit\n"
       "--dt X sets simulation time per tick (fresh default 1). dt X changes subsequent ticks.\n"
       "--pace-ms MS starts a paced run (1..86400000 ms). Interactive terminals start at 250 ms by default.\n"
       "--paused starts in step mode. Scripts and pipes start paused unless --pace-ms is given.\n"
@@ -32,6 +32,7 @@ void help() {
       "Retained populations publish direct targets.\n"
       "--cuda requests CUDA for ordinary retained FP32 populations with bulk transfers.\n"
       "--watch-dir DIR publishes the latest completed observation for the browser.\n"
+      "inspect exports the current observation, declared folded contents and available connector coordinates.\n"
       "Use lod aggregate or lod parts to exchange their exposure at the current completed tick.\n"
       "With --exposure, --insertion-slots N requests extra initial backing for insert ENTRY TEMPLATE [X Y Z].\n"
       "Every exposed body of the new root enters at the supplied point, which defaults to the origin.\n"

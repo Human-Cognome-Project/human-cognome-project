@@ -194,14 +194,36 @@ export function rangesFor(snapshot) {
   }
   return ranges;
 }
-// A sequential spectrum; numeric RGB is also used directly by the legends.
+// The marker and legend use the same sequential palette.
+const paletteStops = [[70, 100, 170], [32, 139, 163], [108, 190, 122], [250, 225, 70]];
+function paletteColour(t) {
+  const x = Math.max(0, Math.min(1, t)) * (paletteStops.length - 1);
+  const i = Math.min(paletteStops.length - 2, Math.floor(x)), f = x - i;
+  return '#' + paletteStops[i].map((v, c) =>
+    Math.round(v + (paletteStops[i + 1][c] - v) * f).toString(16).padStart(2, '0')).join('');
+}
 export function massColour(mass, range) {
   if (mass == null) return '#9ba4b4';
-  const t = range.min === range.max ? 0.5 : (mass - range.min) / (range.max - range.min);
-  const stops = [[70, 100, 170], [32, 139, 163], [108, 190, 122], [250, 225, 70]];
-  const x = Math.max(0, Math.min(1, t)) * (stops.length - 1);
-  const i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
-  return '#' + stops[i].map((v, c) => Math.round(v + (stops[i + 1][c] - v) * f).toString(16).padStart(2, '0')).join('');
+  return paletteColour(range.min === range.max ? 0.5 : (mass - range.min) / (range.max - range.min));
+}
+export function coloursByParticipant(particles, previous = new Map()) {
+  const levels = new Map();
+  for (const {id, level} of particles) {
+    if (!levels.has(level)) levels.set(level, new Set());
+    levels.get(level).add(id);
+  }
+  const colours = new Map();
+  for (const [level, participants] of levels) {
+    const old = previous.get(level), ids = [...participants];
+    if (old?.size === ids.length && ids.every(id => old.has(id))) {
+      colours.set(level, old);
+    } else {
+      colours.set(level, new Map(ids.map((id, i) =>
+        [id, paletteColour(ids.length === 1 ? 0.5 : i / (ids.length - 1))])));
+    }
+  }
+  return colours.size === previous.size && [...colours].every(([level, values]) => values === previous.get(level))
+    ? previous : colours;
 }
 export function selectParticles(snapshot, {level = '', exposure = '', text = ''} = {}) {
   const needle = text.toLocaleLowerCase();

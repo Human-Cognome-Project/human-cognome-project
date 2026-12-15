@@ -287,6 +287,45 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       }
       result["live_occurrences"].push_back(std::move(row));
     }
+    if (composed && result.at("command") == "inspect") {
+      Json occurrences=Json::array();
+      for (std::size_t i=0;i<active.projected_occurrence_count();++i) {
+        const auto row=active.projected_occurrence(i);
+        if (!row.composition) continue;
+        const auto &binding=*row.composition;
+        const auto notation=labels.find(row.definition.object);
+        Json item{{"id",assembly::occurrence_text(row.key,recipe_version)},
+            {"definition",warm::key(row.definition.object)},{"revision",row.definition.revision.str()},
+            {"node",row.node},{"level_node",binding.level_node},{"units",binding.units},
+            {"exact_mass",std::to_string(binding.exact_mass)},
+            {"label",notation!=labels.end() && notation->second.first==row.definition.revision
+                ? notation->second.second : ""}};
+        if (binding.parent)
+          item["parent"]={{"id",assembly::occurrence_text(binding.parent->occurrence,recipe_version)},
+              {"ordinal",binding.parent->ordinal},{"exact_share",std::to_string(binding.parent->share)}};
+        if (binding.frame && binding.frame->parent)
+          item["organizer"]=assembly::occurrence_text(
+              row.key.study,{*binding.frame->parent,{}});
+        else if (binding.frame) item["pinned"]=true;
+        occurrences.push_back(std::move(item));
+      }
+      const auto &report=state.report;
+      std::map<int,std::string> ids;
+      for (const auto &particle : report.prepared.particles)
+        ids.emplace(particle.occurrence.slot,particle.occurrence.id);
+      Json connectors=Json::array();
+      if (report.local_coordinates && !report.frame_parents.empty())
+        for (const auto &[slot,id] : ids) {
+          const auto parent=report.frame_parents.at(slot);
+          if (parent<0) continue;
+          Json offset=Json::array();
+          for (int axis=0;axis<3;++axis)
+            offset.push_back(report.particles.at(
+                std::size_t(field::kLocalX+axis)*report.prepared.capacity+slot));
+          connectors.push_back({{"id",id},{"parent",ids.at(parent)},{"offset",std::move(offset)}});
+        }
+      result["inspection"]={{"occurrences",std::move(occurrences)},{"connectors",std::move(connectors)}};
+    }
     result["observation"]=viewport::snapshot(state,context);
     if (input.watch_snapshot)
       viewport::write_atomic(*input.watch_snapshot,result.at("observation"),
@@ -414,7 +453,7 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       } else if (command=="pause" && argument.empty()) {
         running=false;
         emit({{"command",command},{"status","ok"}});
-      } else if ((command == "observe" || command == "list") && argument.empty()) {
+      } else if ((command == "observe" || command == "list" || command == "inspect") && argument.empty()) {
         emit({{"command",command},{"status","ok"},{"catalogue",available}});
       } else if ((command == "save" || command == "load") && !argument.empty()) {
         if (!catalogue_ref) throw UsageError("position restart requires a retained warm publication");
