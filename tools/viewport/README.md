@@ -120,6 +120,45 @@ loopback. In WSL, use the printed URL in Windows through localhost forwarding.
 to HTTP polling. Stop the server with Ctrl+C in its terminal. The study has
 its own controls and lifecycle.
 
+### Inspect a retained exposure
+
+Issue `inspect` to a paused composed `viewport_live_study`. Its event contains
+the completed observation, native comparison and participation rows, the
+declared occurrence inventory, and exposed parent-local offsets. Take one
+event per pose you want to review and save each as a JSON file. Use the saved
+checkpoint's study tick as the offset when the native session starts at zero.
+
+```sh
+node tools/viewport/export-review.mjs /path/to/review/latest.json 19785 \
+  pose-0.json pose-0.json pose-1.json pose-8.json pose-32.json
+/tmp/hcp-viewport-serve/viewport_serve /path/to/review
+```
+
+The first input supplies the declared inventory. Each following input
+supplies one accepted pose in ascending tick order. Use `-` for the inventory
+input when only older native event files are available. Connector offsets
+come from their own pose. The browser joins field records and exact shares
+within the same completed capture. Standalone snapshots can still be opened.
+
+- Click a stack of marks and choose an occurrence from the hit list.
+  Inspecting another occurrence keeps the earlier selection flags. Use
+  **Remove** to clear a flag. The meta stack shows organizers and fields,
+  while the object stack and contents show the definitions and occurrences
+  down to the recorded floor.
+- Choose membership fields to see their captured participants and inclusive
+  centres. A diamond marks a field centre and a square marks a pinned
+  organizer. **Go to centre** and **Go to space** move the camera. **Back**
+  restores the inspection and camera with the current selection flags.
+- Enter a positive minimum displayed strength and choose **Frame auras**.
+  Each sphere uses the captured field mass and stream coefficient. A bright
+  cap pair or contained sphere marks a three-dimensional intersection.
+- Select an occurrence or highlight a field to start recording its displayed
+  poses. Advance the tick selector or let a watched capture update. The tail
+  draws observed poses in blue and the tick-spaced estimate as a dashed gold
+  line. Length controls the sample window in completed ticks. Deselecting
+  releases that identity's samples. Discontinuous timelines draw as separate
+  segments. Leaving the study focus clears its flags and histories.
+
 ### Watch a running capture
 
 **Accepted and merged in #159 on 2026-10-21.** A running native capture can write

@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {massColour, rangesFor, boundsFor} from '../model.mjs';
+import {reviewFixture} from './review-fixture.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const snapshotPath = resolve(process.argv[2] || `${root}/examples/letter-study.json`);
@@ -498,7 +499,75 @@ try {
   await wheelPage.clock.runFor(150);
   eased = await wheelPage.evaluate(() => window.HCPViewport.inspect());
   check(Math.abs(eased.displayed_distance - initial) < 1e-10, 'the wheel burst settles to the exact destination');
+  await wheelPage.clock.resume();
   await wheelPage.close();
+
+  const review = reviewFixture(), [a, b] = review.captures[0].observation.particles;
+  const inspection = () => page.evaluate(() => window.HCPViewport.review());
+  await load(review, 'review.json');
+  await page.waitForFunction(() => window.HCPViewport.review()?.tick === '19793');
+  check((await inspection()).tracked.length === 0, 'review loads without starting histories');
+  await page.locator('#tick-view').selectOption('0');
+  await page.locator('#frame-all').click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const {screen} = (await state()).drawn.find(p => p.id === a.id);
+  await page.mouse.click(screen.x, screen.y);
+  check((await inspection()).hits.includes(a.id) && (await inspection()).hits.includes(b.id), 'two coincident marks are individually pickable');
+  await page.locator('#hit-choices [data-hit]').filter({hasText: '#0'}).click();
+  await page.locator('#hit-choices [data-hit]').filter({hasText: '#1'}).click();
+  await page.locator('#hit-choices [data-hit]').filter({hasText: '#1'}).click();
+  assert.deepEqual((await inspection()).selected, [a.id, b.id]); checks++;
+  check((await inspection()).inspected === b.id, 're-inspecting a flagged occurrence preserves both flags');
+  check((await page.locator('#object-stack').textContent()).includes('Shared definition path'), 'set shows a common definition path');
+  check((await page.locator('#contents').textContent()).includes('Folded'), 'declared folded contents are listed');
+  await page.locator('#available-fields [data-field="50"]').click();
+  check(await page.locator('[data-active-field="50"] [data-member]').count() === 2, 'actual field membership is listed');
+  const beforeNavigation = (await state()).camera;
+  await page.locator('[data-active-field="50"]').getByRole('button', {name: 'Go to centre'}).click();
+  await page.locator('#back').click();
+  const restored = (await state()).camera;
+  check(cameraPoint(restored.position, beforeNavigation.position) && cameraPoint(restored.target, beforeNavigation.target),
+    'Back restores the set camera');
+  assert.deepEqual((await inspection()).selected, [a.id, b.id]); checks++;
+  await page.locator('#available-fields [data-field="60"]').click();
+  check((await page.locator('[data-active-field="50"]').textContent()).includes('Shared across 2 highlights'),
+    'overlapping highlights retain shared member identities');
+  await page.locator('#threshold').fill('24');
+  await page.locator('#frame-auras').click();
+  check((await inspection()).overlaps[0].kind === 'lens', 'true 3D aura intersection is a lens');
+  const beforeAuraOrbit = (await state()).camera;
+  const area = await page.locator('canvas').boundingBox();
+  await page.mouse.move(area.x + area.width * 0.6, area.y + area.height * 0.45);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width * 0.6 + 60, area.y + area.height * 0.45 + 30, {steps: 4});
+  await page.mouse.up();
+  check(!cameraPoint((await state()).camera.position, beforeAuraOrbit.position) && (await inspection()).overlaps[0].kind === 'lens',
+    'aura overlap persists under orbit');
+  await page.locator('#tail-enabled').check();
+  check((await page.locator('#tail-status').textContent()).includes('Start at tick 19785'), 'the tail marks its selected start');
+  await page.locator('#tick-view').selectOption('1');
+  await page.locator('#tick-view').selectOption('2');
+  const trail = (await inspection()).tails.find(t => t.id === a.id);
+  check(trail.result.estimate.elapsed === '6' && trail.result.recorded.join() === '19785,19787',
+    'the estimate uses completed tick spacing and retains recorded turns');
+  await page.locator('#search').fill('unmatched');
+  check((await inspection()).tracked.find(t => t.id === a.id).ticks.length === 3,
+    'filtering out a selected occurrence preserves its history');
+  await page.locator('#search').fill('');
+  const beforeChange = (await state()).camera;
+  await page.locator('[data-active-field="50"]').getByRole('button', {name: 'Go to centre'}).click();
+  await page.locator('#selected-set').getByRole('button', {name: 'Remove З · #0'}).click();
+  await page.locator('#back').click();
+  const tracked = (await inspection()).tracked;
+  check(!tracked.some(t => t.id === a.id) && tracked.find(t => t.id === b.id).ticks.length === 3,
+    'deselect releases only the departed member history');
+  assert.equal((await inspection()).inspected, b.id, 'Back restores the inspected occurrence'); checks++;
+  assert.deepEqual((await state()).camera, beforeChange, 'Back restores the camera exactly'); checks++;
+  const newStudy = '97ce2241-3ee0-41c7-9bca-459da1d3ad21';
+  await load(JSON.stringify(review).replaceAll(review.captures[0].observation.capture.study, newStudy));
+  await page.waitForFunction(study => window.HCPViewport.inspect().snapshot.capture.study === study, newStudy);
+  check((await inspection()).tracked.length === 0 && (await inspection()).selected.length === 0,
+    'retiring the focus clears its flags and histories');
 
   check(errors.length === 0, 'no browser exceptions'); check(externalRequests.length === 0, 'no network requests');
   const evidence = {checks, browser: browser.version(), transport: inMemory ? 'in-memory exact page assets, offline browser context' : 'file://, offline browser context',

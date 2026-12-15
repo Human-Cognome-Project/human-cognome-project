@@ -22,7 +22,7 @@
         <div class="row"><button id="pause" type="button" disabled>Pause</button><button id="stop" type="button" disabled>Stop watching</button></div>
         <dl id="live-status"></dl>
       </section>
-      <section><h2>Display filters</h2>
+      <section id="display-filters"><h2>Display filters</h2>
         <label>Conceptual level<select id="level"><option value="">All captured levels</option></select></label>
         <label>Exposure<select id="exposure"><option value="">All exposures</option><option value="aggregate">Aggregate</option><option value="parts">Parts</option><option value="standalone">Standalone</option></select></label>
         <label>Find identity or label<input id="search" type="search" placeholder="Search captured objects" autocomplete="off"></label>
@@ -30,15 +30,47 @@
         <p id="counts" aria-live="polite">0 total · 0 matched · 0 drawable</p><p id="omissions" class="muted"></p>
       </section>
       <section><h2>Relative mass</h2><p class="muted">Linear within each captured level. Ranges stay fixed while filtering.</p><div id="legends"></div></section>
-      <section class="objects"><h2>Objects</h2><p class="muted">Select here or click a sphere.</p><div id="objects" role="list" aria-label="Captured objects"></div></section>
+      <section class="objects"><h2>Objects</h2><div id="objects" role="list" aria-label="Captured objects"></div></section>
       <section><h2>Capture performance</h2><dl id="metrics"></dl><p class="muted">Browser timings are local observation costs, not engine or GPU benchmarks.</p></section>
     </aside>
     <div id="space">
-      <nav aria-label="Camera"><button id="frame-all" disabled>Frame all</button><button id="frame-selection" disabled>Frame selection</button><button id="focus" disabled>Study focus</button><span>Drag to orbit · right-drag to pan · scroll to zoom</span></nav>
+      <nav aria-label="Camera"><button id="back" hidden disabled>Back</button><button id="frame-all" disabled>Frame all</button><button id="frame-selection" disabled>Frame selection</button><button id="focus" disabled>Study focus</button><span>Drag to orbit · right-drag to pan · scroll to zoom</span>
+        <p id="space-note" hidden></p></nav>
       <div id="empty"><span class="eyebrow">NATIVE REPORT → LOCAL CAPTURE</span><h2>See the shape of the data.</h2><p>Open a JSON snapshot to explore its objects,<br>spatial relationships and relative masses.</p><p class="muted">Files stay in this browser. No connection to the engine.</p></div>
       <div id="inspection" hidden><h2>Selected object</h2><dl id="details"></dl></div>
       <footer id="frame-note">Model geometry · local coordinates · display controls only</footer>
     </div>
+    <aside id="review" aria-label="Capture inspection" hidden>
+      <section class="review-top">
+        <h2>Inspect capture</h2>
+        <label id="tick-label" hidden>Completed study tick<select id="tick-view"></select></label>
+        <div id="hit-picker" hidden><p id="hit-count" aria-live="polite"></p><div id="hit-choices" class="review-list"></div></div>
+        <p id="selection-count" aria-live="polite">Choose an occurrence.</p>
+        <p id="inspection-name" hidden></p>
+        <div id="selected-set" class="review-list"></div>
+      </section>
+      <section id="selection-review" hidden>
+        <details open><summary>Membership fields</summary><div id="available-fields" class="review-list"></div></details>
+        <details><summary>Meta stack</summary><div id="meta-stack" class="review-list"></div></details>
+        <details><summary>Object stack</summary><div id="object-stack" class="review-list"></div></details>
+        <details open><summary>Contents</summary><div id="contents" class="review-list"></div></details>
+        <details><summary>Captured occurrence values</summary><dl id="review-values"></dl></details>
+      </section>
+      <section>
+        <h2>Field highlights</h2>
+        <label>Minimum displayed strength <var>T</var><input id="threshold" type="number" min="0" step="any" disabled></label>
+        <p id="stream-law" class="muted"></p>
+        <button id="frame-auras" type="button" disabled>Frame auras</button>
+        <p id="overlaps" aria-live="polite"></p>
+        <div id="active-fields" class="review-list"></div>
+      </section>
+      <section>
+        <h2>Motion tail</h2>
+        <label class="check"><input id="tail-enabled" type="checkbox">Show motion tail</label>
+        <label>Length in completed ticks<input id="tail-length" type="number" min="1" step="1" value="32"></label>
+        <div id="tail-status" aria-live="polite"></div>
+      </section>
+    </aside>
   </main>
 </body>
 </html>
