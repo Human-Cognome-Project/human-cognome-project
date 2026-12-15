@@ -155,17 +155,48 @@ export function reviewSelection(capture, flags, inspectedId, actions) {
     ? 'No field membership reported.' : 'Membership unavailable in this capture.', 'muted'));
 }
 
-export function reviewHits(capture, hits, flags, choose) {
-  $('hit-picker').hidden = !hits.length;
-  $('hit-count').textContent = `${hits.length} ${hits.length === 1 ? 'mark' : 'stacked marks'} under pointer`;
-  $('hit-choices').replaceChildren();
-  if (hits.length > 1) $('hit-choices').append(button('Select all hits', () => choose(hits)));
-  for (const id of hits) {
+export function reviewHits(capture, root, requestedPath, flags, choose, open) {
+  const path = [];
+  let node = root;
+  for (const id of requestedPath) {
+    if (!node.children.has(id)) break;
+    path.push(id);
+    node = node.children.get(id);
+  }
+  const total = root.ids.size, count = node.ids.size;
+  const names = path.map(id => occurrenceName(capture.occurrences.get(id)));
+  $('hit-picker').hidden = !total;
+  $('hit-count').textContent = path.length
+    ? `${count.toLocaleString()} of ${total.toLocaleString()} hits`
+    : `${total.toLocaleString()} ${total === 1 ? 'mark' : 'stacked marks'} under pointer`;
+  $('hit-path').hidden = !path.length;
+  $('hit-path').textContent = names.join(' / ');
+  const choices = $('hit-choices');
+  const key = JSON.stringify(path), scroll = choices.dataset.path === key ? choices.scrollTop : 0;
+  choices.dataset.path = key;
+  choices.replaceChildren();
+  if (path.length) choices.append(button('Up one organizer', () => open(path.slice(0, -1))));
+  if (count > 1) choices.append(button(`Select ${count.toLocaleString()} hits`, () => choose([...node.ids])));
+  function hit(id) {
     const choice = button(occurrenceName(capture.occurrences.get(id)), () => choose([id]));
     choice.dataset.hit = id;
     choice.setAttribute('aria-pressed', String(flags.has(id)));
-    $('hit-choices').append(choice);
+    choices.append(choice);
   }
+  if (node.hit) hit(path.at(-1));
+  for (const [id, child] of node.children) {
+    if (!child.children.size) {
+      hit(id);
+      continue;
+    }
+    const organizer = capture.occurrences.get(id);
+    const choice = button(occurrenceName(organizer), () => open([...path, id]));
+    choice.dataset.hitBranch = id;
+    choice.append(element('small', `${child.ids.size.toLocaleString()} ${child.ids.size === 1 ? 'hit' : 'hits'} · LoD ${organizer.level}`));
+    choices.append(choice);
+  }
+  choices.scrollTop = scroll;
+  return path;
 }
 
 function formatPoint(point) {

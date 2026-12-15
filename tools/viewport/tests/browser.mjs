@@ -502,26 +502,47 @@ try {
   await wheelPage.clock.resume();
   await wheelPage.close();
 
-  const review = reviewFixture(), [a, b] = review.captures[0].observation.particles;
+  const review = reviewFixture(), [a, b, organizer] = review.captures[0].observation.particles;
+  review.inventory.occurrences[0].organizer = b.id;
   const inspection = () => page.evaluate(() => window.HCPViewport.review());
   await load(review, 'review.json');
   await page.waitForFunction(() => window.HCPViewport.review()?.tick === '19793');
   check((await inspection()).tracked.length === 0, 'review loads without starting histories');
   await page.locator('#tick-view').selectOption('0');
+  await page.locator('#colour-mode').selectOption('participants');
+  const base = new Map((await state()).drawn.map(p => [p.id, p.baseColour]));
+  check(new Set(base.values()).size === 3, 'every displayable participant samples its level palette');
+  check(await page.locator('.participant-swatches[data-level="3"] span').count() === 3, 'the legend shows the whole exposed cohort');
+  await page.locator('#search').fill('З');
   await page.locator('#frame-all').click();
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const {screen} = (await state()).drawn.find(p => p.id === a.id);
   await page.mouse.click(screen.x, screen.y);
-  check((await inspection()).hits.includes(a.id) && (await inspection()).hits.includes(b.id), 'two coincident marks are individually pickable');
-  await page.locator('#hit-choices [data-hit]').filter({hasText: '#0'}).click();
-  await page.locator('#hit-choices [data-hit]').filter({hasText: '#1'}).click();
-  await page.locator('#hit-choices [data-hit]').filter({hasText: '#1'}).click();
+  assert.deepEqual(new Set((await inspection()).hits), new Set([a.id, b.id])); checks++;
+  check(!(await state()).drawn.some(p => p.id === organizer.id), 'the picker retains a filtered organizer as a heading');
+  const ticket = (key, id) => page.locator(`#hit-choices [data-${key}="${id}"]`);
+  await ticket('hit-branch', organizer.id).click();
+  check((await page.locator('#hit-count').textContent()).includes('2 of 2'), 'branch counts distinct drawn hits across both paths');
+  check(await ticket('hit', organizer.id).count() === 0 && await ticket('hit', a.id + '/0').count() === 0,
+    'an organizer heading and folded component cannot be picked as hits');
+  await ticket('hit', a.id).click();
+  await ticket('hit-branch', b.id).click();
+  check(await ticket('hit', a.id).getAttribute('aria-pressed') === 'true', 'aliases use the same selection flag');
+  await ticket('hit', b.id).click();
+  await ticket('hit', b.id).click();
   assert.deepEqual((await inspection()).selected, [a.id, b.id]); checks++;
   check((await inspection()).inspected === b.id, 're-inspecting a flagged occurrence preserves both flags');
   check((await page.locator('#object-stack').textContent()).includes('Shared definition path'), 'set shows a common definition path');
   check((await page.locator('#contents').textContent()).includes('Folded'), 'declared folded contents are listed');
   await page.locator('#available-fields [data-field="50"]').click();
   check(await page.locator('[data-active-field="50"] [data-member]').count() === 2, 'actual field membership is listed');
+  const savedFlags = (await inspection()).selected;
+  const selectedColours = () => state().then(value => value.drawn.filter(p => savedFlags.includes(p.id)));
+  check((await selectedColours()).every(p => p.colour !== p.baseColour), 'the field highlight overlays the participant colours');
+  await page.locator('#colour-mode').selectOption('mass');
+  await page.locator('#colour-mode').selectOption('participants');
+  assert.deepEqual((await inspection()).selected, savedFlags); checks++;
+  check((await selectedColours()).every(p => p.baseColour === base.get(p.id)), 'the colour switch preserves the filtered assignments');
   const beforeNavigation = (await state()).camera;
   await page.locator('[data-active-field="50"]').getByRole('button', {name: 'Go to centre'}).click();
   await page.locator('#back').click();
@@ -529,6 +550,7 @@ try {
   check(cameraPoint(restored.position, beforeNavigation.position) && cameraPoint(restored.target, beforeNavigation.target),
     'Back restores the set camera');
   assert.deepEqual((await inspection()).selected, [a.id, b.id]); checks++;
+  assert.deepEqual((await inspection()).hitPath, [organizer.id, b.id]); checks++;
   await page.locator('#available-fields [data-field="60"]').click();
   check((await page.locator('[data-active-field="50"]').textContent()).includes('Shared across 2 highlights'),
     'overlapping highlights retain shared member identities');
@@ -547,6 +569,7 @@ try {
   check((await page.locator('#tail-status').textContent()).includes('Start at tick 19785'), 'the tail marks its selected start');
   await page.locator('#tick-view').selectOption('1');
   await page.locator('#tick-view').selectOption('2');
+  check((await selectedColours()).every(p => p.baseColour === base.get(p.id)), 'accepted ticks preserve the participant colours');
   const trail = (await inspection()).tails.find(t => t.id === a.id);
   check(trail.result.estimate.elapsed === '6' && trail.result.recorded.join() === '19785,19787',
     'the estimate uses completed tick spacing and retains recorded turns');

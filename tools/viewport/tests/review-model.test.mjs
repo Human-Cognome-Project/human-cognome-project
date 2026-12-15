@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseViewportCapture, selectionPaths, TailHistory, auraRadius, sphereOverlap} from '../review-model.mjs';
+import {parseViewportCapture, selectionPaths, TailHistory, auraRadius, sphereOverlap, hitTree} from '../review-model.mjs';
+import {coloursByParticipant, massColour} from '../model.mjs';
 import {reviewFixture} from './review-fixture.mjs';
 
 const parse = data => parseViewportCapture(JSON.stringify(data));
@@ -37,6 +38,48 @@ test('export validation keys field and connector data to the accepted pose', () 
   }), /cycle/);
   reject(raw => raw.captures[2] = raw.captures[1], /ordered completed ticks/);
   assert.equal(parse(reviewFixture().captures[0].observation).captures[0].participationAvailable, false);
+});
+
+test('hit paths count distinct drawn occurrences and omit folded contents', () => {
+  const raw = reviewFixture();
+  const [a, b, ancestor] = raw.captures[0].observation.particles.map(p => p.id);
+  raw.inventory.occurrences[0].organizer = b;
+  const capture = parse(raw).captures[0];
+  // A's declared route also reaches the shared organizer through B's route.
+  const root = hitTree(capture, [a, ancestor, a, a + '/0']);
+  const group = root.children.get(ancestor);
+  assert.deepEqual([...root.ids], [a, ancestor]);
+  assert.deepEqual([...group.ids], [a, ancestor]);
+  assert.equal(group.hit, true);
+  assert.equal(group.children.get(a).hit, true);
+  assert.equal(group.children.get(b).hit, false);
+  assert.equal(group.children.get(b).children.get(a).hit, true);
+  assert.deepEqual([...group.children.get(b).ids], [a]);
+
+  const filtered = hitTree(capture, [a]);
+  assert.deepEqual([...filtered.ids], [a]);
+  assert.equal(filtered.children.get(ancestor).hit, false);
+  assert.equal(filtered.children.get(ancestor).ids.size, 1);
+});
+
+test('participant colours sample each level in order and change only when membership changes', () => {
+  const cohorts = [[6, 4], [4, 20], [7, 1]];
+  const particles = cohorts.flatMap(([level, count]) =>
+    Array.from({length: count}, (_, i) => ({level, id: `${level}/${i}` })));
+  const first = coloursByParticipant([...particles, particles[0]]);
+  for (const [level, count] of cohorts) {
+    const assigned = first.get(level);
+    assert.equal(assigned.size, count);
+    assert.equal(new Set(assigned.values()).size, count);
+    const expected = Array.from({length: count}, (_, i) =>
+      massColour(i, {min: 0, max: count - 1}));
+    assert.deepEqual([...assigned.values()], expected);
+  }
+  assert.equal(coloursByParticipant([...particles].reverse(), first), first);
+  const changed = coloursByParticipant(particles.filter(p => p.id !== '4/10'), first);
+  assert.equal(changed.get(4).size, 19);
+  assert.equal(changed.get(6), first.get(6));
+  assert.equal(changed.get(7), first.get(7));
 });
 
 test('tails use completed tick spacing, frame differences and actual recorded poses', () => {

@@ -372,6 +372,23 @@ main.reviewing {
   max-height: 215px;
   overflow: auto;
 }
+#hit-path {
+  overflow-wrap: anywhere;
+}
+#hit-choices button[data-hit-branch] {
+  background: #182c3a;
+  border-color: #426275;
+}
+.participant-swatches {
+  display: flex;
+  height: 10px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.participant-swatches span {
+  flex: 1;
+}
 #review button {
   padding: 5px 8px;
   font-size: 12px;

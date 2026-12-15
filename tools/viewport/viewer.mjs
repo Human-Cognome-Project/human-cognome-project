@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import {intentDetails} from './model.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {rangesFor, massColour, selectParticles, boundsFor, classifyUpdate, referenceShift, pollInterval, fileStamp, resolveSelection, watchState, defaultPollMs} from './model.mjs';
-import {parseViewportCapture, TailHistory, auraRadius, sphereOverlap, focusKey} from './review-model.mjs';
+import {rangesFor, massColour, coloursByParticipant, selectParticles, boundsFor, classifyUpdate, referenceShift, pollInterval, fileStamp, resolveSelection, watchState, defaultPollMs} from './model.mjs';
+import {parseViewportCapture, TailHistory, auraRadius, sphereOverlap, focusKey, hitTree} from './review-model.mjs';
 import {reviewSelection, reviewHits, reviewEffects, occurrenceName, fieldName} from './review-panel.mjs';
 import {ReviewOverlays, representable} from './review-overlays.mjs';
 
@@ -18,7 +18,8 @@ let capture = null, documentCapture = null, captureIndex = 0, effects = null, in
 const flags = new Map(), highlightedFields = new Map(), back = [];
 let history = new TailHistory();
 const palette = ['#7be0fc', '#ffb77b', '#cbb4fe', '#a9edac', '#fcaecf', '#f3e299'];
-let hits = [];
+let hits = [], hitBranches, hitPath = [];
+let participantColours = new Map();
 let parseMs = 0, buildMs = 0, renderMs = 0, renderQueued = false, loadSerial = 0;
 let wheelStart = null, wheelFactor = null, wheelSettle = 0;
 const wheelSettleMs = 110;
@@ -166,8 +167,32 @@ function inspect(p) {
     button.setAttribute('aria-pressed', String(capture?.enriched ? flags.has(button.dataset.id) : button.dataset.id === p?.id));
   render();
 }
+const participantMode = () => $('colour-mode').value === 'participants';
+const baseColour = p => (participantMode() ? participantColours.get(p.level)?.get(p.id) : null)
+  ?? massColour(p.mass, ranges.get(p.level));
 function legends() {
   $('legends').replaceChildren();
+  const spread = participantMode();
+  $('colour-legend-title').textContent = spread ? 'Participant spread' : 'Relative mass';
+  $('colour-legend-note').textContent = spread ? 'Evenly spaced within each exposed level. Filtering preserves the colours.'
+    : 'Linear within each captured level. Ranges stay fixed while filtering.';
+  if (spread) {
+    for (const [level, colours] of [...participantColours].sort(([a], [b]) => a - b)) {
+      const block = document.createElement('div'); block.className = 'legend';
+      const title = document.createElement('strong');
+      title.textContent = `LoD ${level} · ${colours.size.toLocaleString()} exposed`;
+      const bar = document.createElement('div');
+      bar.className = 'participant-swatches'; bar.dataset.level = level;
+      bar.setAttribute('aria-hidden', 'true');
+      for (const colour of colours.values()) {
+        const swatch = document.createElement('span');
+        swatch.style.backgroundColor = colour;
+        bar.append(swatch);
+      }
+      block.append(title, bar); $('legends').append(block);
+    }
+    return;
+  }
   for (const [level, range] of [...ranges].sort(([a], [b]) => a - b)) {
     const block = document.createElement('div'); block.className = 'legend';
     const title = document.createElement('strong'); title.textContent = `LoD ${level} · ${range.total} captured`;
@@ -199,18 +224,31 @@ function updateDisplay(refreshSelection = true) {
   }
   pointRadius = (capture.enriched ? 0.005 : Math.max(boundsFor(snapshot.particles).radius / 125, 0.0001)) *
     Number($('point-size').value);
-  drawn = [...candidates.values()].filter(p => {
+  const displayable = new Map();
+  for (const p of snapshot.particles) {
     const point = viewPosition(p);
-    return point && representable(place(point)) && Number.isFinite(Math.fround(displayRadius(p)));
-  });
+    if (!point) continue;
+    const position = place(point), radius = displayRadius(p);
+    if (representable(position) && Number.isFinite(Math.fround(radius)))
+      displayable.set(p.id, {particle: p, position, radius});
+  }
+  if (participantMode()) {
+    const colours = coloursByParticipant([...displayable.values()].map(marker => marker.particle), participantColours);
+    if (colours !== participantColours || $('colour-legend-title').textContent !== 'Participant spread') {
+      participantColours = colours; legends();
+    }
+  }
+  drawn = [...candidates.values()].filter(p => displayable.has(p.id));
+  if (capture.enriched) rebuildHitTree();
   if (mesh) { scene.remove(mesh); mesh.dispose(); mesh = null; }
   if (drawn.length) {
     mesh = new THREE.InstancedMesh(geometry, material, drawn.length);
     const transform = new THREE.Object3D(), colour = new THREE.Color();
     drawn.forEach((p, i) => {
-      transform.position.fromArray(place(viewPosition(p))); transform.scale.setScalar(displayRadius(p)); transform.updateMatrix();
+      const {position, radius} = displayable.get(p.id);
+      transform.position.fromArray(position); transform.scale.setScalar(radius); transform.updateMatrix();
       mesh.setMatrixAt(i, transform.matrix);
-      mesh.setColorAt(i, colour.set(memberColours.get(p.id) ?? massColour(p.mass, ranges.get(p.level))));
+      mesh.setColorAt(i, colour.set(memberColours.get(p.id) ?? baseColour(p)));
     });
     mesh.computeBoundingSphere(); scene.add(mesh);
   }
@@ -223,14 +261,19 @@ function updateDisplay(refreshSelection = true) {
     $('objects').replaceChildren();
     for (const p of matched) {
       const button = document.createElement('button'); button.dataset.id = p.id; button.setAttribute('role', 'listitem');
-      button.textContent = `${p.label || 'Unlabelled'} · LoD ${p.level}`;
+      if (participantMode() && displayable.has(p.id)) {
+        const swatch = document.createElement('span'); swatch.className = 'swatch';
+        swatch.style.backgroundColor = baseColour(p); swatch.setAttribute('aria-hidden', 'true');
+        button.append(swatch);
+      }
+      button.append(`${p.label || 'Unlabelled'} · LoD ${p.level}`);
       const small = document.createElement('small'); small.textContent = `${p.id} · ${p.exposure}`;
       button.append(small); button.addEventListener('click', () => choose([p.id])); $('objects').append(button);
     }
   }
   // Re-resolve by occurrence ID: a live update supplies new objects for the same identity.
   if (capture.enriched && refreshSelection) updateReviewSelection();
-  else if (capture.enriched) { inspect(selection); updateEffects(); }
+  else if (capture.enriched) { inspect(selection); showHits(); updateEffects(); }
   else inspect(selection ? resolveSelection(matched, selection.id) : null);
   buildMs = performance.now() - start; metrics(); render();
 }
@@ -242,6 +285,17 @@ function choose(ids) {
   }
   inspectedId = ids[0] ?? null;
   updateReviewSelection();
+}
+function rebuildHitTree() {
+  const drawnIds = new Set(drawn.map(p => p.id));
+  hitBranches = hitTree(capture, hits.filter(id => drawnIds.has(id)));
+}
+function showHits() {
+  hitPath = reviewHits(capture, hitBranches, hitPath, flags, choose, path => {
+    hitPath = path;
+    showHits();
+    $('hit-count').focus();
+  });
 }
 function activeField(id) {
   const f = capture.fields.get(id), highlight = highlightedFields.get(id);
@@ -270,7 +324,7 @@ function updateReviewSelection() {
   inspect(capture.particles.get(inspectedId) ?? null);
   reviewSelection(capture, flags, inspectedId, actions);
   $('review-values').replaceChildren(...[...$('details').children].map(node => node.cloneNode(true)));
-  reviewHits(capture, hits, flags, choose);
+  showHits();
   updateEffects();
 }
 function updateEffects() {
@@ -321,7 +375,7 @@ function noteView() {
 }
 function saveView() {
   back.push({units: viewUnits, origin: viewOrigin, reference: [...displayReference], spaceOwner, destination: viewDestination,
-    inspectedId, hits, position: camera.position.toArray(), target: controls.target.toArray(),
+    inspectedId, hits, hitPath, position: camera.position.toArray(), target: controls.target.toArray(),
     quaternion: camera.quaternion.toArray(), near: camera.near, far: camera.far});
 }
 function studySpace() {
@@ -389,6 +443,7 @@ function returnView() {
   shift = referenceShift(displayReference, snapshot.frame.reference);
   inspectedId = previous.inspectedId;
   hits = previous.hits.filter(id => capture.particles.has(id));
+  hitPath = previous.hitPath;
   camera.position.fromArray(previous.position);
   controls.target.fromArray(previous.target);
   camera.near = previous.near; camera.far = previous.far;
@@ -419,7 +474,7 @@ function replaceSnapshot(nextCapture, keep = false) {
     selection = null; back.length = 0;
     studySpace();
   } else if (spaceOwner && !capture.particles.has(spaceOwner)) studySpace();
-  hits = [];
+  hits = []; hitPath = [];
   displayReference = [...fixed]; shift = referenceShift(displayReference, snapshot.frame.reference);
   document.querySelector('main').classList.toggle('reviewing', capture.enriched);
   $('review').hidden = $('back').hidden = $('space-note').hidden = !capture.enriched;
@@ -445,7 +500,8 @@ function replaceSnapshot(nextCapture, keep = false) {
   if (keep) { if (level !== '' && ranges.has(Number(level))) $('level').value = level; }
   else { $('exposure').value = ''; $('search').value = ''; }
   $('empty').hidden = true; $('frame-all').disabled = false; $('focus').disabled = false;
-  legends(); updateDisplay(); if (!keep) frame(snapshot.particles);
+  if (!participantMode()) legends();
+  updateDisplay(); if (!keep) frame(snapshot.particles);
   noteView();
   ui();
 }
@@ -591,6 +647,10 @@ $('file').addEventListener('change', async event => {
 for (const id of ['level', 'exposure']) $(id).addEventListener('change', () => updateDisplay());
 $('search').addEventListener('input', () => updateDisplay());
 $('point-size').addEventListener('input', () => updateDisplay());
+$('colour-mode').addEventListener('change', () => {
+  if (!participantMode() && snapshot) legends();
+  updateDisplay();
+});
 $('frame-all').addEventListener('click', () => {
   if (!snapshot) return;
   if (capture.enriched && !spaceOwner && viewOrigin.some(x => x !== 0)) {
@@ -654,8 +714,10 @@ try {
       }
     }
     stack.sort((a, b) => a.depth - b.depth || b.i - a.i);
-    hits = stack.map(({i}) => drawn[i].id);
-    if (capture.enriched && hits.length > 1) reviewHits(capture, hits, flags, choose);
+    hits = [...new Set(stack.map(({i}) => drawn[i].id))];
+    hitPath = [];
+    if (capture.enriched) rebuildHitTree();
+    if (capture.enriched && hits.length > 1) showHits();
     else choose(hits.slice(0, 1));
   });
 } catch (e) { error(`WebGL could not start: ${e.message}`); }
@@ -668,7 +730,8 @@ window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snap
     matrix.decompose(position, rotation, scale);
     const colour = new THREE.Color(); mesh.getColorAt(i, colour);
     const projected = position.clone().project(displayedCamera), rect = renderer.domElement.getBoundingClientRect();
-    return {id: p.id, position: position.toArray(), radius: scale.x, colour: '#' + colour.getHexString(THREE.SRGBColorSpace),
+    return {id: p.id, position: position.toArray(), radius: scale.x, baseColour: baseColour(p),
+      colour: '#' + colour.getHexString(THREE.SRGBColorSpace),
       screen: {x: rect.left + (projected.x + 1) * rect.width / 2, y: rect.top + (1 - projected.y) * rect.height / 2, z: projected.z}};
   }), selected: selection?.id ?? null, ranges: ranges ? [...ranges] : [],
   outline: highlight.visible ? {position: highlight.position.toArray(), radius: highlight.scale.x} : null,
@@ -681,7 +744,8 @@ window.HCPViewport = {inspect: () => ({snapshot: snapshot ? structuredClone(snap
   renderer: renderer?.getContext().getParameter(renderer.getContext().VERSION) ?? null}),
   review: () => !capture?.enriched ? null : ({
     tick: String(BigInt(snapshot.capture.tick) + documentCapture.tickOffset),
-    selected: [...flags.keys()], inspected: inspectedId, hits: [...hits], space: spaceOwner, units: viewUnits,
+    selected: [...flags.keys()], inspected: inspectedId, hits: [...hits], hitPath: [...hitPath],
+    space: spaceOwner, units: viewUnits,
     fields: effects.fields.map(({field, radius, point, representable}) => ({
       id: field.comparison, mass: field.mass, position: field.position, point, radius, representable,
       members: [...field.members]})),

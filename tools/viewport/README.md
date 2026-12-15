@@ -140,11 +140,17 @@ input when only older native event files are available. Connector offsets
 come from their own pose. The browser joins field records and exact shares
 within the same completed capture. Standalone snapshots can still be opened.
 
-- Click a stack of marks and choose an occurrence from the hit list.
+- Click a stack of marks and open its organizer branches to narrow the hit
+  list. Each branch counts distinct hits. An occurrence on several recorded
+  paths uses the same flag throughout the picker.
   Inspecting another occurrence keeps the earlier selection flags. Use
   **Remove** to clear a flag. The meta stack shows organizers and fields,
   while the object stack and contents show the definitions and occurrences
   down to the recorded floor.
+- Choose **Participant spread** under **Marker colour** to sample the palette
+  evenly across the displayable occurrences of each level in capture order.
+  The colours stay with that cohort while filtering and advancing ticks.
+  Field highlights and selection outlines remain available over the base colours.
 - Choose membership fields to see their captured participants and inclusive
   centres. A diamond marks a field centre and a square marks a pinned
   organizer. **Go to centre** and **Go to space** move the camera. **Back**

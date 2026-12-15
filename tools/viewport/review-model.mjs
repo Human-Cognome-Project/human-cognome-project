@@ -140,6 +140,40 @@ export function parseViewportCapture(text) {
   return {captures: parsed, tickOffset: BigInt(offset), review: true};
 }
 
+export function hitTree(capture, hits) {
+  const branch = () => ({hit: false, ids: new Set(), children: new Map()});
+  const root = branch();
+  const exposed = capture.particles;
+
+  function insert(path, hit) {
+    let node = root;
+    node.ids.add(hit);
+    for (const id of path) {
+      if (!node.children.has(id)) node.children.set(id, branch());
+      node = node.children.get(id);
+      node.ids.add(hit);
+    }
+    node.hit = true;
+  }
+
+  function visit(id, hit, path, seen) {
+    const next = exposed.has(id) ? [id, ...path] : path;
+    seen.add(id);
+    const organizers = new Set([capture.occurrences.get(id)?.organizer]);
+    for (const comparison of capture.byOccurrence.get(id) ?? [])
+      organizers.add(capture.fields.get(comparison)?.organizer);
+    const parents = [...organizers].filter(parent => capture.occurrences.has(parent) && !seen.has(parent));
+    if (parents.length) {
+      for (const parent of parents) visit(parent, hit, next, seen);
+    } else insert(next, hit);
+    seen.delete(id);
+  }
+
+  // Every selectable leaf originates in the drawn hit set. Ancestors only describe its recorded paths.
+  for (const id of new Set(hits)) if (exposed.has(id)) visit(id, id, [], new Set());
+  return root;
+}
+
 export function selectionPaths(capture, selection) {
   const meta = new Map(), relatedFields = new Map(), objectPaths = new Map();
   const accumulate = (target, key, id, data) => {
