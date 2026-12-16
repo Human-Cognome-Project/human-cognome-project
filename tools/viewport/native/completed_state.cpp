@@ -161,6 +161,7 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
     r.particles = h.particle_data;
     r.groups = h.group_data;
     r.determined = h.determined();
+    if (r.local_coordinates) r.spatial_addresses = h.inspect_spatial_addresses();
     out.numeric_copy_bytes =
         (r.particles.size() + r.groups.size() + r.determined.size()) *
         sizeof(float);

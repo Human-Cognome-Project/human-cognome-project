@@ -1002,7 +1002,8 @@ void TickExecution::check_numerics() {
 void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   auto &tree = *h_.live_hierarchy_;
   auto &k = hierarchy_[phase];
-  auto call = k.invocation(true);
+  const bool spatial = phase != 2 && tree.has_spatial_addresses();
+  auto call = k.invocation(!spatial);
   auto &ctx = call.get();
   const bool point = h_.prepared_->capacity.direct_targets();
   const auto *frames = phase == 0 ? tree.frame_bindings() : nullptr;
@@ -1060,6 +1061,8 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   }
   if (poll_frames)
     engine::argument_int(ctx,26+int(bool(values_[Peers])),tree.frame_count());
+  if (spatial)
+    tree.bind_spatial(ctx, (phase == 0 ? 29 : 27) + int(bool(values_[Peers])), phase == 1);
   const bool device_target = phase == 0 && device_position_evaluated_;
   if (device_target)
     h_.runtime_->program().fill_ndarray_fast_u32(device_position_evaluated_.get(),0);
@@ -1090,6 +1093,8 @@ void TickExecution::run_physics(const Parameters64 &p) {
   if (targets) {
     run_hierarchy(2, p);
     run_hierarchy(0, p);
+    if (h_.live_hierarchy_->has_spatial_addresses())
+      h_.live_hierarchy_->stage_spatial(*values_[Bodies], *position_work_);
     run_hierarchy(1, p);
     return;
   }
@@ -1158,6 +1163,10 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
     q.numerical_work_bound = add(q.numerical_work_bound, mul(32, p));
     q.numerical_work_bound = add(q.numerical_work_bound, mul(8, mul(lookups, search_steps)));
     if (h_.prepared_->capacity.composed_objects()) {
+      q.copy_values += tree.spatial_copy_values();
+      // Spatial extent reduction and packing visit the bounded live placements
+      // and clear their per-owner extent rows before the field pass.
+      q.numerical_work_bound = add(q.numerical_work_bound, mul(32, add(p, tree.frame_count())));
       const auto sources = l[Budget::CascadeReferences];
       // Each field sizes its working unit before the weighted reduction.
       const auto field_differences=add(mul(2,sources),
@@ -1165,6 +1174,8 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
       q.numerical_work_bound = add(q.numerical_work_bound, mul(8, add(n, sources)));
       const auto connector_lookups=mul(mul(2,depth+1),field_differences);
       q.numerical_work_bound=add(q.numerical_work_bound,mul(8,mul(search_steps,connector_lookups)));
+      q.numerical_work_bound=add(q.numerical_work_bound,
+          mul(32,mul(tree.outer_search_steps(),field_differences)));
     }
     q.selection_work_bound = add(q.selection_work_bound,
         mul(8, add(mul(p, depth), l[Budget::CascadeCoverage])));
@@ -1320,6 +1331,8 @@ TickResult TickExecution::tick(std::uint64_t expected,
     // No healthy rejection is possible beyond this point. Readers remain
     // excluded until numerical, contact and native selection copies finish.
     copy(true);
+    if (h_.live_hierarchy_ && h_.live_hierarchy_->has_spatial_addresses())
+      h_.live_hierarchy_->publish_spatial();
     if (!position_output_.empty())
       q.readback_bytes += publish_positions(true);
     if (s.failure_point == 201)

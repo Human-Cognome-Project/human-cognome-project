@@ -20,9 +20,9 @@ enum class TickKernel {
   ContactTouch,
   Mark
 };
-// Exclusively owned candidate execution. Every array binding is prepared once;
-// only scalar parameters change during attempts. Presence and source ledgers
-// remain borrowed from the owning Harness in the same Runtime.
+// Exclusively owned candidate execution. Fixed arrays retain prepared
+// bindings. Spatial kernels bind the compact anchor arrays of the current
+// layout, which can grow at an edit. The Harness owns the source ledgers.
 class TickExecution {
  public:
   static void append_layout(const PreparedCapacity &, std::vector<StorageExtent> &, bool cuda);

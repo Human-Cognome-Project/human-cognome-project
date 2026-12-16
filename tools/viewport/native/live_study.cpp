@@ -25,6 +25,7 @@ void help() {
       "For an acquired v3 recipe, set HCP_RETAINED_WARM_CONTEXT with instance and composed_recipe pins and use bare open.\n"
       "--composed-surface FILE declares the field roles and optional role-qualified focus for that study.\n"
       "Use expand ENTRY PATH [PATH ...] and refold ENTRY on that live study. A dot selects the root path.\n"
+      "Use addresses to inspect composed placement keys, or addresses OWNER KEY to find members by a decimal local key.\n"
       "Use save FILE and load FILE for composed V5 checkpoints with ordinary bindings. A fresh receiver uses --load FILE with the same composed_recipe pin.\n"
       "--seed-from FILE transfers a verified folded tick-zero pose to a new scale on the same pinned composition.\n"
       "--centroid-streams cohesion|both selects distance-dependent responses for a composed retained study.\n"

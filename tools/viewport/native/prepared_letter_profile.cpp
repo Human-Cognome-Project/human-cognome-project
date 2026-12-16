@@ -918,6 +918,12 @@ assembly::PreparedStudySubmission retained_population_submission(
           2*(maximum_frame_depth+1));
       const auto connector_work=reserve_extent(Budget::TickWork,connector_lookups,8*search_steps);
       limits[Budget::TickWork]=add_extent(Budget::TickWork,limits[Budget::TickWork],connector_work);
+      std::uint64_t outer_steps = 1;
+      for (auto width = reserved_particles; width; width >>= 1) ++outer_steps;
+      const auto spatial_work = reserve_extent(Budget::TickWork,
+          add_extent(Budget::TickWork, differences, limits[Budget::CascadeReferences]), 32 * outer_steps);
+      limits[Budget::TickWork] = add_extent(Budget::TickWork, limits[Budget::TickWork],
+          add_extent(Budget::TickWork, spatial_work, 72 * reserved_particles + 36 * reserved_frames + 1));
     }
   }
   const auto mode = composed_organizers ? field::PreparedHierarchyMode::ComposedObjects :

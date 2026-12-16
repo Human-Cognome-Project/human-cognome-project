@@ -51,7 +51,8 @@ enum RefreshPlan {
 // declared recipients occupy a row. The ordered passes start at depth zero.
 enum FrameBinding { FrameMember, FrameParent, FramePacket, FrameDepth, FramePinned, FrameColumns };
 bool reserves_frames(const PreparedCapacity &capacity) {
-  return capacity.owned_positions() && capacity.limits()[Budget::CascadeLinks];
+  return capacity.owned_positions() &&
+         (capacity.composed_objects() || capacity.limits()[Budget::CascadeLinks]);
 }
 enum Count {
   Errors,
@@ -244,6 +245,7 @@ Stmt *common_coordinate(IRBuilder &b, const LocalPoint &point, int axis) {
   return b.create_select(b.create_cmp_ne(point.offset[axis],b.get_float32(0)),
       b.create_add(point.anchor[axis],point.offset[axis]),point.anchor[axis]);
 }
+#include "field/live_spatial_addresses.inc"
 #include "field/live_composed_coordinates.inc"
 
 // The first source is the reduction origin. Each source contributes exactly
@@ -535,14 +537,15 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
                     NativeSet pending_points, NativeSet dirty_fields,
                     NumericalProfile profile, bool distance, ArgLoadStmt *peers, ArgLoadStmt *accepted,
                     ArgLoadStmt *position_work, ArgLoadStmt *evaluated,
-                    ArgLoadStmt *frames, Stmt *frame, Stmt *frame_count) {
+                    ArgLoadStmt *frames, Stmt *frame, Stmt *frame_count,
+                    const SpatialRead *spatial) {
   const auto type = real_type(a.wide);
   const auto position=body_position(b,accepted ? accepted : a.bodies,body,a.composed);
   std::optional<ComposedCoordinates> geometry;
   if (a.composed && frames)
     geometry.emplace(b, frames, frame_count, [&](Stmt *record) {
       return body_position(b, accepted, record, true);
-    });
+    }, spatial);
   AxisValues next_position{}, next_local{};
   std::array<AllocaStmt *, 3> sum{};
   auto *weight = b.create_local_var(distance ? PrimitiveType::u64 : type);
@@ -911,11 +914,12 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   }
   add("live-response-offsets", 2 * p, 4);
   if (reserves_frames(capacity)) {
-    const auto links = l[Budget::CascadeLinks];
+    const auto links = physical(l[Budget::CascadeLinks]);
     add("live-member-frames", FrameColumns * links, sizeof(int));
     if (capacity.composed_objects()) {
       add("refresh-composed-frames", FrameColumns * links, sizeof(int), 1);
       add("refresh-composed-frame-descriptor", 1, sizeof(Ndarray)+4*sizeof(int), 1);
+      LiveSpatialAddresses::append_layout(out, l[Budget::Particles], links);
     }
     add("refresh-member-frames", FrameColumns * links, sizeof(int), 1);
     add("live-member-frame-descriptor", 1, sizeof(Ndarray) + 4 * sizeof(int), 1);
@@ -985,6 +989,7 @@ struct LiveHierarchy::Impl {
   std::array<std::unique_ptr<Ndarray>, 20> owned;
   std::array<Ndarray *, 19> arrays{};
   std::unique_ptr<Ndarray> frame_array, peer_points;
+  std::unique_ptr<LiveSpatialAddresses> spatial;
   struct Refresh {
     std::vector<int> cfg, children, sources, coverage, influences, offsets,
         movement, owners, plan, rank, frames, recipient_sources;
@@ -996,6 +1001,7 @@ struct LiveHierarchy::Impl {
     std::unique_ptr<Ndarray> frame_candidates;
     engine::CompiledKernel candidate, commit;
     std::size_t count{}, responses{}, frame_count{};
+    int outer_count{};
     int frame_depth{};
     std::uint64_t reference_peak{};
     bool scoped_nibble_rows{};
@@ -1036,7 +1042,7 @@ struct LiveHierarchy::Impl {
         P(int(capacity.limits()[Budget::Particles])),
         G(int(capacity.limits()[Budget::Fields])),
         L(int(child_capacity(capacity))),
-        frame_capacity(reserves_frames(capacity) ? int(capacity.limits()[Budget::CascadeLinks]) : 0),
+        frame_capacity(reserves_frames(capacity) ? int(physical(capacity.limits()[Budget::CascadeLinks])) : 0),
         distance(capacity.distance_targets()), separates(capacity.separates_peers()),
         composed(capacity.composed_objects()),
         cfg(config_columns(distance) * H),
@@ -1130,6 +1136,8 @@ struct LiveHierarchy::Impl {
       frame_array = std::make_unique<Ndarray>(&h.runtime_->program(), PrimitiveType::i32,
                                               std::vector<int>{FrameColumns, frame_capacity});
       h.runtime_->program().fill_ndarray_fast_u32(frame_array.get(), 0);
+      if (composed)
+        spatial = std::make_unique<LiveSpatialAddresses>(*h.runtime_, P, frame_capacity);
     }
     if (separates) {
       peer_points = std::make_unique<Ndarray>(&h.runtime_->program(), PrimitiveType::f32,
@@ -1171,6 +1179,12 @@ struct LiveHierarchy::Impl {
   void prepare_intent_observation();
   void prepare_initial_peers();
   void seed_peer_points();
+  void build_spatial(int count, const Ndarray *candidate = nullptr, const Ndarray *work = nullptr) {
+    spatial->build([&](taichi::lang::LaunchContextBuilder &ctx, int argument) {
+      h.bind(ctx, argument, h.particle_array_.get(), h.particle_values_,
+             {h.particle_components(), std::max(P, 1)});
+    }, *frame_array, count, candidate, work);
+  }
   void observe_intent(double gravity, int count) {
     auto invocation = intent_kernel.invocation(true);
     auto &c = invocation.get();
@@ -1185,7 +1199,7 @@ struct LiveHierarchy::Impl {
     intent_kernel.launch(c);
   }
   void observe_responses(int count) {
-    auto invocation = response_kernel.invocation(true);
+    auto invocation = response_kernel.invocation(!spatial);
     auto &c = invocation.get();
     const bool point = h.prepared_->capacity.direct_targets();
     if (!c.prepared)
@@ -1194,6 +1208,7 @@ struct LiveHierarchy::Impl {
       if (!c.prepared) c.set_arg_ndarray({25},*frame_array);
       engine::argument_int(c,26,frame_count);
     }
+    if (spatial) spatial->bind(c, 27, false);
     bind_execution(c,0,0,0);
     engine::argument_int(c, point ? 24 : 31, count);
     response_kernel.launch(c);
@@ -1272,11 +1287,14 @@ void LiveHierarchy::Impl::prepare_initial_peers() {
   IRBuilder b;
   Args a(b,false,true,composed);
   auto *peers=array(b,23,PrimitiveType::f32,2);
+  std::optional<SpatialRead> addresses;
+  if (spatial) addresses.emplace(b, 26, P);
   std::optional<ComposedCoordinates> geometry;
   if (composed && frame_array)
     geometry.emplace(b,array(b,24,PrimitiveType::i32,2),
         b.create_arg_load({25},PrimitiveType::i32,false,0),
-        [&](Stmt *body) { return body_position(b,a.bodies,body,true); });
+        [&](Stmt *body) { return body_position(b,a.bodies,body,true); },
+        addresses ? &*addresses : nullptr);
   write(b,a.stats,{b.get_int32(Errors)},b.get_int64(0));
   {
     auto *loop=b.create_range_for(b.get_int32(0),b.get_int32(H),false,h.runtime_->cpu_threads());
@@ -1315,12 +1333,13 @@ void LiveHierarchy::Impl::prepare_initial_peers() {
     signature_args.push_back(engine::Param::array(PrimitiveType::i32,2));
     signature_args.push_back(engine::Param::scalar(PrimitiveType::i32));
   }
+  if (addresses) SpatialRead::parameters(signature_args);
   initialize_peers=engine::CompiledKernel(*h.runtime_,"live_hierarchy_seed_peers",b.extract_ir(),
                                             signature_args,engine::MathMode::Strict);
 }
 
 void LiveHierarchy::Impl::seed_peer_points() {
-  auto call=initialize_peers.invocation(true);
+  auto call=initialize_peers.invocation(!spatial);
   auto &ctx=call.get();
   if (!ctx.prepared) ctx.set_arg_ndarray({23},*peer_points);
   if (composed && frame_array) {
@@ -1328,6 +1347,7 @@ void LiveHierarchy::Impl::seed_peer_points() {
     // Membership claims are installed before the refresh ledger is swapped.
     engine::argument_int(ctx,25,refresh->frame_count);
   }
+  if (spatial) spatial->bind(ctx, 26, false);
   bind_execution(ctx,0,0,0);
   initialize_peers.launch(ctx);
   h.runtime_->synchronize();
@@ -1406,11 +1426,14 @@ void LiveHierarchy::Impl::prepare_response_observation() {
   Args a(b, h.profile_.wide(),point,composed);
   auto *out = array(b, point ? 23 : 30, PrimitiveType::f64, 2);
   auto *n = b.create_arg_load({point ? 24 : 31}, PrimitiveType::i32, false, 0);
+  std::optional<SpatialRead> addresses;
+  if (spatial) addresses.emplace(b, 27, P);
   std::optional<ComposedCoordinates> geometry;
   if (composed && frame_array)
     geometry.emplace(b,array(b,25,PrimitiveType::i32,2),
         b.create_arg_load({26},PrimitiveType::i32,false,0),
-        [&](Stmt *body) { return body_position(b,a.bodies,body,true); });
+        [&](Stmt *body) { return body_position(b,a.bodies,body,true); },
+        addresses ? &*addresses : nullptr);
   auto *loop = b.create_range_for(b.get_int32(0), n, false, h.runtime_->cpu_threads());
   {
     auto scope = b.get_loop_guard(loop);
@@ -1476,6 +1499,7 @@ void LiveHierarchy::Impl::prepare_response_observation() {
     params.push_back(engine::Param::array(PrimitiveType::i32,2));
     params.push_back(engine::Param::scalar(PrimitiveType::i32));
   }
+  if (addresses) SpatialRead::parameters(params);
   response_kernel = engine::CompiledKernel(*h.runtime_,
       "live_response_observation_" + std::to_string(h.activity_->centroids.cells->id),
       b.extract_ir(), params, engine::MathMode::Strict);
@@ -1538,13 +1562,16 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     auto *depth = frames ? b.create_arg_load({27}, PrimitiveType::i32, false, 0) : nullptr;
     auto *frame_count = frames ? b.create_arg_load({28}, PrimitiveType::i32, false, 0) : nullptr;
     auto *peers = separates ? array(b,frames ? 29 : owned_positions ? 26 : 23,PrimitiveType::f32,2) : nullptr;
+    std::optional<SpatialRead> addresses;
+    if (frames && spatial) addresses.emplace(b, 29 + int(separates), P);
     auto *loop = b.create_struct_for(particle_selection.cells, false, threads);
     auto scope = b.get_loop_guard(loop);
     auto *body = b.get_loop_index(loop);
     if (direct_targets) {
       const auto publish = [&](Stmt *frame) {
         publish_target(b, a, body, particle_selection, centroid_selection, h.profile_,
-                       distance, peers, accepted, position_work, evaluated, frames, frame, frame_count);
+                       distance, peers, accepted, position_work, evaluated, frames, frame, frame_count,
+                       addresses ? &*addresses : nullptr);
       };
       if (frames) {
         auto *frame = find_member_frame(b, frames, frame_count, body);
@@ -1587,6 +1614,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       target_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
     }
     if (peers) target_signature.push_back(engine::Param::array(PrimitiveType::f32,2));
+    if (addresses) SpatialRead::parameters(target_signature);
     kernels[0] = engine::CompiledKernel(
         *h.runtime_, (direct_targets ? "live_hierarchy_target_" : "live_hierarchy_force_") + suffix,
         b.extract_ir(),
@@ -1600,11 +1628,14 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     const int peer_index=int(position_signature.size());
     auto *peers = separates ? array(b,peer_index,PrimitiveType::f32,2) : nullptr;
     const int frame_index=peer_index+int(separates);
+    std::optional<SpatialRead> addresses;
+    if (spatial && owned_positions) addresses.emplace(b, frame_index + 2, P);
     std::optional<ComposedCoordinates> geometry;
     if (composed && owned_positions && frame_array)
       geometry.emplace(b,array(b,frame_index,PrimitiveType::i32,2),
           b.create_arg_load({frame_index+1},PrimitiveType::i32,false,0),
-          [&](Stmt *body) { return completed_source_position(b,a,body,accepted,position_work); });
+          [&](Stmt *body) { return completed_source_position(b,a,body,accepted,position_work); },
+          addresses ? &*addresses : nullptr);
     auto *loop =
         b.create_struct_for(centroid_selection.cells, false, threads, 1);
     auto scope = b.get_loop_guard(loop);
@@ -1890,6 +1921,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       poll_signature.push_back(engine::Param::array(PrimitiveType::i32,2));
       poll_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
     }
+    if (addresses) SpatialRead::parameters(poll_signature);
     kernels[1] = engine::CompiledKernel(
         *h.runtime_, "live_hierarchy_poll_" + suffix, b.extract_ir(),
         poll_signature, engine::MathMode::Strict);
@@ -1945,6 +1977,13 @@ void LiveHierarchy::copy_retained_state_from(const LiveHierarchy &old) {
     if (source.owned[i]) copy_retained_array(*source.owned[i], *next.owned[i]);
   if (source.frame_array) copy_retained_array(*source.frame_array, *next.frame_array);
   if (source.peer_points) copy_retained_array(*source.peer_points, *next.peer_points);
+  if (next.spatial) {
+    if (const auto failure = next.spatial->reserve(*next.h.prepared_, source.spatial->count());
+        failure.exhausted())
+      throw CapacityError(failure);
+    next.spatial->copy_records(*source.spatial);
+    next.build_spatial(int(next.frame_count));
+  }
   validate();
 }
 
@@ -2017,6 +2056,34 @@ void LiveHierarchy::inspect_frame_parents(std::vector<int> &parents) const {
 }
 int LiveHierarchy::frame_count() const {
   return int(impl_->frame_count);
+}
+SpatialAddresses LiveHierarchy::inspect_spatial_addresses() const {
+  validate();
+  const auto &a = *impl_;
+  return a.spatial ? a.spatial->inspect(a.frames, a.frame_count) : SpatialAddresses{};
+}
+bool LiveHierarchy::has_spatial_addresses() const {
+  return bool(impl_->spatial);
+}
+std::size_t LiveHierarchy::outer_growth_bytes() const {
+  const auto count = impl_->spatial ? impl_->spatial->count() : 0;
+  return count > 1 ? count * outer_address_row_bytes : 0;
+}
+std::uint64_t LiveHierarchy::spatial_copy_values() const {
+  return impl_->spatial ? impl_->spatial->copy_values() : 0;
+}
+std::uint64_t LiveHierarchy::outer_search_steps() const {
+  return impl_->spatial ? impl_->spatial->search_steps() : 0;
+}
+void LiveHierarchy::bind_spatial(taichi::lang::LaunchContextBuilder &ctx, int argument,
+                                bool candidate) const {
+  impl_->spatial->bind(ctx, argument, candidate);
+}
+void LiveHierarchy::stage_spatial(const Ndarray &candidate, const Ndarray &work) {
+  impl_->build_spatial(frame_count(), &candidate, &work);
+}
+void LiveHierarchy::publish_spatial() {
+  impl_->spatial->publish();
 }
 std::uint64_t LiveHierarchy::refresh_reference_peak() const {
   return impl_->refresh->reference_peak;
@@ -2115,10 +2182,10 @@ const LiveResponseInspection &LiveHierarchy::inspect_responses(std::uint64_t lim
   // transferred (including padding). This is not an instruction/time bound.
   out.work_required = 1 + a.responses + 16 * std::uint64_t(a.R);
   out.connector_work = 0;
-  if (a.composed && a.frame_count) {
+  if (a.composed && (a.frame_count || a.spatial)) {
     std::uint64_t search_steps=1;
     for (auto rows=a.frame_count;rows;rows>>=1) ++search_steps;
-    const auto steps=2*(std::uint64_t(a.frame_depth)+1)*search_steps;
+    const auto steps=2*(std::uint64_t(a.frame_depth)+1)*search_steps + 4 * outer_search_steps();
     const auto room=UINT64_MAX-out.work_required;
     out.connector_work=a.responses > room/steps ? room : a.responses*steps;
     out.work_required+=out.connector_work;

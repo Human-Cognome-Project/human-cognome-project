@@ -851,7 +851,7 @@ std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity
   runtime_->synchronize();
 
   auto next = std::make_unique<Harness>(*runtime_, capacity, path_);
-  prepared_->check_growth_overlap(*next->prepared_);
+  prepared_->check_growth_overlap(*next->prepared_, live_hierarchy_->outer_growth_bytes());
   next->prepared_->copy_retained_source_from(*prepared_);
   next->tick_execution_->copy_completed_positions_from(*tick_execution_);
   detail::copy_retained_rows(edge_int_data, next->edge_int_data, kEdgeIntFieldCount);
@@ -1242,6 +1242,14 @@ const LiveIntentInspection &Harness::inspect_live_intent(double gravity, std::ui
     ready_ = false;
     throw;
   }
+}
+SpatialAddresses Harness::inspect_spatial_addresses() {
+  if (!ready_ || !live_hierarchy_installed())
+    throw std::logic_error("no ready live hierarchy");
+  runtime_->synchronize();
+  auto coordinates = live_hierarchy_->inspect_spatial_addresses();
+  timings_.download_bytes += coordinates.readback_bytes;
+  return coordinates;
 }
 const LiveResponseInspection &Harness::inspect_live_responses(std::uint64_t work) {
   if (!ready_ || !live_hierarchy_installed())
