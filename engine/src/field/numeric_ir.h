@@ -16,7 +16,8 @@ inline taichi::lang::Stmt *real_constant(taichi::lang::IRBuilder &b, bool wide,
 }
 inline std::array<taichi::lang::Stmt *, 3> centroid_distance_response(
     taichi::lang::IRBuilder &b, const std::array<taichi::lang::Stmt *, 3> &delta,
-    taichi::lang::Stmt *mass, double coefficient, bool wide) {
+    taichi::lang::Stmt *mass, double coefficient, bool wide,
+    taichi::lang::Stmt *unit = nullptr) {
   using namespace taichi::lang;
   auto *zero = real_constant(b, wide, 0);
   Stmt *largest = zero;
@@ -36,11 +37,34 @@ inline std::array<taichi::lang::Stmt *, 3> centroid_distance_response(
       direction[k] = b.create_div(delta[k], largest);
       sum = b.create_add(sum, b.create_mul(direction[k], direction[k]));
     }
-    // Delta and the returned displacement use the study's shared base unit.
     auto *length = b.create_sqrt(sum);
-    auto *distance = b.create_mul(largest, length);
     auto *strength = b.create_mul(real_constant(b, wide, coefficient), mass);
-    auto *scale = b.create_div(b.create_div(strength, distance), distance);
+    const auto inverse_square = [&](Stmt *distance) {
+      return b.create_div(b.create_div(strength, distance), distance);
+    };
+    Stmt *scale;
+    if (!unit) {
+      scale = inverse_square(b.create_mul(largest, length));
+    } else {
+      auto *response = b.create_local_var(real_type(wide));
+      // The direction has length at most sqrt(3). Half the base range
+      // leaves room for the final norm without overflowing the conversion.
+      auto *safe = b.create_div(real_constant(b, wide, std::numeric_limits<float>::max() / 2), unit);
+      auto *project = b.create_if(b.create_cmp_le(largest, safe));
+      {
+        auto ordinary = b.get_if_guard(project, true);
+        auto *distance = b.create_mul(b.create_mul(largest, unit), length);
+        b.create_local_store(response, inverse_square(distance));
+      }
+      {
+        auto scoped = b.get_if_guard(project, false);
+        const auto divide_by_distance = [&](Stmt *value) {
+          return b.create_div(b.create_div(b.create_div(value, unit), largest), length);
+        };
+        b.create_local_store(response, divide_by_distance(divide_by_distance(strength)));
+      }
+      scale = b.create_local_load(response);
+    }
     for (int k = 0; k < 3; ++k)
       b.create_local_store(displacement[k], b.create_mul(scale, b.create_div(direction[k], length)));
   }

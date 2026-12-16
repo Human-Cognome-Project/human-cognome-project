@@ -667,7 +667,7 @@ void base_distance_control(engine::Runtime &runtime) {
   using namespace taichi::lang;
   IRBuilder b;
   auto *output = b.create_ndarray_arg_load({0}, PrimitiveType::f32, 2, 0);
-  auto *loop = b.create_range_for(b.get_int32(0), b.get_int32(3), false, 1);
+  auto *loop = b.create_range_for(b.get_int32(0), b.get_int32(4), false, 1);
   {
     auto row = b.get_loop_guard(loop);
     auto *i = b.get_loop_index(loop);
@@ -680,24 +680,32 @@ void base_distance_control(engine::Runtime &runtime) {
     auto *outward = b.create_sub(zero, peer[0]);
     // The moving field and a settled field each have one receiving share.
     auto *weighted = b.create_div(b.create_add(inclusive[0], outward), b.get_float32(2));
-    const std::array<Stmt *,3> values{inclusive[0],outward,weighted};
-    for (int k=0; k<3; ++k)
+    // Comparison 2603's final peer word is finite in units of 16.
+    auto *far = b.create_cmp_eq(i, b.get_int32(3));
+    auto *delta = b.create_select(far, b.get_float32(-0x1.000f06p+124f), b.create_div(d, b.get_float32(8)));
+    auto *mass = b.create_select(far, b.get_float32(4), b.get_float32(1));
+    const auto scoped = detail::centroid_distance_response(
+        b, {delta,zero,zero}, mass, centroid_stream_strength, false, b.get_float32(16));
+    const std::array<Stmt *,4> values{inclusive[0],outward,weighted,b.create_sub(zero, scoped[0])};
+    for (int k=0; k<4; ++k)
       b.create_global_store(b.create_external_ptr(output,{i,b.get_int32(k)}),values[k]);
   }
   engine::CompiledKernel kernel(runtime,"fixed_pose_base_distance",b.extract_ir(),
       {engine::Param::array(PrimitiveType::f32,2)},engine::MathMode::Strict);
-  Ndarray raw(&runtime.program(),PrimitiveType::f32,{3,3});
+  Ndarray raw(&runtime.program(),PrimitiveType::f32,{4,4});
   auto call=kernel.invocation(false);
   auto &ctx=call.get();
   ctx.set_arg_ndarray({0},raw);
   kernel.launch(ctx);
   runtime.synchronize();
-  std::array<std::array<float,3>,3> result{};
+  std::array<std::array<float,4>,4> result{};
   engine::readback(raw,result.data(),sizeof(result));
   constexpr float k=centroid_stream_strength;
-  const std::array<std::array<float,3>,3> expected{{{0,0,0},{2*k,-k/4,7*k/8},{k/2,-k/16,7*k/32}}};
-  check(result==expected,"base separation did not quarter each stream before publication");
-  for (std::size_t i=0; i<result.size(); ++i)
+  const std::array<std::array<float,4>,3> expected{{{0,0,0,0},{2*k,-k/4,7*k/8,-k/4},{k/2,-k/16,7*k/32,-k/16}}};
+  check(std::equal(expected.begin(), expected.end(), result.begin()),
+        "the binary peer unit changed an ordinary inverse-square response");
+  check(result.back()[3] == 0, "the far peer should have a finite underflowed response");
+  for (std::size_t i=0; i<expected.size(); ++i)
     std::cout << "base_distance=" << i << " inclusive=" << std::hexfloat << result[i][0]
               << " peer=" << result[i][1] << " weighted=" << result[i][2] << std::defaultfloat << '\n';
 }
@@ -971,8 +979,10 @@ void parent_centroid_range(engine::Runtime &runtime) {
         const auto i = address_by_record.at(responses.identities[ref]);
         check(responses.fractions[ref] == shares[i], "four-family receiving share changed");
         for (int k = 0; k < 3; ++k) {
+          const auto unit = peer_points[kPeerUnit * responses.capacity + ref];
+          const auto relative = peer_points[(kPeerRelative + k) * responses.capacity + ref] * unit;
           const auto position = peer_points[k * responses.capacity + ref] +
-                                peer_points[(3 + k) * responses.capacity + ref];
+                                (peer_points[(3 + k) * responses.capacity + ref] + relative);
           const auto expected_word = i == organizer ? 0 : expected[pose][1 + i][k];
           check(word(position) == expected_word, "four-family peer centre word differed");
         }

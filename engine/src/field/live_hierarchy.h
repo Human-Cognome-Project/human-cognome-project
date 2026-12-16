@@ -27,6 +27,11 @@ struct LiveHierarchyInspection {
   std::size_t node_count{};
 };
 enum class LiveResponseKind { Local, Inherited, ScopedInherited, PreferredPoint, ContextualTarget, PinnedPoint };
+// A scoped peer carries the first source's anchor and local offset, followed
+// by the peer displacement in its binary working unit.
+inline constexpr int kPeerRelative = 6;
+inline constexpr int kPeerUnit = 9;
+inline constexpr int live_peer_rows(bool composed) { return composed ? kPeerUnit + 1 : 3; }
 // Synchronized extraction, not combined intent or a motion decision. Values
 // are borrowed until the next synchronized operation on this Harness.
 struct LiveResponseInspection {

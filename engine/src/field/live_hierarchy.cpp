@@ -39,7 +39,6 @@ enum Config {
 constexpr int response_source_column = 4;
 constexpr int peer_mass_column = 2;
 constexpr int packet_relative_column = 16;
-constexpr int peer_relative_column = 6;
 enum RefreshPlan {
   PriorSlot,
   Repair,
@@ -77,7 +76,6 @@ int config_columns(bool distance) { return Columns + int(distance); }
 int response_columns(bool separates) { return 4 + int(separates); }
 int weight_columns(bool separates) { return 2 + int(separates); }
 int packet_rows(bool composed) { return composed ? 24 : 8; }
-int peer_rows(bool composed) { return composed ? 9 : 3; }
 ArgLoadStmt *array(IRBuilder &b, int i, DataType t, int rank = 1) {
   return b.create_ndarray_arg_load({i}, t, rank, 0);
 }
@@ -334,6 +332,7 @@ class PositionReduction {
     return difference;
   }
   bool scoped_geometry() const { return geometry_ != nullptr; }
+  Stmt *working_unit() const { return unit_; }
   Stmt *base_units(Stmt *offset) const {
     return unit_ ? b_.create_mul(offset, unit_) : offset;
   }
@@ -475,27 +474,32 @@ Stmt *return_peer(IRBuilder &b, const Args &a, ArgLoadStmt *peers, Stmt *ref,
   const auto source_delta=reduction.delta_from_origin(source,body);
   for (int k=0;k<3;++k)
     sum[k]=b.create_sub(sum[k],b.create_mul(share,source_delta[k]));
-  const auto peer=reduction.at_offset(origin,sum,divisor);
+  const bool scoped = reduction.scoped_geometry();
+  const auto peer = scoped ? origin : reduction.at_offset(origin, sum, divisor);
   for (int k = 0; k < 3; ++k) {
-    auto *point=b.create_select(has_peer,peer.anchor[k],source.anchor[k]);
+    auto *point = scoped ? origin.anchor[k] : b.create_select(has_peer, peer.anchor[k], source.anchor[k]);
     mark_nonfinite(b,a.stats,point,Errors,a.wide);
     changed = b.create_logical_or(changed,b.create_cmp_ne(point,read(b,peers,cell(b,k,ref))));
     write(b,peers,cell(b,k,ref),point);
     if (a.composed) {
-      auto *local=b.create_select(has_peer,peer.offset[k],source.offset[k]);
+      auto *local = scoped ? origin.offset[k] : b.create_select(has_peer, peer.offset[k], source.offset[k]);
       mark_nonfinite(b,a.stats,local,Errors,false);
       changed=b.create_logical_or(changed,
           b.create_cmp_ne(local,read(b,peers,cell(b,3+k,ref))));
       write(b,peers,cell(b,3+k,ref),local);
-      if (reduction.scoped_geometry()) {
-        auto *relative=b.create_select(has_peer,peer.relative[k],
-                                        reduction.base_units(source_delta[k]));
+      if (scoped) {
+        auto *relative = b.create_select(has_peer, b.create_div(sum[k], divisor), source_delta[k]);
         mark_nonfinite(b,a.stats,relative,Errors,false);
         changed=b.create_logical_or(changed,
-            b.create_cmp_ne(relative,read(b,peers,cell(b,peer_relative_column+k,ref))));
-        write(b,peers,cell(b,peer_relative_column+k,ref),relative);
+            b.create_cmp_ne(relative,read(b,peers,cell(b,kPeerRelative+k,ref))));
+        write(b,peers,cell(b,kPeerRelative+k,ref),relative);
       }
     }
+  }
+  if (scoped) {
+    auto *unit = reduction.working_unit();
+    changed = b.create_logical_or(changed, b.create_cmp_ne(unit, read(b, peers, cell(b, kPeerUnit, ref))));
+    write(b, peers, cell(b, kPeerUnit, ref), unit);
   }
   return b.create_logical_and(has_peer,changed);
 }
@@ -579,8 +583,8 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     auto centre=LocalPoint{{target[0],target[1],target[2]}, {}, nullptr};
     if (a.composed)
       centre=packet_position(b,a.values,node,read(b,a.selector,{node}),true);
-    const auto reference_delta=geometry
-        ? geometry->delta(reference_body(b,a.cfg,a.sources,node),body) : AxisValues{};
+    auto *reference = geometry ? reference_body(b, a.cfg, a.sources, node) : nullptr;
+    const auto reference_delta = geometry ? geometry->delta(reference, body) : AxisValues{};
     for (int axis=0;axis<3;++axis)
       offsets[axis]=geometry ? b.create_add(reference_delta[axis],centre.relative[axis])
                              : local_delta(b,centre,position,axis);
@@ -607,17 +611,34 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
         auto inward = centroid_distance_response(b, offsets, target[3], centroid_stream_strength, a.wide);
         if (peers) {
           auto *remaining = read(b,a.weights,cell(b,peer_mass_column,ref));
-          LocalPoint peer;
           AxisValues peer_delta{};
-          for (int axis = 0; axis < 3; ++axis) {
-            peer.anchor[axis]=read(b,peers,cell(b,axis,ref));
-            if (a.composed) peer.offset[axis]=read(b,peers,cell(b,3+axis,ref));
-            peer_delta[axis]=geometry ? b.create_add(reference_delta[axis],
-                read(b,peers,cell(b,peer_relative_column+axis,ref))) :
-                local_delta(b,peer,position,axis);
+          Stmt *unit = nullptr;
+          if (geometry) {
+            unit = read(b, peers, cell(b, kPeerUnit, ref));
+            std::array<AllocaStmt *, 3> reference_in_unit{};
+            for (int axis = 0; axis < 3; ++axis) {
+              reference_in_unit[axis] = b.create_local_var(PrimitiveType::f32);
+              b.create_local_store(reference_in_unit[axis], reference_delta[axis]);
+            }
+            {
+              const auto scaled = b.get_if_guard(b.create_if(b.create_cmp_ne(unit, b.get_float32(1))), true);
+              const auto delta = geometry->delta(reference, body, b.create_div(b.get_float32(1), unit));
+              for (int axis = 0; axis < 3; ++axis)
+                b.create_local_store(reference_in_unit[axis], delta[axis]);
+            }
+            for (int axis = 0; axis < 3; ++axis)
+              peer_delta[axis] = b.create_add(b.create_local_load(reference_in_unit[axis]),
+                  read(b, peers, cell(b, kPeerRelative + axis, ref)));
+          } else {
+            LocalPoint peer;
+            for (int axis = 0; axis < 3; ++axis) {
+              peer.anchor[axis] = read(b, peers, cell(b, axis, ref));
+              if (a.composed) peer.offset[axis] = read(b, peers, cell(b, 3 + axis, ref));
+              peer_delta[axis] = local_delta(b, peer, position, axis);
+            }
           }
           const auto outward = centroid_distance_response(b, peer_delta, b.create_cast(remaining,type),
-                                                         centroid_stream_strength, a.wide);
+                                                         centroid_stream_strength, a.wide, unit);
           for (int axis = 0; axis < 3; ++axis)
             inward[axis] = b.create_sub(inward[axis],outward[axis]);
         }
@@ -885,7 +906,7 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   add("live-response-controls", response_columns(separates) * r, 4);
   add("live-response-ratios", weight_columns(separates) * r, 8);
   if (separates) {
-    add("live-peer-centres", peer_rows(capacity.composed_objects()) * r, sizeof(float));
+    add("live-peer-centres", live_peer_rows(capacity.composed_objects()) * r, sizeof(float));
     add("live-peer-descriptor", 1, sizeof(Ndarray) + 4 * sizeof(int), 1);
   }
   add("live-response-offsets", 2 * p, 4);
@@ -1112,7 +1133,7 @@ struct LiveHierarchy::Impl {
     }
     if (separates) {
       peer_points = std::make_unique<Ndarray>(&h.runtime_->program(), PrimitiveType::f32,
-                                             std::vector<int>{peer_rows(composed),R});
+                                             std::vector<int>{live_peer_rows(composed),R});
       h.runtime_->program().fill_ndarray_fast_u32(peer_points.get(), 0);
       prepare_initial_peers();
     }
