@@ -337,7 +337,7 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
     add("tick-geometry-control", 3, sizeof(Geometry));
   }
   if (peers)
-    add("tick-peer-candidate",(composed ? 9 : 3)*l[Budget::LiveResponses],profile.bytes());
+    add("tick-peer-candidate",live_peer_rows(composed)*l[Budget::LiveResponses],sizeof(float));
   add("tick-validation", 2, sizeof(std::int64_t));
   if (capacity.owned_positions()) {
     add("tick-position-output", p, sizeof(std::array<std::int32_t,4>));
