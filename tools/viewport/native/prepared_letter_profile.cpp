@@ -902,7 +902,8 @@ assembly::PreparedStudySubmission retained_population_submission(
   limits[Budget::TickWork] = add_extent(Budget::TickWork,
       square_work(Budget::TickWork,limits[Budget::CascadeCoverage],limits[Budget::LiveResponses]+1),
       512*(reserved_rows+1));
-  if (reserved_frames) {
+  // Composed roots use outer addresses even when there are no frame links.
+  if (reserved_frames || composed_organizers) {
     std::uint64_t search_steps=1;
     for (auto width=reserved_frames;width;width>>=1) ++search_steps;
     const auto lookups=reserve_extent(Budget::TickWork,reserved_particles,maximum_frame_depth+1)+
@@ -912,18 +913,26 @@ assembly::PreparedStudySubmission retained_population_submission(
         add_extent(Budget::TickWork,visits,32*reserved_particles));
     if (composed_organizers) {
       const auto peer_walks=response==field::RetainedResponse::CohesionAndSeparation ? 2 : 1;
-      const auto differences=add_extent(Budget::TickWork,limits[Budget::CascadeReferences],
+      const auto sources = limits[Budget::CascadeReferences];
+      // Field preparation sizes its working unit before reducing the sources.
+      const auto differences=add_extent(Budget::TickWork,2*sources,
           reserve_extent(Budget::TickWork,limits[Budget::LiveResponses],peer_walks));
       const auto connector_lookups=reserve_extent(Budget::TickWork,differences,
           2*(maximum_frame_depth+1));
       const auto connector_work=reserve_extent(Budget::TickWork,connector_lookups,8*search_steps);
       limits[Budget::TickWork]=add_extent(Budget::TickWork,limits[Budget::TickWork],connector_work);
+
+      const auto particle_rows = std::max<std::uint64_t>(reserved_particles, 1);
+      const auto frame_rows = std::max<std::uint64_t>(reserved_frames, 1);
       std::uint64_t outer_steps = 1;
-      for (auto width = reserved_particles; width; width >>= 1) ++outer_steps;
-      const auto spatial_work = reserve_extent(Budget::TickWork,
-          add_extent(Budget::TickWork, differences, limits[Budget::CascadeReferences]), 32 * outer_steps);
+      for (auto width = particle_rows; width; width >>= 1) ++outer_steps;
+      const auto spatial_work = reserve_extent(Budget::TickWork, differences, 32 * outer_steps);
+      // Copy per-particle extents, local keys, outer keys and XYZ residuals.
+      const auto address_copies = 5 * particle_rows + frame_rows + 1;
+      const auto extent_work = 32 * (reserved_particles + reserved_frames) +
+          8 * (limits[Budget::CascadeNodes] + sources);
       limits[Budget::TickWork] = add_extent(Budget::TickWork, limits[Budget::TickWork],
-          add_extent(Budget::TickWork, spatial_work, 72 * reserved_particles + 36 * reserved_frames + 1));
+          add_extent(Budget::TickWork, spatial_work, address_copies + extent_work));
     }
   }
   const auto mode = composed_organizers ? field::PreparedHierarchyMode::ComposedObjects :
