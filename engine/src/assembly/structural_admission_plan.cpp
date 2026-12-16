@@ -3,9 +3,11 @@
 #include "assembly/intrinsic_geometry.h"
 #include "field/cascade_source.h"
 #include "taichi/ir/snode.h"
+#include "warm/starting_geometry.h"
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <new>
 #include <tuple>
@@ -88,6 +90,18 @@ template<class T> void reserve(ReservedVector<T> &v, std::uint64_t count, Prepar
 }
 }
 
+std::optional<field::ScopedStart> relative_start(const std::array<double,3> &offset) {
+  field::ScopedStart result;
+  result.kind = field::ScopedStartKind::Relative;
+  for (std::size_t axis = 0; axis < offset.size(); ++axis) {
+    const auto value = offset[axis];
+    if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) return {};
+    result.offset[axis] = float(value);
+    if (value != 0 && result.offset[axis] == 0) return {};
+  }
+  return result;
+}
+
 StructuralAdmissionPlan::StructuralAdmissionPlan(const std::shared_ptr<ReservationDomain> &domain)
     : domain_(domain), source_(empty_source(domain)),
       commands_(ReservationAllocator<field::UpdateCommand>(domain.get())),
@@ -100,7 +114,8 @@ StructuralAdmissionPlan::StructuralAdmissionPlan(const std::shared_ptr<Reservati
       contributions_(ReservationAllocator<field::LiveRefreshContribution>(domain.get())),
       organizers_(ReservationAllocator<field::LiveRefreshOrganizer>(domain.get())),
       frames_(ReservationAllocator<field::LiveRefreshFrame>(domain.get())),
-      recipients_(ReservationAllocator<field::LiveRefreshRecipient>(domain.get())) {}
+      recipients_(ReservationAllocator<field::LiveRefreshRecipient>(domain.get())),
+      seed_starts_(ReservationAllocator<field::ScopedStart>(domain.get())) {}
 
 AdmissionPlanResult StructuralAdmissionPlan::build(const ActiveAssembly &assembly,
     const AdmissionBindings &bindings, const field::PreparedCapacity &capacity,
@@ -564,6 +579,30 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     auto ref = copy_ref(pin,domain_,w);
     w.charge(sizeof(AdmissionOccurrenceCommand));
     occurrences_.push_back({std::move(key),std::move(ref),command,o.node,units[o.node]});
+  }
+  if (organizers && assembly.starting_geometry_) {
+    const auto &geometry = *assembly.starting_geometry_;
+    unsigned search = 1;
+    for (auto size = geometry.connector_count(); size; size >>= 1) ++search;
+    for (std::size_t body = 0; body < ordered.size(); ++body) {
+      w.charge(1);
+      const auto index = ordered[body];
+      const auto parent = frame_parent[index];
+      if (parent == no_parent) continue;
+      const auto &row = ProjectionAccess::row(p,index);
+      const auto &ancestor = ProjectionAccess::row(p,parent);
+      if (row.source.entry != ancestor.source.entry) continue;
+      w.elements(row.source.path.size(), search + 3);
+      const auto offset = geometry.compose(row.source_index, ancestor.source_index);
+      if (!offset) continue;
+      const auto start = relative_start(*offset);
+      need(start.has_value(), AdmissionPlanStatus::InvalidNumerics);
+      if (seed_starts_.empty()) {
+        reserve(seed_starts_, ordered.size(), w);
+        seed_starts_.resize(ordered.size());
+      }
+      seed_starts_[body] = *start;
+    }
   }
   const auto define_field = [&](GroupKind kind, const warm::ObjectKey &key,
                                 int native_kind,int address,int at_level,

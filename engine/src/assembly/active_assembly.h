@@ -6,6 +6,8 @@
 
 #include "assembly/membership_fields.h"
 
+namespace warm { class StartingGeometry; }
+
 namespace assembly {
 namespace testing { struct ActiveAssemblyAccess; }
 namespace detail { class StructuralAdmissionPlan; class PreparedLodWorkspace; class PreparedStudyOwner; }
@@ -72,7 +74,8 @@ class ActiveAssembly {
   static ActiveAssembly assemble(warm::Bundle shared, warm::Uuid owner,
                                  bool requires_local,
                                  std::optional<LocalInput> local = {}, const warm::Uuid &study = {},
-                                 MembershipBasis = MembershipBasis::OwningLetter);
+                                 MembershipBasis = MembershipBasis::OwningLetter,
+                                 std::shared_ptr<const warm::StartingGeometry> = {});
   ActiveAssembly revise(std::optional<LocalInput> local) const;
   ActiveAssembly restart() const;
   ActiveAssembly focus(std::vector<FocalField> fields) const;
@@ -141,5 +144,6 @@ class ActiveAssembly {
   std::vector<FocalField> focal_fields_;
   bool focus_override_{false};
   std::shared_ptr<const ComposedSurface> composed_surface_;
+  std::shared_ptr<const warm::StartingGeometry> starting_geometry_;
 };
 }  // namespace assembly

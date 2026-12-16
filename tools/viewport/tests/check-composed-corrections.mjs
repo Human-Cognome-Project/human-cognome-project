@@ -173,4 +173,34 @@ if (mode === 'composed-sparse') {
   assert.equal(particle(folded, a).exact_mass, '2');
   assert.deepEqual(foldedTick.observation.execution.body_records, folded.observation.execution.body_records);
   console.log('Verified the same-entry sibling, exact upper shares and persistent organizer through disclosure and refold.');
+
+  const seeded = readFileSync(join(dirname(path), 'seed-events.jsonl'), 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(seeded.map(event => event.command), [
+    'catalogue_available', 'open', 'create', 'expand', 'expand', 'tick', 'expand', 'expand', 'recipe_release',
+  ]);
+  const [create, firstOpen, bothOpen, advanced, closed, reopened] = seeded.slice(2, -1);
+  const seedId = create.observation.capture.study;
+  const parentPath = seedId + '/7/0';
+  const memberPaths = [parentPath + '/0', parentPath + '/1'];
+  const offset = (event, id, parent) => particle(event, id).position
+    .map((value, axis) => value - particle(event, parent).position[axis]);
+  for (const event of [create, firstOpen, bothOpen, advanced, closed, reopened]) {
+    assert.equal(event.status, 'ok');
+    pointFrame(event);
+  }
+  const supplied = create.observation.source.definition_seeds;
+  assert.equal(supplied.connectors, 4);
+  assert.deepEqual(supplied.definitions.map(seed => [seed.consumers, seed.payload_bytes]), [[1, 3], [1, 3]]);
+  near(offset(create, parentPath, seedId + '/7'), [-0.5, 0, 0]);
+  near(offset(firstOpen, memberPaths[0], parentPath), [-1, 0, 0]);
+  near(offset(bothOpen, memberPaths[1], parentPath), [1, 0, 0]);
+  assert.deepEqual(native(firstOpen, memberPaths[0]), native(bothOpen, memberPaths[0]));
+  for (const id of memberPaths) {
+    assert.equal(particle(reopened, id).exact_mass, '1');
+    assert.deepEqual(offset(reopened, id, parentPath), offset(advanced, id, parentPath));
+  }
+  assert.equal(seeded.at(-1).acquisitions, 1);
+  assert.equal(seeded.at(-1).releases, 1);
+  console.log('Verified Warm seeds in ordinary admission, first child opening and occurrence-specific reopen.');
 }

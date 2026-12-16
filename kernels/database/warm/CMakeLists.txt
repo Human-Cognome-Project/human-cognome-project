@@ -37,3 +37,8 @@ add_executable(uuid_allocation_test uuid_allocation_test.cpp)
 target_link_libraries(uuid_allocation_test PRIVATE warm_values PostgreSQL::PostgreSQL)
 target_compile_options(uuid_allocation_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME uuid_allocation_test COMMAND uuid_allocation_test)
+
+add_executable(starting_geometry_test starting_geometry_test.cpp)
+target_link_libraries(starting_geometry_test PRIVATE warm_values)
+target_compile_options(starting_geometry_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME starting_geometry_test COMMAND starting_geometry_test)

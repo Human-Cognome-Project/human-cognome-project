@@ -32,9 +32,10 @@ struct PlacementIntrinsic {
 struct PlacementExchangeGroup {
   std::size_t outgoing_begin{}, outgoing_count{}, incoming_begin{}, incoming_count{};
 };
+enum class ScopedStartKind { Ordinary, Anchored, Relative };
 struct ScopedStart {
   std::array<float,3> anchor{}, offset{};
-  bool established{};
+  ScopedStartKind kind{};
 };
 struct PlacementCertificate {
   PlacementIntrinsic intrinsic;

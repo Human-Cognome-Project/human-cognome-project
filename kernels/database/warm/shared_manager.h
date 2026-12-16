@@ -3,6 +3,7 @@
 #include <functional>
 
 #include "cold_reader.h"
+#include "starting_geometry.h"
 #include "toolbox.h"
 
 namespace warm {
@@ -28,7 +29,8 @@ class SharedManager {
   };
   using Source = std::function<std::optional<ColdRecord>(const ObjectKey &)>;
   SharedManager(Toolbox &shared_store, std::vector<ObjectKey> public_prefixes,
-                Source public_source, std::vector<BundleRef> configured_publications = {});
+                Source public_source, std::vector<BundleRef> configured_publications = {},
+                std::vector<DefinitionSeed> public_seeds = {});
   std::optional<ColdRecord> read(const ObjectKey &object);
   // Match a requested exact reference against the host's public allowlist
   // before any lookup. The host configures the shared store and owning instance.
@@ -53,6 +55,7 @@ class SharedManager {
   std::vector<ObjectKey> prefixes_;
   Source source_;
   std::vector<BundleRef> configured_publications_;
+  DefinitionSeeds seeds_;
   Activity activity_;
 };
 }  // namespace warm

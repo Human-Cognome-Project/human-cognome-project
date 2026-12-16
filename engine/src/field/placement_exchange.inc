@@ -506,7 +506,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
       std::fill_n(values.begin(),bodies*width,0.f);
       for (std::size_t row=0;scoped_starts && row<bodies;++row) {
         const auto &start=scoped_starts[row];
-        if (!start.established) continue;
+        if (start.kind == ScopedStartKind::Ordinary) continue;
         for (int k=0;k<3;++k) {
           if (!std::isfinite(start.anchor[k]) || !std::isfinite(start.offset[k])) {
             out.status=PlacementStatus::InvalidNumerics;
@@ -515,7 +515,7 @@ PlacementResult Placement::stage_point_exchange(std::uint64_t expected,
           values[row*width+k]=start.anchor[k];
           values[row*width+kLocalX+k]=start.offset[k];
         }
-        values[row*width+kLocalPosition]=1.f;
+        values[row*width+kLocalPosition]=float(start.kind);
       }
       const auto bytes=bodies*width*sizeof(float);
       engine::upload(*s.new_rows_array,values.data(),bytes);

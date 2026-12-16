@@ -1,4 +1,5 @@
 #include "assembly/projection_access.h"
+#include "warm/starting_geometry.h"
 #include "assembly/active_assembly.h"
 #include "assembly/intrinsic_geometry.h"
 
@@ -86,15 +87,23 @@ ActiveAssembly::ActiveAssembly(LetterProjection p, warm::Uuid owner,
 ActiveAssembly ActiveAssembly::assemble(warm::Bundle shared, warm::Uuid owner,
                                         bool required,
                                         std::optional<LocalInput> local, const warm::Uuid &study,
-                                        MembershipBasis basis) {
-  return ActiveAssembly(project_recipe(shared,study), std::move(owner), required,
-                        std::move(local),basis);
+                                        MembershipBasis basis,
+                                        std::shared_ptr<const warm::StartingGeometry> starts) {
+  if (starts) {
+    require(shared.recipe_version == 3 && starts->recipe().selection == shared.ref.selection &&
+        starts->recipe().revision == shared.ref.revision);
+  }
+  auto out = ActiveAssembly(project_recipe(shared,study), std::move(owner), required,
+                            std::move(local),basis);
+  out.starting_geometry_ = std::move(starts);
+  return out;
 }
 ActiveAssembly ActiveAssembly::revise(std::optional<LocalInput> local) const {
   auto revised = ActiveAssembly(projection_,owner_,requires_local_,std::move(local),membership_basis_);
   revised.focal_fields_ = focal_fields_;
   revised.focus_override_ = focus_override_;
   revised.composed_surface_ = composed_surface_;
+  revised.starting_geometry_ = starting_geometry_;
   return revised;
 }
 ActiveAssembly ActiveAssembly::expose_all(warm::Exposure target) const {
@@ -127,6 +136,7 @@ ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection
   out.focal_fields_=focal_fields_;
   out.focus_override_=focus_override_;
   out.composed_surface_=composed_surface_;
+  out.starting_geometry_=starting_geometry_;
   return out;
 }
 
@@ -287,6 +297,7 @@ ActiveAssembly ActiveAssembly::restart() const {
   rebuilt.focal_fields_ = focal_fields_;
   rebuilt.focus_override_ = focus_override_;
   rebuilt.composed_surface_ = composed_surface_;
+  rebuilt.starting_geometry_ = starting_geometry_;
   return rebuilt;
 }
 ActiveAssembly ActiveAssembly::focus(std::vector<FocalField> fields) const {

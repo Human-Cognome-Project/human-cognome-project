@@ -525,7 +525,7 @@ PlacementResult Placement::stage(std::uint64_t expected,
 PlacementResult Placement::check_starts(const PreparedCapacity &capacity, bool bootstrap,
     const UpdateCommand *commands, std::size_t count,
     const PlacementIntrinsic *intrinsics, std::size_t bodies, const FrameAnchor *positions,
-    std::uint64_t work) {
+    std::uint64_t work, bool relative_starts) {
   const auto &limits=capacity.limits();
   const bool independent=capacity.independent_fields();
   const bool point=capacity.direct_targets();
@@ -545,7 +545,8 @@ PlacementResult Placement::check_starts(const PreparedCapacity &capacity, bool b
   const auto required=(point ? (capacity.composed_objects() ? kComposedPositionComponents :
       kPositionComponents)*bodies :
       12*std::max(std::uint64_t{1},capacity.initial_command_capacity()))+
-      std::uint64_t(bodies)*(8+(independent ? 0 : 4*std::uint64_t(bodies)));
+      std::uint64_t(bodies)*(8+(independent ? 0 : 4*std::uint64_t(bodies))+
+          (relative_starts ? 4 : 0));
   if (work>limits[Budget::PlacementWork] || required>work) {
     out.status=PlacementStatus::CapacityExhausted;
     out.failure={Budget::PlacementWork,work>limits[Budget::PlacementWork] ? work : required,
@@ -583,9 +584,10 @@ PlacementResult Placement::check_starts(const PreparedCapacity &capacity, bool b
 }
 PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *commands, std::size_t count,
     const PlacementIntrinsic *intrinsics, std::size_t bodies, const FrameAnchor *positions,
-    const LiveRefreshSpec &hierarchy, std::uint64_t work) {
+    const LiveRefreshSpec &hierarchy, std::uint64_t work, const ScopedStart *scoped_starts) {
   auto &s=*h_.prepared_;
-  auto out=check_starts(s.capacity,bootstrap,commands,count,intrinsics,bodies,positions,work);
+  auto out=check_starts(s.capacity,bootstrap,commands,count,intrinsics,bodies,positions,
+      work,scoped_starts!=nullptr);
   if (out.status!=PlacementStatus::Ok) return out;
   const bool point=s.capacity.direct_targets();
   const bool seed=bootstrap && !positions && s.capacity.independent_fields();
@@ -638,6 +640,11 @@ PlacementResult Placement::stage_starts(bool bootstrap, const UpdateCommand *com
         out.status=PlacementStatus::InvalidNumerics;
         return out;
       }
+    }
+    if (scoped_starts && scoped_starts[i].kind == ScopedStartKind::Relative) {
+      for (int axis=0; axis<3; ++axis)
+        rows[width*i+kLocalX+axis] = scoped_starts[i].offset[axis];
+      rows[width*i+kLocalPosition] = float(ScopedStartKind::Relative);
     }
   }
   try {

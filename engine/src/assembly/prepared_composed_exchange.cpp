@@ -3,6 +3,7 @@
 #include "field/cascade_source.h"
 #include "field/prepared_storage.h"
 #include "engine/transfer.h"
+#include "warm/starting_geometry.h"
 
 #include <algorithm>
 #include <chrono>
@@ -162,7 +163,61 @@ std::optional<std::size_t> PreparedStudyOwner::stage_composed_geometry(std::uint
       moves_geometry=true;
     indices.push_back({before,after});
   }
-  if (!moves_geometry) return 0;
+  const auto *geometry = source_->starting_geometry_.get();
+  unsigned seed_search = 1;
+  if (geometry) {
+    for (auto size = geometry->connector_count(); size; size >>= 1) ++seed_search;
+    const bool matching_entry = std::any_of(first,last,[&](const auto &row) {
+      work.charge(seed_search);
+      return geometry->connector(row.source_index)!=nullptr;
+    });
+    if (!matching_entry) geometry = nullptr;
+  }
+  const auto stage_seeds = [&] {
+    if (!geometry) return true;
+    unsigned retained_search = 1;
+    for (auto size = dormant_offsets_.size() + retiring.size(); size; size >>= 1)
+      retained_search += 4;
+    for (std::size_t i=begin;i<end;++i) {
+      const auto [old,next] = indices[i-begin];
+      if (old != occurrences_.size() || next == plan.occurrences().size()) continue;
+      const auto command = references[next].command;
+      require_mapping(command>=0 && std::size_t(command)<starts.size());
+      if (!moves_geometry) {
+        if (!plan.seed_starts_.empty()) starts[command] = plan.seed_starts_[next];
+        continue;
+      }
+      // Resolve each hidden connector independently. A saved occurrence can
+      // supply one edge even when a definition seed supplies its neighbour.
+      warm::ConnectorOffset offset{};
+      bool bound = false;
+      auto row = i;
+      while (const auto parent = ProjectionAccess::composition(projection,row).parent) {
+        require_mapping(*parent>=begin && *parent<row);
+        work.charge(seed_search + retained_search + 3);
+        const auto *seed = geometry->connector(rows[row].source_index);
+        const auto retained = dormant_offsets_.find(row);
+        const auto withdrawn = retiring.find(row);
+        if (retained == dormant_offsets_.end() && withdrawn == retiring.end() && !seed) break;
+        for (std::size_t axis=0;axis<offset.size();++axis)
+          offset[axis] += retained != dormant_offsets_.end() ? retained->second[axis] :
+              withdrawn != retiring.end() ? withdrawn->second[axis] : seed->offset[axis];
+        if (indices[*parent-begin].after != plan.occurrences().size()) {
+          bound = true;
+          break;
+        }
+        row = *parent;
+      }
+      if (!bound) continue;
+      const auto placed = relative_start(offset);
+      if (!placed) return false;
+      if (starts[command].kind == field::ScopedStartKind::Ordinary && dormant_offsets_.count(i))
+        reopening.push_back(i);
+      starts[command] = *placed;
+    }
+    return true;
+  };
+  if (!moves_geometry) return stage_seeds() ? std::optional<std::size_t>(0) : std::nullopt;
   std::size_t bytes=0;
   if (h.path_==field::HostPath::BulkCopy) {
     bytes=h.particle_values_.bytes();
@@ -177,11 +232,12 @@ std::optional<std::size_t> PreparedStudyOwner::stage_composed_geometry(std::uint
       result.anchor[k]=h.particle(field::kPosX+k,slot);
       result.offset[k]=h.particle(field::kLocalX+k,slot);
     }
-    result.established=true;
+    result.kind=field::ScopedStartKind::Anchored;
     return result;
   };
   auto before_positions=table<field::ScopedStart>(domain_.get(),work,end-begin);
   auto after_positions=table<field::ScopedStart>(domain_.get(),work,end-begin);
+  auto hidden_offsets = table<warm::ConnectorOffset>(domain_.get(),work,geometry ? end-begin : 0);
   const auto from_parent=[&](const auto &positions,std::optional<std::uint32_t> parent) {
     if (!parent) return field::ScopedStart{};
     require_mapping(*parent>=begin && *parent-begin<positions.size());
@@ -204,19 +260,33 @@ std::optional<std::size_t> PreparedStudyOwner::stage_composed_geometry(std::uint
       }
       before.offset=saved->second;
       after.offset=saved->second;
-      if (selected && after.established) {
+      if (selected && after.kind != field::ScopedStartKind::Ordinary) {
         const auto command=references[next].command;
         require_mapping(command>=0 && std::size_t(command)<starts.size());
         starts[command]=after;
         reopening.push_back(i);
       }
     }
-    if (existing && !selected && old_parent.established) {
+    if (geometry) {
+      warm::ConnectorOffset hidden{};
+      if (!existing && parent) {
+        work.charge(seed_search + 3);
+        hidden = hidden_offsets[*parent-begin];
+        const auto *seed = geometry->connector(rows[i].source_index);
+        for (std::size_t axis=0;axis<hidden.size();++axis) {
+          if (saved != dormant_offsets_.end()) hidden[axis] += saved->second[axis];
+          else if (seed) hidden[axis] += seed->offset[axis];
+        }
+      }
+      hidden_offsets.push_back(hidden);
+    }
+    if (existing && !selected && old_parent.kind != field::ScopedStartKind::Ordinary) {
       LocalOffset offset{};
       const auto record=bodies_[old].record;
       const bool in_parent=h.particle(field::kLocalPosition,record)!=0;
       for (int k=0;k<3;++k) {
-        offset[k]=in_parent ? before.offset[k] :
+        const auto hidden = geometry && parent ? hidden_offsets[*parent-begin][k] : 0;
+        offset[k]=in_parent ? float(double(before.offset[k])-hidden) :
             (before.anchor[k]-old_parent.anchor[k])+(before.offset[k]-old_parent.offset[k]);
         if (!std::isfinite(offset[k])) return {};
       }
@@ -226,7 +296,7 @@ std::optional<std::size_t> PreparedStudyOwner::stage_composed_geometry(std::uint
     before_positions.push_back(before);
     after_positions.push_back(after);
   }
-  return bytes;
+  return stage_seeds() ? std::optional<std::size_t>(bytes) : std::nullopt;
 }
 
 PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
@@ -603,13 +673,16 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       return out;
     }
     const auto tick=s.completed_ticks;
+    const auto placed = std::any_of(restored.begin(),restored.end(),[](const auto &start) {
+      return start.kind != field::ScopedStartKind::Ordinary;
+    });
     committing=true;
     out.publication=harness().stage_current_admission(generation_,commands.data(),commands.size(),
         intrinsics.data(),intrinsics.size(),hierarchy,request.placement_work,1,
         request.hierarchy_work,true,false,focus.empty()?&empty_focus:focus.data(),focus.size(),
         anchors.empty()?nullptr:anchors.data(),anchors.size(),
         groups.empty()?nullptr:groups.data(),groups.size(),nullptr,true,
-        weights.empty()?nullptr:weights.data(),reopening.empty()?nullptr:restored.data());
+        weights.empty()?nullptr:weights.data(),placed?restored.data():nullptr);
     out.publication.readback_bytes+=*geometry_readback;
     out.publication.synchronizations+=*geometry_readback!=0;
     if (out.publication.status==UpdateStatus::Ok) {

@@ -799,7 +799,15 @@ UpdateResult Harness::stage_current_admission(
   const bool independent = prepared_->capacity.independent_fields();
   if (branch_anchor && (!independent || bootstrap || !commit || starts ||
                         (bodies && (!outgoing || !transfer_counts)))) return out;
-  if (scoped_starts && (!branch_anchor || !prepared_->capacity.composed_objects())) return out;
+  if (scoped_starts && ((!branch_anchor && !bootstrap) || starts ||
+                       !prepared_->capacity.composed_objects())) return out;
+  auto prospective = hierarchy;
+  for (std::size_t row=0; scoped_starts && row<bodies; ++row) {
+    if (scoped_starts[row].kind != ScopedStartKind::Relative) continue;
+    if (!hierarchy.frame_count) return out;
+    prospective.relative_starts = true;
+    break;
+  }
   if (bootstrap && (prepared_->populated || prepared_->live.references() ||
                     live_hierarchy_installed() || (!independent && !focus_count) ||
                     (focus_count && !focus))) {
@@ -816,7 +824,8 @@ UpdateResult Harness::stage_current_admission(
   PlacementResult empty;
   empty.status=PlacementStatus::Ok;
   const auto placed = branch_anchor && !bodies ? empty : (starts || (bootstrap && independent))
-      ? placement_->stage_starts(bootstrap,commands,count,intrinsics,bodies,starts,hierarchy,placement_work)
+      ? placement_->stage_starts(bootstrap,commands,count,intrinsics,bodies,starts,hierarchy,
+                                 placement_work,scoped_starts)
       : outgoing
       ? placement_->stage_exchange(expected, commands, count, intrinsics, bodies,
                                     outgoing, outgoing_count, placement_work, placement_cells,
@@ -833,7 +842,7 @@ UpdateResult Harness::stage_current_admission(
   if (bootstrap)
     mode=commit ? PreparedUpdateMode::BootstrapCommit : PreparedUpdateMode::BootstrapPreflight;
   if (branch_anchor) mode=PreparedUpdateMode::ComposedCommit;
-  out = update_prepared_impl(expected, commands, count, &hierarchy,
+  out = update_prepared_impl(expected, commands, count, &prospective,
                              hierarchy_work, nullptr, mode, focus, focus_count);
   out.upload_bytes += placed.upload_bytes;
   out.readback_bytes += placed.readback_bytes;

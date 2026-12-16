@@ -95,6 +95,29 @@ each share through its immediate organizer. Cross-cutting groups participate
 through their ordinary bindings. The shared V5 template fingerprints the
 frame relationships and shares when the recipe supplies them.
 
+### Reusable starting geometry
+
+A shared manager can supply public structural seeds alongside a configured
+composed publication. Each seed names a definition and its exact revision.
+Its ordered offsets describe direct members in the definition's units. Warm
+binds those ordinals to declared paths and multiplies offsets by the owning
+node's units. A packed path adds the resulting connector offsets up to its
+selected ancestor. Different occurrences reuse the definition record and
+keep separate placements and participation.
+
+The retained operator accepts a `definition_seeds` array in the trusted
+`HCP_RETAINED_WARM_CONTEXT` configuration. Entries contain `definition`
+(the public token address), `revision`, `exponent` (signed binary step),
+and the ordered XYZ `offsets`, expressed in units of the owning definition.
+The supplied offsets must lie on that binary grid. Warm packs signed lanes
+at the smallest width for the supplied grid. The opening report counts
+definition consumers and records payload, definition metadata and prepared
+connector sizes. The owner prefers saved occurrence offsets when reopening.
+Unseeded paths use ordinary native placement.
+
+Durable retrieval of definition seeds from Cold follows this preparation
+slice.
+
 ## Schema and migration contract
 
 The original [schema.sql](schema.sql) is unchanged and still installs v1 in a

@@ -51,6 +51,7 @@ struct WarmContext {
   std::optional<warm::BundleRef> composed;
   std::optional<ColdSourceHashes> cold_source_hashes;
   std::optional<warm::BundleRef> seed;
+  std::vector<warm::DefinitionSeed> definition_seeds;
 };
 std::optional<WarmContext> configured_warm_context() {
   const auto *setting = std::getenv("HCP_RETAINED_WARM_CONTEXT");
@@ -80,6 +81,26 @@ std::optional<WarmContext> configured_warm_context() {
     if (config.contains("seed_recipe")) {
       if (!context.composed) throw warm::Error("seed pin requires a composed publication");
       context.seed=ref(config.at("seed_recipe"));
+    }
+    if (config.contains("definition_seeds")) {
+      const auto &seeds = config.at("definition_seeds");
+      if (!context.composed || !seeds.is_array())
+        throw warm::Error("definition seeds require a composed publication");
+      for (const auto &row : seeds) {
+        const auto &exponent = row.at("exponent");
+        if (!exponent.is_number_integer() || exponent.get<double>() < INT8_MIN ||
+            exponent.get<double>() > INT8_MAX || !row.at("offsets").is_array())
+          throw warm::Error("invalid definition seed grid");
+        std::vector<warm::ConnectorOffset> offsets;
+        for (const auto &position : row.at("offsets")) {
+          if (!position.is_array() || position.size()!=3)
+            throw warm::Error("seed offset requires three components");
+          offsets.push_back(position.get<warm::ConnectorOffset>());
+        }
+        context.definition_seeds.emplace_back(
+            warm::ToolRef{object(row.at("definition").get<std::string>()), uuid(row.at("revision"))},
+            exponent.get<std::int8_t>(), offsets);
+      }
     }
     if (config.contains("cold_source_hashes")) {
       if (context.publications || context.composed)
@@ -170,7 +191,8 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
     std::optional<warm::Exposure> exposure, std::optional<std::uint64_t> chosen,
     Clock::time_point acquisition_started, double selection_wait_ms,
     std::optional<CatalogueRoots> warm_offer = std::nullopt,
-    std::optional<assembly::PreparedRestart> seed = std::nullopt) {
+    std::optional<assembly::PreparedRestart> seed = std::nullopt,
+    std::shared_ptr<const warm::StartingGeometry> starting_geometry = {}) {
   using namespace warm;
   const auto selection = selected.ref;
   const auto roots = selected.selections.size();
@@ -183,7 +205,8 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
     if (!input.commands.stopped()) {
       auto logical = assembly::ActiveAssembly::assemble(std::move(selected),owner,false,{},
           saved ? saved->study : Uuid{},
-          initial_exposure ? assembly::MembershipBasis::ExposedAndOwning : assembly::MembershipBasis::OwningLetter);
+          initial_exposure ? assembly::MembershipBasis::ExposedAndOwning : assembly::MembershipBasis::OwningLetter,
+          starting_geometry);
       if (input.composed_surface) logical=bind_composed_surface(logical,*input.composed_surface);
       auto request = [&] {
         if (saved && !seed)
@@ -211,6 +234,17 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
            {"profile",composed ? "retained-composed" : initial_exposure ? "retained-population" : "retained-catalogue"},
            {"catalogue_selection",catalogue.selection.str()},{"catalogue_revision",catalogue.revision.str()},
            {"selection",selection.selection.str()},{"revision",selection.revision.str()}};
+      if (starting_geometry && !starting_geometry->usage().empty()) {
+        auto definitions = viewport::Json::array();
+        for (const auto &use : starting_geometry->usage())
+          definitions.push_back({{"definition",warm::address_text(use.definition.object.address)},
+              {"revision",use.definition.revision.str()},{"consumers",use.consumers},
+              {"component_bits",use.component_bits},{"payload_bytes",use.payload_bytes},
+              {"metadata_bytes",use.metadata_bytes}});
+        metadata["definition_seeds"] = {{"definitions",std::move(definitions)},
+            {"connectors",starting_geometry->connector_count()},
+            {"connector_bytes",starting_geometry->connector_bytes()}};
+      }
       if (initial_exposure || composed) {
         metadata["acquisition_and_staging_ms"] = ms(acquisition_started)-selection_wait_ms;
         metadata["requested_roots"] = roots;
@@ -304,7 +338,7 @@ int run_catalogue(const viewport::LiveStudyInput &input, warm::SharedManager &ma
     }
     return run_selected_catalogue(input,manager,std::move(acquired.bundle),pin,
         catalogue.ref(),owner,saved ? &*saved : nullptr,{}, {},acquisition_started,selection_wait_ms,
-        std::nullopt,std::move(seed));
+        std::nullopt,std::move(seed),std::move(acquired.starting_geometry));
   }
   auto recipe = std::move(acquired.bundle);
   recipe.ref = saved ? saved->recipe : BundleRef{new_uuid(),new_uuid()};
@@ -394,7 +428,7 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     }
     const auto started_acquisition = Clock::now();
     const auto actor = new_uuid(), owner = new_uuid();
-    const auto context = live ? configured_warm_context() : std::nullopt;
+    auto context = live ? configured_warm_context() : std::nullopt;
     if (live && live->composed_surface && (!context || !context->composed))
       throw viewport::UsageError("--composed-surface requires a configured composed warm publication");
     if (live && (live->transfer_seed || live->response!=field::RetainedResponse::CentreOffset) &&
@@ -415,7 +449,8 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
       std::vector<BundleRef> allowed{*context->composed};
       if (live->transfer_seed && expected && !same_pin(*expected,*context->composed))
         allowed.push_back(*expected);
-      SharedManager manager(store,{object("00"),object("02")},{},std::move(allowed));
+      SharedManager manager(store,{object("00"),object("02")},{},std::move(allowed),
+          std::move(context->definition_seeds));
       return run_catalogue(*live,manager,manager.configured_ticket(*context->composed),owner,
           saved,{},started_acquisition,true);
     }
