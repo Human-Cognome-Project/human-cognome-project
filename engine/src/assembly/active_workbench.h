@@ -6,6 +6,7 @@
 #include "assembly/active_assembly.h"
 #include "assembly/prepared_occurrence_edit.h"
 #include "assembly/study.h"
+#include "field/spatial_addresses.h"
 
 namespace viewport { struct ActiveSessionAccess; }
 namespace assembly {
@@ -36,11 +37,16 @@ struct ActiveReport {
     double local=0;
     if (!frame_parents.empty()) {
       while (frame_parents.at(body)>=0) {
-        local+=particles.at((field::kLocalX+axis)*width+body);
+        const auto *outer = spatial_addresses.anchor(body);
+        local += outer ? outer->position(int(axis), spatial_addresses.outer_cell_exponent)
+                       : particles.at((field::kLocalX+axis)*width+body);
         body=frame_parents[body];
       }
     }
-    return double(particles.at(axis*width+body))+
+    const auto *outer = spatial_addresses.anchor(body);
+    const double base = outer ? outer->position(int(axis), spatial_addresses.outer_cell_exponent)
+                              : particles.at(axis*width+body);
+    return base +
         (double(particles.at((field::kLocalX+axis)*width+body))+local);
   }
   double group_value(std::size_t index) const {
@@ -54,6 +60,7 @@ struct ActiveReport {
   int recipe_version{1};
   bool direct_targets{}, local_coordinates{};
   std::vector<int> frame_parents{};
+  field::SpatialAddresses spatial_addresses{};
 };
 // Owns all native bindings. Destruction drains work, destroys studies/kernels
 // while their Program is alive, then finalizes it. Logical assemblies/pins are

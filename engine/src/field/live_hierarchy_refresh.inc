@@ -1047,7 +1047,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
             reject(UpdateStatus::InvalidInput);
           continue;
         }
-        if (r.frame_count == width)
+        if (r.frame_count == limits[Budget::CascadeLinks])
           exhaust(Budget::CascadeLinks, r.frame_count + 1, limits[Budget::CascadeLinks]);
         const auto row = int(r.frame_count++);
         index = row + 1;
@@ -1300,7 +1300,14 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
     charge(refresh_native_work(a.H,spec.node_count,a.P,a.G) +
            8 * out.repair_visits + candidate.focus * 8);
     if (a.separates) charge(a.H+ns+nc);
-    if (a.composed && a.frame_array) {
+    if (a.composed && a.frame_capacity) {
+      r.outer_count = int(candidate.particles - r.frame_count);
+      const auto width = std::size_t(a.frame_capacity);
+      for (std::size_t row = 0; row < r.frame_count; ++row) {
+        if (r.frames[FrameDepth * width + row] == 1 && r.frames[FramePinned * width + row])
+          ++r.outer_count;
+      }
+      charge(2 * std::uint64_t(a.P) + 32 * (r.frame_count + std::uint64_t(r.outer_count)));
       charge(16*std::uint64_t(a.H));
       std::uint64_t search_steps=1;
       for (auto rows=r.frame_count;rows;rows>>=1) ++search_steps;
@@ -1311,6 +1318,10 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       const auto paths = 2 * source_pass + (a.separates ? nc : 0);
       charge(source_pass * 8);
       charge(paths > UINT64_MAX/steps ? UINT64_MAX : paths*steps);
+      std::uint64_t outer_steps = 1;
+      for (int rows = r.outer_count; rows; rows >>= 1) ++outer_steps;
+      // The live seed also resolves the sparse outer placements.
+      if (a.separates) charge(4 * outer_steps * (2 * std::uint64_t(ns) + nc));
     }
     r.count = spec.node_count;
     r.responses = nr;
@@ -1326,10 +1337,18 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
   }
 }
 
-bool LiveHierarchy::stage_refresh(UpdateResult &out) {
+UpdateStatus LiveHierarchy::stage_refresh(UpdateResult &out) {
   auto &a = *impl_;
   auto &r = *a.refresh;
   auto &s = *a.h.prepared_;
+  if (a.spatial) {
+    try {
+      out.failure = a.spatial->reserve(s, r.outer_count);
+    } catch (const HostAllocationError &error) {
+      out.failure = error.failure;
+    }
+    if (out.failure.exhausted()) return UpdateStatus::CapacityExhausted;
+  }
   const auto upload = [&](int index, const auto &values) {
     auto bytes = values.size() * sizeof(values[0]);
     engine::upload(*r.arrays[index], values.data(), bytes);
@@ -1352,7 +1371,7 @@ bool LiveHierarchy::stage_refresh(UpdateResult &out) {
   engine::readback(*s.candidate_status_array, s.candidate_status.data(),
                    sizeof(s.candidate_status));
   out.readback_bytes += sizeof(s.candidate_status);
-  return s.candidate_status[0] == 0;
+  return s.candidate_status[0] ? UpdateStatus::InvalidNumerics : UpdateStatus::Ok;
 }
 
 void LiveHierarchy::commit_refresh(UpdateResult &out) {
@@ -1459,6 +1478,29 @@ void LiveHierarchy::commit_refresh(UpdateResult &out) {
     out.upload_bytes += bytes;
   }
   a.launch_refresh(true);
+  if (a.spatial) {
+    // Use scratch body names until claims are installed. The installed frame
+    // ledger and the spatial rows both end up sorted by actual native record.
+    std::fill_n(r.offsets.begin(), a.P, 0);
+    for (int body = 0; body < a.P; ++body)
+      if (s.validation[body] > 0) r.offsets[s.destinations[body]] = 1;
+    const auto width = std::size_t(a.frame_capacity);
+    a.spatial->clear_records();
+    std::size_t row = 0;
+    for (int body = 0; body < a.P; ++body) {
+      if (row < r.frame_count && a.frames[row] == body) {
+        if (a.frames[FrameDepth * width + row] == 1 && a.frames[FramePinned * width + row])
+          a.spatial->add_record(body, kLocalX);
+        ++row;
+      } else if (r.offsets[body]) {
+        a.spatial->add_record(body, kPosX);
+      }
+    }
+    if (a.spatial->count() != r.outer_count)
+      throw std::logic_error("admitted outer anchors differ from the prepared count");
+    out.upload_bytes += a.spatial->install_records();
+    a.build_spatial(int(r.frame_count));
+  }
   if (a.separates) {
     a.seed_peer_points();
     out.readback_bytes += Counts*sizeof(std::int64_t);

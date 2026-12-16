@@ -252,6 +252,41 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
       }
     }
     if (composed) {
+      const auto &spatial = state.report.spatial_addresses;
+      std::set<std::uint64_t> cells;
+      std::set<int> owners;
+      for (const auto &anchor : spatial.outer) cells.insert(anchor.key);
+      for (const auto &member : spatial.local) owners.insert(member.owner);
+      result["spatial_addresses"] = {{"outer_cell_exponent", spatial.outer_cell_exponent},
+          {"outer_anchors", spatial.outer.size()}, {"occupied_outer_cells", cells.size()},
+          {"secondary_spaces", std::count_if(state.report.frame_parents.begin(), state.report.frame_parents.end(),
+                                             [](int parent) { return parent >= 0; })},
+          {"local_owners", owners.size()}, {"local_slots", spatial.local.size()},
+          {"host_bytes", spatial.host_bytes}, {"backend_bytes", spatial.backend_bytes},
+          {"readback_bytes", spatial.readback_bytes}};
+      if (result.at("command") == "addresses") {
+        std::vector<std::string_view> names(state.report.prepared.capacity);
+        for (const auto &body : state.report.prepared.particles)
+          names.at(body.occurrence.slot) = std::string_view(body.occurrence.id);
+        if (result.contains("lookup")) {
+          auto &lookup = result["lookup"];
+          const auto name = lookup.at("owner").get<std::string>();
+          const auto owner = std::find(names.begin(), names.end(), name);
+          lookup["members"] = Json::array();
+          if (owner != names.end())
+            for (const auto record : spatial.members(int(owner - names.begin()), lookup.at("key").get<std::uint32_t>()))
+              lookup["members"].push_back(names.at(record));
+        } else {
+          result["outer"] = Json::array();
+          result["local"] = Json::array();
+          for (const auto &anchor : spatial.outer)
+            result["outer"].push_back({{"id", names.at(anchor.record)}, {"key", std::to_string(anchor.key)},
+                                      {"residual", anchor.residual}});
+          for (const auto &member : spatial.local)
+            result["local"].push_back({{"id", names.at(member.record)}, {"owner", names.at(member.owner)},
+                                      {"key", member.key}, {"cell_exponent", member.cell_exponent}});
+        }
+      }
       result["source_occurrences"]=Json::array();
       for (std::size_t i=0;i<active.projected_occurrence_count();++i) {
         const auto row=active.projected_occurrence(i);
@@ -360,6 +395,17 @@ int run_live_study(const LiveStudyInput &input, assembly::PreparedStudySubmissio
     words>>argument; words>>extra;
     try {
       if (command == "quit" && argument.empty()) break;
+      if (command == "addresses") {
+        if (!composed) throw UsageError("spatial addresses require a composed study");
+        Json result{{"command", command}, {"status", "ok"}};
+        if (!argument.empty()) {
+          std::string trailing;
+          if (extra.empty() || words >> trailing) throw UsageError("expected addresses OWNER KEY");
+          result["lookup"] = {{"owner", argument}, {"key", parse_count("local address", extra, 0, UINT32_MAX)}};
+        }
+        emit(std::move(result));
+        continue;
+      }
       if (command=="expand" || command=="refold") {
         if (!composed) throw UsageError("per-entry exposure requires a composed recipe");
         assembly::PreparedComposedEdit edit;

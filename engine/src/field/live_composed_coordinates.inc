@@ -5,8 +5,9 @@ class ComposedCoordinates {
   using ReadPosition = std::function<LocalPoint(Stmt *)>;
 
   ComposedCoordinates(IRBuilder &builder, ArgLoadStmt *links, Stmt *count,
-                      ReadPosition position)
-      : b_(builder), links_(links), count_(count), position_(std::move(position)) {}
+                      ReadPosition position, const SpatialRead *spatial = nullptr)
+      : b_(builder), links_(links), count_(count), position_(std::move(position)),
+        spatial_(spatial) {}
 
   Stmt *frame(Stmt *body) const {
     return find_member_frame(b_, links_, count_, body);
@@ -58,15 +59,20 @@ class ComposedCoordinates {
           auto higher = b_.get_if_guard(b_.create_if(
               b_.create_cmp_ge(height[leg], height[1 - leg])), true);
           const auto point = position_(records[leg]);
+          auto *use_outer = spatial_ ? variable(b_.get_int32(0), PrimitiveType::i32) : nullptr;
           auto *is_link = b_.create_if(b_.create_cmp_gt(height[leg], b_.get_int32(0)));
           {
             auto linked = b_.get_if_guard(is_link, true);
-            auto *parent_record=parent(b_.create_local_load(links[leg]));
+            auto *link = b_.create_local_load(links[leg]);
+            auto *parent_record=parent(link);
             b_.create_local_store(current[leg],parent_record);
             b_.create_local_store(depths[leg],b_.create_sub(height[leg],b_.get_int32(1)));
             b_.create_local_store(links[leg],frame(parent_record));
             for (int axis = 0; axis < 3; ++axis)
               b_.create_local_store(term[leg][axis], point.offset[axis]);
+            if (use_outer)
+              b_.create_local_store(use_outer, b_.create_logical_and(
+                  b_.create_cmp_eq(height[leg], b_.get_int32(1)), read(b_, links_, cell(b_, FramePinned, link))));
           }
           {
             auto root = b_.get_if_guard(is_link, false);
@@ -74,6 +80,16 @@ class ComposedCoordinates {
             b_.create_local_store(current[leg], b_.get_int32(-1));
             for (int axis = 0; axis < 3; ++axis)
               b_.create_local_store(term[leg][axis], point.anchor[axis]);
+            if (use_outer) b_.create_local_store(use_outer, b_.get_int32(1));
+          }
+          if (use_outer) {
+            const auto outer = b_.get_if_guard(b_.create_if(b_.create_local_load(use_outer)), true);
+            AxisValues fallback{};
+            for (int axis = 0; axis < 3; ++axis)
+              fallback[axis] = b_.create_local_load(term[leg][axis]);
+            const auto placement = spatial_->placement(b_, records[leg], fallback);
+            for (int axis = 0; axis < 3; ++axis)
+              b_.create_local_store(term[leg][axis], placement[axis]);
           }
         }
         for (int axis = 0; axis < 3; ++axis) {
@@ -102,6 +118,7 @@ class ComposedCoordinates {
   ArgLoadStmt *links_;
   Stmt *count_;
   ReadPosition position_;
+  const SpatialRead *spatial_;
 };
 
 Stmt *reference_body(IRBuilder &b, ArgLoadStmt *cfg, ArgLoadStmt *sources, Stmt *node) {

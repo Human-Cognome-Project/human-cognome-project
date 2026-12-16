@@ -417,6 +417,32 @@ void PreparedStorage::charge_native_scratch(const char *name, std::size_t bytes)
   required_scratch_bytes_ = required;
 }
 
+BudgetFailure PreparedStorage::check_workspace_overlap(std::size_t bytes, const char *name) const {
+  auto required = required_scratch_bytes_;
+  add(required, bytes);
+  const auto scratch = capacity.limits()[Budget::ScratchBytes];
+  if (required > scratch)
+    return {Budget::ScratchBytes, required, scratch, name};
+  auto typed = typed_workspace_bytes_;
+  add(typed, bytes);
+  const auto address_limit = address_space_limit();
+  if (typed > address_limit)
+    return {Budget::ScratchBytes, typed, address_limit, name};
+  return {};
+}
+
+void PreparedStorage::grow_workspace_extent(const char *name, std::size_t count) {
+  const auto extent = std::find_if(manifest.begin(), manifest.end(),
+      [name](const auto &row) { return std::string_view(row.name) == name; });
+  if (extent == manifest.end() || count < extent->count)
+    throw std::logic_error("missing or shrinking workspace extent");
+  const auto increase = (count - extent->count) * extent->element_bytes * extent->copies;
+  extent->count = count;
+  extent->bytes += increase;
+  typed_workspace_bytes_ += increase;
+  required_scratch_bytes_ += increase;
+}
+
 void PreparedStorage::check_growth_scratch(std::size_t next_bytes, std::uint64_t scratch) const {
   auto required = required_scratch_bytes_;
   add(required, next_bytes);
@@ -436,9 +462,11 @@ void PreparedStorage::check_growth_overlap(const PreparedCapacity &next, bool cu
     throw CapacityError({Budget::ScratchBytes, typed, address_limit, "retained-growth-address-space"});
 }
 
-void PreparedStorage::check_growth_overlap(const PreparedStorage &next) const {
+void PreparedStorage::check_growth_overlap(const PreparedStorage &next, std::size_t extra_bytes) const {
   // Construction adds measured workspaces to the estimate used at preflight.
-  check_growth_scratch(next.required_scratch_bytes_, next.capacity.limits()[Budget::ScratchBytes]);
+  auto bytes = next.required_scratch_bytes_;
+  add(bytes, extra_bytes);
+  check_growth_scratch(bytes, next.capacity.limits()[Budget::ScratchBytes]);
 }
 
 void PreparedSourceStorage::copy_retained_ledger_from(const PreparedSourceStorage &old) {

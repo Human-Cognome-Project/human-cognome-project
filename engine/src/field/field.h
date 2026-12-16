@@ -310,6 +310,7 @@ class Harness {
       std::uint64_t work_limit = std::numeric_limits<std::uint64_t>::max());
   bool live_hierarchy_installed() const;
   const LiveHierarchyInspection &inspect_live_hierarchy();
+  SpatialAddresses inspect_spatial_addresses();
   const LiveResponseInspection &inspect_live_responses(std::uint64_t work_limit);
   const LiveIntentInspection &inspect_live_intent(double gravity, std::uint64_t work_limit);
   void set_tick_mode(TickMode mode);

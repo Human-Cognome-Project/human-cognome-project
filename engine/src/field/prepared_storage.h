@@ -103,8 +103,10 @@ class PreparedStorage : public PreparedSourceStorage {
   static std::size_t command_workspace_bytes(std::size_t commands);
   PreparedStorage(engine::Runtime &runtime, const PreparedCapacity &capacity);
   void charge_native_scratch(const char *name, std::size_t bytes);
+  BudgetFailure check_workspace_overlap(std::size_t bytes, const char *name) const;
+  void grow_workspace_extent(const char *name, std::size_t count);
   void check_growth_overlap(const PreparedCapacity &, bool cuda) const;
-  void check_growth_overlap(const PreparedStorage &) const;
+  void check_growth_overlap(const PreparedStorage &, std::size_t extra_bytes = 0) const;
   void copy_retained_source_from(const PreparedStorage &);
   bool prepare_commands(std::size_t count, BudgetFailure &failure);
   std::size_t typed_workspace_bytes() const { return typed_workspace_bytes_; }

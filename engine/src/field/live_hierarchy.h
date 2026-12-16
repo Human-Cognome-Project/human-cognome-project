@@ -4,6 +4,7 @@
 #include <vector>
 #include "field/cascade.h"
 #include "field/prepared_update.h"
+#include "field/spatial_addresses.h"
 #include "taichi/program/ndarray.h"
 namespace field {
 struct LiveHierarchyResult {
@@ -139,6 +140,7 @@ class LiveHierarchy {
   void poll(double, double contact_stiffness);
   const LiveHierarchyInspection &inspect();
   void inspect_frame_parents(std::vector<int> &) const;
+  SpatialAddresses inspect_spatial_addresses() const;
   const LiveResponseInspection &inspect_responses(std::uint64_t work_limit);
   const LiveIntentInspection &inspect_intent(double gravity, std::uint64_t work_limit);
   std::size_t binding_bytes() const;
@@ -151,7 +153,7 @@ class LiveHierarchy {
                                UpdateResult &,
                                std::uint64_t work_limit,
                                PreparedSourceStorage *detached_source = nullptr);
-  bool stage_refresh(UpdateResult &);
+  UpdateStatus stage_refresh(UpdateResult &);
   void commit_refresh(UpdateResult &);
   void finish_refresh(std::uint64_t generation);
 
@@ -165,6 +167,13 @@ class LiveHierarchy {
   std::uint64_t node_count() const;
   std::uint64_t reference_count() const;
   const taichi::lang::Ndarray *frame_bindings() const;
+  bool has_spatial_addresses() const;
+  std::size_t outer_growth_bytes() const;
+  std::uint64_t spatial_copy_values() const;
+  std::uint64_t outer_search_steps() const;
+  void bind_spatial(taichi::lang::LaunchContextBuilder &, int argument, bool candidate) const;
+  void stage_spatial(const taichi::lang::Ndarray &candidate, const taichi::lang::Ndarray &work);
+  void publish_spatial();
   taichi::lang::Ndarray *peer_returns() const;
   int frame_depth() const;
   int frame_count() const;

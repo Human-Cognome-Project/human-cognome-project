@@ -556,6 +556,18 @@ void composed_organizers() {
         field_record(expanded,GroupKind::ParentValue,{},id(9))==other_field,
         "selective expansion changed the other organizer");
   const auto member=field_record(expanded,GroupKind::ParentValue,{},id(7));
+  const auto &spatial = expanded.report.spatial_addresses;
+  const int first_child = claim(expanded, id(7,{0})).record;
+  const auto first_address = std::find_if(spatial.local.begin(), spatial.local.end(),
+      [first_child](const auto &row) { return row.record == first_child; });
+  check(spatial.outer.size() == 2 && spatial.local.size() == 4 &&
+        first_address != spatial.local.end() && first_address->owner == root.record,
+        "expansion did not register the two independent local spaces");
+  const auto within_owner = spatial.members(root.record, first_address->key);
+  const auto other_owner = spatial.members(claim(expanded,id(9)).record, first_address->key);
+  check(std::find(within_owner.begin(), within_owner.end(), first_child) != within_owner.end() &&
+        std::find(other_owner.begin(), other_owner.end(), first_child) == other_owner.end(),
+        "local address lookup crossed the owning occurrence");
   const auto glyph=field_record(expanded,GroupKind::SiblingDefinition,shared_glyph);
   check(member!=other_field && shares(expanded,member)==
         std::map<std::string,std::uint64_t>{{id(7,{0}),2},{id(7,{1}),2}} &&

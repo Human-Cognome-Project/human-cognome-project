@@ -351,6 +351,8 @@ ActiveReport PreparedStudyOwner::report(const warm::Uuid &authorization,
   } else {
     out.particles = harness().particle_data;
     out.local_coordinates = harness().prepared_storage().capacity.composed_objects();
+    if (out.local_coordinates)
+      out.spatial_addresses = harness().inspect_spatial_addresses();
     out.groups = harness().group_data;
     out.determined = harness().determined();
   }

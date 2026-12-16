@@ -961,6 +961,17 @@ void parent_centroid_range(engine::Runtime &runtime) {
       if (handle.record >= 0) address_by_record.at(handle.record) = int(handle.address);
 
     const auto check_centres = [&] {
+      const auto spatial = h.inspect_spatial_addresses();
+      check(spatial.outer.size() == bodies && spatial.local.empty(),
+            "the pinned construct and four family anchors need five sparse rows");
+      for (const auto &anchor : spatial.outer) {
+        const int i = address_by_record.at(anchor.record);
+        if (i == organizer) check(anchor.key == 0, "spatial construct origin moved");
+        for (int axis = 0; axis < 3; ++axis)
+          check(word(anchor.position(axis, spatial.outer_cell_exponent)) ==
+                    (i == organizer ? 0 : position_words[pose][i][axis]),
+                "outer placement lost an FP32 coordinate through packing");
+      }
       const auto &packets = h.inspect_live_hierarchy();
       const auto pitch = packets.nodes.size(), row = std::size_t(packets.order.at(0));
       const auto bank = 4 * packets.selectors[row];

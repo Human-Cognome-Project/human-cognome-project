@@ -1371,8 +1371,10 @@ UpdateResult Harness::update_prepared_impl(
     if (profile_.transactional())
       upload(*s.candidate_ratios_array, s.candidate_ratios.data(),
              s.candidate_ratios.size() * sizeof(std::uint64_t));
-    if (refresh && !live_hierarchy_->stage_refresh(answer))
-      return reject(UpdateStatus::InvalidNumerics);
+    if (refresh) {
+      const auto status = live_hierarchy_->stage_refresh(answer);
+      if (status != UpdateStatus::Ok) return reject(status);
+    }
     launch_update_candidate(refresh != nullptr);
     runtime_->synchronize();
     ++answer.synchronizations;
