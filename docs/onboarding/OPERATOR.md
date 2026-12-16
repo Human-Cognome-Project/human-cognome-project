@@ -381,6 +381,11 @@ The native owner restores positions and initializes motion under D3. A later
 trajectory can differ from the producer’s. To inspect receiver tick zero interactively,
 start with `--paused`, then enter `tick 1` to advance one step.
 
+Saved positions give the receiver a starting pose. Even a partly formed group
+carries forward the work of bringing its members together. Its members may
+spend a few ticks refining their spacing under the current fields. This local
+readjustment is normal after a successful load.
+
 ### Open a composed warm recipe
 
 Set `HCP_RETAINED_WARM_CONTEXT` to an object with the trusted manager's
