@@ -115,6 +115,8 @@ struct LiveRefreshSpec {
   // Independent retained fields, in nondecreasing node order.
   const LiveRefreshRecipient *recipients{};
   std::size_t recipient_count{};
+  // Fresh connector offsets require conversion from the outer frame inward.
+  bool relative_starts{};
 };
 class Harness;
 namespace testing {

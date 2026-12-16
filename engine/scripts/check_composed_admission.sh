@@ -20,7 +20,7 @@ mapfile -t setup <<< "$fixture"
 publications=1
 if [[ "$mode" = composed-cover ]]; then publications=2; fi
 extra=0
-if [[ "$mode" = composed-native ]]; then extra=1; fi
+if [[ "$mode" = composed-native || "$mode" = composed-branches ]]; then extra=1; fi
 test "${#setup[@]}" -eq "$((publications+1+extra))"
 HCP_RETAINED_WARM_CONTEXT=${setup[0]}
 export HCP_RETAINED_WARM_CONTEXT
@@ -118,6 +118,20 @@ if [[ "$mode" = composed-cover ]]; then
     "$@" "$package/viewport_live_study" --retained --paused --threads 2 --direct \
     --dt 0.000001 --commands "$evidence/incomplete-commands.txt" > "$evidence/incomplete-events.jsonl" || status=$?
   test "$status" = 1
+fi
+if [[ "$mode" = composed-branches ]]; then
+  cat > "$evidence/seed-commands.txt" <<'EOF'
+open
+expand 7 . 0 1 0/0
+expand 7 . 0 1 0/0 0/1
+tick 1
+expand 7 . 0 1
+expand 7 . 0 1 0/0 0/1
+quit
+EOF
+  HCP_RETAINED_WARM_CONTEXT=${setup[2]} \
+    "$@" "$package/viewport_live_study" --retained --paused --threads 2 --direct \
+    --dt 0.000001 --commands "$evidence/seed-commands.txt" > "$evidence/seed-events.jsonl"
 fi
 if [[ "$mode" = composed-restart ]]; then
   receiver="$evidence/warm-only"

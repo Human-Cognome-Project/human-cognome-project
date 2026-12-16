@@ -151,13 +151,17 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
       auto *links=array(b,23,PrimitiveType::i32,2);
       auto *count=b.create_arg_load({24},PrimitiveType::i32,false,0);
       auto *depth=b.create_arg_load({25},PrimitiveType::i32,false,0);
+      auto *relative=b.create_arg_load({26},PrimitiveType::i32,false,0);
       const auto read_position=[&](Stmt *body) { return candidate_point(b,a,body,fraction_bits); };
       geometry.emplace(b,links,count,read_position);
-      // Convert descendants before their new parents so both placement points
-      // are still in the coordinate representation supplied by placement.
+      // Ordinary refresh still converts descendants first. A seeded row
+      // starts relative to its parent, so resolve those candidates from the
+      // outermost organizer inward before the field pass sees their positions.
       auto *levels=b.create_range_for(b.get_int32(0),depth,false,1,0,true);
       auto by_depth=b.get_loop_guard(levels);
-      auto *level=b.create_sub(depth,b.get_loop_index(levels));
+      auto *index=b.get_loop_index(levels);
+      auto *level=b.create_select(relative,b.create_add(index,b.get_int32(1)),
+                                 b.create_sub(depth,index));
       auto *rows=b.create_range_for(b.get_int32(0),count,false,1,0,true);
       auto by_record=b.get_loop_guard(rows);
       auto *link=b.get_loop_index(rows);
@@ -167,12 +171,14 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
           b.create_cmp_eq(read(b,links,cell(b,FrameDepth,link)),level),
           b.create_cmp_gt(state,b.get_int32(1)))),true);
       auto *row=b.create_sub(state,b.get_int32(2));
-      auto needs_frame=b.get_if_guard(b.create_if(b.create_cmp_eq(
-          read(b,a.starts,{row,b.get_int32(kLocalPosition)}),b.get_float32(0))),true);
+      auto *mode=read(b,a.starts,{row,b.get_int32(kLocalPosition)});
+      auto *seeded=b.create_cmp_eq(mode,b.get_float32(float(ScopedStartKind::Relative)));
+      auto needs_frame=b.get_if_guard(b.create_if(
+          b.create_cmp_ne(mode,b.get_float32(float(ScopedStartKind::Anchored)))),true);
       const auto child=read_position(body);
       const auto parent=read_position(geometry->parent(link));
       for (int axis=0;axis<3;++axis) {
-        auto *offset=local_delta(b,child,parent,axis);
+        auto *offset=b.create_select(seeded,child.offset[axis],local_delta(b,child,parent,axis));
         auto *anchor=common_coordinate(b,parent,axis);
         refresh_finite(b,a,offset);
         refresh_finite(b,a,anchor);
@@ -381,6 +387,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
       candidate_signature.push_back(engine::Param::array(PrimitiveType::i32,2));
       candidate_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
       candidate_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
+      candidate_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
     }
     r.candidate = engine::CompiledKernel(
         *h.runtime_,
@@ -491,6 +498,7 @@ void LiveHierarchy::Impl::launch_refresh(bool commit) {
     if (!c.prepared) c.set_arg_ndarray({23},*r.frame_candidates);
     engine::argument_int(c,24,r.frame_count);
     engine::argument_int(c,25,r.frame_depth);
+    engine::argument_int(c,26,r.relative_starts);
   }
   engine::argument_int(c, 22, r.count);
   kernel.launch(c);
@@ -1326,6 +1334,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
     r.count = spec.node_count;
     r.responses = nr;
     r.scoped_nibble_rows = spec.scoped_nibble_rows;
+    r.relative_starts = spec.relative_starts;
     out.hierarchy_nodes = r.count;
     out.responses = nr;
     out.structural_visits = work;

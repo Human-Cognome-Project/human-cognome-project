@@ -79,6 +79,7 @@ enum class AdmissionPlanStatus {
   WorkExhausted, Overflow, AllocationExhausted
 };
 struct AdmissionPlanResult;
+std::optional<field::ScopedStart> relative_start(const std::array<double,3> &offset);
 
 // Owns only a structural plan and pinned identity values, never a Harness or
 // Program. Standalone outputs are immutable and die with this handle; hierarchy()
@@ -124,6 +125,7 @@ class StructuralAdmissionPlan {
   ReservedVector<field::LiveRefreshOrganizer> organizers_;
   ReservedVector<field::LiveRefreshFrame> frames_;
   ReservedVector<field::LiveRefreshRecipient> recipients_;
+  ReservedVector<field::ScopedStart> seed_starts_;
   bool scoped_nibble_rows_{};
 };
 struct AdmissionPlanResult {

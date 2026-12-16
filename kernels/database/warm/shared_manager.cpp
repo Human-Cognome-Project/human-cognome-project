@@ -6,7 +6,8 @@
 
 namespace warm {
 SharedManager::SharedManager(Toolbox &store, std::vector<ObjectKey> prefixes,
-                             Source source, std::vector<BundleRef> configured_publications)
+                             Source source, std::vector<BundleRef> configured_publications,
+                             std::vector<DefinitionSeed> public_seeds)
     : store_(store),
       prefixes_(std::move(prefixes)),
       source_(std::move(source)),
@@ -19,6 +20,13 @@ SharedManager::SharedManager(Toolbox &store, std::vector<ObjectKey> prefixes,
         (address_text(p.address).substr(0, 2) != "00" &&
          address_text(p.address).substr(0, 2) != "02"))
       throw Unauthorized("shared source authority required");
+  }
+  for (auto &seed : public_seeds) {
+    const auto &pin = seed.definition();
+    gate(pin.object);
+    auto key = std::make_pair(pin.object, pin.revision);
+    if (!seeds_.emplace(std::move(key), std::move(seed)).second)
+      throw Error("duplicate exact definition seed");
   }
 }
 void SharedManager::gate(const ObjectKey &object) const {
@@ -102,9 +110,13 @@ SharedTicket SharedManager::publish_selection(const SharedTicket &catalogue,
 Acquired SharedManager::acquire(const SharedTicket &t, const Uuid &consumer) {
   ++activity_.acquisitions;
   auto acquired = store_.acquire(t.ref_.selection, consumer, t.ref_.revision);
-  if (!configured_publications_.empty()) {
+  if (!configured_publications_.empty() || !seeds_.empty()) {
     try {
       gate(acquired.bundle);
+      if (!seeds_.empty() && acquired.bundle.recipe_version == 3) {
+        auto geometry = std::make_shared<const StartingGeometry>(acquired.bundle, seeds_);
+        if (geometry->connector_count()) acquired.starting_geometry = std::move(geometry);
+      }
     } catch (...) {
       release(t,consumer);
       throw;

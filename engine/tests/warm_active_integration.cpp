@@ -129,6 +129,8 @@ void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &a
   SharedManager manager(store,{object("00")},[](const ObjectKey &) -> std::optional<ColdRecord> {
     throw Error("composed admission unexpectedly requested cold input");
   });
+  const auto branch_seed_root=recipe.tools[0].ref;
+  const auto branch_seed_child=recipe.tools[1].ref;
   const auto print_context=[&](const SharedTicket &pin) {
     std::cout << "{\"instance\":\"" << owner.str() << "\",\"composed_recipe\":{\"selection\":\""
               << pin.ref().selection.str() << "\",\"revision\":\"" << pin.ref().revision.str()
@@ -144,6 +146,19 @@ void publish_composed_admission(Toolbox &store, const Uuid &owner, const Uuid &a
               << "\"focus\":[{\"definition\":\"" << key(operand->object)
               << "\",\"revision\":\"" << operand->revision.str()
               << "\",\"level_node\":0,\"use\":\"buyer\"}]}\n";
+  }
+  if (mode=="--seed-composed-branches") {
+    const auto seed=[&](const ToolRef &tool) {
+      std::cout << "{\"definition\":\"" << address_text(tool.object.address) << "\",\"revision\":\""
+                << tool.revision.str() << "\",\"exponent\":-1,\"offsets\":[[-0.5,0,0],[0.5,0,0]]}";
+    };
+    std::cout << "{\"instance\":\"" << owner.str() << "\",\"composed_recipe\":{\"selection\":\""
+              << pin.ref().selection.str() << "\",\"revision\":\"" << pin.ref().revision.str()
+              << "\"},\"definition_seeds\":[";
+    seed(branch_seed_root);
+    std::cout << ',';
+    seed(branch_seed_child);
+    std::cout << "]}\n";
   }
   if (mode=="--seed-composed-cover") {
     const auto consumer=new_uuid();

@@ -7,6 +7,7 @@
 #include "values.h"
 
 namespace warm {
+class StartingGeometry;
 namespace detail {
 class Pg;
 }
@@ -17,6 +18,7 @@ struct Projection {
 struct Acquired {
   Bundle bundle;
   Projection lists;
+  std::shared_ptr<const StartingGeometry> starting_geometry{};
 };
 class Prepared {
  public:

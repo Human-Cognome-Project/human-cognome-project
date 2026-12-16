@@ -424,7 +424,8 @@ field::UpdateResult PreparedStudyOwner::bootstrap(const warm::Uuid &owner,
     result = harness().stage_current_admission(generation_,commands.data(),commands.size(),
         intrinsics.data(),intrinsics.size(),plan_->hierarchy(),placement_work,cells,hierarchy_work,
         true,true,focus.data(),focus.size(),nullptr,0,nullptr,0,
-        restart ? positions.data() : nullptr);
+        restart ? positions.data() : nullptr,false,nullptr,
+        restart || plan_->seed_starts_.empty() ? nullptr : plan_->seed_starts_.data());
     if (result.status != field::UpdateStatus::Ok) {
       if (!harness().ready()) phase_ = PreparedOwnerPhase::Failed;
       return result;

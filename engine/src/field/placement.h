@@ -87,10 +87,10 @@ class Placement {
   // the default operative frame. Both paths stage rows before any claims.
   static PlacementResult check_starts(const PreparedCapacity &, bool bootstrap,
       const UpdateCommand *, std::size_t, const PlacementIntrinsic *, std::size_t,
-      const FrameAnchor *, std::uint64_t);
+      const FrameAnchor *, std::uint64_t, bool relative_starts = false);
   PlacementResult stage_starts(bool bootstrap, const UpdateCommand *, std::size_t,
       const PlacementIntrinsic *, std::size_t, const FrameAnchor *, const LiveRefreshSpec &,
-      std::uint64_t);
+      std::uint64_t, const ScopedStart * = nullptr);
   PlacementResult attempt(std::uint64_t, const UpdateCommand *, std::size_t,
                           const PlacementIntrinsic *, std::size_t,
                           std::uint64_t, std::uint64_t, bool publication,

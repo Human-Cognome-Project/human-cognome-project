@@ -1004,7 +1004,7 @@ struct LiveHierarchy::Impl {
     int outer_count{};
     int frame_depth{};
     std::uint64_t reference_peak{};
-    bool scoped_nibble_rows{};
+    bool scoped_nibble_rows{}, relative_starts{};
     explicit Refresh(Impl &a)
         : cfg(config_columns(a.distance) * a.H),
           children(a.L),
