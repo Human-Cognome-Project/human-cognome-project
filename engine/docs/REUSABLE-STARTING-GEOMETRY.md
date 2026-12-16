@@ -81,10 +81,17 @@ on the two backends.
    payload separately from occurrence state and native working storage.
    [Restore guidance](../../docs/onboarding/OPERATOR.md#save-and-reload-a-retained-cpu-study)
 
-Cold supplies the pinned identity and ordered definition. The cache manager
-owns the reusable public seed and prepares the starting placement in Warm.
-The active owner owns mutable offsets and the engine calculates each
-occurrence's live field response. Keep persistence and field-conditioned
-starting poses as follow-on work to the first preparation and placement
-control.
+The first implementation covers preparation in Warm and placement on the
+active owner. The cache manager can use a seed first calculated inside any
+larger construct that contains the same public definition and revision.
+The active owner keeps each occurrence's mutable offsets and the engine
+calculates its live field response.
+
+For durable reuse, Cold stores the one-level structural seed with its
+`token_id` and exact definition revision. The cache manager reads it into
+Warm and composes it through the declared connector scales. Verify persistence
+by building a fresh Warm assembly that uses the stored seed without repeating
+the calculation. A newly calculated parent's direct-member arrangement can
+supply another seed in the same way. Field-conditioned starting poses remain
+a later extension.
 [Ownership boundaries](../../docs/onboarding/SYSTEM-BOUNDARIES.md)
