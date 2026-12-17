@@ -107,7 +107,7 @@ async function readTrace(backend, pose) {
       const previous = shapeFor(points, code, pairs, Math.max(0, tick - 1));
       const proposed = shapeFor(proposals, code, pairs, tick);
       const published = shapeFor(points, code, pairs, tick);
-      const motion = pose => Math.max(...pose.slots.map((p, slot) => norm(minus(p, previous.slots[slot]))));
+      const motion = shape => Math.max(...shape.slots.map((p, slot) => norm(minus(p, previous.slots[slot]))));
       return {tick, proposed, published, proposedMove: motion(proposed), publishedMove: motion(published),
         projectedMask: masks[tick * meta.codes.length + index]};
     };
@@ -118,8 +118,7 @@ async function readTrace(backend, pose) {
       endWindow: around(ticks), samples: [0, 1, 64, 1024, 4096, 8192, 16384, ticks]
         .filter((tick, i, all) => tick <= ticks && all.indexOf(tick) === i).map(observe)};
   });
-  const {codes: _, ...provenance} = meta;
-  return {points, proposals, masks, summary: {...provenance, stop, codes}};
+  return {points, proposals, masks, summary: {...meta, stop, codes}};
 }
 
 const combined = {};
