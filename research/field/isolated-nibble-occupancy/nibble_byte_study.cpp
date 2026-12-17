@@ -97,7 +97,7 @@ void verify_ordered(std::istream &evidence) {
     const auto &observation=sample.at("observation");
     const auto &bodies=observation.at("particles");
     const auto &trace=observation.at("response_trace");
-    if (sample.at("participation").size()!=4 || trace.at("count")!=6)
+    if (sample.at("participation").size()!=4 || trace.at("rows").size()!=6)
       throw std::runtime_error("ordered byte probe received an extra field");
     const auto offset=tick==0 ? 1. : 0x1.ffffc8p-1;
     for (const auto &body : bodies) {
