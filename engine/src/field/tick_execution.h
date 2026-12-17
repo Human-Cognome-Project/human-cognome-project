@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <vector>
 #include "field/field.h"
@@ -114,6 +115,10 @@ class TickExecution {
   void bind_nibble_pairs();
   void run_nibble_occupancy();
   void report_nibble_trace(std::uint64_t completed_tick) const;
+  // Installed only by the bounded code geometry fixture's test adapter.
+  std::function<void(taichi::lang::Ndarray &,taichi::lang::Ndarray &,
+                     taichi::lang::Ndarray &)> code_geometry_projection_;
+  std::uint64_t code_geometry_work_{};
   std::uint64_t copy_values_{}, native_bytes_{};
   void add(Surface,
            taichi::lang::Ndarray *,

@@ -1304,6 +1304,8 @@ void TickExecution::run_physics(const Parameters64 &p) {
     // address bank and field reductions will consume.
     if (nibble_pairs_ && h_.live_hierarchy_->frame_count() && p.dt > 0)
       run_nibble_occupancy();
+    if (code_geometry_projection_ && p.dt>0)
+      code_geometry_projection_(*h_.particle_array_,*values_[Bodies],*position_work_);
     if (h_.live_hierarchy_->has_spatial_addresses())
       h_.live_hierarchy_->stage_spatial(*values_[Bodies], *position_work_);
     run_hierarchy(1, p);
@@ -1393,6 +1395,7 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
   }
   if (nibble_pairs_)
     q.numerical_work_bound = add(q.numerical_work_bound, mul(nibble_trace_ ? 96 : 64, p / 3));
+  q.numerical_work_bound = add(q.numerical_work_bound,code_geometry_work_);
   return add(add(q.copy_values, q.numerical_work_bound),
              q.selection_work_bound);
 }
