@@ -28,6 +28,21 @@ add_executable(viewport_live_study live_study.cpp)
 target_include_directories(viewport_live_study PRIVATE ../../../engine/tests)
 target_link_libraries(viewport_live_study PRIVATE viewport_live_study_commands)
 target_compile_options(viewport_live_study PRIVATE -Wall -Wextra -Werror)
+
+set(NIBBLE_OCCUPANCY_PROBE "../../../research/field/isolated-nibble-occupancy")
+add_executable(viewport_nibble_occupancy_probe "${NIBBLE_OCCUPANCY_PROBE}/nibble_byte_study.cpp")
+target_include_directories(viewport_nibble_occupancy_probe PRIVATE ../../../engine/tests)
+target_link_libraries(viewport_nibble_occupancy_probe PRIVATE viewport_live_study_commands)
+target_compile_options(viewport_nibble_occupancy_probe PRIVATE -Wall -Wextra -Werror)
+foreach(byte DD D0)
+  add_test(NAME viewport_nibble_occupancy_${byte}
+    COMMAND viewport_nibble_occupancy_probe ${byte} cpu
+      "${CMAKE_CURRENT_SOURCE_DIR}/${NIBBLE_OCCUPANCY_PROBE}/near.commands" --verify-contact)
+  set_tests_properties(viewport_nibble_occupancy_${byte} PROPERTIES
+    ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR};HCP_NIBBLE_OCCUPANCY_EXPERIMENT=1"
+    TIMEOUT 120)
+endforeach()
+
 add_test(NAME viewport_live_malformed_commands
   COMMAND "${CMAKE_COMMAND}" "-DSTUDY=$<TARGET_FILE:viewport_live_study>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_live_malformed.cmake")
