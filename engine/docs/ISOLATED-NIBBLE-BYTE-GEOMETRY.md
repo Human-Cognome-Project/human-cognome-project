@@ -78,5 +78,7 @@ therefore moved `7 × 2^-22` inward on tick 1, and the unequal case moved
 first-tick positions.
 [Native centroid response](https://github.com/Human-Cognome-Project/human-cognome-project/blob/0f23431e0b42a30919ce211f4e5e649e572cb804/engine/src/field/live_hierarchy.cpp#L604-L665)
 
-The sample ends at tick 64 for the symmetric two-base-unit start. A radius
-for interpreting small gaps remains a separate decision.
+The sample ends at tick 64 for the symmetric two-base-unit start. The proposed
+occupancy rule would give each occurrence a span of one unit at its own scale
+and prevent full overlap. That rule calls for a separate experiment.
+[Updated experiment assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7810816452)
