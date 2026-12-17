@@ -87,10 +87,48 @@ void verify_contact(std::istream &evidence) {
   if (tick!=3) throw std::runtime_error("occupancy probe requires tick zero and two advances");
 }
 
+void verify_ordered(std::istream &evidence) {
+  std::string line;
+  std::size_t tick=0;
+  while (std::getline(evidence,line)) {
+    const auto sample=viewport::Json::parse(line);
+    if (sample.at("status")!="ok" || sample.at("completed_tick")!=tick)
+      throw std::runtime_error("ordered probe did not complete its sample");
+    const auto &observation=sample.at("observation");
+    const auto &bodies=observation.at("particles");
+    const auto &trace=observation.at("response_trace");
+    if (sample.at("participation").size()!=4 || trace.at("count")!=6)
+      throw std::runtime_error("ordered byte probe received an extra field");
+    const auto offset=tick==0 ? 1. : 0x1.ffffc8p-1;
+    for (const auto &body : bodies) {
+      const auto id=body.at("id").get<std::string>();
+      const auto aggregate=body.at("aggregate").get<std::string>();
+      if (id==aggregate) continue;
+      const auto x=id==aggregate+"/0" ? -offset : offset;
+      if (body.at("position")!=viewport::Json::array({x,0,0}))
+        throw std::runtime_error("relabelling changed the ordered first tick");
+      const auto &claims=sample.at("live_occurrences");
+      const auto claim=std::find_if(claims.begin(),claims.end(),[&](const auto &row) {return row.at("id")==id;});
+      if (claim==claims.end()) throw std::runtime_error("ordered probe lost its native member");
+      const auto &responses=trace.at("rows");
+      const auto response=std::find_if(responses.begin(),responses.end(),[&](const auto &row) {
+        return row.at("body").at("record")==claim->at("record");
+      });
+      if (response==responses.end() || response->at("kind")!="local" ||
+          response->at("numerator")!="1" || response->at("denominator")!="1" ||
+          response->at("source_mass")!=2)
+        throw std::runtime_error("ordered probe lost its unit receiving share");
+    }
+    ++tick;
+  }
+  if (tick!=2) throw std::runtime_error("ordered probe requires tick zero and one advance");
+}
+
 std::vector<unsigned> select(std::string_view name) {
   if (name=="DD") return {0xdd};
   if (name=="D0") return {0xd0};
-  if (name!="all") throw std::invalid_argument("expected all, DD or D0");
+  if (name=="DD-D0") return {0xd0,0xdd};
+  if (name!="all") throw std::invalid_argument("expected all, DD, D0 or DD-D0");
   std::vector<unsigned> result(256);
   std::iota(result.begin(),result.end(),0u);
   return result;
@@ -100,13 +138,18 @@ std::vector<unsigned> select(std::string_view name) {
 int main(int argc,char **argv) {
   try {
     if ((argc!=4 && argc!=5) || (std::string_view(argv[2])!="cpu" && std::string_view(argv[2])!="cuda"))
-      throw std::invalid_argument("usage: nibble_byte_study all|DD|D0 cpu|cuda COMMANDS [--near|--verify-contact]");
+      throw std::invalid_argument("usage: nibble_byte_study all|DD|D0|DD-D0 cpu|cuda COMMANDS [--near|--verify-contact|--ordered|--verify-ordered]");
     const auto mode=argc==5 ? std::string_view(argv[4]) : std::string_view{};
     const bool verify=mode=="--verify-contact";
-    if (verify && std::string_view(argv[1])=="all")
+    const auto selection=std::string_view(argv[1]);
+    if (verify && selection!="DD" && selection!="D0")
       throw std::invalid_argument("contact verification expects a singleton");
+    const bool verify_sequence=mode=="--verify-ordered";
+    if (verify_sequence && selection!="DD-D0")
+      throw std::invalid_argument("order verification expects DD-D0");
     const bool near=mode=="--near" || verify;
-    if (argc==5 && !near) throw std::invalid_argument("expected --near or --verify-contact");
+    const bool ordered=mode=="--ordered" || verify_sequence;
+    if (argc==5 && !near && !ordered) throw std::invalid_argument("unknown byte fixture mode");
     const double start=near ? 0.5+0x1p-20 : 1.0;
     auto recipe=isolated_bytes(select(argv[1]));
     const auto owner=warm::new_uuid();
@@ -117,6 +160,7 @@ int main(int argc,char **argv) {
     auto request=viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
         field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(rounding),
         {},nullptr,true,response);
+    request.bindings.isolated_ordered_bytes=ordered;
     auto &starts=request.restart.emplace().positions;
     for (const auto &body : request.bindings.bodies) {
       const auto &id=body.occurrence.source;
@@ -129,14 +173,17 @@ int main(int argc,char **argv) {
     settings.cuda=std::string_view(argv[2])=="cuda";
     viewport::LiveCommandInput commands(argv[3],false);
     std::stringstream captured;
-    auto &output=verify ? static_cast<std::ostream &>(captured) : std::cout;
+    auto &output=(verify || verify_sequence) ? static_cast<std::ostream &>(captured) : std::cout;
     viewport::LiveStudyInput study{commands,output,settings,field::HostPath::BulkCopy,{}};
     study.dt=1e-6;
     study.rounding=rounding;
     study.response=response;
+    if (ordered) study.responses=viewport::ResponseRequest{10'000'000};
     const auto result=viewport::run_live_study(study,std::move(request),"Isolated ordered bytes",
-        {{"kind","fixture_only"},{"selection",argv[1]},{"byte_units",2},{"nibble_units",1},{"initial_nibble_offset",start}});
+        {{"kind","fixture_only"},{"selection",argv[1]},{"byte_units",2},{"nibble_units",1},
+         {"ordered_only",ordered},{"initial_nibble_offset",start}});
     if (verify && result==0) verify_contact(captured);
+    if (verify_sequence && result==0) verify_ordered(captured);
     return result;
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

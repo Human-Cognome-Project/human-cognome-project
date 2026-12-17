@@ -62,6 +62,8 @@ struct AdmissionBindings {
   // Optional full cross-check of the shared source rows derived from the tree.
   std::vector<AdmissionNibbleScope> nibble_scopes;
   bool composed_organizers{};
+  // Experimental fixture whose only fields connect each byte's two ordered leaves.
+  bool isolated_ordered_bytes{};
 };
 struct AdmissionOccurrenceCommand {
   // The enclosing immutable plan owns the common study in source().study.

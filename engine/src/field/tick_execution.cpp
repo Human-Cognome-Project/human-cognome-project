@@ -422,13 +422,19 @@ TickExecution::TickExecution(Harness &h)
     add(Bodies, h.particle_array_.get(), &h.particle_values_, f, 2,
         h.particle_components(), p);
   }
-  const auto *nibble_trial = std::getenv("HCP_NIBBLE_OCCUPANCY_EXPERIMENT");
-  if (nibble_trial && std::string_view(nibble_trial) == "1") {
+  const auto enabled = [](const char *setting) {
+    const auto *value = std::getenv(setting);
+    return value && std::string_view(value)=="1";
+  };
+  nibble_project_=enabled("HCP_NIBBLE_OCCUPANCY_EXPERIMENT");
+  nibble_trace_=enabled("HCP_ORDERED_BYTE_TRACE");
+  if (nibble_project_ || nibble_trace_) {
     if (!point || !h.prepared_->capacity.composed_objects() ||
         !h.profile_.retained_float() || !position_work_ || p % 3)
       throw std::invalid_argument("nibble trial requires a prepared batch of complete byte cases");
     nibble_pairs_ = allocate(r, i, 2, 2, p / 3);
-    nibble_counts_ = allocate(r, i, 1, 1, 4);
+    nibble_readback_.resize(4 + (nibble_trace_ ? 6 * std::size_t(p / 3) : 0));
+    nibble_counts_ = allocate(r, i, 1, 1, nibble_readback_.size());
     compile_nibble_occupancy();
   }
   add(Groups, h.group_array_.get(), &h.group_values_, f, 2, kGroupFieldCount,
@@ -1137,15 +1143,21 @@ void TickExecution::compile_nibble_occupancy() {
     valid = b.create_logical_and(valid, b.create_cmp_eq(b.create_add(old_x[0], old_x[1]), zero));
     valid = b.create_logical_and(valid, b.create_cmp_eq(b.create_add(next_x[0], next_x[1]), zero));
     const auto old_delta = b.create_sub(old_x[1], old_x[0]);
-    valid = b.create_logical_and(valid, b.create_cmp_ge(b.create_abs(old_delta), one));
+    if (nibble_project_)
+      valid = b.create_logical_and(valid, b.create_cmp_ge(b.create_abs(old_delta), one));
     const auto first_left = b.create_cmp_gt(old_delta, zero);
     const auto delta = b.create_sub(next_x[1], next_x[0]);
     const auto ordered_delta = b.create_select(first_left, delta, b.create_neg(delta));
-    const auto contact = b.create_cmp_lt(ordered_delta, one);
+    auto *contact = nibble_project_ ? static_cast<Stmt *>(b.create_cmp_lt(ordered_delta, one))
+                                    : b.get_int32(0);
     const auto both_moved = b.create_logical_and(b.create_cmp_eq(states[0], b.get_int32(2)),
                                                  b.create_cmp_eq(states[1], b.get_int32(2)));
     valid = b.create_logical_and(valid,
         b.create_logical_or(b.create_logical_not(contact), both_moved));
+    std::array<Stmt *,2> touching{
+      b.create_select(first_left, b.get_float32(-0.5f), b.get_float32(0.5f)),
+      b.create_select(first_left, b.get_float32(0.5f), b.get_float32(-0.5f)),
+    };
     const auto checked = b.create_if(valid);
     {
       auto admissible = b.get_if_guard(checked, true);
@@ -1154,15 +1166,23 @@ void TickExecution::compile_nibble_occupancy() {
       const auto overlap = b.create_max(zero, b.create_sub(one, b.create_abs(delta)));
       b.create_atomic_add(counter(1), b.get_int32(1));
       b.create_atomic_max(counter(2), b.create_bit_cast(overlap, i));
-      for (std::size_t n = 0; n < members.size(); ++n) {
-        Stmt *left = n == 0 ? static_cast<Stmt *>(first_left) : b.create_logical_not(first_left);
-        auto *x = b.create_select(left, b.get_float32(-0.5f), b.get_float32(0.5f));
-        write(b, candidate, at(b, kLocalX, members[n]), x);
-      }
+      for (std::size_t n = 0; n < members.size(); ++n)
+        write(b, candidate, at(b, kLocalX, members[n]), touching[n]);
     }
     {
       auto invalid = b.get_if_guard(checked, false);
       b.create_atomic_add(counter(3), b.get_int32(1));
+    }
+    if (nibble_trace_) {
+      const auto stride = nibble_pairs_->shape.back();
+      for (std::size_t n = 0; n < members.size(); ++n) {
+        const std::array<Stmt *,3> positions{old_x[n],next_x[n],
+            b.create_select(contact,touching[n],next_x[n])};
+        for (std::size_t stage=0;stage<positions.size();++stage) {
+          auto *index=b.create_add(pair,b.get_int32(4+stride*(2*stage+n)));
+          b.create_global_store(b.create_external_ptr(counts,{index}),b.create_bit_cast(positions[stage],i));
+        }
+      }
     }
   }
   nibble_occupancy_ = Kernel(*h_.runtime_, "experimental_nibble_occupancy", b.extract_ir(),
@@ -1178,22 +1198,38 @@ void TickExecution::bind_nibble_pairs() {
   if (parents.size() != std::size_t(3 * count) || h_.live_hierarchy_->frame_count() != 2 * count)
     throw std::logic_error("nibble trial requires two member frames per byte");
   std::vector<std::array<int,2>> by_parent(parents.size(), {-1,-1});
-  for (std::size_t member = 0; member < parents.size(); ++member) {
-    const auto parent = parents[member];
-    if (parent < 0) continue;
-    if (parents.at(parent) >= 0 || s.source_masses[member] != 1 || s.source_masses[parent] != 2)
+  const auto checked_parent=[&](std::size_t member) {
+    const auto parent=parents.at(member);
+    if (parent<0 || parents.at(parent)>=0 || s.source_masses[member]!=1 || s.source_masses[parent]!=2)
       throw std::logic_error("invalid nibble trial owner or exact mass");
-    auto &pair = by_parent[parent];
-    if (pair[0] < 0) pair[0] = int(member);
-    else if (pair[1] < 0) pair[1] = int(member);
-    else throw std::logic_error("nibble trial owner has more than two members");
+    return parent;
+  };
+  if (nibble_trace_) {
+    if (s.live.edges!=std::size_t(2*count))
+      throw std::logic_error("ordered trace requires just the two slot rows per pair");
+    for (std::size_t i=0;i<s.live.edges;++i) {
+      const auto &edge=s.edges[i];
+      const auto member=edge.first.record;
+      auto &pair=by_parent[checked_parent(member)];
+      if (edge.ordinal>=pair.size() || s.source_counts[i]!=1 || pair[edge.ordinal]>=0)
+        throw std::logic_error("ordered trace requires distinct exact slots 0 and 1");
+      pair[edge.ordinal]=member;
+    }
+  } else {
+    for (std::size_t member=0;member<parents.size();++member) {
+      if (parents[member]<0) continue;
+      auto &pair=by_parent[checked_parent(member)];
+      if (pair[0]<0) pair[0]=int(member);
+      else if (pair[1]<0) pair[1]=int(member);
+      else throw std::logic_error("nibble trial owner has more than two members");
+    }
   }
   std::vector<int> records(2 * std::size_t(count));
   int pair = 0;
   for (std::size_t parent = 0; parent < parents.size(); ++parent) {
     if (parents[parent] >= 0) continue;
     const auto &members = by_parent[parent];
-    if (members[0] < 0 || members[1] < 0 || pair == count)
+    if (members[0] < 0 || members[1] < 0 || members[0]==members[1] || pair == count)
       throw std::logic_error("nibble trial owner lacks a complete pair");
     records[pair] = members[0];
     records[count + pair] = members[1];
@@ -1220,13 +1256,35 @@ void TickExecution::run_nibble_occupancy() {
     ctx.set_arg_ndarray({4}, *nibble_counts_);
   }
   nibble_occupancy_.launch(ctx);
-  std::array<std::int32_t,4> counts{};
-  engine::readback(*nibble_counts_, counts.data(), sizeof(counts));
-  if (counts[3] || counts[0] != nibble_pairs_->shape.back())
+  auto &counts=nibble_readback_;
+  engine::readback(*nibble_counts_, counts.data(), counts.size() * sizeof(counts.front()));
+  const auto pairs=nibble_pairs_->shape.back();
+  if (counts[3] || counts[0] != pairs)
     throw std::logic_error("nibble trial requires finite symmetric, collinear candidates");
-  std::fprintf(stderr, "nibble-occupancy %llu %d %d %08x\n",
-      static_cast<unsigned long long>(s.completed_ticks + 1), counts[0], counts[1],
-      static_cast<unsigned>(counts[2]));
+  if (!nibble_trace_)
+    std::fprintf(stderr, "nibble-occupancy %llu %d %d %08x\n",
+        static_cast<unsigned long long>(s.completed_ticks + 1), counts[0], counts[1],
+        static_cast<unsigned>(counts[2]));
+}
+
+void TickExecution::report_nibble_trace(std::uint64_t completed_tick) const {
+  const auto &counts=nibble_readback_;
+  const auto pairs=nibble_pairs_->shape.back();
+  std::array<unsigned,12> extrema{};
+  for (unsigned column=0;column<6;++column) {
+    const auto start=counts.begin()+4+column*pairs;
+    const auto [low,high]=std::minmax_element(start,start+pairs,[](auto a,auto b) {
+      float xa{},xb{};
+      std::memcpy(&xa,&a,sizeof(xa));
+      std::memcpy(&xb,&b,sizeof(xb));
+      return xa<xb;
+    });
+    extrema[2*column]=static_cast<unsigned>(*low);
+    extrema[2*column+1]=static_cast<unsigned>(*high);
+  }
+  std::fprintf(stderr,"ordered-byte %llu %d %d %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
+      static_cast<unsigned long long>(completed_tick),counts[0],counts[1],extrema[0],extrema[1],extrema[2],
+      extrema[3],extrema[4],extrema[5],extrema[6],extrema[7],extrema[8],extrema[9],extrema[10],extrema[11]);
 }
 
 void TickExecution::run_physics(const Parameters64 &p) {
@@ -1334,7 +1392,7 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
         mul(8, add(mul(p, depth), l[Budget::CascadeCoverage])));
   }
   if (nibble_pairs_)
-    q.numerical_work_bound = add(q.numerical_work_bound, mul(64, p / 3));
+    q.numerical_work_bound = add(q.numerical_work_bound, mul(nibble_trace_ ? 96 : 64, p / 3));
   return add(add(q.copy_values, q.numerical_work_bound),
              q.selection_work_bound);
 }
@@ -1442,6 +1500,9 @@ TickResult TickExecution::tick(std::uint64_t expected,
     if (s.failure_point == 200)
       throw std::runtime_error("injected candidate failure");
     run_physics(p);
+    const bool ran_nibble_pass=nibble_pairs_ && h_.live_hierarchy_->frame_count() && p.dt>0;
+    if (ran_nibble_pass)
+      q.readback_bytes+=nibble_readback_.size()*sizeof(nibble_readback_.front());
     if (device_position_evaluated_)
       q.readback_bytes += sizeof(position_evaluated_);
     if (contacts && !collect_geometry(*candidate_, q.candidate))
@@ -1526,6 +1587,8 @@ TickResult TickExecution::tick(std::uint64_t expected,
     q.generation = s.generation;
     q.completed_ticks = s.completed_ticks;
     q.status = TickStatus::Ok;
+    if (ran_nibble_pass && nibble_trace_)
+      report_nibble_trace(s.completed_ticks);
     return q;
   } catch (...) {
     h_.ready_ = false;
