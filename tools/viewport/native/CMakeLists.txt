@@ -42,6 +42,12 @@ foreach(byte DD D0)
     ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR};HCP_NIBBLE_OCCUPANCY_EXPERIMENT=1"
     TIMEOUT 120)
 endforeach()
+add_test(NAME viewport_ordered_byte_receivers
+  COMMAND viewport_nibble_occupancy_probe DD-D0 cpu
+    "${CMAKE_CURRENT_SOURCE_DIR}/${NIBBLE_OCCUPANCY_PROBE}/ordered-check.commands" --verify-ordered)
+set_tests_properties(viewport_ordered_byte_receivers PROPERTIES
+  ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR};HCP_NIBBLE_OCCUPANCY_EXPERIMENT=0"
+  TIMEOUT 120)
 
 add_test(NAME viewport_live_malformed_commands
   COMMAND "${CMAKE_COMMAND}" "-DSTUDY=$<TARGET_FILE:viewport_live_study>"

@@ -107,10 +107,13 @@ class TickExecution {
   // Disposable, opt-in nibble occupancy experiment.
   engine::CompiledKernel nibble_occupancy_;
   std::unique_ptr<taichi::lang::Ndarray> nibble_pairs_, nibble_counts_;
+  std::vector<std::int32_t> nibble_readback_;
+  bool nibble_project_{}, nibble_trace_{};
   std::uint64_t nibble_generation_{};
   void compile_nibble_occupancy();
   void bind_nibble_pairs();
   void run_nibble_occupancy();
+  void report_nibble_trace(std::uint64_t completed_tick) const;
   std::uint64_t copy_values_{}, native_bytes_{};
   void add(Surface,
            taichi::lang::Ndarray *,
