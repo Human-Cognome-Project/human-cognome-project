@@ -169,6 +169,7 @@ class LiveHierarchy {
   std::uint64_t node_count() const;
   std::uint64_t reference_count() const;
   const taichi::lang::Ndarray *frame_bindings() const;
+  void check_ordered_byte_weights(const std::vector<int> &parents, std::uint64_t mass) const;
   bool has_spatial_addresses() const;
   std::size_t outer_growth_bytes() const;
   std::uint64_t spatial_copy_values() const;

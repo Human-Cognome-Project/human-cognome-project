@@ -2054,6 +2054,25 @@ void LiveHierarchy::inspect_frame_parents(std::vector<int> &parents) const {
   for (std::size_t row=0;row<a.frame_count;++row)
     parents[a.frames[FrameMember*width+row]]=a.frames[FrameParent*width+row];
 }
+void LiveHierarchy::check_ordered_byte_weights(const std::vector<int> &parents,
+                                               std::uint64_t mass) const {
+  const auto &a=*impl_;
+  if (!a.separates || a.responses!=parents.size())
+    throw std::logic_error("ordered trace requires one two-centroid response per occurrence");
+  std::vector<std::uint64_t> weights(a.weights.size());
+  engine::readback(*a.arrays[11],weights.data(),weights.size()*sizeof(weights.front()));
+  std::vector<bool> seen(parents.size());
+  for (std::size_t i=0;i<a.responses;++i) {
+    const auto body=a.influences[i];
+    const bool leaf=parents.at(body)>=0;
+    const auto full_share=leaf ? mass : 2*mass;
+    const auto kind=leaf ? LiveResponseKind::Local : LiveResponseKind::PreferredPoint;
+    if (seen[body] || a.influences[3*a.R+i]!=int(kind) || weights[i]!=full_share ||
+        weights[a.R+i]!=full_share || weights[peer_mass_column*a.R+i]!=(leaf ? mass : 0))
+      throw std::logic_error("ordered trace lost a full receiving share or self-excluded mass");
+    seen[body]=true;
+  }
+}
 int LiveHierarchy::frame_count() const {
   return int(impl_->frame_count);
 }

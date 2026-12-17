@@ -1098,7 +1098,7 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   if (device_target)
     engine::readback(*device_position_evaluated_,&position_evaluated_,sizeof(position_evaluated_));
 }
-// The collinear fixture has two unit-mass leaves at symmetric offsets in
+// The collinear fixture has two equal-mass leaves at symmetric offsets in
 // every byte. Preserve the accepted left/right order and project a penetrating
 // proposal to the two touching centres. Both positions are exactly encodable
 // in the retained FP32 publication format.
@@ -1198,10 +1198,14 @@ void TickExecution::bind_nibble_pairs() {
   if (parents.size() != std::size_t(3 * count) || h_.live_hierarchy_->frame_count() != 2 * count)
     throw std::logic_error("nibble trial requires two member frames per byte");
   std::vector<std::array<int,2>> by_parent(parents.size(), {-1,-1});
+  std::uint64_t nibble_mass=0;
   const auto checked_parent=[&](std::size_t member) {
     const auto parent=parents.at(member);
-    if (parent<0 || parents.at(parent)>=0 || s.source_masses[member]!=1 || s.source_masses[parent]!=2)
+    const auto mass=s.source_masses[member];
+    if (parent<0 || parents.at(parent)>=0 || !mass || mass>UINT64_MAX/2 ||
+        (nibble_mass && mass!=nibble_mass) || s.source_masses[parent]!=2*mass)
       throw std::logic_error("invalid nibble trial owner or exact mass");
+    nibble_mass=mass;
     return parent;
   };
   if (nibble_trace_) {
@@ -1211,7 +1215,8 @@ void TickExecution::bind_nibble_pairs() {
       const auto &edge=s.edges[i];
       const auto member=edge.first.record;
       auto &pair=by_parent[checked_parent(member)];
-      if (edge.ordinal>=pair.size() || s.source_counts[i]!=1 || pair[edge.ordinal]>=0)
+      if (edge.ordinal>=pair.size() || s.source_counts[i]!=nibble_mass ||
+          edge.share!=1 || pair[edge.ordinal]>=0)
         throw std::logic_error("ordered trace requires distinct exact slots 0 and 1");
       pair[edge.ordinal]=member;
     }
@@ -1236,6 +1241,11 @@ void TickExecution::bind_nibble_pairs() {
     ++pair;
   }
   if (pair != count) throw std::logic_error("nibble trial pair count changed");
+  if (nibble_trace_) {
+    h_.live_hierarchy_->check_ordered_byte_weights(parents,nibble_mass);
+    const auto mass=static_cast<unsigned long long>(nibble_mass);
+    std::fprintf(stderr,"ordered-byte-ledger %d %llu %llu %llu\n",2*count,mass,2*mass,mass);
+  }
   engine::upload(*nibble_pairs_, records.data(), records.size() * sizeof(int));
   h_.runtime_->synchronize();
   nibble_generation_ = s.generation;

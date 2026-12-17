@@ -163,7 +163,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   const auto &limits = capacity.limits();
   const bool independent = capacity.independent_fields();
   const bool organizers = b.composed_organizers;
-  const bool ordered_bytes = b.isolated_ordered_bytes;
+  const auto nibble_mass = b.isolated_ordered_nibble_mass.value_or(0);
+  const bool ordered_bytes = b.isolated_ordered_nibble_mass.has_value();
   need(!capacity.distance_targets() || composed,AdmissionPlanStatus::Unsupported);
   need(!organizers || (composed && independent && capacity.profile().retained_float() &&
                        capacity.direct_targets() && capacity.owned_positions()),
@@ -234,7 +235,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     need(found); return *found;
   };
   const bool separate_memberships = capacity.separate_membership_roots();
-  need(!ordered_bytes || (organizers && !separate_memberships && b.focus.empty() &&
+  need(!ordered_bytes || (nibble_mass && nibble_mass<=UINT64_MAX/2 &&
+       organizers && !separate_memberships && b.focus.empty() &&
        recipe.contacts.empty() && !assembly.has_composed_field_formulas()),
        AdmissionPlanStatus::Unsupported);
   const auto location = [&](const warm::OccurrenceId &id) {
@@ -334,17 +336,19 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       need(!declared_frame(index));
       const auto parent = frame_parent[index];
       if (o.source.path.empty()) {
-        need(parent==no_parent && *definition->mass==2 && definition->parents.size()==2 && units[o.node]==2.);
+        need(parent==no_parent && *definition->mass==2*nibble_mass &&
+             definition->parents.size()==2 && units[o.node]==2.);
       } else {
         need(parent!=no_parent && o.source.path.size()==1 && definition->parents.empty() &&
-             *definition->mass==1 && units[o.node]==1. && ProjectionAccess::composition(p,index).parent==parent);
+             *definition->mass==nibble_mass && units[o.node]==1. &&
+             ProjectionAccess::composition(p,index).parent==parent);
         const auto &owner = ProjectionAccess::row(p,parent);
         const auto &owner_tool = ProjectionAccess::tool(p,parent,&w);
         const auto ordinal = o.source.path.front();
         need(owner.source.path.empty() && owner.source.entry==o.source.entry &&
              ordinal<2 && owner_tool.parents.size()==2);
         const auto &slot = owner_tool.parents[ordinal];
-        need(slot.ordinal==ordinal && slot.contribution==1 && w.equal(slot.target,definition->ref));
+        need(slot.ordinal==ordinal && slot.contribution==nibble_mass && w.equal(slot.target,definition->ref));
       }
     }
     if (composed && assembly.has_composed_field_formulas())
@@ -365,7 +369,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     need(ordered.size()==3*organizer_count && frame_count==2*organizer_count);
     for (const auto index : ordered) {
       w.charge(1);
-      if (frame_parent[index]==no_parent) need(member_mass[index]==2);
+      if (frame_parent[index]==no_parent) need(member_mass[index]==2*nibble_mass);
     }
   } else if (composed && !assembly.has_composed_field_formulas())
     edges = sum(edges,ProjectionAccess::parent_count(p,false));

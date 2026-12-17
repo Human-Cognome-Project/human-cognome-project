@@ -63,7 +63,7 @@ struct AdmissionBindings {
   std::vector<AdmissionNibbleScope> nibble_scopes;
   bool composed_organizers{};
   // Experimental fixture whose only fields connect each byte's two ordered leaves.
-  bool isolated_ordered_bytes{};
+  std::optional<std::uint64_t> isolated_ordered_nibble_mass;
 };
 struct AdmissionOccurrenceCommand {
   // The enclosing immutable plan owns the common study in source().study.
