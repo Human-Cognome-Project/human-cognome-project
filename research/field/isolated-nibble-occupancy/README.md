@@ -73,3 +73,29 @@ pre-tick positions, rounded direct-target proposals, and accepted positions.
 The checker verifies each snapshot's ordered native receivers and reports
 consecutive measurements around contact, the smallest point distance and
 the end of the run. The raw traces and snapshots are local evidence.
+
+## Two-unit nibble mass
+
+Pass `2` as the last argument to give each leaf exact mass 2 and its slot
+a full contribution of 2. Its byte has mass 4. The native trace checks the
+installed receiving and peer weights. The byte's scale, one-unit nibble
+span, starting coordinates and FP32 tick settings are the same as the
+mass-one control. The fixture uses a distinct revision for each mass
+setting. [Mass trial assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7815114770)
+
+Use a new output directory for the mass-two traces. `MASS_ONE_EVIDENCE`
+points to the archived evidence from the previous commands. The mass-two
+command files issue `quit` at tick 88,000 in both modes. The checker uses
+the matched native receiving weights and start positions to reconstruct
+the first cohesion and opposition terms, then checks the recorded native
+proposal and publication. It compares the archive and new trace at shared
+ticks and reports the first-contact interval and final movement.
+
+```bash
+for backend in cpu cuda; do
+  for mode in occupied point; do
+    bash run-ordered-bytes.sh "$BUILD" "$MASS_TWO_EVIDENCE" "$backend" "$mode" 2
+  done
+done
+node check-ordered-bytes.mjs "$MASS_TWO_EVIDENCE" "$MASS_ONE_EVIDENCE"
+```
