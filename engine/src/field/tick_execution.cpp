@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include "engine/transfer.h"
 #include "field/activity.h"
 #include "field/prepared_storage.h"
@@ -418,6 +421,15 @@ TickExecution::TickExecution(Harness &h)
   } else {
     add(Bodies, h.particle_array_.get(), &h.particle_values_, f, 2,
         h.particle_components(), p);
+  }
+  const auto *nibble_trial = std::getenv("HCP_NIBBLE_OCCUPANCY_EXPERIMENT");
+  if (nibble_trial && std::string_view(nibble_trial) == "1") {
+    if (!point || !h.prepared_->capacity.composed_objects() ||
+        !h.profile_.retained_float() || !position_work_ || p % 3)
+      throw std::invalid_argument("nibble trial requires a prepared batch of complete byte cases");
+    nibble_pairs_ = allocate(r, i, 2, 2, p / 3);
+    nibble_counts_ = allocate(r, i, 1, 1, 4);
+    compile_nibble_occupancy();
   }
   add(Groups, h.group_array_.get(), &h.group_values_, f, 2, kGroupFieldCount,
       g);
@@ -1080,6 +1092,143 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   if (device_target)
     engine::readback(*device_position_evaluated_,&position_evaluated_,sizeof(position_evaluated_));
 }
+// The collinear fixture has two unit-mass leaves at symmetric offsets in
+// every byte. Preserve the accepted left/right order and project a penetrating
+// proposal to the two touching centres. Both positions are exactly encodable
+// in the retained FP32 publication format.
+void TickExecution::compile_nibble_occupancy() {
+  IRBuilder b;
+  const auto f = PrimitiveType::f32, i = PrimitiveType::i32;
+  auto *accepted = array(b, 0, f, 2);
+  auto *candidate = array(b, 1, f, 2);
+  auto *work = array(b, 2, i, 2);
+  auto *pairs = array(b, 3, i, 2);
+  auto *counts = array(b, 4, i);
+  const auto counter = [&](int index) { return b.create_external_ptr(counts, {b.get_int32(index)}); };
+  auto *loop = b.create_range_for(b.get_int32(0), b.get_int32(nibble_pairs_->shape.back()),
+                                  false, h_.runtime_->cpu_threads());
+  {
+    auto pair_scope = b.get_loop_guard(loop);
+    const auto pair = b.get_loop_index(loop);
+    const std::array<Stmt *,2> members{read(b, pairs, at(b, 0, pair)),
+                                       read(b, pairs, at(b, 1, pair))};
+    std::array<Stmt *,2> old_x{}, next_x{}, states{};
+    auto *zero = b.get_float32(0);
+    auto *one = b.get_float32(1);
+    Stmt *valid = b.get_int32(1);
+    for (std::size_t n = 0; n < members.size(); ++n) {
+      auto *member = members[n];
+      auto *state = read(b, work, at(b, 0, member));
+      states[n] = state;
+      auto *has_candidate = b.create_cmp_gt(state, b.get_int32(0));
+      valid = b.create_logical_and(valid, b.create_cmp_ge(state, b.get_int32(0)));
+      for (int axis = 0; axis < 3; ++axis) {
+        const auto position = at(b, kLocalX + axis, member);
+        auto *before = read(b, accepted, position);
+        auto *after = b.create_select(has_candidate, read(b, candidate, position), before);
+        if (axis == 0) {
+          old_x[n] = before;
+          next_x[n] = after;
+        } else {
+          valid = b.create_logical_and(valid, b.create_cmp_eq(after, zero));
+        }
+      }
+    }
+    valid = b.create_logical_and(valid, b.create_cmp_eq(b.create_add(old_x[0], old_x[1]), zero));
+    valid = b.create_logical_and(valid, b.create_cmp_eq(b.create_add(next_x[0], next_x[1]), zero));
+    const auto old_delta = b.create_sub(old_x[1], old_x[0]);
+    valid = b.create_logical_and(valid, b.create_cmp_ge(b.create_abs(old_delta), one));
+    const auto first_left = b.create_cmp_gt(old_delta, zero);
+    const auto delta = b.create_sub(next_x[1], next_x[0]);
+    const auto ordered_delta = b.create_select(first_left, delta, b.create_neg(delta));
+    const auto contact = b.create_cmp_lt(ordered_delta, one);
+    const auto both_moved = b.create_logical_and(b.create_cmp_eq(states[0], b.get_int32(2)),
+                                                 b.create_cmp_eq(states[1], b.get_int32(2)));
+    valid = b.create_logical_and(valid,
+        b.create_logical_or(b.create_logical_not(contact), both_moved));
+    const auto checked = b.create_if(valid);
+    {
+      auto admissible = b.get_if_guard(checked, true);
+      b.create_atomic_add(counter(0), b.get_int32(1));
+      auto hits = b.get_if_guard(b.create_if(contact), true);
+      const auto overlap = b.create_max(zero, b.create_sub(one, b.create_abs(delta)));
+      b.create_atomic_add(counter(1), b.get_int32(1));
+      b.create_atomic_max(counter(2), b.create_bit_cast(overlap, i));
+      for (std::size_t n = 0; n < members.size(); ++n) {
+        Stmt *left = n == 0 ? static_cast<Stmt *>(first_left) : b.create_logical_not(first_left);
+        auto *x = b.create_select(left, b.get_float32(-0.5f), b.get_float32(0.5f));
+        write(b, candidate, at(b, kLocalX, members[n]), x);
+      }
+    }
+    {
+      auto invalid = b.get_if_guard(checked, false);
+      b.create_atomic_add(counter(3), b.get_int32(1));
+    }
+  }
+  nibble_occupancy_ = Kernel(*h_.runtime_, "experimental_nibble_occupancy", b.extract_ir(),
+      {Param::array(f, 2), Param::array(f, 2), Param::array(i, 2),
+       Param::array(i, 2), Param::array(i)}, engine::MathMode::Strict);
+}
+
+void TickExecution::bind_nibble_pairs() {
+  const auto &s = *h_.prepared_;
+  const auto count = nibble_pairs_->shape.back();
+  std::vector<int> parents;
+  h_.live_hierarchy_->inspect_frame_parents(parents);
+  if (parents.size() != std::size_t(3 * count) || h_.live_hierarchy_->frame_count() != 2 * count)
+    throw std::logic_error("nibble trial requires two member frames per byte");
+  std::vector<std::array<int,2>> by_parent(parents.size(), {-1,-1});
+  for (std::size_t member = 0; member < parents.size(); ++member) {
+    const auto parent = parents[member];
+    if (parent < 0) continue;
+    if (parents.at(parent) >= 0 || s.source_masses[member] != 1 || s.source_masses[parent] != 2)
+      throw std::logic_error("invalid nibble trial owner or exact mass");
+    auto &pair = by_parent[parent];
+    if (pair[0] < 0) pair[0] = int(member);
+    else if (pair[1] < 0) pair[1] = int(member);
+    else throw std::logic_error("nibble trial owner has more than two members");
+  }
+  std::vector<int> records(2 * std::size_t(count));
+  int pair = 0;
+  for (std::size_t parent = 0; parent < parents.size(); ++parent) {
+    if (parents[parent] >= 0) continue;
+    const auto &members = by_parent[parent];
+    if (members[0] < 0 || members[1] < 0 || pair == count)
+      throw std::logic_error("nibble trial owner lacks a complete pair");
+    records[pair] = members[0];
+    records[count + pair] = members[1];
+    ++pair;
+  }
+  if (pair != count) throw std::logic_error("nibble trial pair count changed");
+  engine::upload(*nibble_pairs_, records.data(), records.size() * sizeof(int));
+  h_.runtime_->synchronize();
+  nibble_generation_ = s.generation;
+}
+
+void TickExecution::run_nibble_occupancy() {
+  const auto &s = *h_.prepared_;
+  if (nibble_generation_ != s.generation) bind_nibble_pairs();
+  h_.runtime_->program().fill_ndarray_fast_u32(nibble_counts_.get(), 0);
+  auto invocation = nibble_occupancy_.invocation(true);
+  auto &ctx = invocation.get();
+  if (!ctx.prepared) {
+    h_.bind(ctx, 0, h_.particle_array_.get(), h_.particle_values_,
+            {h_.particle_components(), h_.particles_});
+    ctx.set_arg_ndarray({1}, *values_[Bodies]);
+    ctx.set_arg_ndarray({2}, *position_work_);
+    ctx.set_arg_ndarray({3}, *nibble_pairs_);
+    ctx.set_arg_ndarray({4}, *nibble_counts_);
+  }
+  nibble_occupancy_.launch(ctx);
+  std::array<std::int32_t,4> counts{};
+  engine::readback(*nibble_counts_, counts.data(), sizeof(counts));
+  if (counts[3] || counts[0] != nibble_pairs_->shape.back())
+    throw std::logic_error("nibble trial requires finite symmetric, collinear candidates");
+  std::fprintf(stderr, "nibble-occupancy %llu %d %d %08x\n",
+      static_cast<unsigned long long>(s.completed_ticks + 1), counts[0], counts[1],
+      static_cast<unsigned>(counts[2]));
+}
+
 void TickExecution::run_physics(const Parameters64 &p) {
   const bool contacts = !h_.prepared_->capacity.independent_fields();
   const bool targets = h_.prepared_->capacity.direct_targets();
@@ -1093,6 +1242,10 @@ void TickExecution::run_physics(const Parameters64 &p) {
   if (targets) {
     run_hierarchy(2, p);
     run_hierarchy(0, p);
+    // Experimental occupancy operates on the same candidate that the
+    // address bank and field reductions will consume.
+    if (nibble_pairs_ && h_.live_hierarchy_->frame_count() && p.dt > 0)
+      run_nibble_occupancy();
     if (h_.live_hierarchy_->has_spatial_addresses())
       h_.live_hierarchy_->stage_spatial(*values_[Bodies], *position_work_);
     run_hierarchy(1, p);
@@ -1180,6 +1333,8 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
     q.selection_work_bound = add(q.selection_work_bound,
         mul(8, add(mul(p, depth), l[Budget::CascadeCoverage])));
   }
+  if (nibble_pairs_)
+    q.numerical_work_bound = add(q.numerical_work_bound, mul(64, p / 3));
   return add(add(q.copy_values, q.numerical_work_bound),
              q.selection_work_bound);
 }
