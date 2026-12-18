@@ -74,3 +74,33 @@ The local CPU and RTX 3060 comparison used the same retained Release
 configuration and Taichi revision as the earlier probe. The sorted
 JSON with the backend header removed had SHA-256
 `b5aa3ffc59542f91c9994e0143758ab05f9136ccc726f72ec34d13bc926010f6` on both backends.
+
+## Changing physical neighbour targets
+
+`--native-neighbours` uses the ordinary prepared owner and tick in
+`PhysicalNeighbourTargets` mode. It binds the adjacent links of a
+three-body chain with exact whole-particle participation and the sum
+of each pair's occupied radii. The first link is touching and the
+second has a 3-base-unit gap. Each tick uses the accepted starting
+positions. The native response inspection records both raw targets
+and the associated offsets. The trace reconstructs the average from
+those offsets and one self contribution per body and checks it against
+the publication. Both activity modes use a two-tick limit.
+[Measurements and model boundary](../../../engine/docs/ORDERED-CODE-GEOMETRY.md#changing-targets-on-physical-neighbour-links)
+
+```bash
+cmake --build "$BUILD" --target viewport_direct_placement
+source "$BUILD/engine-env.sh"
+ctest --test-dir "$BUILD" -R '^viewport_native_neighbour_placement_cpu$' --output-on-failure
+for backend in cpu cuda; do
+  "$BUILD/viewport/viewport_direct_placement" "$backend" --native-neighbours \
+    > "$EVIDENCE/neighbours-$backend.json"
+done
+diff -u <(jq -S 'del(.backend,.device)' "$EVIDENCE/neighbours-cpu.json") \
+        <(jq -S 'del(.backend,.device)' "$EVIDENCE/neighbours-cuda.json")
+```
+
+The local CPU and RTX 3060 comparison used the retained Release build
+with Taichi `a94a9eb350c94dfa2eb586bee49c53e0ee886648`. The sorted
+measurements with the backend header removed had shared SHA-256
+`c2be1d3bde1d99a9d1572cf48ff94c145e9110de2f38e005862129174287b245`.

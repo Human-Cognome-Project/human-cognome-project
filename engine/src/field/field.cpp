@@ -837,9 +837,10 @@ std::unique_ptr<Harness> Harness::prepare_retained_growth(const PreparedCapacity
   if (!ready_ || !prepared_ || !prepared_->populated || !live_hierarchy_ ||
       !live_hierarchy_->installed() || !profile_.retained_float() ||
       !capacity.profile().retained_float() ||
+      prepared_->capacity.motion() != capacity.motion() ||
       prepared_->capacity.owned_positions() != capacity.owned_positions() ||
       capacity.limits()[Budget::Potential] != prepared_->capacity.limits()[Budget::Potential])
-    throw std::invalid_argument("growth requires a ready retained execution with the same address extent");
+    throw std::invalid_argument("growth requires a ready retained execution with the same motion and address extent");
   const auto &old = prepared_->capacity.limits();
   for (auto dimension : {Budget::Particles, Budget::Fields, Budget::Participation, Budget::Focus,
                          Budget::CascadeNodes, Budget::CascadeLinks, Budget::CascadeReferences,
