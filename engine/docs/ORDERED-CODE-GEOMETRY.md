@@ -392,3 +392,46 @@ control stopped at its scripted tick limit of 2. This witness covers
 the physical pair with a defined axis and clear targets. Contested
 occupancy and the span and matching reaction of aggregate fields
 remain open. [Reproduction and trace digest](../../research/field/direct-placement/README.md#native-physical-pair)
+
+### Changing targets on physical neighbour links
+
+The follow-up on the reviewed #574 head `c428c0c8` prepared three
+mass-2 byte slots and two physical links, `0–1` and `1–2`. Each slot
+had an occupied radius of 1 base unit. Each link declared the
+resulting span of 2. The retained physical-neighbour motion mode
+reads both full-mass sources directly from the accepted XYZ array.
+The same native binary calculation forms the targets for both
+receivers. The prepared row loop accumulates one full-mass target
+per link and adds the self mass once to each slot's divisor. Only
+the three physical particles participate in this fixture.
+[Native pair calculation](../src/field/physical_pair_target.h)
+· [Retained target and publication](../src/field/live_hierarchy.cpp)
+· [Reproduction](../../research/field/direct-placement/README.md#changing-physical-neighbour-targets)
+
+The first link starts touching. The middle slot reads its current X
+from that link and from self, both with full mass. It also reads the
+other link's target at X `0.5`. The divisor is 6, so the middle
+requests X `−0.5`. The outer slots each have divisor 4. At tick 2
+the middle reads X `−0.75` and `0.375` from the two links, plus
+self at `−0.5`. The native FP32 request and the publication both
+give X `−0.291666687`.
+
+| Tick | Starting X by slot | Raw X targets 0–1 | Raw X targets 1–2 | Requested and published X by slot | Published gaps 0–1, 1–2 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | (−3, −1, 4) | (−3, −1) | (0.5, 2.5) | (−3, −0.5, 3.25) | (0.5, 1.75) |
+| 2 | (−3, −0.5, 3.25) | (−2.75, −0.75) | (0.375, 2.375) | (−2.875, −0.291666687, 2.8125) | (0.583333313, 1.104166687) |
+
+Both target pairs on tick 2 came from tick 1's published geometry.
+Each binary target pair preserves its own barycentre. The middle
+slot averages two links while each outer slot averages one. The
+physical chain barycentre moved from zero to X `−0.083333333`
+and then `−0.118055562` in the fixed study frame. The initially
+touching link opened as the other link moved the middle slot.
+
+Native CPU and RTX 3060 produced identical measurements, and
+selective and all-loaded ticking agreed. Dirty physical links
+schedule both receivers because a pair can change its targets
+while preserving its published centroid. The represented
+positions fit both links without any occupancy offset. All runs
+stopped at the scripted tick limit of 2. Contested occupancy and
+virtual group spans and reactions remain open.

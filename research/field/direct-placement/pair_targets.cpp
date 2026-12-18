@@ -5,7 +5,7 @@
 #include <stdexcept>
 
 #include "engine/transfer.h"
-#include "field/numeric_ir.h"
+#include "field/physical_pair_target.h"
 
 namespace direct_placement {
 using namespace taichi::lang;
@@ -30,35 +30,18 @@ PairTargets::PairTargets(engine::Runtime &runtime)
   const auto mass = [&](int body) {
     return b.create_global_load(b.create_external_ptr(masses, {b.get_int32(body)}));
   };
-  const auto valid_word = b.create_external_ptr(valid, {b.get_int32(0)});
-  b.create_global_store(valid_word, b.get_int32(0));
-
-  std::array<Stmt *, 3> delta{};
-  Stmt *squared = b.get_float32(0);
+  std::array<Stmt *, 3> a{}, c{};
   for (int axis = 0; axis < 3; ++axis) {
-    delta[axis] = b.create_sub(load(1,axis), load(0,axis));
-    squared = b.create_add(squared, b.create_mul(delta[axis], delta[axis]));
+    a[axis] = load(0, axis);
+    c[axis] = load(1, axis);
   }
-  {
-    auto has_axis = b.get_if_guard(b.create_if(b.create_cmp_gt(squared, b.get_float32(0))), true);
-    const auto distance = b.create_sqrt(squared);
-    const auto gap = b.create_sub(distance, b.create_add(load(0,3), load(1,3)));
-    const auto ma = mass(0), mb = mass(1);
-    const auto total = b.create_cast(b.create_add(ma, mb), f);
-    const auto step_a = b.create_mul(b.create_div(b.create_cast(mb,f),total),gap);
-    const auto step_b = b.create_mul(b.create_div(b.create_cast(ma,f),total),gap);
-    Stmt *supported = field::detail::supported_real(b,distance,false);
-    for (int axis = 0; axis < 3; ++axis) {
-      const auto direction = b.create_div(delta[axis],distance);
-      const auto a = b.create_add(load(0,axis), b.create_mul(step_a,direction));
-      const auto c = b.create_sub(load(1,axis), b.create_mul(step_b,direction));
-      supported = b.create_logical_and(supported,field::detail::supported_real(b,a,false));
-      supported = b.create_logical_and(supported,field::detail::supported_real(b,c,false));
-      b.create_global_store(cell(targets,0,axis), a);
-      b.create_global_store(cell(targets,1,axis), c);
-    }
-    b.create_global_store(valid_word, b.create_cast(supported,i));
+  auto *span = b.create_add(load(0,3), load(1,3));
+  const auto contact = field::detail::physical_pair_target(b, a, c, mass(0), mass(1), span);
+  for (int axis = 0; axis < 3; ++axis) {
+    b.create_global_store(cell(targets,0,axis), contact.first[axis]);
+    b.create_global_store(cell(targets,1,axis), contact.second[axis]);
   }
+  b.create_global_store(b.create_external_ptr(valid,{b.get_int32(0)}), b.create_cast(contact.valid,i));
   using Arg = engine::Param;
   kernel_ = engine::CompiledKernel(runtime, "binary_contact_targets", b.extract_ir(),
       {Arg::array(f,2),Arg::array(u),Arg::array(f,2),Arg::array(i)}, engine::MathMode::Strict);
