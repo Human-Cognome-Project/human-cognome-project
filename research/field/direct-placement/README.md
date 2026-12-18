@@ -1,0 +1,46 @@
+# Direct-placement trace
+
+The executable runs one ordinary retained FP32 direct tick for each
+pair or adjacent triple through the prepared Harness. It reads the
+native field packets and weights before ticking, reconstructs the
+requested and rounded positions, and checks the rounded values against
+the published records. Radii are 1 base unit. The controls use
+independent fields, all-loaded ticking, two CPU workers and
+`dt = 1e-6`. [Report and limits](../../../engine/docs/ORDERED-CODE-GEOMETRY.md#direct-placement-from-binary-contact-targets)
+
+The FP64 binary reference measures the supplied pair equations and
+positional average independently of native motion. The output includes
+the two raw contact targets, self and parent-level contributions, request,
+fit check, and measured surface gaps. The reference accepts a request in
+these controls when all candidate spheres fit. It leaves resolution of
+contested addresses open.
+
+Pass the earlier bent and straight JSONL to replay ticks 1 and 177
+for the bent thread and ticks 1 and 2 for the straight control. The replay
+uses the previous published geometry and shows the archived group and
+side operands, rounded proposal, occupancy offset and accepted pose next
+to ordinary and binary-reference calculations. The native controls stop
+after one tick per pose. The isolated traces stop at their scripted tick
+12,000.
+[Archived fixture at 58085054](https://github.com/Human-Cognome-Project/human-cognome-project/tree/580850543cba3f034ef00342ae61d5e732e39511/research/field/ordered-code-geometry)
+
+```bash
+cmake --build "$BUILD" --target viewport_direct_placement
+source "$BUILD/engine-env.sh"
+ctest --test-dir "$BUILD" -R '^viewport_direct_placement_cpu$' --output-on-failure
+for backend in cpu cuda; do
+  "$BUILD/viewport/viewport_direct_placement" "$backend" \
+    "$ARCHIVE/$backend-bent-split.jsonl" "$ARCHIVE/$backend-straight.jsonl" \
+    > "$EVIDENCE/direct-placement-$backend.json"
+done
+compare='del(.backend,.device) | walk(if type=="object" then del(.native_records) else . end)'
+diff -u <(jq -S "$compare" "$EVIDENCE/direct-placement-cpu.json") \
+        <(jq -S "$compare" "$EVIDENCE/direct-placement-cuda.json")
+```
+
+The local comparison used a CUDA-enabled Release build and Taichi
+`a94a9eb350c94dfa2eb586bee49c53e0ee886648`. The replay across native
+CPU and RTX 3060 identifies bodies by their declared slot. Physical
+record allocation can differ by backend.
+The sorted JSON from the comparison command had the same SHA-256 on
+both backends, `6119ff3ea0ce42446e32ce88b84da5f22bdf56babbedba1d77ae3da50ad624cb`.
