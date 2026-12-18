@@ -12,6 +12,9 @@
 #include <vector>
 
 #include "engine/device.h"
+#include "engine/transfer.h"
+#include "field/cascade_source.h"
+#include "field/centroid_math.h"
 #include "field/field.h"
 #include "field/prepared_storage.h"
 #include "json.hpp"
@@ -21,9 +24,9 @@ namespace field::testing {
 struct TickExecutionAccess {
   static UpdateResult admit(Harness &h, const std::vector<UpdateCommand> &commands,
       const std::vector<PlacementIntrinsic> &bodies, const std::vector<FrameAnchor> &starts,
-      const LiveRefreshSpec &spec) {
+      const LiveRefreshSpec &spec, bool opening = true) {
     return h.stage_current_admission(h.prepared_storage().generation, commands.data(), commands.size(),
-        bodies.data(), bodies.size(), spec, UINT64_MAX, 1, UINT64_MAX, true, true,
+        bodies.data(), bodies.size(), spec, UINT64_MAX, 1, UINT64_MAX, true, opening,
         nullptr, 0, nullptr, 0, nullptr, 0, starts.data());
   }
 };
@@ -187,14 +190,19 @@ class RetainedPlacement {
  public:
   RetainedPlacement(engine::Runtime &, const Positions &, Masses,
                     const std::vector<double> &, std::vector<NativeField>,
-                    PreparedMotion = PreparedMotion::DirectTarget, TickMode = TickMode::AllLoaded);
+                    PreparedMotion = PreparedMotion::DirectTarget, TickMode = TickMode::AllLoaded,
+                    int spare_particles = 0);
+  Positions read_positions();
+  const Point &local_origin() const { return harness_.frame_anchor(); }
+  std::uint64_t completed_tick() const { return completed_ticks_; }
+  void replace_preferred_source(std::size_t field, const Point &target);
   Json advance();
 
  private:
-  Positions read_positions();
   Harness harness_;
   Masses masses_;
   std::vector<NativeField> fields_;
+  std::vector<LiveRefreshNode> nodes_;
   std::vector<int> records_;
   bool physical_neighbours_;
   std::uint64_t generation_{}, completed_ticks_{}, expected_rows_{};
@@ -202,15 +210,15 @@ class RetainedPlacement {
 
 RetainedPlacement::RetainedPlacement(engine::Runtime &runtime, const Positions &start,
     Masses masses, const std::vector<double> &radii, std::vector<NativeField> fields,
-    PreparedMotion motion, TickMode tick_mode)
-    : harness_(runtime, capacity(runtime, start.size(), fields.size(), motion)),
-      masses_(std::move(masses)), fields_(std::move(fields)), records_(start.size(),-1),
+    PreparedMotion motion, TickMode tick_mode, int spare_particles)
+    : harness_(runtime, capacity(runtime, start.size() + spare_particles, fields.size(), motion)),
+      masses_(std::move(masses)), fields_(std::move(fields)), nodes_(fields_.size()),
+      records_(start.size(),-1),
       physical_neighbours_(motion == PreparedMotion::PhysicalNeighbourTargets) {
   harness_.set_tick_mode(tick_mode);
   const int count = start.size();
   std::vector<PlacementIntrinsic> intrinsics(count);
   std::vector<UpdateCommand> commands(count + fields_.size());
-  std::vector<LiveRefreshNode> nodes(fields_.size());
   std::vector<LiveRefreshContribution> sources;
   std::vector<LiveRefreshOrganizer> preferred;
   for (int i = 0; i < count; ++i) {
@@ -222,7 +230,7 @@ RetainedPlacement::RetainedPlacement(engine::Runtime &runtime, const Positions &
   for (std::size_t f = 0; f < fields_.size(); ++f) {
     commands[count+f].operation = UpdateOp::DefineField;
     commands[count+f].address = f;
-    auto &node = nodes[f];
+    auto &node = nodes_[f];
     node.field_command = count+f;
     node.comparison = f+1;
     node.calculation = node.storage = engine::numeric::Real::F32;
@@ -247,7 +255,7 @@ RetainedPlacement::RetainedPlacement(engine::Runtime &runtime, const Positions &
     if (recipient >= 0)
       preferred.push_back({f,UpdateRef::pending(recipient),masses_.at(recipient)});
   }
-  const LiveRefreshSpec spec{nodes.data(), nodes.size(), nullptr, 0, sources.data(), sources.size(),
+  const LiveRefreshSpec spec{nodes_.data(), nodes_.size(), nullptr, 0, sources.data(), sources.size(),
                               false, preferred.data(), preferred.size()};
   const auto opened = testing::TickExecutionAccess::admit(harness_, commands, intrinsics, start, spec);
   if (opened.status != UpdateStatus::Ok)
@@ -268,6 +276,70 @@ Positions RetainedPlacement::read_positions() {
   return out;
 }
 
+void RetainedPlacement::replace_preferred_source(std::size_t field_index, const Point &target) {
+  const auto &field = fields_.at(field_index);
+  const int spare_address = records_.size();
+  check(field.preferred_recipient >= 0 && field.sources.size() == 1 &&
+            harness_.particle_capacity() == spare_address + 1,
+        "the point carrier needs a preferred singleton and one spare claim");
+  const int slot = field.sources.front();
+  auto expected = read_positions();
+  expected.at(slot) = target;
+  const auto &storage = harness_.prepared_storage();
+  const auto old = storage.particle_headers.at(records_.at(slot));
+  const int receiver_record = records_.at(field.preferred_recipient);
+  const auto receiver = storage.particle_headers.at(receiver_record);
+  const auto row = nodes_.at(field_index).cohort_begin;
+  const auto &edge = storage.edges.at(row);
+  check(edge.first.record == old.record, "point carrier is not the committed preferred source");
+
+  std::vector<UpdateCommand> edit(3);
+  edit[0].operation = UpdateOp::DefineParticle;
+  edit[0].address = old.address == slot ? spare_address : slot;
+  edit[0].exact_mass = masses_.at(slot);
+  edit[1].operation = UpdateOp::RetireParticle;
+  edit[1].first = UpdateRef::existing(old);
+  edit[2].operation = UpdateOp::ReplaceParticipation;
+  edit[2].first = UpdateRef::pending(0);
+  edit[2].second = UpdateRef::existing(edge.second);
+  edit[2].row = row;
+  edit[2].generation = generation_;
+  edit[2].ordinal = edge.ordinal;
+  edit[2].exact_count = storage.source_counts.at(row);
+  edit[2].share = edge.share;
+
+  const auto count = storage.live.edges;
+  std::vector<LiveRefreshContribution> sources(count);
+  for (std::size_t i = 0; i < count; ++i)
+    sources[i] = {UpdateRef::existing(storage.edges[i].first),
+                  {generation_,i,storage.edges[i].ordinal}, -1};
+  sources[row] = {edit[2].first, {}, 2};
+  std::vector<LiveRefreshOrganizer> preferred;
+  for (std::size_t i = 0; i < nodes_.size(); ++i) {
+    auto &node = nodes_[i];
+    node.field = storage.edges.at(node.cohort_begin).second;
+    node.field_command = -1;
+    const int recipient = fields_[i].preferred_recipient;
+    if (recipient >= 0)
+      preferred.push_back({i,UpdateRef::existing(storage.particle_headers.at(records_.at(recipient))),
+                           masses_.at(recipient)});
+  }
+  const LiveRefreshSpec spec{nodes_.data(), nodes_.size(), nullptr, 0, sources.data(), sources.size(),
+                              false, preferred.data(), preferred.size()};
+  const auto changed = testing::TickExecutionAccess::admit(
+      harness_, edit, {{0,0,double(masses_.at(slot)),0,{}}}, {target}, spec, false);
+  if (changed.status != UpdateStatus::Ok)
+    throw std::runtime_error("point carrier refresh refused, status " +
+        std::to_string(int(changed.status)) + ", budget " + budget_name(changed.failure.budget));
+  generation_ = changed.generation;
+  records_.at(slot) = -1;
+  for (const auto &body : storage.particle_headers)
+    if (body.record >= 0 && body.address == edit[0].address) records_.at(slot) = body.record;
+  check(records_.at(slot) >= 0 && detail::same_handle(storage.particle_headers.at(receiver_record),receiver) &&
+            read_positions() == expected && storage.completed_ticks == completed_ticks_,
+        "point carrier refresh lost a claim, changed a surviving pose or changed tick provenance");
+}
+
 Json RetainedPlacement::advance() {
   const auto start = read_positions();
   const auto &tree = harness_.inspect_live_hierarchy();
@@ -283,13 +355,14 @@ Json RetainedPlacement::advance() {
   const auto &rows = harness_.inspect_live_responses(UINT64_MAX);
   check(rows.status == CascadeStatus::Ok && rows.responses == expected_rows_,
       "retained native response readback has the wrong count");
-  const auto &storage = harness_.prepared_storage();
   const auto count = start.size();
   std::vector<std::uint64_t> weights(count);
   std::vector<FP32> sums(count);
   Json ledger = Json::array();
   for (std::size_t i = 0; i < rows.responses; ++i) {
-    const int body = storage.particle_headers.at(rows.identities[i]).address;
+    const auto record = std::find(records_.begin(), records_.end(), rows.identities[i]);
+    check(record != records_.end(), "retained response addressed an unknown particle claim");
+    const int body = record - records_.begin();
     const int node = rows.identities[rows.capacity+i];
     const int comparison = comparisons.at(node);
     const auto &field = fields_.at(comparison);
@@ -433,17 +506,24 @@ Json native_pair(engine::Runtime &runtime, direct_placement::PairTargets &form_t
       {"stop",{{"reason","scripted_tick_limit"},{"tick",2}}}};
 }
 
-Json native_neighbours(engine::Runtime &runtime, TickMode mode) {
+const Masses neighbour_masses{2,2,2};
+const Links neighbour_links{{0,1},{1,2}};
+
+RetainedPlacement make_neighbour_chain(engine::Runtime &runtime, TickMode mode) {
   const Positions initial{{-3,0,0},{-1,0,0},{4,0,0}};
-  const Masses masses{2,2,2};
-  const std::vector<double> radii(masses.size(), radius);
-  const Links links{{0,1},{1,2}};
+  const std::vector<double> radii(neighbour_masses.size(), radius);
   std::vector<NativeField> fields;
-  for (const auto &[a,b] : links)
+  for (const auto &[a,b] : neighbour_links)
     fields.push_back({{a,b}, -1, float(radii[a] + radii[b])});
-  RetainedPlacement study(runtime, initial, masses, radii, std::move(fields),
-                          PreparedMotion::PhysicalNeighbourTargets, mode);
-  auto start = initial;
+  return RetainedPlacement(runtime, initial, neighbour_masses, radii, std::move(fields),
+                           PreparedMotion::PhysicalNeighbourTargets, mode);
+}
+
+Json native_neighbours(engine::Runtime &runtime, TickMode mode) {
+  auto study = make_neighbour_chain(runtime, mode);
+  const auto &masses = neighbour_masses;
+  const auto &links = neighbour_links;
+  auto start = study.read_positions();
   Json ticks = Json::array();
   std::array<Positions,2> previous_targets;
   for (int tick = 1; tick <= 2; ++tick) {
@@ -494,8 +574,164 @@ Json native_neighbours(engine::Runtime &runtime, TickMode mode) {
     ticks.push_back(std::move(trace));
     start = published;
   }
-  return {{"masses",masses}, {"radii",radii}, {"ticks",ticks},
+  return {{"masses",masses}, {"radii",std::vector<double>(masses.size(), radius)}, {"ticks",ticks},
       {"stop",{{"reason","scripted_tick_limit"},{"tick",2}}}};
+}
+
+struct MemberSample {
+  FP32 before, after, displacement, self;
+};
+
+class LiveMemberTargets {
+ public:
+  explicit LiveMemberTargets(engine::Runtime &runtime)
+      : input_(&runtime.program(),taichi::lang::PrimitiveType::f32,{7,3}),
+        masses_(&runtime.program(),taichi::lang::PrimitiveType::u64,{3}),
+        output_(&runtime.program(),taichi::lang::PrimitiveType::f32,{4,3}) {
+    using namespace taichi::lang;
+    IRBuilder b;
+    const auto f = PrimitiveType::f32, u = PrimitiveType::u64;
+    auto *positions = b.create_ndarray_arg_load({0},f,2,0);
+    auto *masses = b.create_ndarray_arg_load({1},u,1,0);
+    auto *out = b.create_ndarray_arg_load({2},f,2,0);
+    const auto cell = [&](ArgLoadStmt *a, int row, int axis) {
+      return b.create_external_ptr(a,{b.get_int32(row),b.get_int32(axis)});
+    };
+    std::array<Stmt *,3> weights{};
+    Stmt *total = b.get_uint64(0);
+    for (int member = 0; member < 3; ++member) {
+      auto *mass = b.create_global_load(b.create_external_ptr(masses,{b.get_int32(member)}));
+      total = b.create_add(total,mass);
+      weights[member] = b.create_cast(mass,f);
+    }
+    auto *mass = b.create_cast(total,f);
+    const auto centre = [&](int first, int axis) {
+      auto *anchor = b.create_global_load(cell(positions,first,axis));
+      Stmt *sum = b.get_float32(0);
+      for (int member = 0; member < 3; ++member) {
+        auto *value = b.create_global_load(cell(positions,first+member,axis));
+        sum = b.create_add(sum,b.create_mul(weights[member],b.create_sub(value,anchor)));
+      }
+      return field::detail::centroid_coordinate(b,anchor,sum,mass,NumericalProfile::retained()).value;
+    };
+    for (int axis = 0; axis < 3; ++axis) {
+      auto *before = centre(0,axis);
+      auto *after = centre(3,axis);
+      auto *start = b.create_global_load(cell(positions,6,axis));
+      auto *displacement = b.create_sub(after,before);
+      b.create_global_store(cell(out,0,axis),before);
+      b.create_global_store(cell(out,1,axis),after);
+      b.create_global_store(cell(out,2,axis),displacement);
+      b.create_global_store(cell(out,3,axis),b.create_add(start,displacement));
+    }
+    using Arg = engine::Param;
+    kernel_ = engine::CompiledKernel(runtime,"live_member_targets",b.extract_ir(),
+        {Arg::array(f,2),Arg::array(u,1),Arg::array(f,2)},engine::MathMode::Strict);
+    engine::upload(masses_,neighbour_masses.data(),3*sizeof(std::uint64_t));
+  }
+
+  MemberSample evaluate(const Positions &before, const Positions &after, const Point &start) {
+    const auto coordinates = [](const Point &p) { return FP32{float(p[0]),float(p[1]),float(p[2])}; };
+    std::array<FP32,7> positions{};
+    for (std::size_t i = 0; i < 3; ++i) {
+      positions[i] = coordinates(before.at(i));
+      positions[3+i] = coordinates(after.at(i));
+    }
+    positions[6] = coordinates(start);
+    engine::upload(input_,positions.data(),sizeof(positions));
+    auto call = kernel_.invocation(true);
+    auto &ctx = call.get();
+    if (!ctx.prepared) {
+      ctx.set_arg_ndarray({0},input_);
+      ctx.set_arg_ndarray({1},masses_);
+      ctx.set_arg_ndarray({2},output_);
+    }
+    kernel_.launch(ctx);
+    std::array<FP32,4> observed{};
+    engine::readback(output_,observed.data(),sizeof(observed));
+    return {observed[0],observed[1],observed[2],observed[3]};
+  }
+
+ private:
+  taichi::lang::Ndarray input_, masses_, output_;
+  engine::CompiledKernel kernel_;
+};
+
+Json live_centroid_self(engine::Runtime &runtime) {
+  constexpr int member_ticks = 2;
+  constexpr std::array<double,3> reference_dx{-1.0/12,-5.0/144,0};
+  auto child = make_neighbour_chain(runtime, TickMode::AllLoaded);
+  LiveMemberTargets targets(runtime);
+  const Point whole{6,0,0};
+  Point start{4,0,0};
+  RetainedPlacement enclosing(runtime,{start,start,whole},{6,1,1},{0,0,0},
+      {{{1},0},{{2},0}},PreparedMotion::DirectTarget,TickMode::AllLoaded,1);
+  auto previous = child.read_positions();
+  Json ticks = Json::array();
+  for (int tick = 1; tick <= member_ticks + 1; ++tick) {
+    const auto previous_tick = child.completed_tick();
+    Positions current;
+    if (tick <= member_ticks) {
+      const auto child_tick = child.advance();
+      check(child_tick.at("start") == previous && child_tick.at("denominators") == Masses{4,6,4},
+          "child tick did not use the prior accepted pose and two live links");
+      current = child_tick.at("published").get<Positions>();
+      check(child.completed_tick() == previous_tick + 1, "child publication repeated or skipped a tick");
+    } else {
+      current = child.read_positions();
+      check(current == previous && child.completed_tick() == previous_tick,
+          "held child changed without an accepted tick");
+    }
+    check(child.local_origin() == Point{}, "enclosing motion changed the child coordinate origin");
+    const auto sample = targets.evaluate(previous,current,start);
+    check(std::abs(sample.displacement[0] - reference_dx.at(tick-1)) < 5e-7,
+        "this enclosing tick did not receive the expected child barycentre displacement");
+    const auto exact_before = barycentre(previous,neighbour_masses);
+    const auto exact_after = barycentre(current,neighbour_masses);
+    for (int axis = 0; axis < 3; ++axis) {
+      check(std::abs(sample.before[axis] - exact_before[axis]) < 5e-7 &&
+                std::abs(sample.after[axis] - exact_after[axis]) < 5e-7 &&
+                std::abs(sample.displacement[axis] - (exact_after[axis] - exact_before[axis])) < 5e-7,
+            "native member centre or displacement differs from the accepted child geometry");
+    }
+    const Point self{sample.self[0],sample.self[1],sample.self[2]};
+    if (tick > member_ticks)
+      check(sample.displacement == FP32{} && self == start,
+          "held members supplied a second displacement after the enclosing translation");
+
+    enclosing.replace_preferred_source(0,self);
+    const auto result = enclosing.advance();
+    check(result.at("start").at(0) == start && enclosing.completed_tick() == std::uint64_t(tick) &&
+              result.at("denominators").at(0) == 12,
+          "enclosing tick lost its prior publication or changed its receiving mass");
+    std::array<Json,2> rows;
+    for (const auto &row : result.at("receiving_rows")) {
+      if (row.at("slot") != 0) continue;
+      auto &entry = rows.at(row.at("comparison").get<std::size_t>());
+      check(entry.is_null() && row.at("receiving_weight") == 6,
+          "enclosing self and whole contributions must occur once at full mass");
+      entry = row;
+    }
+    check(rows[0].at("target") == self && rows[1].at("target") == whole,
+        "enclosing tick read a stale self or whole target");
+    rows[0]["role"] = "self";
+    rows[1]["role"] = "whole";
+    const auto published = result.at("published").at(0).get<Point>();
+    check(published != start, "the enclosing centroid did not translate");
+    ticks.push_back({{"enclosing_tick",enclosing.completed_tick()},
+        {"child_tick_before",previous_tick}, {"child_tick_after",child.completed_tick()},
+        {"member_positions_before",previous}, {"member_positions_after",current},
+        {"member_centre_before",sample.before}, {"member_centre_after",sample.after},
+        {"member_displacement_in_enclosing",sample.displacement}, {"child_local_origin",child.local_origin()},
+        {"enclosing_start",start}, {"self_target",self}, {"whole_target",whole},
+        {"native_receiving_rows",rows}, {"denominator_mass",12},
+        {"enclosing_request",result.at("requested_from_readback").at(0)}, {"enclosing_published",published}});
+    previous = std::move(current);
+    start = published;
+  }
+  return {{"member_masses",neighbour_masses}, {"member_scale_in_enclosing",1}, {"ticks",ticks},
+      {"child_stop",{{"reason","scripted_tick_limit"},{"tick",child.completed_tick()}}},
+      {"enclosing_stop",{{"reason","scripted_tick_limit"},{"tick",enclosing.completed_tick()}}}};
 }
 
 Positions bent_start() {
@@ -603,8 +839,10 @@ int main(int argc,char **argv) {
   try {
     const bool pair = argc == 3 && std::string_view(argv[2]) == "--native-pair";
     const bool neighbours = argc == 3 && std::string_view(argv[2]) == "--native-neighbours";
-    check(argc == 2 || argc == 4 || pair || neighbours,
-        "usage: viewport_direct_placement cpu|cuda [--native-pair | --native-neighbours | BENT_JSONL STRAIGHT_JSONL]");
+    const bool live_centroid = argc == 3 && std::string_view(argv[2]) == "--live-centroid-self";
+    check(argc == 2 || argc == 4 || pair || neighbours || live_centroid,
+        "usage: viewport_direct_placement cpu|cuda [--native-pair | --native-neighbours | "
+        "--live-centroid-self | BENT_JSONL STRAIGHT_JSONL]");
     const std::string_view backend = argv[1];
     check(backend == "cpu" || backend == "cuda", "expected cpu or cuda");
     engine::InstanceSettings settings;
@@ -613,6 +851,13 @@ int main(int argc,char **argv) {
     settings.cuda = backend == "cuda";
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    if (live_centroid) {
+      auto result = live_centroid_self(runtime);
+      result["backend"] = runtime.on_cuda() ? "native_cuda" : "native_cpu";
+      if (runtime.on_cuda()) result["device"] = engine::bound_cuda_device().name;
+      std::cout << result.dump(2) << '\n';
+      return 0;
+    }
     if (neighbours) {
       auto selective = native_neighbours(runtime,TickMode::Selective);
       const auto all_loaded = native_neighbours(runtime,TickMode::AllLoaded);
