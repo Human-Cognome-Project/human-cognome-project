@@ -37,7 +37,8 @@ target_link_libraries(viewport_direct_placement PRIVATE field_core)
 target_compile_options(viewport_direct_placement PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
 add_test(NAME viewport_direct_placement_cpu COMMAND viewport_direct_placement cpu)
 add_test(NAME viewport_native_pair_placement_cpu COMMAND viewport_direct_placement cpu --native-pair)
-set_tests_properties(viewport_direct_placement_cpu viewport_native_pair_placement_cpu PROPERTIES
+add_test(NAME viewport_centroid_self_cpu COMMAND viewport_direct_placement cpu --centroid-self)
+set_tests_properties(viewport_direct_placement_cpu viewport_native_pair_placement_cpu viewport_centroid_self_cpu PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 180)
 
 add_test(NAME viewport_live_malformed_commands

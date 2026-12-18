@@ -392,3 +392,44 @@ control stopped at its scripted tick limit of 2. This witness covers
 the physical pair with a defined axis and clear targets. Contested
 occupancy and the span and matching reaction of aggregate fields
 remain open. [Reproduction and trace digest](../../research/field/direct-placement/README.md#native-physical-pair)
+### Centroid self contribution across one enclosing boundary
+
+The three-byte neighbour trace at `091d901c` supplies the direct-member
+transition on tick 1. Three members of mass 2 move from X
+`(-3, -1, 4)` to `(-3, -0.5, 3.25)`. Their exact barycentre
+displacement is `-1/12` base unit along X. The replay admits each
+snapshot in its own fixed local frame and reads the selected native
+field packet. Both packets have mass 6. A strict FP32 kernel converts
+their centre difference to the enclosing frame in matching axes and
+adds it to the centroid's enclosing start position.
+[Pinned member trace](https://github.com/Human-Cognome-Project/human-cognome-project/blob/091d901c8005d801aa77fd1e15a3ec0d2eb2ba26/engine/docs/ORDERED-CODE-GEOMETRY.md#changing-targets-on-physical-neighbour-links)
+[Composition rule](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#composition-scale-and-the-construct-origin)
+
+The enclosing prepared tick reads two preferred point packets for its
+mass-6 receiver. One carries the centroid's computed self target and
+one carries a supplied whole-particle target. Each row has exact
+receiving weight 6, giving denominator 12. The table reports X in
+the respective frame, with displayed decimals rounded. The readbacks
+have zero Y and Z components.
+
+| Case | Local member centre before → after | Scale | Enclosing displacement | Enclosing start | Self target | Whole target | Enclosing request → publication |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Measured transition | 0 → −0.083333254 | 1 | −0.083333254 | 4 | 3.916666746 | 6 | 4.958333492 → 4.958333969 |
+| Shifted snapshots, scaled | 1 → 0.916666746 | 2 | −0.166666508 | 8 | 7.833333492 | 12 | 9.916666985 → 9.916667938 |
+| Balanced snapshots | 1 → 1 | 1 | 0 | 4 | 4 | 6 | 5 → 5 |
+
+Shifting both snapshots exposes the difference between a biased centre and
+its change. The balanced control retains the starting self target with
+a nonzero member centre, while the whole-particle target still moves the
+centroid. Each member snapshot verifies its local origin at `(0, 0, 0)`.
+The trace maps the member coordinates into the enclosing frame using the
+start and published centroid positions. Every enclosing case stops after
+one scripted tick.
+
+Native CPU and RTX 3060 agreed on every reported value, including the
+difference between the request reconstructed from native rows and the
+actual publication. This is a snapshot replay of one boundary with
+prescribed whole-particle targets. The native live hierarchy's scheduling
+of successive boundaries remains open.
+[Handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#the-centroids-self-contribution-one-level-up)
+[Reproduction and trace digest](../../research/field/direct-placement/README.md#centroid-self-at-the-enclosing-frame)

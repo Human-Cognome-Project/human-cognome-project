@@ -74,3 +74,36 @@ The local CPU and RTX 3060 comparison used the same retained Release
 configuration and Taichi revision as the earlier probe. The sorted
 JSON with the backend header removed had SHA-256
 `b5aa3ffc59542f91c9994e0143758ab05f9136ccc726f72ec34d13bc926010f6` on both backends.
+## Centroid self at the enclosing frame
+
+`--centroid-self` runs the measured member transition, a shifted
+transition with 2× composition scale, and a balanced control with a
+nonzero member centre. The JSON records both member snapshots, the
+native selected centres, the frame scale, the self and whole-particle
+rows, the reconstructed request, and the accepted enclosing position.
+The local frame origin is checked at both snapshots. The two enclosing
+coordinate sets derive from the replayed local members and the measured
+centroid poses. Each enclosing fixture stops at tick 1.
+[Measurement](../../../engine/docs/ORDERED-CODE-GEOMETRY.md#centroid-self-contribution-across-one-enclosing-boundary)
+
+```bash
+cmake --build "$BUILD" --target viewport_direct_placement
+source "$BUILD/engine-env.sh"
+ctest --test-dir "$BUILD" -R '^viewport_(direct_placement|native_pair_placement|centroid_self)_cpu$' --output-on-failure
+for backend in cpu cuda; do
+  "$BUILD/viewport/viewport_direct_placement" "$backend" --centroid-self \
+    > "$EVIDENCE/centroid-self-$backend.json"
+done
+diff -u <(jq -S 'del(.backend,.device)' "$EVIDENCE/centroid-self-cpu.json") \
+        <(jq -S 'del(.backend,.device)' "$EVIDENCE/centroid-self-cuda.json")
+```
+
+An optional final argument accepts the JSON from `--native-neighbours`
+at the [pinned source](https://github.com/Human-Cognome-Project/human-cognome-project/tree/091d901c8005d801aa77fd1e15a3ec0d2eb2ba26/research/field/direct-placement).
+The replay checks the first tick's three member masses and both poses
+against its fixture. The CPU and RTX 3060 runs used their respective
+archives in the CUDA-enabled Release build with Taichi
+`a94a9eb350c94dfa2eb586bee49c53e0ee886648`. The sorted JSON after removing
+the backend and device labels had SHA-256
+`54c8fffee07feca82bea983d10be8ca38d8f50a601657fd489649147d5cb6d08`
+on both backends. All three local placement CTests passed.
