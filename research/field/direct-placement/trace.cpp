@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -7,12 +8,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "engine/device.h"
 #include "field/field.h"
 #include "field/prepared_storage.h"
 #include "json.hpp"
+#include "pair_targets.h"
 
 namespace field::testing {
 struct TickExecutionAccess {
@@ -175,22 +178,44 @@ float retained(float value) {
   return value;
 }
 
-Json native_tick(engine::Runtime &runtime, const Positions &start, const Masses &masses,
-                 const Links &links) {
-  const int count = start.size(), fields = links.size();
-  Harness harness(runtime, capacity(runtime, count, fields));
-  harness.set_tick_mode(TickMode::AllLoaded);
+struct NativeField {
+  std::vector<int> sources;
+  int preferred_recipient{-1};
+};
+
+class RetainedPlacement {
+ public:
+  RetainedPlacement(engine::Runtime &, const Positions &, Masses,
+                    const std::vector<double> &, std::vector<NativeField>);
+  Json advance();
+
+ private:
+  Positions read_positions();
+  Harness harness_;
+  Masses masses_;
+  std::vector<NativeField> fields_;
+  std::vector<int> records_;
+  std::uint64_t generation_{}, completed_ticks_{}, expected_rows_{};
+};
+
+RetainedPlacement::RetainedPlacement(engine::Runtime &runtime, const Positions &start,
+    Masses masses, const std::vector<double> &radii, std::vector<NativeField> fields)
+    : harness_(runtime, capacity(runtime, start.size(), fields.size())), masses_(std::move(masses)),
+      fields_(std::move(fields)), records_(start.size(),-1) {
+  harness_.set_tick_mode(TickMode::AllLoaded);
+  const int count = start.size();
   std::vector<PlacementIntrinsic> intrinsics(count);
-  std::vector<UpdateCommand> commands(count + fields);
-  std::vector<LiveRefreshNode> nodes(fields);
+  std::vector<UpdateCommand> commands(count + fields_.size());
+  std::vector<LiveRefreshNode> nodes(fields_.size());
   std::vector<LiveRefreshContribution> sources;
+  std::vector<LiveRefreshOrganizer> preferred;
   for (int i = 0; i < count; ++i) {
     commands[i].operation = UpdateOp::DefineParticle;
     commands[i].address = i;
-    commands[i].exact_mass = masses.at(i);
-    intrinsics[i] = {std::uint64_t(i), std::uint64_t(i), double(masses[i]), radius, {}};
+    commands[i].exact_mass = masses_.at(i);
+    intrinsics[i] = {std::uint64_t(i), std::uint64_t(i), double(masses_[i]), radii.at(i), {}};
   }
-  for (int f = 0; f < fields; ++f) {
+  for (std::size_t f = 0; f < fields_.size(); ++f) {
     commands[count+f].operation = UpdateOp::DefineField;
     commands[count+f].address = f;
     auto &node = nodes[f];
@@ -199,8 +224,9 @@ Json native_tick(engine::Runtime &runtime, const Positions &start, const Masses 
     node.calculation = node.storage = engine::numeric::Real::F32;
     node.retained_fraction_bits = 23;
     node.cohort_begin = sources.size();
-    node.cohort_count = 2;
-    for (int body : links[f]) {
+    const auto &field = fields_[f];
+    node.cohort_count = field.sources.size();
+    for (int body : field.sources) {
       const int action = commands.size();
       auto &edge = commands.emplace_back();
       edge.operation = UpdateOp::InsertParticipation;
@@ -208,29 +234,38 @@ Json native_tick(engine::Runtime &runtime, const Positions &start, const Masses 
       edge.second = UpdateRef::pending(count+f);
       edge.position = sources.size();
       edge.ordinal = body;
-      edge.exact_count = masses[body];
+      edge.exact_count = masses_.at(body);
       edge.share = 1;
       sources.push_back({edge.first, {}, action});
     }
+    const auto recipient = field.preferred_recipient;
+    if (recipient >= 0)
+      preferred.push_back({f,UpdateRef::pending(recipient),masses_.at(recipient)});
   }
-  const LiveRefreshSpec spec{nodes.data(), nodes.size(), nullptr, 0, sources.data(), sources.size()};
-  const auto opened = testing::TickExecutionAccess::admit(harness, commands, intrinsics, start, spec);
+  const LiveRefreshSpec spec{nodes.data(), nodes.size(), nullptr, 0, sources.data(), sources.size(),
+                              false, preferred.data(), preferred.size()};
+  const auto opened = testing::TickExecutionAccess::admit(harness_, commands, intrinsics, start, spec);
   if (opened.status != UpdateStatus::Ok)
-    throw std::runtime_error("ordinary pair admission refused, status " +
+    throw std::runtime_error("retained study admission refused, status " +
         std::to_string(int(opened.status)) + ", budget " + budget_name(opened.failure.budget));
-  const auto &storage = harness.prepared_storage();
-  std::vector<int> records(count, -1);
-  for (const auto &body : storage.particle_headers)
-    if (body.record >= 0) records.at(body.address) = body.record;
-  const auto read_positions = [&] {
-    harness.inspect_prepared();
-    Positions out(count);
-    for (int i = 0; i < count; ++i)
-      for (int axis = 0; axis < 3; ++axis) out[i][axis] = harness.supplied_position(axis, records[i]);
-    return out;
-  };
-  check(read_positions() == start, "ordinary admission changed the replay pose");
-  const auto &tree = harness.inspect_live_hierarchy();
+  generation_ = opened.generation;
+  expected_rows_ = sources.size() + preferred.size();
+  for (const auto &body : harness_.prepared_storage().particle_headers)
+    if (body.record >= 0) records_.at(body.address) = body.record;
+  check(read_positions() == start, "retained admission changed the supplied pose");
+}
+
+Positions RetainedPlacement::read_positions() {
+  harness_.inspect_prepared();
+  Positions out(records_.size());
+  for (std::size_t i = 0; i < records_.size(); ++i)
+    for (int axis = 0; axis < 3; ++axis) out[i][axis] = harness_.supplied_position(axis, records_[i]);
+  return out;
+}
+
+Json RetainedPlacement::advance() {
+  const auto start = read_positions();
+  const auto &tree = harness_.inspect_live_hierarchy();
   std::vector<int> comparisons;
   std::vector<Point> centres;
   for (std::size_t node = 0; node < tree.nodes.size(); ++node) {
@@ -240,44 +275,51 @@ Json native_tick(engine::Runtime &runtime, const Positions &start, const Masses 
       centre[k] = tree.slots32.at((4 * tree.selectors.at(node) + k) * tree.nodes.size() + node);
     centres.push_back(centre);
   }
-  const auto &rows = harness.inspect_live_responses(UINT64_MAX);
-  check(rows.status == CascadeStatus::Ok && rows.responses == 2 * links.size(),
-      "ordinary native response readback has the wrong count");
+  const auto &rows = harness_.inspect_live_responses(UINT64_MAX);
+  check(rows.status == CascadeStatus::Ok && rows.responses == expected_rows_,
+      "retained native response readback has the wrong count");
+  const auto &storage = harness_.prepared_storage();
+  const auto count = start.size();
   std::vector<std::uint64_t> weights(count);
   std::vector<FP32> sums(count);
   Json ledger = Json::array();
   for (std::size_t i = 0; i < rows.responses; ++i) {
     const int body = storage.particle_headers.at(rows.identities[i]).address;
     const int node = rows.identities[rows.capacity+i];
-    const int field = comparisons.at(node);
-    const auto [a,b] = links.at(field);
-    check(body == a || body == b, "unexpected slot read an adjacent field");
-    const int other = body == a ? b : a;
+    const int comparison = comparisons.at(node);
+    const auto &field = fields_.at(comparison);
+    const bool preferred = body == field.preferred_recipient;
+    const auto kind = preferred ? LiveResponseKind::PreferredPoint : LiveResponseKind::Local;
+    check(rows.identities[3 * rows.capacity+i] == int(kind) &&
+        (preferred || std::find(field.sources.begin(),field.sources.end(),body)!=field.sources.end()),
+        "a retained response did not match its declared binding");
+    std::uint64_t inclusive_mass = 0;
+    for (const int member : field.sources) inclusive_mass += masses_.at(member);
     const auto weight = rows.fractions[i];
     const auto source_mass = rows.values[7 * rows.capacity+i];
-    check(weight == masses[body] && rows.fractions[rows.capacity+i] == masses[body] &&
-        source_mass == double(masses[body]+masses[other]), "ordinary native row lost exact masses");
+    check(weight == masses_.at(body) && rows.fractions[rows.capacity+i] == masses_.at(body) &&
+        source_mass == double(inclusive_mass), "retained native row lost exact masses");
     weights[body] += weight;
     FP32 delta{};
     for (int k = 0; k < 3; ++k) {
       delta[k] = rows.values[k * rows.capacity+i];
-      check(start[body][k] == rows.values[(3+k) * rows.capacity+i], "ordinary packet read a different pose");
+      check(start[body][k] == rows.values[(3+k) * rows.capacity+i], "retained packet read a different pose");
       check(delta[k] == float(centres.at(node)[k])-float(start[body][k]),
-          "ordinary row differs from its selected native centre");
+          "retained row differs from its selected native centre");
       sums[body][k] += float(weight) * delta[k];
     }
-    ledger.push_back({{"slot",body}, {"comparison",field}, {"link",links[field]},
-        {"level",nodes.at(field).level}, {"receiving_weight",weight},
+    ledger.push_back({{"slot",body}, {"comparison",comparison}, {"link",field.sources},
+        {"level",0}, {"receiving_weight",weight},
         {"inclusive_mass",source_mass}, {"target",centres.at(node)}, {"offset",delta}});
   }
   Parameters64 parameters;
   parameters.dt = 1e-6;
   const auto frame = rows.frame_anchor;
-  const auto tick = harness.tick_prepared(opened.generation, parameters);
-  check(tick.status == TickStatus::Ok && tick.completed_ticks == 1, "ordinary one-tick replay was refused");
+  const auto tick = harness_.tick_prepared(generation_, parameters);
+  check(tick.status == TickStatus::Ok && tick.completed_ticks == ++completed_ticks_, "retained tick was refused");
   const auto published = read_positions();
   Positions request = start, rounded = start, occupancy_offsets(count);
-  for (int i = 0; i < count; ++i) {
+  for (std::size_t i = 0; i < count; ++i) {
     for (int k = 0; k < 3; ++k) {
       const float value = float(start[i][k]) + sums[i][k] / float(weights[i]);
       request[i][k] = value;
@@ -286,12 +328,99 @@ Json native_tick(engine::Runtime &runtime, const Positions &start, const Masses 
       occupancy_offsets[i][k] = published[i][k] - rounded[i][k];
     }
   }
-  return {{"profile","retained_fp32_direct_centre_targets"},
-      {"frame_anchor",frame}, {"receiving_rows",ledger}, {"denominators",weights}, {"self_rows",0},
+  return {{"start",start}, {"frame_anchor",frame}, {"receiving_rows",ledger}, {"denominators",weights},
       {"requested_from_readback",request}, {"rounded_request_from_readback",rounded},
-      {"native_records",records}, {"published",published}, {"published_shape",shape(published)},
-      {"published_barycentre",barycentre(published,masses)}, {"occupancy_offsets",occupancy_offsets},
-      {"stop","one_tick_complete"}};
+      {"native_records",records_}, {"published",published}, {"occupancy_offsets",occupancy_offsets}};
+}
+
+Json native_tick(engine::Runtime &runtime, const Positions &start, const Masses &masses,
+                 const Links &links) {
+  std::vector<NativeField> fields;
+  for (const auto &[a,b] : links) fields.push_back({{a,b}});
+  RetainedPlacement study(runtime,start,masses,std::vector<double>(start.size(),radius),std::move(fields));
+  auto trace = study.advance();
+  trace.erase("start");
+  const auto published = trace.at("published").get<Positions>();
+  trace["profile"] = "retained_fp32_direct_centre_targets";
+  trace["self_rows"] = 0;
+  trace["published_shape"] = shape(published);
+  trace["published_barycentre"] = barycentre(published,masses);
+  trace["stop"] = "one_tick_complete";
+  return trace;
+}
+
+Json native_pair(engine::Runtime &runtime, direct_placement::PairTargets &form_targets,
+                 const direct_placement::PairPose &initial, const direct_placement::PairMasses &pair_masses) {
+  const direct_placement::PairRadii radii{float(radius),float(radius)};
+  const Masses masses{pair_masses[0],pair_masses[1]};
+  const auto bound = form_targets.evaluate(initial,pair_masses,radii);
+  // Radius-zero carriers feed the two preferred packets in this calibration.
+  // Each real receiver also reads its own singleton as one full-mass self row.
+  RetainedPlacement study(runtime,{initial[0],initial[1],bound[0],bound[1]},
+      {masses[0],masses[1],1,1},{radii[0],radii[1],0,0},
+      {{{0}},{{1}},{{2},0},{{3},1}});
+
+  auto start = initial;
+  Json observations = Json::array();
+  const Point origin = barycentre({start[0],start[1]},masses);
+  for (int tick = 1; tick <= 2; ++tick) {
+    const auto raw = tick == 1 ? bound : form_targets.evaluate(start,pair_masses,radii);
+    check(raw == bound, "the calibration's contact targets changed across ticks");
+    const auto trace = study.advance();
+    const auto physical = [&](const char *column) {
+      return Positions{trace.at(column).at(0).get<Point>(),trace.at(column).at(1).get<Point>()};
+    };
+    const auto prior = physical("start");
+    const auto requested = physical("requested_from_readback");
+    const auto published = physical("published");
+    const auto geometric = contact_reference(prior,masses,{{0,1}});
+    const Positions raw_positions{raw[0],raw[1]};
+    check(prior == Positions{start[0],start[1]} && geometric.at("pairs").at(0).at("targets") == raw_positions,
+        "native contact targets disagree with the start and direct placement equations");
+    check(geometric.at("requested") == requested && requested == published,
+        "the retained self average differs from the binary reference");
+    const auto denominator = trace.at("denominators").get<Masses>();
+    const auto &after = trace.at("published");
+    check(after.at(2) == raw[0] && after.at(3) == raw[1], "the point carriers changed the supplied targets");
+
+    std::array<Json,4> ledger;
+    for (auto row : trace.at("receiving_rows")) {
+      const auto slot = row.at("slot").get<std::size_t>();
+      if (slot >= start.size()) continue;
+      const auto field = row.at("comparison").get<std::size_t>();
+      const bool self = field < start.size();
+      check(field == slot + (self ? 0 : start.size()) &&
+          row.at("target") == (self ? prior.at(slot) : raw.at(slot)),
+          "a physical receiver read a different self or contact target");
+      auto &entry = ledger[2 * slot + (self ? 0 : 1)];
+      check(entry.is_null(), "a native receiver read the same contribution twice");
+      row["role"] = self ? "self" : "contact_target";
+      entry = std::move(row);
+    }
+    for (std::size_t slot = 0; slot < start.size(); ++slot)
+      check(!ledger[2 * slot].is_null() && !ledger[2 * slot+1].is_null() &&
+          denominator[slot] == 2 * masses[slot],
+          "a physical receiver must average one full self and one full contact target");
+
+    const double start_gap = length(difference(prior[1],prior[0])) - span;
+    const double raw_gap = length(difference(raw[1],raw[0])) - span;
+    const double requested_gap = length(difference(requested[1],requested[0])) - span;
+    const double published_gap = length(difference(published[1],published[0])) - span;
+    const auto target_centre = barycentre(raw_positions,masses);
+    const auto published_centre = barycentre(published,masses);
+    check(raw_gap == 0 && published_gap == start_gap / 2 &&
+        target_centre == origin && published_centre == origin,
+        "the native pair changed contact or barycentre in the calibration");
+    observations.push_back({{"tick",tick}, {"start",prior}, {"raw_targets",raw_positions},
+        {"requested_from_readback",requested}, {"published",published}, {"receiving_rows",ledger},
+        {"denominator_mass",{denominator[0],denominator[1]}},
+        {"start_gap",start_gap}, {"raw_target_gap",raw_gap}, {"requested_gap",requested_gap},
+        {"published_gap",published_gap}, {"raw_target_barycentre",target_centre},
+        {"published_barycentre",published_centre}, {"occupancy_offsets",physical("occupancy_offsets")}});
+    start = {published[0],published[1]};
+  }
+  return {{"masses",pair_masses}, {"radii",radii}, {"ticks",observations},
+      {"stop",{{"reason","scripted_tick_limit"},{"tick",2}}}};
 }
 
 Positions bent_start() {
@@ -397,7 +526,9 @@ Json fixed_point_and_levels() {
 
 int main(int argc,char **argv) {
   try {
-    check(argc == 2 || argc == 4, "usage: viewport_direct_placement cpu|cuda [BENT_JSONL STRAIGHT_JSONL]");
+    const bool pair = argc == 3 && std::string_view(argv[2]) == "--native-pair";
+    check(argc == 2 || argc == 4 || pair,
+        "usage: viewport_direct_placement cpu|cuda [--native-pair | BENT_JSONL STRAIGHT_JSONL]");
     const std::string_view backend = argv[1];
     check(backend == "cpu" || backend == "cuda", "expected cpu or cuda");
     engine::InstanceSettings settings;
@@ -406,6 +537,16 @@ int main(int argc,char **argv) {
     settings.cuda = backend == "cuda";
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    if (pair) {
+      direct_placement::PairTargets targets(runtime);
+      Json result{{"backend",runtime.on_cuda() ? "native_cuda" : "native_cpu"},
+          {"equal_pair",native_pair(runtime,targets,{{{-4,0,0},{4,0,0}}},{1,1})},
+          {"three_to_one",native_pair(runtime,targets,{{{-2,0,0},{6,0,0}}},{3,1})},
+          {"touching",native_pair(runtime,targets,{{{-0.5,0,0},{1.5,0,0}}},{3,1})}};
+      if (runtime.on_cuda()) result["device"] = engine::bound_cuda_device().name;
+      std::cout << result.dump(2) << '\n';
+      return 0;
+    }
     const Links links{{0,1},{1,2}};
     const Masses masses{2,2,2};
     const Positions straight{{-2,0,0},{0,0,0},{2,0,0}};

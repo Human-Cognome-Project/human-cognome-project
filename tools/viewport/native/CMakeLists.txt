@@ -29,12 +29,15 @@ target_include_directories(viewport_live_study PRIVATE ../../../engine/tests)
 target_link_libraries(viewport_live_study PRIVATE viewport_live_study_commands)
 target_compile_options(viewport_live_study PRIVATE -Wall -Wextra -Werror)
 
-add_executable(viewport_direct_placement ../../../research/field/direct-placement/trace.cpp)
+add_executable(viewport_direct_placement
+  ../../../research/field/direct-placement/trace.cpp
+  ../../../research/field/direct-placement/pair_targets.cpp)
 target_include_directories(viewport_direct_placement PRIVATE ../vendor)
 target_link_libraries(viewport_direct_placement PRIVATE field_core)
 target_compile_options(viewport_direct_placement PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
 add_test(NAME viewport_direct_placement_cpu COMMAND viewport_direct_placement cpu)
-set_tests_properties(viewport_direct_placement_cpu PROPERTIES
+add_test(NAME viewport_native_pair_placement_cpu COMMAND viewport_direct_placement cpu --native-pair)
+set_tests_properties(viewport_direct_placement_cpu viewport_native_pair_placement_cpu PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 180)
 
 add_test(NAME viewport_live_malformed_commands

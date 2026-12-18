@@ -347,3 +347,48 @@ rule for a fixed group or virtual side barycentre still need definition.
 The address grid, contested-placement order, coincidence direction and
 continued-contact fine-bit rule remain open. The reference's fit check
 covers only its independently clear requests.
+
+### Native physical pair and self contribution
+
+The follow-up on main `d21ea864` formed both contact targets in one
+native FP32 kernel. Both targets used the same beginning-of-tick
+positions, exact source masses and occupied radii. Each occupied
+radius was 1, so the required separation was 2 base units. From a
+defined axis A to B, the kernel computed the gap and moved each
+raw target by its share of that gap, using the other slot's fraction
+of the total mass. This is the barycentre-preserving binary
+calculation from the handoff.
+[Native target generator](../../research/field/direct-placement/pair_targets.cpp)
+· [Focused handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation)
+
+Two radius-zero point carriers supplied the raw targets through
+preferred-point packets in the prepared fixture. Each physical slot
+also read its own singleton packet. The retained row loop received
+exactly one self and one target at the full mass of the receiver.
+The denominators were `(2, 2)` for equal masses and `(6, 2)` for 3:1
+masses. The point carriers were excluded from the physical barycentre
+and gap measurements. Each control advanced two ticks in the same
+installed study. The native target generator recomputed the targets
+from tick 1's published coordinates and confirmed that the existing
+point packets supplied the same targets for tick 2.
+[Prepared fixture and readback](../../research/field/direct-placement/trace.cpp)
+
+| Control | Start X | Raw targets X | Request and publication, tick 1 X | Request and publication, tick 2 X | Surface gaps, start → tick 1 → tick 2 |
+| --- | --- | --- | --- | --- | --- |
+| Equal masses | (−4, 4) | (−1, 1) | (−2.5, 2.5) | (−1.75, 1.75) | 6 → 3 → 1.5 |
+| 3:1 masses | (−2, 6) | (−0.5, 1.5) | (−1.25, 3.75) | (−0.875, 2.625) | 6 → 3 → 1.5 |
+| Touching 3:1 masses | (−0.5, 1.5) | (−0.5, 1.5) | (−0.5, 1.5) | (−0.5, 1.5) | 0 → 0 → 0 |
+
+The input, raw-target and published physical barycentres were
+`(0, 0, 0)` throughout. The raw targets had zero surface gap on
+each tick. All requested positions reconstructed from the native
+receiving rows matched the actual publications exactly. The
+published poses fit at each step with zero occupancy offset.
+The earlier centre-target pair controls published coincident
+centres on the first tick. [Current-path baseline](#where-each-calculation-starts)
+
+Native CPU and RTX 3060 matched on all six tick records. Every
+control stopped at its scripted tick limit of 2. This witness covers
+the physical pair with a defined axis and clear targets. Contested
+occupancy and the span and matching reaction of aggregate fields
+remain open. [Reproduction and trace digest](../../research/field/direct-placement/README.md#native-physical-pair)
