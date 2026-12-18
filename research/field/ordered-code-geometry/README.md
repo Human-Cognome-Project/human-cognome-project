@@ -55,3 +55,42 @@ done
 node analyze.mjs "$EVIDENCE" 48000
 ctest --test-dir "$BUILD" -R '^viewport_ordered_code_contact$' --output-on-failure
 ```
+
+## Isolated before and after opposition
+
+The bend study uses the ordered bytes of U+10AA (`E1.82.AA`) and one native
+group with inclusive mass 6. Each byte contributes its exact mass of 2 and
+receives the group response at full share. The bent seed has a rise of
+0.1875 base units between the middle and endpoint centres. Each adjacent
+distance starts within one FP32 coordinate step of the 2-base-unit span.
+All three bytes are free to move. [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#before-and-after-opposition-in-an-ordered-group)
+
+`bent-combined` uses the ordinary combined-peer response. `bent-split` reads
+the same native inclusive centre. Its fixture kernel computes separate
+mass-weighted sides from the previously published slot positions, passes
+each populated side through the native FP32 inverse-square rule and
+subtracts those vectors from the group pull. The kernel applies directional
+rounding to the completed target. The same native contact projector runs in
+each pose before group refresh.
+
+`bent-load` adds a +Z displacement of `2^-15` base units to slot 0's target
+on ticks 1 through 4,096. Tick 4,097 begins release. `straight` starts with
+collinear centres at `(-2,0,0)`, `(0,0,0)`, and `(2,0,0)` and uses split
+opposition with zero external displacement.
+
+```bash
+for backend in cpu cuda; do
+  for pose in bent-combined bent-split bent-load straight; do
+    "$BUILD/viewport/viewport_ordered_code_geometry" cold-sample.tsv "$backend" "$pose" 12000 \
+      > "$EVIDENCE/$backend-$pose.jsonl"
+  done
+done
+node analyze-bend.mjs "$EVIDENCE" 12000
+ctest --test-dir "$BUILD" -R '^viewport_ordered_code_(contact|opposition)$' --output-on-failure
+```
+
+The JSONL records each proposed and published pose, projected pairs, and all
+split group and side readings. The analysis checks the exact side masses,
+barycentres, inverse-square vectors, and completed FP32 displacements against
+the previous pose. It measures the angle at slot 1 and both adjacent gaps in
+base units, checks for overlap and compares the CPU and CUDA tick records.
