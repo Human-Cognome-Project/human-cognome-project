@@ -136,3 +136,90 @@ retained, before native occupancy projection.
 
 The reproduction records the FP32 starting poses and every consecutive
 proposal and publication. [Fixture and reproduction](https://github.com/Human-Cognome-Project/human-cognome-project/pull/569) · [Cold geometry tracking](https://github.com/Human-Cognome-Project/human-cognome-project/issues/568)
+
+## Isolated three-byte thread with before and after opposition
+
+The follow-up used just the three U+10AA bytes and one native field with
+inclusive mass 6. Each slot had exact source mass 2 and receiving fraction
+2/2. The bent seed had middle angle 169.241242° and adjacent gaps of
+`8.4960e-8` base units. All slots advanced from the same previously
+published pose each tick. The split fixture used the native inclusive
+centre and evaluated each side at its own separation with the retained
+FP32 inverse-square response. Both response modes used the sphere projector
+described above. One byte span is 2 base units.
+[Handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#before-and-after-opposition-in-an-ordered-group)
+· [Measured fixture and reproduction](https://github.com/Human-Cognome-Project/human-cognome-project/tree/580850543cba3f034ef00342ae61d5e732e39511/research/field/ordered-code-geometry)
+
+### Side readback
+
+The first tick gave these opposition weights and centres in base units.
+Each receiver read the same inclusive group packet. The analysis checked
+the exact side masses, their centres, the separate response vectors, and
+the combined FP32 displacement at every split tick.
+
+| Receiver | Before mass and centre | After mass and centre |
+| --- | --- | --- |
+| 0 | — | 4 at (0.995595813, 0.03125, 0) |
+| 1 | 2 at (−1.991191626, −0.0625, 0) | 2 at (1.991191626, −0.0625, 0) |
+| 2 | 4 at (−0.995595813, 0.03125, 0) | — |
+
+### Bend, loss of contact, and release
+
+Split opposition initially straightened the bent start faster than the
+combined-peer control. Both runs lost adjacent contacts after a large
+middle-slot step close to straight. On split tick 177 the middle slot
+started `0.001107119` base units from the inclusive centre. Its group
+pull had magnitude `4.668341` base units and the two side requests were
+about `4.77e-7` apiece. The tick published the proposed pose with zero
+contact corrections.
+
+| Run | Tick | Middle angle | Gap 0–1 | Gap 1–2 |
+| --- | ---: | ---: | ---: | ---: |
+| All bent starts | 0 | 169.241242° | 8.4960e-8 | 8.4960e-8 |
+| Combined peers | 64 | 170.258158° | 6.7215e-7 | 1.8645e-6 |
+| Combined peers | 623 | 179.924472° | 1.8624e-6 | 5.5621e-7 |
+| Combined peers | 624 | 41.983590° | 3.581930 | 3.583944 |
+| Combined peers | 12,000 | 41.991298° | 3.565814 | 3.567824 |
+| Split, free | 64 | 170.757839° | 8.3706e-8 | 1.8611e-6 |
+| Split, free | 176 | 179.904850° | 1.1045e-7 | 1.9837e-6 |
+| Split, free | 177 | 46.397037° | 3.078551 | 3.075836 |
+| Split, free | 12,000 | 46.362882° | 3.060620 | 3.057870 |
+| Split, sideways load | 176 | 179.845666° | 1.7133e-7 | 1.9558e-6 |
+| Split, sideways load | 177 | 96.927016° | 0.672351 | 0.671426 |
+| Split, last loaded tick | 4,096 | 97.387699° | 0.659536 | 0.657965 |
+| Split, first released tick | 4,097 | 97.387812° | 0.659533 | 0.657962 |
+| Split, after release | 12,000 | 98.288548° | 0.631393 | 0.629848 |
+
+The load added `+2^-15` base units per tick in Z to slot 0's target
+through tick 4,096. The load changed the size of the middle-slot jump.
+The loaded thread had already lost both contacts before release. Its
+angle opened another 0.901° and both gaps narrowed by about 0.028 base
+units during the 7,904 released ticks. Both contacts remained open.
+
+### Straight contact control
+
+The straight split start used X coordinates `(-2, 0, 2)`. On tick 1 the
+proposals were approximately `(-1.999998808, 0, 1.999998808)`. The pairwise
+projector restored both adjacent separations and moved the middle slot to
+`x = 3.27825546e-7`. With the native group centre at zero, tick 2 read an
+inclusive pull of `-53,243,396` along X and published the middle at
+`x = -53,243,400`. The two side vectors were about `4.77e-7` each.
+The straight start shows how the sequential contact correction can seed
+a displacement that the near-centre inverse-square pull then amplifies.
+The measured run establishes a transient straightening tendency and
+leaves the stability of straight contact under a symmetry-preserving
+contact rule open.
+
+### Backend agreement
+
+Native CPU and RTX 3060 completed 12,000 ticks for each run and produced
+identical tick records after the backend header. Every published pair
+cleared the overlap check. SHA-256 covers the LF-delimited tick records
+from the initial pose through the scripted stop.
+
+| Run | Shared CPU and CUDA SHA-256 |
+| --- | --- |
+| Combined peers | `7822a94b6aa1270813be032883615de560dbf13575c09386384020e14fd02f01` |
+| Split, free | `95126c610cab73162cb31d7f1921dfac5aa5c10eb92b985d9b315251e7230f03` |
+| Split, sideways load and release | `4262a0d53c6be182caa7f5ca4ff7d8f09d45b1fedf539be331ba90d5daf1f2a6` |
+| Straight split | `ac2bf75b3804494b99b5e5d203bcfccbe713a9c67dd9c75cfa9febc9a9c3d013` |
