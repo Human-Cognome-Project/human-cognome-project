@@ -223,3 +223,127 @@ from the initial pose through the scripted stop.
 | Split, free | `95126c610cab73162cb31d7f1921dfac5aa5c10eb92b985d9b315251e7230f03` |
 | Split, sideways load and release | `4262a0d53c6be182caa7f5ca4ff7d8f09d45b1fedf539be331ba90d5daf1f2a6` |
 | Straight split | `ac2bf75b3804494b99b5e5d203bcfccbe713a9c67dd9c75cfa9febc9a9c3d013` |
+
+## Direct placement from binary contact targets
+
+The investigation replayed one native tick from each selected starting pose
+on main `3c12e973`. The only triple relationships admitted there were
+`0–1` and `1–2`. The comparison uses the published starting poses and
+the before/after readings archived from the isolated branch `58085054`.
+An independent FP64 reference applies the handoff's binary placement
+and positional average to the physical neighbours. Each test sphere
+has radius 1, so the target centre separation is 2 base units.
+[Handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7843673500)
+· [Replay and reproduction](../../research/field/direct-placement/README.md)
+
+### Where each calculation starts
+
+**Ordinary retained tick.** Each receiving row contributes its selected
+packet centre. The native numerator sums each row's exact receiving share,
+converted to FP32, times the offset from the current position. The divisor
+sums the receiving shares. The position contributes the offset origin,
+with zero implicit self weight. The row loop has zero parent-level
+reductions. An installed moving frame can add its parent's accepted
+displacement after the division. The independent-field witness has no
+moving frame. Its two triple fields each supply inclusive mass 4 and
+weight 2 per receiver. The endpoint divisors are 2 and the middle divisor
+is 4. The spans supply the geometric measurement and the binary calibration.
+The current centre-target calculation reads only the centres and weights.
+[Row loop and frame adjustment](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3c12e9739b162435f2dc2704bf1f1a2e3e399534/engine/src/field/live_hierarchy.cpp#L279-L349)
+
+The direct path refreshes its fields from the staged target and commits
+rounded XYZ to the existing body record, including coincident XYZ on
+distinct records. Both isolated pair controls received
+the same centre on their sole row, published two distinct records at
+`x = 0`, and completed the tick with a surface gap of `−2`.
+[Direct tick phases](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3c12e9739b162435f2dc2704bf1f1a2e3e399534/engine/src/field/tick_execution.cpp#L1048-L1075)
+· [XYZ publication](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3c12e9739b162435f2dc2704bf1f1a2e3e399534/engine/src/field/tick_execution.cpp#L680-L723)
+
+**Isolated split fixture.** This branch binds one group with inclusive
+mass 6. Slot 0 reads slots 1 and 2 at their mass-4 midpoint. Slot 2
+reads slots 0 and 1 at the reciprocal mass-4 midpoint. Slot 1 reads
+each neighbour at mass 2. The inverse-square response uses each
+centre separation and mass in base units. The fixture forms a proposal from the beginning
+of tick position plus the inclusive pull minus the populated side
+responses. Its group centre is refreshed from the three members. The
+fixture sends the completed proposal through directional rounding and
+the sequential overlap projector, which uses the two-base-unit span to
+offset overlapping pairs and check separation.
+[Field selection](https://github.com/Human-Cognome-Project/human-cognome-project/blob/580850543cba3f034ef00342ae61d5e732e39511/research/field/ordered-code-geometry/study.cpp#L357-L374)
+· [Side and proposal calculation](https://github.com/Human-Cognome-Project/human-cognome-project/blob/580850543cba3f034ef00342ae61d5e732e39511/research/field/ordered-code-geometry/opposition.cpp#L23-L99)
+· [Projector](https://github.com/Human-Cognome-Project/human-cognome-project/blob/580850543cba3f034ef00342ae61d5e732e39511/research/field/ordered-code-geometry/projection.cpp#L83-L117)
+
+### Binary and positional reference
+
+Two pairs start centred on the fixed study origin. The raw targets close
+their full gap and preserve the mass-weighted centre at zero. Averaging
+one raw target with one full-mass self position halves the gap from 6
+to 3, then to 1.5 on the next tick. Using the raw target pair as a
+touching seed produces zero displacement.
+
+| Masses A, B | Starting X | Raw contact targets X | With self, tick 1 X | With self, tick 2 X |
+| --- | --- | --- | --- | --- |
+| 1, 1 | (−4, 4) | (−1, 1) | (−2.5, 2.5) | (−1.75, 1.75) |
+| 3, 1 | (−2, 6) | (−0.5, 1.5) | (−1.25, 3.75) | (−0.875, 2.625) |
+
+A separate fixed whole-point check moves the member from X 4 to 2
+and then 1. The origin receives proposals of 2 and 1 and accepts
+zero both times. The parent calculation uses +3 and −1 at one level.
+Their sum gives level target +2 from X 0. The level and the self
+position each contribute one full mass and give request +1.
+
+For the triple's binary reference, the middle averages its mass-2
+self and two mass-2 whole-neighbour targets. The endpoint divisor is
+4 and the middle divisor is 6. Every reference request in these
+controls cleared the continuous sphere fit check with zero occupancy
+offset. The fallback count was zero for these reference cases.
+
+### Matched triple poses
+
+The first difference is already present on tick 1. For the initial
+bent middle slot, the ordinary adjacency targets were
+`(±0.995595813, 0.03125, 0)`. Binary placement gave the two middle
+targets `(±4.22929e-8, 0.1249999960, 0)`. Its full self plus those
+two whole contributions requested `(0, 0.1249999973, 0)`. The split
+fixture requested Y `0.1246338785` and the projector added
+`6.7055e-6` to the middle's rounded Y. At straight tick 1 the
+binary targets left all slots at contact. The isolated projector
+added `3.2783e-7` along X to the middle of its symmetric proposal.
+
+| Archived start and following tick | Calculation | Middle angle | Gaps 0–1 and 1–2 |
+| --- | --- | ---: | --- |
+| Bent, tick 1 | Ordinary native | 180.000000° | −1.004404, −1.004404 |
+| Bent, tick 1 | Binary reference | 169.241243° | 6.3471e-8, 6.3471e-8 |
+| Bent, tick 1 | Isolated split | 169.261741° | 3.5088e-7, 1.9511e-6 |
+| Bent, tick 177 | Ordinary native | 180.000000° | −1.000000, −1.000000 |
+| Bent, tick 177 | Binary reference | 179.904850° | 3.9505e-7, 1.1756e-6 |
+| Bent, tick 177 | Isolated split | 46.397037° | 3.078551, 3.075836 |
+| Straight, tick 1 | Ordinary native | 180.000000° | −1, −1 |
+| Straight, tick 1 | Binary reference | 180.000000° | 0, 0 |
+| Straight, tick 1 | Isolated split | 180.000000° | 1.9968e-6, 8.6427e-7 |
+| Straight, tick 2 | Ordinary native | 180.000000° | −0.999999, −0.999999 |
+| Straight, tick 2 | Binary reference | 180.000000° | 1.3088e-6, 8.3695e-7 |
+| Straight, tick 2 | Isolated split | 0.000000° | 53,243,396, 53,243,400 |
+
+At bent tick 177 the two binary middle targets were approximately
+`(−6.342e-7, −0.0613959954, 0)` and
+`(4.129e-7, −0.0613959961, 0)`. With the previous position
+`(−5.789e-7, −0.0613959953, 0)`, their average requested
+`(−2.667e-7, −0.0613959956, 0)`. The archived split reading
+placed the middle's inclusive centre `0.001107119` away and requested
+Y `−4.72973537`. At straight tick 2 the binary request for the middle
+was X `1.3908e-7` while the split published X `−53,243,400`.
+The archived projector made zero occupancy offsets at both of
+these large steps. Those steps entered in target formation.
+
+### Smallest change indicated
+
+The next native witness can form the two mass-biased contact targets for
+one real adjacent pair from the same beginning-of-tick positions and
+occupied spans. Feed those targets and one explicit self contribution
+to the retained positional average. This tests a touching pair and the
+unequal pair before generalizing the field. A binary span and reaction
+rule for a fixed group or virtual side barycentre still need definition.
+The address grid, contested-placement order, coincidence direction and
+continued-contact fine-bit rule remain open. The reference's fit check
+covers only its independently clear requests.
