@@ -44,3 +44,33 @@ CPU and RTX 3060 identifies bodies by their declared slot. Physical
 record allocation can differ by backend.
 The sorted JSON from the comparison command had the same SHA-256 on
 both backends, `6119ff3ea0ce42446e32ce88b84da5f22bdf56babbedba1d77ae3da50ad624cb`.
+
+## Native physical pair
+
+`--native-pair` runs equal, 3:1 and already touching 3:1 controls.
+The target kernel reads both physical positions, masses and radii.
+The two radius-zero point carriers supply the resulting preferred
+packets. Each receiver's separate singleton packet supplies the
+self contribution. Both ticks use the same installed prepared study.
+The second native calculation uses the actual first publication and
+checks that the already bound preferred packets still have the
+calculated contact targets. The trace records the raw targets, the
+native receiving rows, the reconstructed requests and the published
+poses. Only the two physical bodies enter its shape measurements.
+
+```bash
+cmake --build "$BUILD" --target viewport_direct_placement
+source "$BUILD/engine-env.sh"
+ctest --test-dir "$BUILD" -R '^viewport_(direct_placement|native_pair_placement)_cpu$' --output-on-failure
+for backend in cpu cuda; do
+  "$BUILD/viewport/viewport_direct_placement" "$backend" --native-pair \
+    > "$EVIDENCE/native-pair-$backend.json"
+done
+diff -u <(jq -S 'del(.backend,.device)' "$EVIDENCE/native-pair-cpu.json") \
+        <(jq -S 'del(.backend,.device)' "$EVIDENCE/native-pair-cuda.json")
+```
+
+The local CPU and RTX 3060 comparison used the same retained Release
+configuration and Taichi revision as the earlier probe. The sorted
+JSON with the backend header removed had SHA-256
+`b5aa3ffc59542f91c9994e0143758ab05f9136ccc726f72ec34d13bc926010f6` on both backends.
