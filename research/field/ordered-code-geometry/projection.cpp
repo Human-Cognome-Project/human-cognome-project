@@ -66,12 +66,17 @@ void project_frame(IRBuilder &b, const CodeFrame &code,ArgLoadStmt *accepted,
     for (int axis=0;axis<3;++axis)
       b.create_global_store(address(b,proposal,axis,record),b.create_cast(xyz[axis],PrimitiveType::f32));
   };
-  trace_position(code.centre);
-  const auto shift=difference(b,position(b,accepted,code.centre),position(b,candidate,code.centre));
+  Vec shift{};
+  if (code.centre>=0) {
+    trace_position(code.centre);
+    shift=difference(b,position(b,accepted,code.centre),position(b,candidate,code.centre));
+  }
   for (int member : code.bytes) {
-    auto xyz=position(b,candidate,member);
-    for (int axis=0;axis<3;++axis) xyz[axis]=b.create_add(xyz[axis],shift[axis]);
-    write_position(b,candidate,member,xyz);
+    if (code.centre>=0) {
+      auto xyz=position(b,candidate,member);
+      for (int axis=0;axis<3;++axis) xyz[axis]=b.create_add(xyz[axis],shift[axis]);
+      write_position(b,candidate,member,xyz);
+    }
     trace_position(member);
   }
 
@@ -112,13 +117,15 @@ void project_frame(IRBuilder &b, const CodeFrame &code,ArgLoadStmt *accepted,
   });
   // The width packet's sources are the completed code centroids. All direct
   // bytes have the same exact mass, so their componentwise mean is sufficient.
-  Vec centre{b.get_float64(0),b.get_float64(0),b.get_float64(0)};
-  for (int member : code.bytes) {
-    const auto xyz=position(b,candidate,member);
-    for (int axis=0;axis<3;++axis) centre[axis]=b.create_add(centre[axis],xyz[axis]);
+  if (code.centre>=0) {
+    Vec centre{b.get_float64(0),b.get_float64(0),b.get_float64(0)};
+    for (int member : code.bytes) {
+      const auto xyz=position(b,candidate,member);
+      for (int axis=0;axis<3;++axis) centre[axis]=b.create_add(centre[axis],xyz[axis]);
+    }
+    for (auto &axis : centre) axis=b.create_div(axis,b.get_float64(code.bytes.size()));
+    write_position(b,candidate,code.centre,centre);
   }
-  for (auto &axis : centre) axis=b.create_div(axis,b.get_float64(code.bytes.size()));
-  write_position(b,candidate,code.centre,centre);
   auto *result=b.create_select(b.create_local_load(valid),b.create_local_load(mask),b.get_int32(-1));
   b.create_global_store(b.create_external_ptr(trace,{frame}),result);
 }

@@ -5,6 +5,7 @@
 #include <iostream>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -14,6 +15,7 @@
 #include "engine/device.h"
 #include "field/prepared_storage.h"
 #include "field/tick_execution.h"
+#include "opposition.h"
 #include "projection.h"
 #include "snapshot.h"
 
@@ -26,10 +28,20 @@ struct TickExecutionAccess {
         bodies.data(),bodies.size(),spec,UINT64_MAX,1,UINT64_MAX,true,true,
         nullptr,0,nullptr,0,nullptr,0,starts.data());
   }
-  static void attach_projection(Harness &h,ordered_codes::Projection &projection) {
+  static void attach_projection(Harness &h,ordered_codes::Projection &projection,
+                                ordered_codes::OrderedOpposition *opposition,const float &sideways) {
     auto &tick=*h.tick_execution_;
-    tick.code_geometry_projection_=std::ref(projection);
     tick.code_geometry_work_=projection.work_bound();
+    if (opposition) {
+      tick.code_geometry_work_+=opposition->work_bound;
+      tick.code_geometry_projection_=[&projection,opposition,&sideways,groups=h.group_array_.get()](
+          auto &accepted,auto &candidate,auto &work) {
+        opposition->apply(accepted,candidate,work,*groups,sideways);
+        projection(accepted,candidate,work);
+      };
+    } else {
+      tick.code_geometry_projection_=std::ref(projection);
+    }
   }
 };
 }
@@ -126,7 +138,7 @@ std::vector<Code> occupied_codes(const Sample &sample) {
 }
 
 struct Receiver { int body; unsigned ordinal; std::uint64_t weight; };
-struct Relation { std::string kind, binding; int ordinal; std::array<Receiver,2> members; };
+struct Relation { std::string kind, binding; int ordinal; std::vector<Receiver> members; };
 
 std::vector<Relation> relations(const Sample &sample,const std::vector<Code> &codes) {
   std::map<std::string,std::vector<const Code *>> cohorts;
@@ -135,17 +147,17 @@ std::vector<Relation> relations(const Sample &sample,const std::vector<Code> &co
     cohorts[code.width].push_back(&code);
     for (unsigned slot=1;slot<code.frame.bytes.size();++slot)
       graph.push_back({"adjacent",code.definition,int(slot-1),
-          {{{code.frame.bytes[slot-1],slot-1,2},{code.frame.bytes[slot],slot,2}}}});
+          {{code.frame.bytes[slot-1],slot-1,2},{code.frame.bytes[slot],slot,2}}});
   }
   for (const auto &[width,cohort] : cohorts) {
     require(cohort.size()==2,"width cohort requires its two declared sample sources");
     const auto &a=*cohort[0], &b=*cohort[1];
     const auto mass=sample.tokens.at(a.definition).mass;
     require(mass==sample.tokens.at(b.definition).mass,"width cohort has unequal code masses");
-    graph.push_back({"width",width,-1,{{{a.frame.centre,0,mass},{b.frame.centre,0,mass}}}});
+    graph.push_back({"width",width,-1,{{a.frame.centre,0,mass},{b.frame.centre,0,mass}}});
     for (unsigned slot=0;slot<a.frame.bytes.size();++slot)
       graph.push_back({"corresponding",width,int(slot),
-          {{{a.frame.bytes[slot],slot,2},{b.frame.bytes[slot],slot,2}}}});
+          {{a.frame.bytes[slot],slot,2},{b.frame.bytes[slot],slot,2}}});
   }
   return graph;
 }
@@ -188,13 +200,23 @@ void place(const std::vector<Code> &codes,std::vector<FrameAnchor> &starts,std::
   }
 }
 
+std::vector<FrameAnchor> isolated_start(bool straight) {
+  const float rise=straight ? 0.f : 0.1875f;
+  const double axial=std::sqrt(byte_span*byte_span-double(rise)*rise);
+  float x=float(axial);
+  if (x<axial) x=std::nextafter(x,std::numeric_limits<float>::infinity());
+  return {{-x,-rise/3,0},{0,2*rise/3,0},{x,-rise/3,0}};
+}
+
 constexpr auto hierarchy=PreparedHierarchyMode::IndependentFields;
 constexpr auto motion=PreparedMotion::DirectTarget;
 constexpr auto response=RetainedResponse::CohesionAndSeparation;
+constexpr std::uint64_t last_loaded_tick=4096;
+constexpr float lateral_displacement=0x1p-15f;
 
-PreparedCapacity capacity(engine::Runtime &runtime,std::size_t bodies,std::size_t fields) {
+PreparedCapacity capacity(engine::Runtime &runtime,std::size_t bodies,std::size_t fields,
+                          std::size_t edges) {
   BudgetDemand limits;
-  const auto edges=2*fields;
   limits[Budget::Potential]=limits[Budget::Particles]=bodies;
   limits[Budget::Fields]=limits[Budget::CascadeNodes]=fields;
   limits[Budget::Participation]=limits[Budget::CascadeReferences]=edges;
@@ -231,7 +253,7 @@ NativeInput prepare(const Sample &sample,const std::vector<Code> &codes,
         radius,{std::uint64_t(pin),1,true}};
   };
   for (const auto &code : codes) {
-    add(code.frame.centre,code.definition,0);
+    if (code.frame.centre>=0) add(code.frame.centre,code.definition,0);
     for (std::size_t i=0;i<code.frame.bytes.size();++i)
       add(code.frame.bytes[i],code.byte_definitions[i],byte_span/2);
   }
@@ -291,22 +313,68 @@ Json verify_receivers(Harness &h,const std::vector<Relation> &graph,const Native
     const auto &relation=graph.at(field);
     const auto receiver=trace.fractions[i];
     const auto denominator=trace.fractions[trace.capacity+i];
-    const auto mass=relation.members[0].weight+relation.members[1].weight;
-    require(coverage.erase({field,body})==1 && receiver==denominator &&
-        2*receiver==mass && trace.values[7*trace.capacity+i]==double(mass),"native receiver changed the expected weight");
+    const auto known=std::find_if(relation.members.begin(),relation.members.end(),
+        [body](const auto &member) {return member.body==body;});
+    const auto mass=std::accumulate(relation.members.begin(),relation.members.end(),std::uint64_t{0},
+        [](auto total,const auto &member) {return total+member.weight;});
+    require(coverage.erase({field,body})==1 && known!=relation.members.end() &&
+        receiver==denominator && receiver==known->weight &&
+        trace.values[7*trace.capacity+i]==double(mass),"native receiver changed the expected weight");
     rows.push_back({{"relation",relation.kind},{"binding",relation.binding},{"ordinal",relation.ordinal},
         {"body",body},{"numerator",receiver},{"denominator",denominator},{"inclusive_mass",mass}});
   }
-  require(coverage.empty(),"native response missed a prepared pair source");
+  require(coverage.empty(),"native response missed a prepared source");
+  return rows;
+}
+
+void verify_first_opposition(const OrderedOpposition &opposition,const std::vector<Point> &start) {
+  const auto midpoint=[](const Point &a,const Point &b) {
+    return Point{(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2};
+  };
+  const auto first=opposition.reading(0), middle=opposition.reading(1), last=opposition.reading(2);
+  require(first.before.mass==0 && first.after.mass==4 &&
+      first.after.centre==midpoint(start.at(1),start.at(2)),"slot 0 must read both successors");
+  require(middle.before.mass==2 && middle.before.centre==start.at(0) &&
+      middle.after.mass==2 && middle.after.centre==start.at(2),"slot 1 must read two independent sides");
+  require(last.before.mass==4 && last.before.centre==midpoint(start.at(0),start.at(1)) &&
+      last.after.mass==0,"slot 2 must read both predecessors");
+}
+
+Json split_readback(const OrderedOpposition &opposition) {
+  const auto packet=[](const ResponseReading &reading) -> Json {
+    if (reading.mass==0) return nullptr;
+    return {{"mass",reading.mass},{"centre",reading.centre},{"toward",reading.toward}};
+  };
+  Json rows=Json::array();
+  for (int slot=0;slot<3;++slot) {
+    const auto reading=opposition.reading(slot);
+    rows.push_back({{"group",packet(reading.group)},{"before",packet(reading.before)},
+        {"after",packet(reading.after)},{"displacement",reading.displacement}});
+  }
   return rows;
 }
 
 void run(const Sample &sample,bool cuda,std::string_view pose,std::uint64_t ticks) {
+  const bool isolated=pose=="bent-combined" || pose=="bent-split" || pose=="bent-load" || pose=="straight";
+  const bool split=isolated && pose!="bent-combined";
+  const bool loaded=pose=="bent-load";
   auto codes=occupied_codes(sample);
-  const auto graph=relations(sample,codes);
+  std::vector<Relation> graph;
+  if (isolated) {
+    codes.resize(1);
+    auto &code=codes.front();
+    code.frame={-1,{0,1,2}};
+    Relation group{"ordered",code.definition,-1,{}};
+    for (unsigned slot=0;slot<code.frame.bytes.size();++slot)
+      group.members.push_back({code.frame.bytes.at(slot),slot,sample.tokens.at(code.byte_definitions.at(slot)).mass});
+    graph.push_back(std::move(group));
+  } else {
+    graph=relations(sample,codes);
+  }
   const int bodies=codes.back().frame.bytes.back()+1;
   std::vector<FrameAnchor> starts(bodies);
-  place(codes,starts,pose);
+  if (isolated) starts=isolated_start(pose=="straight");
+  else place(codes,starts,pose);
   const auto input=prepare(sample,codes,graph,bodies);
   const LiveRefreshSpec spec{input.fields.data(),input.fields.size(),nullptr,0,input.edges.data(),input.edges.size()};
   engine::InstanceSettings settings;
@@ -315,7 +383,7 @@ void run(const Sample &sample,bool cuda,std::string_view pose,std::uint64_t tick
   settings.cuda=cuda;
   engine::Runtime runtime(settings);
   require(runtime.on_cuda()==cuda,"requested native backend is unavailable");
-  Harness harness(runtime,capacity(runtime,bodies,graph.size()));
+  Harness harness(runtime,capacity(runtime,bodies,graph.size(),input.edges.size()));
   harness.set_tick_mode(TickMode::AllLoaded);
   const auto admitted=testing::TickExecutionAccess::admit(harness,input.commands,input.bodies,starts,spec);
   if (admitted.status!=UpdateStatus::Ok) {
@@ -331,7 +399,7 @@ void run(const Sample &sample,bool cuda,std::string_view pose,std::uint64_t tick
   Json definitions=Json::array();
   for (const auto &code : codes) {
     auto frame=code.frame;
-    frame.centre=records.at(frame.centre);
+    if (frame.centre>=0) frame.centre=records.at(frame.centre);
     for (auto &slot : frame.bytes) slot=records.at(slot);
     native.push_back(std::move(frame));
     const auto &record=sample.tokens.at(code.definition);
@@ -343,11 +411,28 @@ void run(const Sample &sample,bool cuda,std::string_view pose,std::uint64_t tick
   Json init{{"event","create"},{"actual_backend",cuda ? "native_cuda" : "native_cpu"},{"pose",pose},
       {"snapshot",snapshot_sha},{"byte_span_base",byte_span},{"code_units_base",4},
       {"surface_allowance_base",contact_allowance},{"codes",definitions},{"receivers",receivers}};
+  if (isolated) {
+    init["opposition"]=split ? "before_and_after" : "combined_peers";
+    init["sideways_last_tick"]=loaded ? last_loaded_tick : 0;
+    init["sideways_z_per_tick"]=loaded ? lateral_displacement : 0;
+  }
   if (cuda) init["device"]=engine::bound_cuda_device().name;
   std::cout << init.dump() << '\n';
 
+  float sideways=0;
+  std::optional<OrderedOpposition> opposition;
+  if (split) {
+    std::array<OrderedSlot,3> slots{};
+    for (const auto &member : graph.front().members)
+      slots.at(member.ordinal)={records.at(member.body),member.weight};
+    const auto &field_rows=harness.prepared_storage().field_headers;
+    const auto group=std::find_if(field_rows.begin(),field_rows.end(),
+        [](const auto &row) {return row.record>=0 && row.address==0;});
+    require(group!=field_rows.end(),"ordered group is missing its native record");
+    opposition.emplace(runtime,slots,group->record);
+  }
   Projection project(runtime,bodies,native);
-  testing::TickExecutionAccess::attach_projection(harness,project);
+  testing::TickExecutionAccess::attach_projection(harness,project,split ? &*opposition : nullptr,sideways);
   harness.inspect_prepared();
   std::vector<Point> published(bodies);
   for (int i=0;i<bodies;++i)
@@ -358,8 +443,13 @@ void run(const Sample &sample,bool cuda,std::string_view pose,std::uint64_t tick
   parameters.dt=1e-6;
   std::vector<int> contacts(codes.size());
   for (std::uint64_t tick=1;tick<=ticks;++tick) {
+    sideways=loaded && tick<=last_loaded_tick ? lateral_displacement : 0;
     const auto next=harness.tick_prepared(admitted.generation,parameters);
+    if (next.status!=TickStatus::Ok || next.completed_ticks!=tick)
+      std::cout << Json{{"event","stop"},{"tick",next.completed_ticks},{"attempted",tick},
+          {"reason","tick_refused"},{"status",int(next.status)}}.dump() << '\n';
     require(next.status==TickStatus::Ok && next.completed_ticks==tick,"ordered code tick was refused");
+    if (split && tick==1) verify_first_opposition(*opposition,published);
     const auto changes=harness.position_updates(next);
     for (std::size_t row=0;row<changes.size();++row) {
       const auto update=changes.at(row);
@@ -370,7 +460,12 @@ void run(const Sample &sample,bool cuda,std::string_view pose,std::uint64_t tick
     for (int i=0;i<bodies;++i) proposed[i]=project.proposal(records.at(i));
     const auto &mask=project.contact_masks();
     for (std::size_t i=0;i<codes.size();++i) contacts[i]|=mask[i];
-    std::cout << Json{{"tick",tick},{"proposed",proposed},{"published",published},{"projected",mask}}.dump() << '\n';
+    Json entry{{"tick",tick},{"proposed",proposed},{"published",published},{"projected",mask}};
+    if (split) {
+      entry["sideways_z"]=sideways;
+      entry["readings"]=split_readback(*opposition);
+    }
+    std::cout << entry.dump() << '\n';
   }
   if (pose=="near")
     require(std::all_of(contacts.begin(),contacts.end(),[](int mask) {return mask!=0;}),
@@ -383,10 +478,11 @@ void run(const Sample &sample,bool cuda,std::string_view pose,std::uint64_t tick
 int main(int argc,char **argv) {
   try {
     using namespace ordered_codes;
-    require(argc==5,"usage: viewport_ordered_code_geometry COLD_SAMPLE cpu|cuda A|B|near TICKS");
+    require(argc==5,"usage: viewport_ordered_code_geometry COLD_SAMPLE cpu|cuda POSE TICKS");
     const std::string_view backend=argv[2], pose=argv[3];
     require(backend=="cpu" || backend=="cuda","expected cpu or cuda");
-    require(pose=="A" || pose=="B" || pose=="near","expected A, B or near");
+    require(pose=="A" || pose=="B" || pose=="near" || pose=="bent-combined" ||
+        pose=="bent-split" || pose=="bent-load" || pose=="straight","unrecognized pose");
     run(read_sample(argv[1]),backend=="cuda",pose,viewport::parse_count("ticks",argv[4],1,UINT64_MAX-1));
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

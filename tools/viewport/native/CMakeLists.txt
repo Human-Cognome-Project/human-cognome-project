@@ -51,13 +51,17 @@ set_tests_properties(viewport_ordered_byte_receivers PROPERTIES
 
 set(ORDERED_CODE_STUDY "../../../research/field/ordered-code-geometry")
 add_executable(viewport_ordered_code_geometry
-  "${ORDERED_CODE_STUDY}/study.cpp" "${ORDERED_CODE_STUDY}/projection.cpp")
+  "${ORDERED_CODE_STUDY}/study.cpp" "${ORDERED_CODE_STUDY}/projection.cpp"
+  "${ORDERED_CODE_STUDY}/opposition.cpp")
 target_link_libraries(viewport_ordered_code_geometry PRIVATE viewport_snapshot)
 target_compile_options(viewport_ordered_code_geometry PRIVATE -Wall -Wextra -Werror)
 add_test(NAME viewport_ordered_code_contact
   COMMAND viewport_ordered_code_geometry
     "${CMAKE_CURRENT_SOURCE_DIR}/${ORDERED_CODE_STUDY}/cold-sample.tsv" cpu near 8)
-set_tests_properties(viewport_ordered_code_contact PROPERTIES
+add_test(NAME viewport_ordered_code_opposition
+  COMMAND viewport_ordered_code_geometry
+    "${CMAKE_CURRENT_SOURCE_DIR}/${ORDERED_CODE_STUDY}/cold-sample.tsv" cpu bent-split 8)
+set_tests_properties(viewport_ordered_code_contact viewport_ordered_code_opposition PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 120)
 
 add_test(NAME viewport_live_malformed_commands
