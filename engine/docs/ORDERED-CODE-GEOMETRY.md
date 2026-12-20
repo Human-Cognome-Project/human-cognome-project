@@ -435,3 +435,45 @@ while preserving its published centroid. The represented
 positions fit both links without any occupancy offset. All runs
 stopped at the scripted tick limit of 2. Contested occupancy and
 virtual group spans and reactions remain open.
+### Centroid self across live child publications
+
+A retained child frame runs the same two physical neighbour links
+as the three-byte trace. The three direct members have mass 2 each.
+The driver advances the child, reads its accepted local coordinates,
+and reduces the previous and completed poses in native FP32. At
+unit scale in matching axes the centre difference is the change in
+enclosing units. The child local origin remains `(0, 0, 0)`.
+[Native neighbour source](https://github.com/Human-Cognome-Project/human-cognome-project/blob/091d901c8005d801aa77fd1e15a3ec0d2eb2ba26/engine/docs/ORDERED-CODE-GEOMETRY.md#changing-targets-on-physical-neighbour-links)
+[One-boundary readback](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c33cc16fd2a21bb0aa80112ef216d5e2cf83f3c8/engine/docs/ORDERED-CODE-GEOMETRY.md#centroid-self-contribution-across-one-enclosing-boundary)
+
+The enclosing fixture retains the same centroid claim throughout.
+A prepared source replacement refreshes the radius-zero carrier
+for `x + Δmembers` before each tick. The other carrier supplies
+the whole target at X = 6. The native response ledger contains one
+row of weight 6 from each carrier, with divisor 12. The request is
+reconstructed from those rows and checked against the published pose
+after applying the retained position rounding rule. All coordinates
+below are X and displayed decimals are rounded.
+
+| Enclosing tick | Child publications read | Local centres before → after | Member shift | Enclosing start | Self target | Request → publication |
+| ---: | --- | --- | ---: | ---: | ---: | --- |
+| 1 | 0 → 1 | 0 → −0.083333254 | −0.083333254 | 4 | 3.916666746 | 4.958333492 → 4.958333969 |
+| 2 | 1 → 2 | −0.083333254 → −0.118055582 | −0.034722328 | 4.958333969 | 4.923611641 | 5.461805820 → 5.461805344 |
+| 3 | 2 → 2 | −0.118055582 → −0.118055582 | 0 | 5.461805344 | 5.461805344 | 5.730902672 → 5.730902672 |
+
+Enclosing tick 2 starts at the first publication and uses the
+second child displacement, about `−5/144` base unit. The driver
+holds the child at its second publication for tick 3. The enclosing
+centroid has already translated, but the two local member snapshots
+are identical and the self target equals the enclosing start.
+Only the supplied whole target moves it during that tick.
+
+Native CPU and RTX 3060 agreed on all three records. Both child
+transitions reproduced the physical-neighbour run. Enclosing tick 1
+reproduced the earlier replay's self target, request and publication.
+Both prepared fixtures stayed installed through their scripted
+stops at child tick 2 and enclosing tick 3. The experimental driver
+sequences one boundary with two Harness instances. Successive
+boundaries in the live composed hierarchy remain open.
+[Handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation)
+[Reproduction and trace digest](../../research/field/direct-placement/README.md#live-centroid-self)
