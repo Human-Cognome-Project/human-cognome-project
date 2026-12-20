@@ -132,14 +132,13 @@ function checkExposure(event, exposure) {
   if (children) preferred.set(middle, [[branch[6],0,mass(1)], [secondLeaf,1,mass(1)]]);
   assert.deepEqual(preferredMembers(event), preferred);
   assert.equal(fields.size, children ? 15 : expanded ? 14 : 2);
-  assert.equal(event.participation.length, children ? 36 : expanded ? 30 : 4);
+  assert.equal(event.participation.length, children ? 46 : expanded ? 40 : 4);
   const detail = children ? [[branch[6], mass(1)], [secondLeaf, mass(1)]] : [[middle, mass(2)]];
-  const active = [[other, mass(2)], ...detail];
+  const active = [[other, mass(8)], [branch[1], mass(2)], [sibling, mass(4)], ...detail];
   assert.deepEqual(group('ZA', 3), new Map(expanded && !children ? active : []));
   assert.deepEqual(group('Z9', 3), new Map(children ? active : []));
   assert.deepEqual(group('ZB', 3), new Map(expanded ? active : []));
-  assert.deepEqual(group('Z8', 0), new Map([[other, mass(8)], ...(expanded ?
-    [[branch[1], mass(2)], [sibling, mass(4)], ...detail] : [[root, mass(8)]])]));
+  assert.deepEqual(group('Z8', 0), new Map(expanded ? active : [[other, mass(8)], [root, mass(8)]]));
   const focus = event.observation.frame.focal_fields;
   assert.deepEqual(focus.map(field => field.level_node), [0]);
   assert.equal(focus[0].value, object('Z8'));

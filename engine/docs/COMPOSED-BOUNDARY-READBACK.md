@@ -237,6 +237,40 @@ at 40 and the eight children at 1, 3, 5, 5, 7, 7, 9 and 11.
 The first moment is still 50. Both zero-offset participants at 5
 remain in the calculation.
 
+### Pinned shares without listed child paths
+
+A second variant removes just the last child path of entry 2 and
+keeps all eight construction ordinals. The reviewed head `1b1b519f`
+gave mass 9 and X = 4.88889 on CPU. With the pinned shares included,
+the folded body supplies 8 at X = 6. F again has mass 10, moment 50
+and X = 5. Closing entry 1 retires F. A placement-budget refusal
+leaves the generation, tick, body claims and folded response count
+unchanged. Retrying opens F with the full eight-unit share. Opening
+the seven listed children leaves one unit on the covering body.
+
+The [acquired six-ordinal control](../../tools/viewport/native/retained_capture_check.cpp)
+uses `s = 9007199254740993`. Each Z1 contains eight Z7 leaves.
+Only two have separate leaf paths. With Z9 open, the exact shares
+before FP32 conversion are as follows.
+
+| Source | Z9 share |
+| --- | ---: |
+| Folded entry | 8s |
+| Open entry at `/0` | 2s |
+| Open entry at `/1` | 4s |
+| First exposed leaf | s |
+| Second exposed leaf | s |
+| Total | 16s |
+
+The capacity control opens one unit in a study with eight other
+folded entries. Each folded definition covers 1,048,576 leaves.
+Half qualify through a named use and two membership paths to the
+same group. Each applicable field receives 524,288 per folded
+entry. Participation rises from 9 to 44 and returns to 9 on
+closure. The study keeps nine live bodies throughout.
+
+### Adjacent-boundary comparison
+
 The adjacent fixture now distributes whole memberships to the
 exposed sources. Tile B supplies folded mass to the byte comparisons
 opened by A. At admission P's whole field reads X = 1.701388836

@@ -1,4 +1,5 @@
 #include "prepared_letter_profile.h"
+#include "assembly/folded_field_shares.h"
 #include "field/prepared_storage.h"
 #include <array>
 #include <algorithm>
@@ -827,6 +828,31 @@ assembly::PreparedStudySubmission retained_population_submission(
       const auto member=members.contribution(i);
       const auto &id=member.occurrence.source;
       add(entries.at(id.entry),member.kind,member.target.object,FieldUse::Ordinary,extent.at(id));
+    }
+    // Hidden descendants can only join a field already in the declaration
+    // union. Charge their rows to the covering entry, including when an
+    // edit elsewhere opens or closes that field. No child claim is needed.
+    detail::PreparationWork work(UINT64_MAX);
+    detail::FoldedFieldShares folded(*source,work,nullptr);
+    const auto eligible=[&](GroupKind kind,const warm::ObjectKey &object,FieldUse use) {
+      return fields.count({kind,object,use})!=0;
+    };
+    for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
+      const auto row=source->projected_occurrence(i);
+      const auto &tool=*tools.at(row.definition.object);
+      const auto &id=row.key.source;
+      std::set<detail::FoldedFieldShares::Key> hidden;
+      for (const auto &parent : tool.parents) {
+        auto child=id;
+        child.path.push_back(parent.ordinal);
+        if (extent.count(child)) continue;
+        for (const auto &share : folded.get(parent.target,row.composition->level_node,eligible))
+          hidden.insert(share.first);
+      }
+      for (const auto &[kind,target,use,ordinal] : hidden) {
+        (void)ordinal;
+        add(entries.at(id.entry),kind,folded.object(target),use,1);
+      }
     }
     reserved_particles=potential=recipe.structural_occurrences.size();
     reserved_organizers=organizer_occurrences.size();

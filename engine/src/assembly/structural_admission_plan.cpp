@@ -1,4 +1,5 @@
 #include "assembly/projection_access.h"
+#include "assembly/folded_field_shares.h"
 #include "assembly/structural_admission_plan.h"
 #include "assembly/intrinsic_geometry.h"
 #include "field/cascade_source.h"
@@ -486,9 +487,14 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     ReservedVector<Cover> cover{ReservationAllocator<Cover>(domain_.get())};
     reserve(cover,recipe.nodes.size(),w);
     cover.resize(recipe.nodes.size());
+    FoldedFieldShares folded(assembly,w,domain_.get());
+    const auto eligible=[&](GroupKind kind,const warm::ObjectKey &object,FieldUse use) {
+      return derived.count({kind,&object,-1,use})!=0;
+    };
     std::size_t parcel=0;
     const auto contribute=[&](std::size_t leaf,std::uint64_t count,std::optional<std::uint32_t> slot) {
       ++parcel;
+      const auto missing=slot;
       auto body=leaf;
       while (!ProjectionAccess::row(p,body).active || !ProjectionAccess::composition(p,body).represented_mass) {
         w.charge(1);
@@ -526,6 +532,19 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
         if (!binding.parent) break;
         slot=ProjectionAccess::row(p,index).source.path.back();
         index=*binding.parent;
+      }
+      if (missing) {
+        const auto &pin=ProjectionAccess::tool(p,leaf,&w).parents.at(*missing).target;
+        for (const auto &[key,mass] : folded.get(pin,level(leaf),eligible)) {
+          w.charge(1);
+          const auto &[kind,target,use,ordinal]=key;
+          const auto field=derived.at({kind,&folded.object(target),-1,use}).index;
+          // A declaration already credited on the enclosing path covers
+          // the whole parcel. Otherwise keep all of its eligible ordinals.
+          if (seen[field]==parcel) continue;
+          auto &total=sources[{body,field,ordinal}];
+          total=sum(total,mass);
+        }
       }
     };
     for (std::size_t i=0;i<no_parent;++i) {

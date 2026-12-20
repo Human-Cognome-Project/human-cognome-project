@@ -399,7 +399,7 @@ void composed_field_uses() {
   }
   std::cout << "PASS: composed field use resolved exact symbol and encoding rows on CPU direct and bulk\n";
 }
-void shared_fields(bool cuda) {
+void shared_fields(bool cuda,bool omit_last) {
   using namespace assembly;
   using warm::OccurrenceId;
   const auto owner=warm::new_uuid(),epoch=warm::new_uuid();
@@ -424,7 +424,9 @@ void shared_fields(bool cuda) {
     const auto &part=entry==3 ? hidden : unit;
     for (unsigned i=0;i<count;++i) {
       recipe.tools.back().parents.push_back({part,i,{},1});
-      recipe.structural_occurrences.push_back({{entry,{i}},part.object,entry==1 ? 0 : 1});
+      // All eight ordinals remain pinned even when only seven have paths.
+      if (!(omit_last && entry==2 && i==7))
+        recipe.structural_occurrences.push_back({{entry,{i}},part.object,entry==1 ? 0 : 1});
     }
     recipe.selections.push_back({entry,warm::Exposure::Aggregate,{}});
   }
@@ -481,6 +483,9 @@ void shared_fields(bool cuda) {
             "last close retained targets, divisor rows or focus");
       return;
     }
+    if (omit_last && field>=0)
+      std::cout << "omitted=7 mass=" << report.group_value(field::kCenM*groups.size()+field)
+                << " x=" << report.group_value(field::kCenX*groups.size()+field) << '\n';
     check(field>=0 && report.prepared.focal_groups==std::vector<int>{field} &&
           report.group_value(field::kCenM*groups.size()+field)==10 &&
           report.group_value(field::kCenX*groups.size()+field)==5,"expected one mass-10 field at X=5");
@@ -517,6 +522,28 @@ void shared_fields(bool cuda) {
               << " mass=10 moment=50 x=5\n";
   };
   verify(2,0);
+  if (omit_last) {
+    exchange(1,0); verify(0,0);
+    const auto before=observe();
+    PreparedComposedEdit retry{1,*before.prepared_generation,{{},{0},{1}}};
+    retry.placement_work=1;
+    const auto refused=session.exchange_composed(handle,owner,retry).publication;
+    const auto after=observe();
+    check(refused.status==field::UpdateStatus::CapacityExhausted &&
+          refused.failure.budget==field::Budget::PlacementWork &&
+          before.prepared_generation==after.prepared_generation && before.tick==after.tick &&
+          std::equal(before.body_records.begin(),before.body_records.end(),
+                     after.body_records.begin(),after.body_records.end(),field::detail::same_handle),
+          "failed first open changed the folded study");
+    verify(0,0);
+    retry.placement_work=UINT64_MAX;
+    check(session.exchange_composed(handle,owner,retry).publication.status==field::UpdateStatus::Ok,
+          "first open retry refused");
+    verify(2,0);
+    exchange(2,7); verify(2,7);
+    exchange(2,0); verify(2,0);
+    return;
+  }
   exchange(2,3); verify(2,3);
   exchange(2,8); verify(2,8);
   exchange(1,0); verify(0,8);
@@ -553,6 +580,93 @@ void shared_fields(bool cuda) {
         std::to_string(int(restored.publication.status)) + ", budget " + field::budget_name(restored.failure.budget));
   handle=*restored.handle;
   verify(2,8);
+}
+
+// Only entry 1 can expose the unit. Each of eight other entries has a
+// million leaves but just one occurrence. Half of its mass is eligible.
+void folded_capacity(bool cuda) {
+  using namespace assembly;
+  const auto owner=warm::new_uuid(),epoch=warm::new_uuid();
+  warm::Bundle recipe;
+  recipe.ref={warm::new_uuid(),warm::new_uuid()};
+  recipe.owner=recipe.creator=owner;
+  recipe.recipe_version=3;
+  recipe.nodes={{-1,warm::ScaleRole::Root,1.}};
+  const auto define=[&](std::uint64_t mass) {
+    const auto object=letter_fixture::object(letter_fixture::floor_address(3400+recipe.tools.size()));
+    recipe.tools.push_back({{object,warm::new_uuid()},epoch,"folded-capacity",{},mass,{},{},owner});
+    return recipe.tools.back().ref;
+  };
+  const auto group=define(1),left=define(1);
+  recipe.tools.back().member_of={group};
+  const auto right=define(1);
+  recipe.tools.back().member_of={group};
+  const auto unit=define(1);
+  recipe.tools.back().member_of={left,right};
+  const auto other=define(1),first=define(1);
+  recipe.tools.back().parents={{unit,0,{},1}};
+  const auto pair=define(2);
+  recipe.tools.back().parents={{unit,0,{},1},{other,1,{},1}};
+  constexpr std::uint64_t half=1u<<19;
+  auto top=pair;
+  for (std::uint64_t mass=2;mass<=half;mass*=2) {
+    const auto child=top;
+    top=define(2*mass);
+    recipe.tools.back().parents={{child,0,{},mass},{child,1,{},mass}};
+  }
+  for (std::uint64_t entry=1;entry<=9;++entry) {
+    recipe.structural_occurrences.push_back({{entry,{}},entry==1 ? first.object : top.object,0});
+    recipe.selections.push_back({entry,warm::Exposure::Aggregate,{}});
+  }
+  recipe.structural_occurrences.push_back({{1,{0}},unit.object,0});
+  auto source=ActiveAssembly::assemble(std::move(recipe),owner,false).with_composed_field_formulas({
+      {unit,0,"selected",{}},{pair,0,{},{{"selected"},std::nullopt}}});
+  auto request=viewport::retained_population_submission(
+      std::make_shared<const ActiveAssembly>(std::move(source)),field::HostPath::BulkCopy,0,{},
+      field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+  check(request.capacity.limits()[field::Budget::Particles]==10,
+        "hidden construction requested child particles");
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  settings.cuda=cuda;
+  ActiveSession session(settings);
+  check(session.on_cuda()==cuda,"requested folded-capacity backend unavailable");
+  const auto opened=session.submit_prepared(std::move(request),owner);
+  check(opened.handle.has_value(),"fully folded opening refused");
+  const auto handle=*opened.handle;
+  const auto observe=[&] { return viewport::observe(session,owner,handle); };
+  const auto before=observe();
+  check(before.comparisons.size()==2 && before.report.prepared.participation.size()==9,
+        "retained detail opened comparisons");
+  PreparedComposedEdit edit{1,*before.prepared_generation,{{0}}};
+  check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
+        "capacity did not cover newly eligible entries");
+  const auto active=observe();
+  const auto &report=active.report.prepared;
+  check(active.body_records.size()==9 && active.comparisons.size()==5 && report.participation.size()==44,
+        "incorrect active field or share count");
+  for (const auto &pin : {unit,left,right,group}) {
+    std::map<std::string,std::uint64_t> expected,actual;
+    expected.emplace(occurrence_text(handle.study,{1,{0}},3),1);
+    for (std::uint64_t i=2;i<=9;++i) expected.emplace(occurrence_text(handle.study,{i,{}},3),half);
+    for (const auto &row : report.participation) {
+      const auto &field=report.groups.at(row.group);
+      if (field.value!=warm::key(pin.object)) continue;
+      check(field.use==(pin==unit ? "selected" : "") &&
+            actual.emplace(std::string(row.occurrence),row.exact_count).second,
+            "duplicate or incorrectly resolved hidden field");
+    }
+    check(actual==expected,"hidden ordinal or membership closure lost its exact half share");
+  }
+  edit.expected_generation=*active.prepared_generation;
+  edit.paths.clear();
+  check(session.exchange_composed(handle,owner,edit).publication.status==field::UpdateStatus::Ok,
+        "capacity did not cover retiring the other entries' shares");
+  const auto closed=observe();
+  check(closed.comparisons.size()==2 && closed.report.prepared.participation.size()==9,
+        "last close left folded detail live");
+  std::cout << "folded_capacity bodies=9 participation=9,44,9 eligible_per_cover=" << half << '\n';
 }
 
 void composed_restart_cover() {
@@ -1160,7 +1274,9 @@ int main(int argc, char **argv) {
     if (mode=="--shared-fields") {
       const bool cuda=argc==3 && std::string_view(argv[2])=="--cuda";
       check(argc==2 || cuda,"expected an optional --cuda backend");
-      shared_fields(cuda);
+      shared_fields(cuda,true);
+      shared_fields(cuda,false);
+      folded_capacity(cuda);
       return 0;
     }
     if (argc==2 && std::string_view(argv[1])=="--point-targets") {

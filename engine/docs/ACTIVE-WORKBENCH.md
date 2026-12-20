@@ -43,6 +43,16 @@ Repeated ordinals retain their mass. A fully distributed organizer can
 still receive its whole-field comparison while its member reduction
 supplies the local self input and frame carry.
 
+A folded ordinal may lack a separate occurrence path. In that case
+[the pinned share calculation](../src/assembly/folded_field_shares.h)
+follows its complete definition and upward memberships at the containing
+binding. It reuses a summary for each definition and level within one
+preparation. Every incoming ordinal contributes its exact share. A group
+already credited for the whole cannot gain that same mass from a descendant.
+Admission filters these shares to active comparisons. Capacity planning uses
+the possible declared comparisons and reserves the affected participation
+rows without allocating child particles.
+
 An edit preserves the claims of other entries. The first primary use
 adds eligible rows from those entries, and the last close retires them.
 Capacity includes those rows in the batch for the edited entry. The
