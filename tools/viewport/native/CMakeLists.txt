@@ -43,6 +43,14 @@ set_tests_properties(viewport_direct_placement_cpu viewport_native_pair_placemen
   viewport_native_neighbour_placement_cpu viewport_live_centroid_self_cpu PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 180)
 
+add_executable(viewport_two_group_bytes ../../../research/field/two-group-bytes/trace.cpp)
+target_link_libraries(viewport_two_group_bytes PRIVATE viewport_snapshot)
+target_include_directories(viewport_two_group_bytes PRIVATE . ../../../engine/tests)
+target_compile_options(viewport_two_group_bytes PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
+add_test(NAME viewport_two_group_bytes_cpu COMMAND viewport_two_group_bytes cpu 2)
+set_tests_properties(viewport_two_group_bytes_cpu PROPERTIES
+  ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 180)
+
 add_test(NAME viewport_live_malformed_commands
   COMMAND "${CMAKE_COMMAND}" "-DSTUDY=$<TARGET_FILE:viewport_live_study>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check_live_malformed.cmake")
