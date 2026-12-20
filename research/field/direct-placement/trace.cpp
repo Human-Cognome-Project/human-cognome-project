@@ -153,13 +153,27 @@ Json contact_reference(const Positions &start, const Masses &masses, const Links
       {"fallback_count",fits ? Json(0) : Json(nullptr)}};
 }
 
-PreparedCapacity capacity(engine::Runtime &runtime, int bodies, int fields, PreparedMotion motion) {
+struct NativeField {
+  std::vector<int> sources;
+  int preferred_recipient{-1};
+  float contact_span{};
+};
+
+PreparedCapacity capacity(engine::Runtime &runtime, int bodies, const std::vector<NativeField> &declarations,
+                          PreparedMotion motion) {
   BudgetDemand limits;
-  const auto edges = 2 * fields;
+  const int fields = declarations.size();
+  std::uint64_t source_rows = 0, preferred_rows = 0;
+  for (const auto &field : declarations) {
+    source_rows += field.sources.size();
+    preferred_rows += field.preferred_recipient >= 0;
+  }
+  const auto edges = std::max<std::uint64_t>(2 * fields, source_rows);
   limits[Budget::Potential] = limits[Budget::Particles] = bodies;
   limits[Budget::Fields] = limits[Budget::CascadeNodes] = fields;
   limits[Budget::Participation] = limits[Budget::CascadeReferences] = edges;
-  limits[Budget::CascadeCoverage] = limits[Budget::LiveResponses] = edges;
+  limits[Budget::CascadeCoverage] = limits[Budget::LiveResponses] =
+      std::max(edges, source_rows + preferred_rows);
   limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
   limits[Budget::References] = 16 * (bodies + fields + edges);
   limits[Budget::Batch] = limits[Budget::OpeningCommands] = limits[Budget::BootstrapCommands] =
@@ -180,11 +194,17 @@ float retained(float value) {
   return value;
 }
 
-struct NativeField {
-  std::vector<int> sources;
-  int preferred_recipient{-1};
-  float contact_span{};
+struct CentrePacket {
+  Point xyz;
+  double mass;
 };
+
+CentrePacket centre_packet(const LiveHierarchyInspection &tree, std::size_t node) {
+  std::array<double,4> values{};
+  for (std::size_t k = 0; k < values.size(); ++k)
+    values[k] = tree.slots32.at((4 * tree.selectors.at(node) + k) * tree.nodes.size() + node);
+  return {{values[0],values[1],values[2]},values[3]};
+}
 
 class RetainedPlacement {
  public:
@@ -193,6 +213,7 @@ class RetainedPlacement {
                     PreparedMotion = PreparedMotion::DirectTarget, TickMode = TickMode::AllLoaded,
                     int spare_particles = 0);
   Positions read_positions();
+  CentrePacket observe_single_centre();
   const Point &local_origin() const { return harness_.frame_anchor(); }
   std::uint64_t completed_tick() const { return completed_ticks_; }
   void replace_preferred_source(std::size_t field, const Point &target);
@@ -211,7 +232,7 @@ class RetainedPlacement {
 RetainedPlacement::RetainedPlacement(engine::Runtime &runtime, const Positions &start,
     Masses masses, const std::vector<double> &radii, std::vector<NativeField> fields,
     PreparedMotion motion, TickMode tick_mode, int spare_particles)
-    : harness_(runtime, capacity(runtime, start.size() + spare_particles, fields.size(), motion)),
+    : harness_(runtime, capacity(runtime, start.size() + spare_particles, fields, motion)),
       masses_(std::move(masses)), fields_(std::move(fields)), nodes_(fields_.size()),
       records_(start.size(),-1),
       physical_neighbours_(motion == PreparedMotion::PhysicalNeighbourTargets) {
@@ -274,6 +295,13 @@ Positions RetainedPlacement::read_positions() {
   for (std::size_t i = 0; i < records_.size(); ++i)
     for (int axis = 0; axis < 3; ++axis) out[i][axis] = harness_.supplied_position(axis, records_[i]);
   return out;
+}
+
+CentrePacket RetainedPlacement::observe_single_centre() {
+  const auto &tree = harness_.inspect_live_hierarchy();
+  check(tree.node_count == 1 && harness_.frame_anchor() == Point{},
+      "a member snapshot requires a single native field in its fixed local frame");
+  return centre_packet(tree,tree.order.at(0));
 }
 
 void RetainedPlacement::replace_preferred_source(std::size_t field_index, const Point &target) {
@@ -347,10 +375,7 @@ Json RetainedPlacement::advance() {
   std::vector<Point> centres;
   for (std::size_t node = 0; node < tree.nodes.size(); ++node) {
     comparisons.push_back(int(tree.nodes[node].comparison)-1);
-    Point centre{};
-    for (int k = 0; k < 3; ++k)
-      centre[k] = tree.slots32.at((4 * tree.selectors.at(node) + k) * tree.nodes.size() + node);
-    centres.push_back(centre);
+    centres.push_back(centre_packet(tree,node).xyz);
   }
   const auto &rows = harness_.inspect_live_responses(UINT64_MAX);
   check(rows.status == CascadeStatus::Ok && rows.responses == expected_rows_,
@@ -734,6 +759,138 @@ Json live_centroid_self(engine::Runtime &runtime) {
       {"enclosing_stop",{{"reason","scripted_tick_limit"},{"tick",enclosing.completed_tick()}}}};
 }
 
+struct SelfTarget {
+  Point displacement;
+  Point position;
+};
+
+class BoundarySelf {
+ public:
+  explicit BoundarySelf(engine::Runtime &runtime)
+      : input_(&runtime.program(),taichi::lang::PrimitiveType::f32,{4,3}),
+        output_(&runtime.program(),taichi::lang::PrimitiveType::f32,{2,3}) {
+    using namespace taichi::lang;
+    IRBuilder b;
+    const auto f = PrimitiveType::f32;
+    auto *input = b.create_ndarray_arg_load({0},f,2,0);
+    auto *out = b.create_ndarray_arg_load({1},f,2,0);
+    const auto cell = [&](ArgLoadStmt *a, int row, int axis) {
+      return b.create_external_ptr(a,{b.get_int32(row),b.get_int32(axis)});
+    };
+    auto *scale = b.create_global_load(cell(input,3,0));
+    for (int axis = 0; axis < 3; ++axis) {
+      auto *previous = b.create_global_load(cell(input,0,axis));
+      auto *current = b.create_global_load(cell(input,1,axis));
+      auto *start = b.create_global_load(cell(input,2,axis));
+      auto *delta = b.create_mul(b.create_sub(current,previous),scale);
+      b.create_global_store(cell(out,0,axis),delta);
+      b.create_global_store(cell(out,1,axis),b.create_add(start,delta));
+    }
+    using Arg = engine::Param;
+    kernel_ = engine::CompiledKernel(runtime,"member_displacement_self_target",b.extract_ir(),
+        {Arg::array(f,2),Arg::array(f,2)},engine::MathMode::Strict);
+  }
+
+  SelfTarget evaluate(const Point &before, const Point &after, const Point &start, float scale) {
+    const auto f32 = [](const Point &p) { return FP32{float(p[0]),float(p[1]),float(p[2])}; };
+    const std::array<FP32,4> packet{f32(before),f32(after),f32(start),FP32{scale,0,0}};
+    engine::upload(input_,packet.data(),sizeof(packet));
+    auto call = kernel_.invocation(true);
+    auto &ctx = call.get();
+    if (!ctx.prepared) {
+      ctx.set_arg_ndarray({0},input_);
+      ctx.set_arg_ndarray({1},output_);
+    }
+    kernel_.launch(ctx);
+    std::array<FP32,2> words{};
+    engine::readback(output_,words.data(),sizeof(words));
+    return {{words[0][0],words[0][1],words[0][2]},{words[1][0],words[1][1],words[1][2]}};
+  }
+
+ private:
+  taichi::lang::Ndarray input_, output_;
+  engine::CompiledKernel kernel_;
+};
+
+CentrePacket member_snapshot(engine::Runtime &runtime, const Positions &local) {
+  RetainedPlacement snapshot(runtime,local,{2,2,2},{radius,radius,radius},{{{0,1,2}}});
+  const auto result = snapshot.observe_single_centre();
+  check(result.mass == 6 && length(difference(result.xyz,barycentre(local,{2,2,2}))) < 5e-7,
+      "native member snapshot changed the direct-member mass or centre");
+  return result;
+}
+
+Json enclosing_centroid(engine::Runtime &runtime, BoundarySelf &boundary,
+    const Positions &member_before, const Positions &member_after,
+    const Point &start, const Point &external, float scale) {
+  const auto before = member_snapshot(runtime,member_before);
+  const auto after = member_snapshot(runtime,member_after);
+  const auto self = boundary.evaluate(before.xyz,after.xyz,start,scale);
+  const auto delta = difference(barycentre(member_after,{2,2,2}),barycentre(member_before,{2,2,2}));
+  for (int axis = 0; axis < 3; ++axis)
+    check(std::abs(self.displacement[axis] - scale * delta[axis]) < 1e-6,
+        "the self contribution did not use the direct-member change at the enclosing scale");
+
+  // The retained fixture binds one preferred packet for the self target and
+  // one for the supplied whole-particle target at this boundary.
+  RetainedPlacement enclosing(runtime,{start,self.position,external},{6,1,1},{0,0,0},
+                              {{{1},0},{{2},0}});
+  const auto result = enclosing.advance();
+  check(result.at("denominators").at(0) == 12, "enclosing placement must count self and the whole target once each");
+  std::array<Json,2> rows;
+  for (const auto &row : result.at("receiving_rows")) {
+    if (row.at("slot") != 0) continue;
+    auto &entry = rows.at(row.at("comparison").get<std::size_t>());
+    check(entry.is_null() && row.at("receiving_weight") == 6,
+        "the enclosing receiver lost its one full-mass contribution");
+    entry = row;
+  }
+  check(rows[0].at("target") == self.position && rows[1].at("target") == external,
+      "the native receiver read different self or whole-particle inputs");
+  rows[0]["role"] = "self";
+  rows[1]["role"] = "whole";
+  const auto request = result.at("requested_from_readback").at(0).get<Point>();
+  const auto published = result.at("published").at(0).get<Point>();
+  check(length(difference(request,average(self.position,{external}).requested)) < 5e-7,
+      "enclosing request differs from a single self and whole-particle average");
+  const auto in_enclosing = [scale](const Positions &local, const Point &origin) {
+    auto world = local;
+    for (auto &point : world)
+      for (int axis = 0; axis < 3; ++axis) point[axis] = origin[axis] + scale * point[axis];
+    return world;
+  };
+  return {{"member_mass",6}, {"member_scale_in_enclosing",scale},
+      {"member_positions_before",member_before}, {"member_positions_after",member_after},
+      {"native_member_centre_before",before.xyz}, {"native_member_centre_after",after.xyz},
+      {"member_displacement_in_enclosing",self.displacement},
+      {"centroid_local_origin",Point{}}, {"enclosing_start",start},
+      {"self_target",self.position}, {"whole_target",external}, {"native_receiving_rows",rows},
+      {"denominator_mass",12}, {"enclosing_request",request}, {"enclosing_published",published},
+      {"member_positions_in_enclosing_before",in_enclosing(member_before,start)},
+      {"member_positions_in_enclosing_after",in_enclosing(member_after,published)},
+      {"stop",{{"reason","scripted_tick_limit"},{"tick",1}}}};
+}
+
+Json composite_readback(engine::Runtime &runtime, const char *archive) {
+  const Positions before{{-3,0,0},{-1,0,0},{4,0,0}};
+  const Positions after{{-3,0,0},{-0.5,0,0},{3.25,0,0}};
+  if (archive) {
+    std::ifstream input(archive);
+    check(bool(input), "could not open the pinned neighbour trace");
+    const auto row = Json::parse(input).at("chain").at("ticks").at(0);
+    check(row.at("tick") == 1 && row.at("self_masses") == Masses{2,2,2} &&
+        row.at("start") == before && row.at("published") == after,
+        "the neighbour trace does not contain the source-pinned member transition");
+  }
+  auto shifted_before = before, shifted_after = after;
+  for (auto &p : shifted_before) p[0] += 1;
+  for (auto &p : shifted_after) p[0] += 1;
+  BoundarySelf boundary(runtime);
+  return {{"measured",enclosing_centroid(runtime,boundary,before,after,{4,0,0},{6,0,0},1)},
+      {"scaled",enclosing_centroid(runtime,boundary,shifted_before,shifted_after,{8,0,0},{12,0,0},2)},
+      {"balanced",enclosing_centroid(runtime,boundary,shifted_before,shifted_before,{4,0,0},{6,0,0},1)}};
+}
+
 Positions bent_start() {
   constexpr float rise = 0.1875f;
   const double axial = std::sqrt(span*span - double(rise)*rise);
@@ -840,9 +997,10 @@ int main(int argc,char **argv) {
     const bool pair = argc == 3 && std::string_view(argv[2]) == "--native-pair";
     const bool neighbours = argc == 3 && std::string_view(argv[2]) == "--native-neighbours";
     const bool live_centroid = argc == 3 && std::string_view(argv[2]) == "--live-centroid-self";
-    check(argc == 2 || argc == 4 || pair || neighbours || live_centroid,
+    const bool composite = (argc == 3 || argc == 4) && std::string_view(argv[2]) == "--centroid-self";
+    check(argc == 2 || argc == 4 || pair || neighbours || live_centroid || composite,
         "usage: viewport_direct_placement cpu|cuda [--native-pair | --native-neighbours | "
-        "--live-centroid-self | BENT_JSONL STRAIGHT_JSONL]");
+        "--live-centroid-self | --centroid-self [CHAIN_JSON] | BENT_JSONL STRAIGHT_JSONL]");
     const std::string_view backend = argv[1];
     check(backend == "cpu" || backend == "cuda", "expected cpu or cuda");
     engine::InstanceSettings settings;
@@ -851,6 +1009,13 @@ int main(int argc,char **argv) {
     settings.cuda = backend == "cuda";
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    if (composite) {
+      Json result{{"backend",runtime.on_cuda() ? "native_cuda" : "native_cpu"},
+          {"enclosing",composite_readback(runtime,argc == 4 ? argv[3] : nullptr)}};
+      if (runtime.on_cuda()) result["device"] = engine::bound_cuda_device().name;
+      std::cout << result.dump(2) << '\n';
+      return 0;
+    }
     if (live_centroid) {
       auto result = live_centroid_self(runtime);
       result["backend"] = runtime.on_cuda() ? "native_cuda" : "native_cpu";
