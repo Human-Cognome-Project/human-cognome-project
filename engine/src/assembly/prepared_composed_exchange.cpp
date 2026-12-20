@@ -219,6 +219,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     bindings.layout.assign(composed_layout_.begin(),composed_layout_.end());
     bindings.focus.assign(composed_focus_.begin(),composed_focus_.end());
     bindings.composed_organizers=composed_organizers_;
+    bindings.composed_member_self=composed_member_self_;
     for (std::size_t i=0;i<next->projected_occurrence_count();++i) {
       work.charge(1);
       auto row=next->projected_occurrence(i);

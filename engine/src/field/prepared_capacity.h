@@ -107,6 +107,10 @@ class PreparedCapacity {
   bool direct_targets() const { return motion_ == PreparedMotion::DirectTarget || physical_neighbour_targets(); }
   bool physical_neighbour_targets() const { return motion_ == PreparedMotion::PhysicalNeighbourTargets; }
   bool owned_positions() const { return owned_positions_; }
+  bool composed_self_targets() const {
+    return motion_ == PreparedMotion::DirectTarget && profile_.retained_float() &&
+           owned_positions_ && limits_[Budget::CascadeLinks];
+  }
   bool scoped_rows() const {
     return hierarchy_ != PreparedHierarchyMode::ExpressedTree && !independent_fields();
   }

@@ -84,6 +84,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
   auto &r = *refresh;
   const bool scoped_rows = h.prepared_->capacity.scoped_rows();
   const bool point = h.prepared_->capacity.direct_targets();
+  const bool member_self = h.prepared_->capacity.composed_self_targets();
   const auto real = h.real_type();
   const std::array<DataType, 9> types{
       real, PrimitiveType::i32, real,
@@ -355,6 +356,9 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
         auto repair = b.get_if_guard(
             b.create_if(read(b, a.plan, cell(b, Repair, node))), true);
         h.activity_->centroids.activate(b, field);
+        if (member_self)
+          for (int axis = 0; axis < 3; ++axis)
+            write(b, a.history, cell(b, member_displacement_begin + axis, node), a.real(b,0));
       }
       {
         auto init = b.get_if_guard(b.create_if(fresh), true);
@@ -366,7 +370,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
       auto no = b.get_if_guard(present, false);
       for (int k = 0; k < 8; ++k)
         write(b, a.live, cell(b, k, node), a.real(b,0));
-      for (int k = 0; k < 4; ++k)
+      for (int k = 0; k < history_rows(h.prepared_->capacity); ++k)
         write(b, a.history, cell(b, k, node), a.real(b,0));
       write(b, a.selector, {node}, b.get_int32(0));
       for (int k = 0; k < 2; ++k)
@@ -452,6 +456,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
   const bool separate_memberships = s.capacity.separate_membership_roots();
   const bool independent = s.capacity.independent_fields();
   const bool physical_neighbours = s.capacity.physical_neighbour_targets();
+  const bool member_self = s.capacity.composed_self_targets();
   const auto cap = limits[Budget::CascadeWork];
   const auto budget = work_limit == UINT64_MAX ? cap : work_limit;
   const auto reject = [&](UpdateStatus status) -> void {
@@ -827,6 +832,14 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       if (organizer_index < spec.organizer_count &&
           spec.organizers[organizer_index].member_node == logical) {
         const auto &organizer = spec.organizers[organizer_index++];
+        if (organizer.member_displacement) {
+          if (!member_self || !spec.frame_count || node.child_count)
+            reject(UpdateStatus::Unsupported);
+          const auto body = ref(organizer.particle, true).record;
+          if (organizer.receiving_count != s.prospective_source_masses[body])
+            reject(UpdateStatus::InvalidInput);
+          config(SelfOrganizer, slot) = body + 1;
+        }
         add_recipient(organizer.particle,organizer.receiving_count,LiveResponseKind::PreferredPoint);
       }
       config(CoverCount, slot) = int(nc - cover_begin);
@@ -849,6 +862,11 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
                  a.config(SourceCount, slot) != config(SourceCount, slot) ||
                  a.config(ChildCount, slot) != config(ChildCount, slot) ||
                  (physical_neighbours && a.config(ContactSpan, slot) != config(ContactSpan, slot));
+        if (member_self) {
+          int organizer = config(SelfOrganizer, slot);
+          repair |= a.config(SelfOrganizer, slot) != organizer ||
+                    (organizer && s.validation[a.P+a.G+organizer-1] >= 2);
+        }
         for (std::size_t j = 0; !repair && j < node.cohort_count; ++j) {
           charge();
           auto old = a.config(SourceBegin, slot) + j, next = source_begin + j;
@@ -958,6 +976,24 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         frame(FrameParent, row) = r.coverage[organizer];
         frame(FramePacket, row) = slot;
         frame(FrameDepth, row) = 0;
+      }
+      if (member_self) {
+        std::fill_n(r.offsets.begin()+a.P,a.P,0);
+        for (std::size_t logical = 0; logical < spec.node_count; ++logical) {
+          charge();
+          const int slot = r.plan[LogicalOrder * a.H + logical];
+          const int organizer = config(SelfOrganizer, slot) - 1;
+          if (organizer < 0) continue;
+          if (r.offsets[a.P+organizer]++)
+            reject(UpdateStatus::InvalidInput);
+          const int first = config(SourceBegin, slot), end = first + config(SourceCount, slot);
+          for (int source = first; source < end; ++source) {
+            charge();
+            const int link = r.offsets[r.sources[source]] - 1;
+            if (link < 0 || frame(FramePacket, link) != slot)
+              reject(UpdateStatus::InvalidInput);
+          }
+        }
       }
       // Memoize the depth of each path without recursive calls. A path longer
       // than the graph contains a cycle and cannot supply a completed frame.
@@ -1204,6 +1240,10 @@ void LiveHierarchy::commit_refresh(UpdateResult &out) {
     const int destination = s.destinations[a.P + field];
     a.movement[destination] = r.movement[field];
     field = destination;
+    if (s.capacity.composed_self_targets()) {
+      int &organizer = r.cfg[SelfOrganizer * a.H + slot];
+      if (organizer) organizer = s.destinations[organizer-1] + 1;
+    }
   }
   for (std::size_t logical = 0; logical < r.count; ++logical) {
     int slot = r.plan[LogicalOrder * a.H + logical];

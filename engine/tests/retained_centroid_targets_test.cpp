@@ -51,7 +51,7 @@ void check(bool ok, const char *message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-enum class Control { Independent, Carried, Contextual, Rounding, Sleeping, Nested, FrameAllocation };
+enum class Control { Independent, Carried, Contextual, Rounding, Sleeping, Nested, FrameAllocation, MemberSelf };
 
 PreparedCapacity capacity(int fields, bool framed, int particles = 5,
                           std::uint64_t installed_scratch = 0) {
@@ -142,13 +142,14 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   const bool sleeping = mode == Control::Sleeping;
   const bool nested = mode == Control::Nested;
   const bool allocation = mode == Control::FrameAllocation;
+  const bool member_self = mode == Control::MemberSelf;
   const int fields = contextual ? 4 : 2;
   Harness h(runtime, capacity(fields, framed && !allocation, allocation ? 2263 : 5));
   std::vector<UpdateCommand> commands(4 + fields);
   std::array<PlacementIntrinsic, 4> bodies;
   double component = sleeping ? 0 : 2;
   if (mode == Control::Rounding) component = std::nextafter(2.f, 3.f);
-  const std::array<FrameAnchor, 4> starts{{{-component, 0, 0}, {component, 0, 0},
+  const std::array<FrameAnchor, 4> starts{{{member_self ? component : -component, 0, 0}, {component, 0, 0},
                                             {0, 0, 0}, {2 * enclosure, 0, 0}}};
   for (std::size_t i = 0; i < bodies.size(); ++i) {
     commands[i].operation = UpdateOp::DefineParticle;
@@ -203,7 +204,7 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
     nodes[i].cohort_count = 1;
   }
   std::array<LiveRefreshOrganizer, 2> bindings{{
-      {member_field, UpdateRef::pending(organizer), 2},
+      {member_field, UpdateRef::pending(organizer), 2, member_self},
       {enclosing_field, UpdateRef::pending(left_member), 2}}};
   const std::array<LiveRefreshFrame, 3> frames{{
       nested ? LiveRefreshFrame{enclosing_field, member_shares} : LiveRefreshFrame{member_field, 0},
@@ -363,8 +364,27 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   };
 
   std::vector<Trace> trace{read()};
-  check(trace.front().positions == starts && trace.front().centres[member_field][0] == 0 &&
+  check(trace.front().positions == starts && trace.front().centres[member_field][0] == (member_self ? 2 : 0) &&
         trace.front().centres[enclosing_field][0] == enclosure, "unexpected initial centres or positions");
+  if (member_self) {
+    for (const auto x : {4., 5., 5.25}) {
+      const auto &response = h.inspect_live_responses(UINT64_MAX);
+      check(response.status == CascadeStatus::Ok, "could not observe the held member input");
+      for (std::size_t i = 0; i < response.responses; ++i)
+        if (LiveResponseKind(response.identities[3 * response.capacity + i]) == LiveResponseKind::PreferredPoint)
+          check(response.values[i] == 0., "unchanged local barycentre supplied a nonzero displacement");
+      const auto next = advance(opened.generation, trace.size());
+      check(next.positions[organizer] == FrameAnchor{x, 0, 0} &&
+                next.positions[left_member] == FrameAnchor{x+2, 0, 0} &&
+                next.positions[right_member] == FrameAnchor{x+2, 0, 0} &&
+                next.centres[member_field] == FrameAnchor{x+2, 0, 0},
+            "the rigid member cohort fed an absolute point into the organizer's average");
+      std::cout << "member_self_tick=" << trace.size() << " organizer_x=" << x
+                << " member_local_x=2 self_offset=0 self_weight=2 divisor=4\n";
+      trace.push_back(next);
+    }
+    return trace;
+  }
   if (nested) {
     const auto next = advance(opened.generation, 1);
     check(next.positions[left_member] == FrameAnchor{4, 0, 0} &&
@@ -498,6 +518,7 @@ int main(int argc, char **argv) {
     control(runtime, Control::Rounding, 1 + std::ldexp(1.f, -22));
     control(runtime, Control::Nested, 8);
     control(runtime, Control::FrameAllocation, 8);
+    control(runtime, Control::MemberSelf, 8);
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;

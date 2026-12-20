@@ -160,10 +160,10 @@ void composed_admission(const std::filesystem::path &path) {
       const auto &owner=std::get<4>(identity);
       need(!owner.empty() && organizers.insert(owner).second && row.at("child")==row.at("parent") &&
            row.at("body").at("record")==particles.at(owner) &&
-           row.at("numerator")==std::to_string(total(expected.at(identity))) &&
+           row.at("numerator")==std::to_string(masses.at(owner).receiving) &&
            row.at("denominator")==std::to_string(masses.at(owner).receiving) &&
            row.at("source_mass")==float(total(expected.at(identity))),
-           "preferred point differs from the organizer's exact member shares");
+           "organizer self input has the wrong receiving mass or source cohort");
     }
     need(organizers==std::set<std::string>(branch.begin(),branch.end()-1),
          "missing occurrence-scoped preferred points");

@@ -62,6 +62,7 @@ struct AdmissionBindings {
   // Optional full cross-check of the shared source rows derived from the tree.
   std::vector<AdmissionNibbleScope> nibble_scopes;
   bool composed_organizers{};
+  bool composed_member_self{true};
 };
 struct AdmissionOccurrenceCommand {
   // The enclosing immutable plan owns the common study in source().study.

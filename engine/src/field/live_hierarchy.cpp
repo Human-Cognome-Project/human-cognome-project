@@ -34,10 +34,15 @@ enum Config {
   MultipleBodies,
   Complement,
   Columns,
-  ContactSpan = Columns
+  ContactSpan = Columns,
+  SelfOrganizer = Columns
 };
 int control_columns(const PreparedCapacity &capacity) {
-  return Columns + capacity.physical_neighbour_targets();
+  return Columns + (capacity.physical_neighbour_targets() || capacity.composed_self_targets());
+}
+constexpr int member_displacement_begin = 4;
+int history_rows(const PreparedCapacity &capacity) {
+  return member_displacement_begin + (capacity.composed_self_targets() ? 3 : 0);
 }
 int response_columns(const PreparedCapacity &capacity) {
   return capacity.physical_neighbour_targets() ? 13 : 10;
@@ -313,12 +318,67 @@ std::array<Stmt *, 3> contribution(IRBuilder &b,
   return out;
 }
 
+Stmt *member_self_row(IRBuilder &b, const Args &a, Stmt *kind, Stmt *node) {
+  return b.create_logical_and(
+      b.create_cmp_eq(kind, b.get_int32(int(LiveResponseKind::PreferredPoint))),
+      b.create_cmp_gt(read(b, a.cfg, cell(b, SelfOrganizer, node)), b.get_int32(0)));
+}
+
+// Both poses belong to this tick transaction. Form the two local centres
+// before differencing. The admitted coordinates already use study units.
+void publish_member_displacement(IRBuilder &b, const Args &a, Stmt *node,
+                                 ArgLoadStmt *accepted, Stmt *mass, Stmt *advancing,
+                                 NativeSet particles) {
+  auto *encoded = read(b, a.cfg, cell(b, SelfOrganizer, node));
+  auto update = b.get_if_guard(b.create_if(b.create_logical_and(
+      b.create_cmp_gt(encoded, b.get_int32(0)), advancing)), true);
+  auto *organizer = b.create_sub(encoded, b.get_int32(1));
+  auto *first = read(b, a.cfg, cell(b, SourceBegin, node));
+  auto *end = b.create_add(first, read(b, a.cfg, cell(b, SourceCount, node)));
+  auto *anchor_body = read(b, a.sources, cell(b, 0, first));
+  const auto local_centre = [&](ArgLoadStmt *pose) {
+    std::array<Stmt *, 3> origin{}, anchor{};
+    std::array<AllocaStmt *, 3> sum{};
+    for (int axis = 0; axis < 3; ++axis) {
+      origin[axis] = read(b, pose, cell(b, kPosX + axis, organizer));
+      anchor[axis] = b.create_sub(read(b, pose, cell(b, kPosX + axis, anchor_body)), origin[axis]);
+      sum[axis] = b.create_local_var(PrimitiveType::f32);
+      b.create_local_store(sum[axis], b.get_float32(0));
+    }
+    {
+      auto *rows = b.create_range_for(first, end, false, 1, 0, true);
+      auto scope = b.get_loop_guard(rows);
+      auto *row = b.get_loop_index(rows);
+      auto *member = read(b, a.sources, cell(b, 0, row));
+      auto *weight = b.create_cast(read(b, a.ratios, cell(b, 0, row)), PrimitiveType::f32);
+      for (int axis = 0; axis < 3; ++axis) {
+        auto *local = b.create_sub(read(b, pose, cell(b, kPosX + axis, member)), origin[axis]);
+        auto *weighted = b.create_mul(weight, b.create_sub(local, anchor[axis]));
+        b.create_local_store(sum[axis], b.create_add(b.create_local_load(sum[axis]), weighted));
+      }
+    }
+    for (int axis = 0; axis < 3; ++axis)
+      anchor[axis] = b.create_add(anchor[axis], b.create_div(b.create_local_load(sum[axis]), mass));
+    return anchor;
+  };
+  const auto before = local_centre(accepted), after = local_centre(a.bodies);
+  Stmt *nonzero = b.get_int32(0);
+  for (int axis = 0; axis < 3; ++axis) {
+    auto *change = b.create_sub(after[axis], before[axis]);
+    mark_nonfinite(b, a.stats, change, Errors, false);
+    write(b, a.old, cell(b, member_displacement_begin + axis, node), change);
+    nonzero = b.create_logical_or(nonzero, b.create_cmp_ne(change, b.get_float32(0)));
+  }
+  auto wake = b.get_if_guard(b.create_if(nonzero), true);
+  particles.activate(b, organizer);
+}
+
 void publish_target(IRBuilder &b, const Args &a, Stmt *body,
                     NativeSet pending_points, NativeSet dirty_fields,
                     NumericalProfile profile, ArgLoadStmt *accepted,
                     ArgLoadStmt *position_work, ArgLoadStmt *evaluated,
                     ArgLoadStmt *frames, Stmt *frame, Stmt *frame_count,
-                    bool physical_neighbours) {
+                    bool physical_neighbours, bool member_self) {
   const auto type = real_type(a.wide);
   std::array<Stmt *, 3> position{};
   std::array<Stmt *, 3> next_position{};
@@ -327,6 +387,7 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
   b.create_local_store(weight, a.real(b,0));
   auto *self_mass = physical_neighbours ? b.create_local_var(type) : nullptr;
   if (self_mass) b.create_local_store(self_mass, a.real(b,0));
+  auto *advancing = b.create_cmp_gt(a.op, b.get_int32(0));
   for (int axis = 0; axis < 3; ++axis) {
     position[axis] = read(b, accepted ? accepted : a.bodies, cell(b, kPosX + axis, body));
     sum[axis] = b.create_local_var(type);
@@ -355,10 +416,24 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
       const auto centre = packet(b, a, node);
       target = {centre[0], centre[1], centre[2]};
     }
+    auto *self_row = member_self ? member_self_row(
+        b, a, read(b, a.influences, cell(b, 3, ref)), node) : nullptr;
+    Stmt *pending = b.get_int32(0);
     for (int axis = 0; axis < 3; ++axis) {
-      auto *offset = b.create_sub(target[axis], position[axis]);
+      Stmt *offset = b.create_sub(target[axis], position[axis]);
+      if (self_row) {
+        auto *change = read(b, a.old, cell(b, member_displacement_begin + axis, node));
+        offset = b.create_select(self_row, change, offset);
+        pending = b.create_logical_or(pending, b.create_cmp_ne(change, a.real(b,0)));
+      }
       b.create_local_store(sum[axis], b.create_add(b.create_local_load(sum[axis]),
                                                   b.create_mul(share, offset)));
+    }
+    if (self_row) {
+      // A consumed change expires even when the new pose holds every member.
+      auto consumed = b.get_if_guard(b.create_if(b.create_logical_and(
+          b.create_logical_and(self_row, pending), advancing)), true);
+      dirty_fields.activate(b, read(b, a.cfg, cell(b, Field, node)));
     }
     count(b, a.stats, ResponseReads);
     count(b, a.activity, ForceRequests);
@@ -366,7 +441,6 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
   Stmt *total = b.create_local_load(weight);
   if (self_mass) total = b.create_add(total, b.create_local_load(self_mass));
   auto *divisor = b.create_select(b.create_cmp_gt(total, a.real(b,0)), total, a.real(b,1));
-  auto *advancing = b.create_cmp_gt(a.op, b.get_int32(0));
   std::array<AllocaStmt *, 3> shifts{};
   if (frames) {
     for (auto &shift : shifts) {
@@ -450,9 +524,13 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
         invalidate_source();
       }
       if (frames) {
+        auto *node = read(b, a.influences, cell(b, 1, ref));
+        if (member_self) {
+          auto self = b.get_if_guard(b.create_if(member_self_row(b, a, kind, node)), true);
+          invalidate_source();
+        }
         auto organizer = b.get_if_guard(b.create_if(b.create_cmp_eq(kind,
             b.get_int32(int(LiveResponseKind::PreferredPoint)))), true);
-        auto *node = read(b, a.influences, cell(b, 1, ref));
         auto *first = read(b, a.cfg, cell(b, CoverBegin, node));
         auto *end = b.create_add(first, read(b, a.cfg, cell(b, CoverCount, node)));
         auto *members = b.create_range_for(first, end, false, 1, 0, true);
@@ -499,7 +577,7 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   add("live-publication-slots", 8 * h, profile.bytes(), 1);
   add("live-publication-inspection", 8 * h, profile.bytes(), 1);
   add("live-publication-selectors", h, 4);
-  add("live-previous-publication", 4 * h, profile.bytes(), 1);
+  add("live-previous-publication", history_rows(capacity) * h, profile.bytes(), 1);
   add("live-previous-inspection", 4 * h, profile.bytes(), 1);
   add("live-node-controls", control_columns(capacity) * h, 4);
   add("live-children", child_capacity(capacity), sizeof(int));
@@ -699,7 +777,7 @@ struct LiveHierarchy::Impl {
          {4, R},
          {2, R},
          {2, std::max(P, 1)},
-         {4, H},
+         {history_rows(capacity), H},
          {Counts},
          {TrialCounterCount},
          {6, std::max(G, 1)},
@@ -909,6 +987,7 @@ void LiveHierarchy::Impl::prepare_response_observation() {
   const bool scoped_responses = h.prepared_->capacity.scoped_responses();
   const bool point = h.prepared_->capacity.direct_targets();
   const bool physical_neighbours = h.prepared_->capacity.physical_neighbour_targets();
+  const bool member_self = h.prepared_->capacity.composed_self_targets();
   Args a(b, h.profile_.wide(),point);
   auto *out = array(b, point ? 23 : 30, PrimitiveType::f64, 2);
   auto *n = b.create_arg_load({point ? 24 : 31}, PrimitiveType::i32, false, 0);
@@ -920,6 +999,7 @@ void LiveHierarchy::Impl::prepare_response_observation() {
     auto *node = read(b, a.influences, cell(b, 1, ref));
     auto *parent = read(b, a.influences, cell(b, 2, ref));
     auto *kind = read(b, a.influences, cell(b, 3, ref));
+    auto *self_row = member_self ? member_self_row(b, a, kind, node) : nullptr;
     auto *inherited = point ? b.get_int32(0) :
         scoped_responses ? b.create_cmp_ne(kind,b.get_int32(0)) : kind;
     auto *scoped = scoped_responses
@@ -940,12 +1020,15 @@ void LiveHierarchy::Impl::prepare_response_observation() {
         left = contact.xyz[k];
         write(b, out, cell(b, 10 + k, ref), b.create_cast(left, PrimitiveType::f64));
       }
-      auto *d = b.create_sub(left, right);
+      Stmt *d = b.create_sub(left, right);
+      if (self_row)
+        d = b.create_select(self_row, read(b, a.old, cell(b, member_displacement_begin + k, node)), d);
       valid = b.create_logical_and(valid, supported_real(b, position, a.wide));
       valid = b.create_logical_and(valid, supported_real(b, d, a.wide));
-      valid = b.create_logical_and(valid, b.create_logical_not(
-          b.create_logical_and(b.create_cmp_eq(d, a.real(b,0)),
-                               b.create_cmp_ne(left, right))));
+      auto *missing = b.create_logical_and(b.create_cmp_eq(d, a.real(b,0)), b.create_cmp_ne(left, right));
+      if (self_row)
+        missing = b.create_logical_and(b.create_logical_not(self_row), missing);
+      valid = b.create_logical_and(valid, b.create_logical_not(missing));
       write(b, out, cell(b, k, ref), b.create_cast(d, PrimitiveType::f64));
       write(b, out, cell(b, 3 + k, ref), b.create_cast(position, PrimitiveType::f64));
     }
@@ -988,6 +1071,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
   const bool scoped_responses = h.prepared_->capacity.scoped_responses();
   const bool direct_targets = h.prepared_->capacity.direct_targets();
   const bool physical_neighbours = h.prepared_->capacity.physical_neighbour_targets();
+  const bool member_self = owned_positions && h.prepared_->capacity.composed_self_targets();
   auto position_signature = signature(h.profile_.wide(),direct_targets);
   if (owned_positions) {
     position_signature.push_back(engine::Param::array(PrimitiveType::f32,2));
@@ -1042,7 +1126,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       const auto publish = [&](Stmt *frame) {
         publish_target(b, a, body, particle_selection, centroid_selection, h.profile_,
                        accepted, position_work, evaluated, frames, frame, frame_count,
-                       physical_neighbours && owned_positions);
+                       physical_neighbours && owned_positions, member_self);
       };
       if (frames) {
         auto *frame = find_member_frame(b, frames, frame_count, body);
@@ -1094,6 +1178,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     Args a(b, h.profile_.wide(),direct_targets);
     auto *accepted = owned_positions ? array(b,23,PrimitiveType::f32,2) : nullptr;
     auto *position_work = owned_positions ? array(b,24,PrimitiveType::i32,2) : nullptr;
+    auto *advancing = member_self ? b.create_arg_load({25},PrimitiveType::i32,false,0) : nullptr;
     auto *loop =
         b.create_struct_for(centroid_selection.cells, false, threads, 1);
     auto scope = b.get_loop_guard(loop);
@@ -1241,6 +1326,8 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       changed = b.create_logical_or(changed, b.create_cmp_ne(next[k], old[k]));
     }
     mark_nonfinite(b, a.stats, next[3], Errors, a.wide);
+    if (member_self)
+      publish_member_displacement(b, a, node, accepted, next[3], advancing, particle_selection);
     if (physical_neighbours) {
       // A changed endpoint can change contact targets while its pair centroid
       // stays fixed. Each dirty physical link schedules both endpoints.
@@ -1373,6 +1460,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
           b.create_if(b.create_logical_or(different, baseline_changed)), true);
       particle_selection.activate(b, body);
     }
+    if (member_self) position_signature.push_back(engine::Param::scalar(PrimitiveType::i32));
     kernels[1] = engine::CompiledKernel(
         *h.runtime_, "live_hierarchy_poll_" + suffix, b.extract_ir(),
         position_signature, engine::MathMode::Strict);
@@ -1388,7 +1476,8 @@ bool LiveHierarchy::installed() const {
 }
 
 void LiveHierarchy::Impl::copy_retained_ledger_from(const Impl &source) {
-  copy_retained_rows(source.cfg, cfg, control_columns(h.prepared_->capacity));
+  copy_retained_rows(source.cfg, cfg, control_columns(source.h.prepared_->capacity),
+                     control_columns(h.prepared_->capacity));
   copy_retained_rows(source.children, children);
   copy_retained_rows(source.sources, sources, 2);
   copy_retained_rows(source.ratios, ratios, 2);
@@ -1425,7 +1514,7 @@ void LiveHierarchy::copy_retained_state_from(const LiveHierarchy &old) {
   // installed arrays into the previously bound destinations, leaving refresh
   // and observation scratch fresh in the staged execution.
   for (std::size_t i = 0; i < source.owned.size(); ++i)
-    if (source.owned[i]) copy_retained_array(*source.owned[i], *next.owned[i]);
+    if (source.owned[i]) copy_retained_array(*source.owned[i], *next.owned[i], i == 2 || i == 13);
   if (source.frame_array) copy_retained_array(*source.frame_array, *next.frame_array);
   validate();
 }

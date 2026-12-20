@@ -894,8 +894,11 @@ assembly::PreparedStudySubmission retained_population_submission(
     const auto lookups=reserve_extent(Budget::TickWork,reserved_particles,maximum_frame_depth+1)+
         limits[Budget::CascadeCoverage];
     const auto visits=reserve_extent(Budget::TickWork,lookups,8*(search_steps+1));
+    const auto self_work=add_extent(Budget::TickWork,
+        reserve_extent(Budget::TickWork,limits[Budget::CascadeReferences],64),
+        reserve_extent(Budget::TickWork,limits[Budget::CascadeNodes],6));
     limits[Budget::TickWork]=add_extent(Budget::TickWork,limits[Budget::TickWork],
-        add_extent(Budget::TickWork,visits,32*reserved_particles));
+        add_extent(Budget::TickWork,add_extent(Budget::TickWork,visits,self_work),32*reserved_particles));
   }
   constexpr auto mode = field::PreparedHierarchyMode::IndependentFields;
   limits[Budget::ScratchBytes] = field::detail::PreparedStorage::required_scratch(

@@ -430,6 +430,7 @@ int run(bool cuda,std::uint64_t limit) {
   source->require_complete_composed_cover();
   auto request = viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
       field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+  request.bindings.composed_member_self = false;  // Preserve the measured point-target control.
   engine::InstanceSettings settings;
   settings.read_environment = false;
   settings.cpu_threads = 2;

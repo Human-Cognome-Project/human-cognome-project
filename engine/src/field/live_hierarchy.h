@@ -62,9 +62,11 @@ struct LiveIntentInspection {
 struct LiveRefreshOrganizer {
   std::size_t member_node{};
   UpdateRef particle;
-  // A single exact receiving share for the member field's preferred point.
+  // One exact receiving share. A composed self target uses the organizer's
+  // full mass and the completed displacement of the field's direct members.
   // The organizer contributes no source mass to this field.
   std::uint64_t receiving_count{};
+  bool member_displacement{};
 };
 struct LiveRefreshFrame {
   std::size_t member_node{};
