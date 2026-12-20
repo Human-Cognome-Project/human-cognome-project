@@ -320,7 +320,7 @@ void TickExecution::append_layout(const PreparedCapacity &capacity,
   add("tick-candidate-real",
       (point ? kPositionComponents * p : (kParticleFieldCount + 1 + 3) * p + 1) +
           (kGroupFieldCount + 6) * g + 11 +
-          (live ? 12 * n : 0),
+          (live ? (12 + (capacity.composed_self_targets() ? 3 : 0)) * n : 0),
       profile.bytes());
   add("tick-candidate-flags",
       (point ? 0 : ParticleStateCount * p) + GroupStateCount * g + (live ? n : 0),
@@ -448,7 +448,7 @@ TickExecution::TickExecution(Harness &h)
                         : id == Visits || id == HierarchyCounters
                             ? DataType(PrimitiveType::i64)
                             : DataType(f);
-      add(id, input, nullptr, type, item[2], item[3],
+      add(id, input, nullptr, type, item[2], id == Previous ? input->shape[0] : item[3],
           id == HierarchyCounters ? 10 : n);
     }
     hierarchy_ =
@@ -1024,6 +1024,8 @@ void TickExecution::run_hierarchy(int phase, const Parameters64 &p) {
   }
   engine::argument_int(ctx, point ? 19 : 24, tree.node_count());
   engine::argument_int(ctx, point ? 20 : 26, phase == 2 ? 0 : point && phase == 0 ? p.dt > 0 : -1);
+  if (phase == 1 && h_.prepared_->capacity.composed_self_targets())
+    engine::argument_int(ctx, 25, p.dt > 0);
   if (!point) {
     engine::argument_float(ctx,25,p.gravity);
     engine::argument_float(ctx,27,p.contact_stiffness);
@@ -1116,6 +1118,8 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
           mul(64, mul(l[Budget::CascadeCoverage], references)));
   if (h_.prepared_->capacity.physical_neighbour_targets())
     q.numerical_work_bound = add(q.numerical_work_bound, mul(32, l[Budget::LiveResponses]));
+  if (h_.prepared_->capacity.composed_self_targets())
+    q.numerical_work_bound = add(q.numerical_work_bound, mul(64, l[Budget::CascadeReferences]));
   q.selection_work_bound = add(mul(8, add(p, g)), mul(8, c));
   if (!position_output_.empty())
     q.selection_work_bound = add(q.selection_work_bound,mul(6,p));

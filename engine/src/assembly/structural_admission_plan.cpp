@@ -618,7 +618,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
           definition_use(index,definition),index);
       member_fields[index]=f;
       need(member_mass[index]<=*commands_[i].exact_mass);
-      organizers_.push_back({f,UpdateRef::pending(int(i)),member_mass[index]});
+      const auto receiving = b.composed_member_self ? *commands_[i].exact_mass : member_mass[index];
+      organizers_.push_back({f,UpdateRef::pending(int(i)),receiving,b.composed_member_self});
     }
     std::sort(organizers_.begin(),organizers_.end(),
         [&](const auto &a,const auto &b) { w.charge(1); return a.member_node<b.member_node; });

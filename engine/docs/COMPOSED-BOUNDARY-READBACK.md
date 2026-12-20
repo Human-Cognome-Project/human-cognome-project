@@ -123,3 +123,88 @@ bulk transfer in the Clang 15 Release build using Taichi
 after removing the backend label had SHA-256
 `f606f7d26c3cd3986ce47f50825f65e15f2984798823efa9c41edce8e14c56e9`.
 The CPU direct-transfer run also matched that trace.
+
+## Organizer self input on the ordinary Warm v3 path
+
+An advancing tick reduces the same direct member cohort at its two
+accepted poses. At each pose it subtracts the organizer's origin,
+then calculates the FP32 barycentre from the exact source counts.
+The positions already use prepared study units. The difference of
+the two centres therefore enters the enclosing average in those units.
+The organizer supplies one response with its full receiving mass,
+including when the difference is zero. The other rows read their
+selected points. Once the weighted average is complete, the body pass
+adds the accepted parent carry and applies the retained rounding rule.
+
+A new or replaced member cohort starts with zero displacement, as
+does a V5 pose restore. An advancing tick spends the completed input
+and supplies the next one.
+A refused tick preserves the input. A zero-duration publication also
+preserves it until motion resumes. The previous absolute-point
+controls are available through `--composed-boundaries` and the
+[two-group byte fixture](../../research/field/two-group-bytes/README.md).
+
+The adjacent-boundary fixture uses the same unit-scale poses and
+exact receiving weights as the preceding probe. It checks the native
+rows against the direct members' actual accepted positions. P's two
+rows each have weight 12. A's three rows each have weight 6. The
+trace reports each selected point, row weight, carry and rounded
+position. Both tiles use one addressing level. This checks nested
+frame carry. Shared fields across zooms and their first and last
+primary uses remain separate [study controls](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476).
+All coordinates below show X.
+
+| Receiver | Source poses | Receiving tick | Self offset | Divisor | Parent carry | Published position |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| P | Admission | 1 | 0 | 24 | 0 | −0.500000000 |
+| A | Admission | 1 | 0 | 18 | −0.500000000 | 5.141202927 |
+| P | 0 → 1 | 3 | −0.718027115 | 24 | 0 | −1.109013557 |
+| A | 0 → 1 | 3 | −1.421874762 | 18 | −0.609013557 | 3.947072029 |
+| P | 2 → 3 | 4 | −0.723674774 | 24 | 0 | −1.506097555 |
+| A | 2 → 3 | 4 | −0.624348879 | 18 | −0.397083998 | 3.336552620 |
+
+The fixture refuses an under-budget tick after tick 1 and completes
+tick 2 at zero duration. Tick 3 reads the change from poses 0 and 1,
+and tick 4 reads the change from poses 2 and 3. The one-boundary
+control in `retained_centroid_targets_test` translates two mass-2
+members with their mass-2 organizer. Their absolute centre advances
+from 2 to 6, 7 and 7.25. Their local centre stays at 2, so the exact
+self weight of 2 contributes zero displacement to the divisor of 4.
+
+The sparse control grows the retained storage between two ticks.
+On tick 2 one member moves from 2 to 2.25 while its sibling stays at
+2 and the organizer stays at 4. Both sleeping records supply their
+accepted coordinates. With equal member masses the local centre
+changes from −2 to −1.875, giving a self offset of +0.125. The test
+checks the evaluated records as well as the organizer's native input.
+
+The [expiration control](https://github.com/Human-Cognome-Project/human-cognome-project/pull/581#issuecomment-7890798849)
+starts four equal masses at X = (0, 3, −9, 9). P carries C, G pulls C,
+and T pulls P and G. Each of P's three rows has weight 2. Selective
+and `AllLoaded` execution gave the same poses on CPU and CUDA.
+
+| Advancing tick | P offsets (local, self, T) | Accepted X (P, C, G, T) |
+| ---: | --- | --- |
+| 1 | 0, 0, +9 | 3, 0, 0, 9 |
+| 2 | 0, −6, +6 | 3, 0, 4.5, 9 |
+| 3 | 0, 0, +6 | 5, 4.25, 6.75, 9 |
+
+On tick 2 the offsets cancel. P and C hold, so the next self input
+is zero and P's absolute packets stay unchanged. Expiring the −6
+wakes P for tick 3. P advances by 2 × 6 / 6 = 2 and C receives that
+carry once. Before the fix, selective execution on `960719a3` left
+P at 3 and C at 2.25.
+
+```bash
+ctest --test-dir "$BUILD" -R '^(retained_centroid_targets_cpu|viewport_composed_(organizers|boundaries|member_self|restart_cover))$' --output-on-failure
+"$BUILD/retained_centroid_targets_test" --cuda > "$EVIDENCE/retained-centroid-targets-cuda.log"
+"$BUILD/viewport/viewport_prepared_retained_profile_test" --composed-member-self > "$EVIDENCE/member-self-cpu.json"
+"$BUILD/viewport/viewport_prepared_retained_profile_test" --composed-member-self --cuda > "$EVIDENCE/member-self-cuda.json"
+diff -u <(jq -S 'del(.backend)' "$EVIDENCE/member-self-cpu.json") \
+        <(jq -S 'del(.backend)' "$EVIDENCE/member-self-cuda.json")
+```
+
+CPU and CUDA produced identical normalized traces in the Clang 15
+Release build with the Taichi revision used above. Sorted JSON with
+the backend removed had SHA-256
+`2e1091bbebf68ee3c92d4455c27501ca2e55cecedf66a86b39f340baaafb9cf8`.

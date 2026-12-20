@@ -185,6 +185,7 @@ void PreparedStudyOwner::reserve_metadata(const warm::Uuid &session,
   scales_.reserve(bindings.layout.size());
   if (source_->shared_recipe().recipe_version == 3) {
     composed_organizers_=bindings.composed_organizers;
+    composed_member_self_=bindings.composed_member_self;
     work.elements(bindings.layout.size(),sizeof(AdmissionLayout));
     composed_layout_.assign(bindings.layout.begin(),bindings.layout.end());
     work.elements(bindings.focus.size(),sizeof(FieldKey));

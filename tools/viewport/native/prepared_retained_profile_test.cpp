@@ -564,8 +564,9 @@ void composed_organizers() {
   const auto &rows=responses.at("rows");
   check(std::count_if(rows.begin(),rows.end(),[&](const auto &row) {
     return row.at("body").at("record")==root.record && row.at("kind")=="preferred_point" &&
-        row.at("numerator")=="4" && row.at("denominator")=="4" && row.at("source_mass")==4.;
-  })==1,"organizer needs one exact preferred point without self participation");
+        row.at("numerator")=="4" && row.at("denominator")=="4" && row.at("source_mass")==4. &&
+        row.at("delta") == viewport::Json::array({0.,0.,0.});
+  })==1,"a newly opened organizer needs one full-mass self row with zero initial displacement");
   const auto upper_comparison=std::find_if(expanded.comparisons.begin(),expanded.comparisons.end(),
       [&](const auto &node) { return node.field.record==upper_record; });
   check(upper_comparison!=expanded.comparisons.end(),"missing upper comparison");
@@ -597,7 +598,7 @@ void composed_organizers() {
   std::cout << "PASS: composed opening, selective frames, exact upper shares and stable refold\n";
 }
 
-void composed_boundaries(bool cuda) {
+void composed_boundaries(bool cuda, bool member_self) {
   using namespace assembly;
   using warm::OccurrenceId;
   using viewport::Json;
@@ -639,6 +640,7 @@ void composed_boundaries(bool cuda) {
   const auto source = std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
   auto request = viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
       field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+  request.bindings.composed_member_self = member_self;
   // Reuse the held-child pose with both equal-mass tiles initially centred at A's accepted start.
   constexpr float start_a = 5.4618053436279296875f;
   const std::map<OccurrenceId,double> start{{p,0},{a,start_a},{b,start_a},
@@ -703,9 +705,13 @@ void composed_boundaries(bool cuda) {
     check(it != bodies.end() && it->exact_mass == mass, "composed fixture lost an exact source mass");
   }
   Json ticks = Json::array();
+  std::map<OccurrenceId,XYZ> pending{{p,{}},{a,{}}};
+  Json pending_ticks;
+  Json held_tick;
   field::Parameters64 params;
   params.dt = 1e-6;
-  for (std::uint64_t tick = 1; tick <= 3; ++tick) {
+  for (int step = 0; step < 3; ++step) {
+    const auto tick = previous.tick + 1;
     const auto result = session.tick_prepared(handle,owner,params);
     check(result.status == field::TickStatus::Ok && result.completed_ticks == tick &&
               result.positions && !result.positions->invalid,
@@ -730,6 +736,7 @@ void composed_boundaries(bool cuda) {
       const auto [before,centre_before] = read_local(previous);
       const auto [after,centre_after] = read_local(current);
       const auto delta = minus(centre_after,centre_before);
+      const auto &expected_self = pending.at(receiver);
       const auto body = claim(previous,receiver);
       check(field::detail::same_handle(body,claim(current,receiver)), "tick replaced an organizer claim");
       const auto x = position(previous,receiver);
@@ -752,23 +759,29 @@ void composed_boundaries(bool cuda) {
         const auto &group = groups.at(node->field.record);
         const auto share = std::stoull(row.at("numerator").get<std::string>());
         const auto d = row.at("delta").get<XYZ>();
+        const bool self = row.at("kind") == "preferred_point";
         XYZ selected{};
         for (int axis = 0; axis < 3; ++axis) {
           selected[axis] = previous.report.group_value(axis*groups.size()+node->field.record);
-          check(float(selected[axis])-float(x[axis]) == d[axis], "response did not read the prior selected packet");
+          const float expected = member_self && self ? float(expected_self[axis])
+              : float(selected[axis])-float(x[axis]);
+          check(expected == d[axis], "response did not read the expected completed source");
           sum[axis] += float(share)*float(d[axis]);
         }
-        if (row.at("kind") == "preferred_point") {
-          check(share == member_mass && row.at("source_mass") == member_mass,
+        if (self) {
+          check(share == masses.at(receiver) && row.at("source_mass") == member_mass,
                 "native organizer lost its one full-mass member row");
           ++preferred;
         }
         weight += share;
-        rows.push_back({{"kind",row.at("kind")},{"field",group.value},{"use",group.use},
+        auto &entry = rows.emplace_back(Json{{"kind",row.at("kind")},{"field",group.value},{"use",group.use},
             {"weight",share},{"source_mass",row.at("source_mass")},
             {"packet_in_enclosing",minus(selected,outer_before)},{"offset",d}});
+        if (member_self && self)
+          entry["member_source_ticks"] = pending_ticks;
       }
-      check(preferred == 1 && weight > member_mass, "native boundary is missing a preferred or other target");
+      check(preferred == 1 && weight == (receiver == p ? 24 : 18),
+            "native boundary has an unexpected receiving divisor");
       const auto carry = minus(outer_after,outer_before);
       const auto publication = position(current,receiver);
       XYZ requested{};
@@ -780,6 +793,18 @@ void composed_boundaries(bool cuda) {
         bits = (bits + ((bits >> 1) & 1U)) & 0xfffffffeU;
         std::memcpy(&value,&bits,sizeof(bits));
         check(publication[axis] == value, "selected packets and accepted outer carry did not reproduce publication");
+      }
+      if (member_self) {
+        const auto weighted_centre = [&](const std::vector<XYZ> &local, int axis) {
+          const float anchor = float(local.front()[axis]);
+          float sum = 0;
+          for (std::size_t i = 0; i < local.size(); ++i)
+            sum += float(masses.at(members[i])) * (float(local[i][axis]) - anchor);
+          return anchor + sum/float(member_mass);
+        };
+        auto &next = pending.at(receiver);
+        for (int axis = 0; axis < 3; ++axis)
+          next[axis] = weighted_centre(after,axis) - weighted_centre(before,axis);
       }
       return Json{{"selected_packet_tick",previous.tick},{"receiving_tick",tick},
           {"member_positions_before",before},{"member_positions_after",after},
@@ -794,7 +819,31 @@ void composed_boundaries(bool cuda) {
         {"tile_a",boundary(a,{a0,a1,a2},position(previous,p),position(current,p),6)},
         {"tile_b_enclosing_before",minus(position(previous,b),position(previous,p))},
         {"tile_b_enclosing_after",minus(position(current,b),position(current,p))}});
+    pending_ticks = {previous.tick,current.tick};
     previous = std::move(current);
+    if (member_self && step == 0) {
+      check(pending.at(p) != XYZ{}, "the control did not create an input to hold and retry");
+      const auto refused = session.tick_prepared(handle,owner,params,0);
+      check(refused.status == field::TickStatus::CapacityExhausted &&
+                refused.failure.budget == field::Budget::TickWork && refused.completed_ticks == tick &&
+                observe().response_trace == previous.response_trace,
+            "a refused tick changed the completed response ledger");
+      auto stopped_params = params;
+      stopped_params.dt = 0;
+      const auto stopped = session.tick_prepared(handle,owner,stopped_params);
+      auto held = observe();
+      check(stopped.status == field::TickStatus::Ok && held.tick == tick + 1,
+            "zero-duration tick did not complete");
+      for (const auto &[id,mass] : masses)
+        check(position(held,id) == position(previous,id), "zero-duration tick moved a retained member");
+      held_tick = held.tick;
+      previous = std::move(held);
+    }
+  }
+  if (member_self) {
+    std::cout << Json{{"backend",previous.backend},{"ticks",ticks},{"held_tick",held_tick},
+        {"stop",{{"reason","scripted_tick_limit"},{"tick",previous.tick}}}}.dump(2) << '\n';
+    return;
   }
   const auto pa = position(previous,a), pb = position(previous,b), pp = position(previous,p);
   const auto point = position(previous,a2);
@@ -944,10 +993,11 @@ void run(int workers, field::HostPath path) {
 }
 int main(int argc, char **argv) {
   try {
-    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--composed-boundaries") {
+    const std::string_view mode = argc > 1 ? argv[1] : "";
+    if ((argc == 2 || argc == 3) && (mode == "--composed-boundaries" || mode == "--composed-member-self")) {
       const bool cuda = argc == 3 && std::string_view(argv[2]) == "--cuda";
-      check(argc == 2 || cuda, "expected --composed-boundaries [--cuda]");
-      composed_boundaries(cuda);
+      check(argc == 2 || cuda, "expected an optional --cuda backend");
+      composed_boundaries(cuda,mode == "--composed-member-self");
       return 0;
     }
     if (argc==2 && std::string_view(argv[1])=="--point-targets") {
