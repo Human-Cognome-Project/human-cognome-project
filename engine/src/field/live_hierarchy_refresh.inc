@@ -1,8 +1,8 @@
 // Private implementation fragment of live_hierarchy.cpp. All numerical work
 // stays in prepared native kernels; host tables describe source/ownership only.
 namespace {
-std::uint64_t refresh_clear_work(std::uint64_t slots, std::uint64_t fields) {
-  return (int(Columns) + int(PlanRows) + 1) * slots + 2 * physical(fields);
+std::uint64_t refresh_clear_work(std::uint64_t slots, std::uint64_t fields, int controls) {
+  return (controls + int(PlanRows) + 1) * slots + 2 * physical(fields);
 }
 std::uint64_t refresh_native_work(std::uint64_t slots, std::uint64_t nodes,
                                   std::uint64_t bodies, std::uint64_t fields) {
@@ -92,7 +92,7 @@ void LiveHierarchy::Impl::prepare_refresh_execution() {
   const std::array<std::vector<int>, 9> shapes{{{8, H},
                                                 {H},
                                                 {4, H},
-                                                {Columns, H},
+                                                {control_columns(h.prepared_->capacity), H},
                                                 {L},
                                                 {2, S},
                                                 {2, S},
@@ -451,6 +451,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
   const bool editable_scopes = s.capacity.editable_scopes();
   const bool separate_memberships = s.capacity.separate_membership_roots();
   const bool independent = s.capacity.independent_fields();
+  const bool physical_neighbours = s.capacity.physical_neighbour_targets();
   const auto cap = limits[Budget::CascadeWork];
   const auto budget = work_limit == UINT64_MAX ? cap : work_limit;
   const auto reject = [&](UpdateStatus status) -> void {
@@ -492,6 +493,8 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       reject(UpdateStatus::Unsupported);
     if (spec.recipient_count && (!independent || !s.capacity.direct_targets()))
       reject(UpdateStatus::Unsupported);
+    if (physical_neighbours && (spec.organizer_count || spec.recipient_count || spec.frame_count))
+      reject(UpdateStatus::Unsupported);
     if (spec.frame_count && !s.capacity.owned_positions())
       reject(UpdateStatus::Unsupported);
     if (spec.frame_count && r.frames.empty())
@@ -508,7 +511,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
           (i && spec.recipients[i-1].node > spec.recipients[i].node))
         reject(UpdateStatus::InvalidInput);
     }
-    charge(refresh_clear_work(a.H,a.G));
+    charge(refresh_clear_work(a.H,a.G,control_columns(s.capacity)));
     std::fill(r.cfg.begin(), r.cfg.end(), 0);
     std::fill_n(r.cfg.begin(), a.H, -1);
     std::fill(r.plan.begin(), r.plan.end(), 0);
@@ -547,6 +550,12 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
                   spec.contribution_count) ||
           !within(node.child_begin, node.child_count, spec.child_count))
         reject(UpdateStatus::InvalidInput);
+      const float span = spec.nodes[i].contact_span;
+      if (physical_neighbours) {
+        if (node.cohort_count != 2 || !std::isfinite(span) || span <= 0)
+          reject(UpdateStatus::InvalidInput);
+      } else if (span != 0)
+        reject(UpdateStatus::Unsupported);
       const auto format = a.h.profile_.wide() ? engine::numeric::Real::F64 : engine::numeric::Real::F32;
       if (node.calculation != format || node.storage != format ||
           node.retained_fraction_bits < 0 ||
@@ -675,6 +684,16 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       const auto full = std::size_t(group_ends[field] - group_begins[field]);
       if (full != ns - source_begin)
         reject(UpdateStatus::Unsupported);
+      if (physical_neighbours) {
+        const auto left = source_begin, right = source_begin + 1;
+        if (ns - source_begin != 2 || r.sources[left] == r.sources[right] ||
+            r.ratios[left] != r.ratios[a.S + left] ||
+            r.ratios[right] != r.ratios[a.S + right] ||
+            r.ratios[left] > UINT64_MAX - r.ratios[right])
+          reject(UpdateStatus::InvalidInput);
+        auto &word = config(ContactSpan, slot);
+        std::memcpy(&word, &spec.nodes[logical].contact_span, sizeof(float));
+      }
       const auto child_begin = nl;
       const auto scope_begin = scoped_count;
       for (std::size_t j = 0; j < node.child_count; ++j) {
@@ -828,7 +847,8 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         };
         repair = a.masks[slot] != r.masks[slot] ||
                  a.config(SourceCount, slot) != config(SourceCount, slot) ||
-                 a.config(ChildCount, slot) != config(ChildCount, slot);
+                 a.config(ChildCount, slot) != config(ChildCount, slot) ||
+                 (physical_neighbours && a.config(ContactSpan, slot) != config(ContactSpan, slot));
         for (std::size_t j = 0; !repair && j < node.cohort_count; ++j) {
           charge();
           auto old = a.config(SourceBegin, slot) + j, next = source_begin + j;

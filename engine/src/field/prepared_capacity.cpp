@@ -44,6 +44,8 @@ PreparedCapacity::PreparedCapacity(BudgetDemand limits,
     throw std::invalid_argument("independent fields require a live hierarchy without contact rows");
   if (direct_targets() && (!independent_fields() || !limits_[Budget::TickWork]))
     throw std::invalid_argument("direct targets require a transactional independent-field tick");
+  if (physical_neighbour_targets() && (!profile_.retained_float() || !owned_positions_))
+    throw std::invalid_argument("physical neighbour targets require owned retained FP32 positions");
   if (limits[Budget::BootstrapCommands] > (std::uint64_t{1} << 30))
     throw CapacityError({Budget::BootstrapCommands,limits[Budget::BootstrapCommands],std::uint64_t{1}<<30});
   if (limits[Budget::OpeningCommands] &&

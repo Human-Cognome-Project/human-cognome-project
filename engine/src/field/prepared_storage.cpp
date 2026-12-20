@@ -63,8 +63,9 @@ PreparedCapacity checked_storage(engine::Runtime &runtime,
 std::vector<StorageExtent> PreparedStorage::workspace_layout(
     const BudgetDemand &l, NumericalProfile profile, PreparedHierarchyMode mode, PreparedMotion motion,
     bool owned_positions, bool cuda) {
-  const PreparedCapacity validate(l, profile, mode, profile.retained_float()
-      ? PreparedMotion::DirectTarget : motion,owned_positions);
+  const bool default_direct = profile.retained_float() && motion == PreparedMotion::ForceVelocity;
+  const PreparedCapacity validate(l, profile, mode,
+      default_direct ? PreparedMotion::DirectTarget : motion, owned_positions);
   const bool point = validate.direct_targets();
   const auto p = l[Budget::Particles], g = l[Budget::Fields],
              e = l[Budget::Participation], c = l[Budget::Contacts],
@@ -80,7 +81,8 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   check_axis(Budget::ScratchBytes,(2*p+g+e+c)*sizeof(int),axis*sizeof(int));
   check_axis(Budget::Fields,g,(axis-12)/14);
   if (l[Budget::LiveResponses]) {
-    check_axis(Budget::CascadeNodes,l[Budget::CascadeNodes],axis/10);
+    check_axis(Budget::CascadeNodes,l[Budget::CascadeNodes],
+        axis/(10 + validate.physical_neighbour_targets()));
     check_axis(Budget::CascadeReferences,l[Budget::CascadeReferences],axis/2);
     check_axis(Budget::LiveResponses,l[Budget::LiveResponses],axis/4);
   }

@@ -150,7 +150,7 @@ Json contact_reference(const Positions &start, const Masses &masses, const Links
       {"fallback_count",fits ? Json(0) : Json(nullptr)}};
 }
 
-PreparedCapacity capacity(engine::Runtime &runtime, int bodies, int fields) {
+PreparedCapacity capacity(engine::Runtime &runtime, int bodies, int fields, PreparedMotion motion) {
   BudgetDemand limits;
   const auto edges = 2 * fields;
   limits[Budget::Potential] = limits[Budget::Particles] = bodies;
@@ -163,7 +163,6 @@ PreparedCapacity capacity(engine::Runtime &runtime, int bodies, int fields) {
       bodies + fields + edges;
   limits[Budget::PlacementWork] = limits[Budget::TickWork] = limits[Budget::CascadeWork] = 1 << 20;
   constexpr auto hierarchy = PreparedHierarchyMode::IndependentFields;
-  constexpr auto motion = PreparedMotion::DirectTarget;
   const auto profile = NumericalProfile::retained();
   limits[Budget::ScratchBytes] = detail::PreparedStorage::required_scratch(
       limits, runtime.on_cuda(), profile, hierarchy, motion, true) + 32 * 1024 * 1024;
@@ -181,12 +180,14 @@ float retained(float value) {
 struct NativeField {
   std::vector<int> sources;
   int preferred_recipient{-1};
+  float contact_span{};
 };
 
 class RetainedPlacement {
  public:
   RetainedPlacement(engine::Runtime &, const Positions &, Masses,
-                    const std::vector<double> &, std::vector<NativeField>);
+                    const std::vector<double> &, std::vector<NativeField>,
+                    PreparedMotion = PreparedMotion::DirectTarget, TickMode = TickMode::AllLoaded);
   Json advance();
 
  private:
@@ -195,14 +196,17 @@ class RetainedPlacement {
   Masses masses_;
   std::vector<NativeField> fields_;
   std::vector<int> records_;
+  bool physical_neighbours_;
   std::uint64_t generation_{}, completed_ticks_{}, expected_rows_{};
 };
 
 RetainedPlacement::RetainedPlacement(engine::Runtime &runtime, const Positions &start,
-    Masses masses, const std::vector<double> &radii, std::vector<NativeField> fields)
-    : harness_(runtime, capacity(runtime, start.size(), fields.size())), masses_(std::move(masses)),
-      fields_(std::move(fields)), records_(start.size(),-1) {
-  harness_.set_tick_mode(TickMode::AllLoaded);
+    Masses masses, const std::vector<double> &radii, std::vector<NativeField> fields,
+    PreparedMotion motion, TickMode tick_mode)
+    : harness_(runtime, capacity(runtime, start.size(), fields.size(), motion)),
+      masses_(std::move(masses)), fields_(std::move(fields)), records_(start.size(),-1),
+      physical_neighbours_(motion == PreparedMotion::PhysicalNeighbourTargets) {
+  harness_.set_tick_mode(tick_mode);
   const int count = start.size();
   std::vector<PlacementIntrinsic> intrinsics(count);
   std::vector<UpdateCommand> commands(count + fields_.size());
@@ -226,6 +230,7 @@ RetainedPlacement::RetainedPlacement(engine::Runtime &runtime, const Positions &
     node.cohort_begin = sources.size();
     const auto &field = fields_[f];
     node.cohort_count = field.sources.size();
+    node.contact_span = field.contact_span;
     for (int body : field.sources) {
       const int action = commands.size();
       auto &edge = commands.emplace_back();
@@ -301,16 +306,20 @@ Json RetainedPlacement::advance() {
         source_mass == double(inclusive_mass), "retained native row lost exact masses");
     weights[body] += weight;
     FP32 delta{};
+    auto target = centres.at(node);
+    if (physical_neighbours_)
+      check(rows.values[9 * rows.capacity+i] == 1, "the native physical target lacked a defined axis");
     for (int k = 0; k < 3; ++k) {
+      if (physical_neighbours_) target[k] = rows.values[(10+k) * rows.capacity+i];
       delta[k] = rows.values[k * rows.capacity+i];
       check(start[body][k] == rows.values[(3+k) * rows.capacity+i], "retained packet read a different pose");
-      check(delta[k] == float(centres.at(node)[k])-float(start[body][k]),
-          "retained row differs from its selected native centre");
+      check(delta[k] == float(target[k])-float(start[body][k]),
+          "retained row differs from its selected native target");
       sums[body][k] += float(weight) * delta[k];
     }
     ledger.push_back({{"slot",body}, {"comparison",comparison}, {"link",field.sources},
         {"level",0}, {"receiving_weight",weight},
-        {"inclusive_mass",source_mass}, {"target",centres.at(node)}, {"offset",delta}});
+        {"inclusive_mass",source_mass}, {"target",target}, {"offset",delta}});
   }
   Parameters64 parameters;
   parameters.dt = 1e-6;
@@ -320,6 +329,7 @@ Json RetainedPlacement::advance() {
   const auto published = read_positions();
   Positions request = start, rounded = start, occupancy_offsets(count);
   for (std::size_t i = 0; i < count; ++i) {
+    if (physical_neighbours_) weights[i] += masses_[i];
     for (int k = 0; k < 3; ++k) {
       const float value = float(start[i][k]) + sums[i][k] / float(weights[i]);
       request[i][k] = value;
@@ -420,6 +430,71 @@ Json native_pair(engine::Runtime &runtime, direct_placement::PairTargets &form_t
     start = {published[0],published[1]};
   }
   return {{"masses",pair_masses}, {"radii",radii}, {"ticks",observations},
+      {"stop",{{"reason","scripted_tick_limit"},{"tick",2}}}};
+}
+
+Json native_neighbours(engine::Runtime &runtime, TickMode mode) {
+  const Positions initial{{-3,0,0},{-1,0,0},{4,0,0}};
+  const Masses masses{2,2,2};
+  const std::vector<double> radii(masses.size(), radius);
+  const Links links{{0,1},{1,2}};
+  std::vector<NativeField> fields;
+  for (const auto &[a,b] : links)
+    fields.push_back({{a,b}, -1, float(radii[a] + radii[b])});
+  RetainedPlacement study(runtime, initial, masses, radii, std::move(fields),
+                          PreparedMotion::PhysicalNeighbourTargets, mode);
+  auto start = initial;
+  Json ticks = Json::array();
+  std::array<Positions,2> previous_targets;
+  for (int tick = 1; tick <= 2; ++tick) {
+    auto trace = study.advance();
+    check(trace.at("start") == start, "a neighbour row did not use the published starting pose");
+    const auto expected = contact_reference(start, masses, links);
+    const auto request = trace.at("requested_from_readback").get<Positions>();
+    const auto reference = expected.at("requested").get<Positions>();
+    const auto published = trace.at("published").get<Positions>();
+    check(trace.at("denominators") == Masses{4,6,4},
+        "native neighbour fields did not share a single full self contribution per body");
+    for (std::size_t slot = 0; slot < start.size(); ++slot)
+      check(length(difference(request[slot],reference[slot])) < 2e-7,
+          "native neighbour average differed from the position reference");
+    auto &received = trace.at("receiving_rows");
+    Json links_read = Json::array();
+    for (std::size_t f = 0; f < links.size(); ++f) {
+      Positions endpoints;
+      for (int slot : links[f]) {
+        const auto row = std::find_if(received.begin(), received.end(), [f,slot](const Json &value) {
+          return value.at("comparison") == f && value.at("slot") == slot;
+        });
+        check(row != received.end(), "native neighbour field missed an endpoint");
+        endpoints.push_back(row->at("target").get<Point>());
+      }
+      check(expected.at("pairs").at(f).at("targets") == endpoints,
+          "a native neighbour field did not read the contact targets for this snapshot");
+      check(tick == 1 || previous_targets[f] != endpoints, "the next tick read stale contact targets");
+      previous_targets[f] = endpoints;
+      links_read.push_back({{"slots",links[f]}, {"targets",endpoints}});
+    }
+    const auto gaps = shape(published).at("gaps");
+    check(gaps.at(0).get<double>() >= 0 && gaps.at(1).get<double>() >= 0,
+        "the chosen physical-neighbour witness did not clear its spans");
+    // Present the native relationship rows by logical link and receiver.
+    std::sort(received.begin(), received.end(), [](const Json &a, const Json &b) {
+      return std::pair{a.at("comparison").get<int>(),a.at("slot").get<int>()} <
+             std::pair{b.at("comparison").get<int>(),b.at("slot").get<int>()};
+    });
+    trace.erase("native_records");
+    trace["tick"] = tick;
+    trace["self_positions"] = start;
+    trace["self_masses"] = masses;
+    trace["physical_links"] = std::move(links_read);
+    trace["start_gaps"] = shape(start).at("gaps");
+    trace["published_gaps"] = gaps;
+    trace["published_barycentre"] = barycentre(published,masses);
+    ticks.push_back(std::move(trace));
+    start = published;
+  }
+  return {{"masses",masses}, {"radii",radii}, {"ticks",ticks},
       {"stop",{{"reason","scripted_tick_limit"},{"tick",2}}}};
 }
 
@@ -527,8 +602,9 @@ Json fixed_point_and_levels() {
 int main(int argc,char **argv) {
   try {
     const bool pair = argc == 3 && std::string_view(argv[2]) == "--native-pair";
-    check(argc == 2 || argc == 4 || pair,
-        "usage: viewport_direct_placement cpu|cuda [--native-pair | BENT_JSONL STRAIGHT_JSONL]");
+    const bool neighbours = argc == 3 && std::string_view(argv[2]) == "--native-neighbours";
+    check(argc == 2 || argc == 4 || pair || neighbours,
+        "usage: viewport_direct_placement cpu|cuda [--native-pair | --native-neighbours | BENT_JSONL STRAIGHT_JSONL]");
     const std::string_view backend = argv[1];
     check(backend == "cpu" || backend == "cuda", "expected cpu or cuda");
     engine::InstanceSettings settings;
@@ -537,6 +613,16 @@ int main(int argc,char **argv) {
     settings.cuda = backend == "cuda";
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    if (neighbours) {
+      auto selective = native_neighbours(runtime,TickMode::Selective);
+      const auto all_loaded = native_neighbours(runtime,TickMode::AllLoaded);
+      check(selective == all_loaded, "native neighbour results differ by activity mode");
+      Json result{{"backend",runtime.on_cuda() ? "native_cuda" : "native_cpu"},
+          {"selective_matches_all_loaded",true}, {"chain",std::move(selective)}};
+      if (runtime.on_cuda()) result["device"] = engine::bound_cuda_device().name;
+      std::cout << result.dump(2) << '\n';
+      return 0;
+    }
     if (pair) {
       direct_placement::PairTargets targets(runtime);
       Json result{{"backend",runtime.on_cuda() ? "native_cuda" : "native_cpu"},

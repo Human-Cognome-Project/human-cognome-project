@@ -1114,6 +1114,8 @@ std::uint64_t TickExecution::tick_work_bound(TickResult &q) const {
   q.numerical_work_bound =
       add(q.numerical_work_bound,
           mul(64, mul(l[Budget::CascadeCoverage], references)));
+  if (h_.prepared_->capacity.physical_neighbour_targets())
+    q.numerical_work_bound = add(q.numerical_work_bound, mul(32, l[Budget::LiveResponses]));
   q.selection_work_bound = add(mul(8, add(p, g)), mul(8, c));
   if (!position_output_.empty())
     q.selection_work_bound = add(q.selection_work_bound,mul(6,p));

@@ -37,6 +37,7 @@ struct LiveResponseInspection {
   std::array<double, 3> frame_anchor{};
   // Column-major: delta XYZ, recipient XYZ, body mass, source field mass,
   // structural eligibility, normal-or-zero validity. Only responses rows live.
+  // Physical-neighbour mode appends raw contact target XYZ.
   std::vector<double> values;
   // Body, child publisher slot, parent slot, kind. A scoped inherited row
   // uses the selected singleton occurrence as its child centroid.
@@ -81,6 +82,9 @@ struct LiveRefreshRecipient {
 // DefineField command and leaves field empty.
 struct LiveRefreshNode : CascadeNode {
   int field_command{-1};
+  // Sum of the occupied radii of the two full-mass sources in a physical link.
+  // Used only by PreparedMotion::PhysicalNeighbourTargets.
+  float contact_span{};
 };
 struct LiveRefreshContribution {
   UpdateRef occurrence;
