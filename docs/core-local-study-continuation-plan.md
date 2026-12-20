@@ -2,9 +2,17 @@
 
 ## Current assignment for the coding agent
 
+### Reconcile the ordinary composed path
+
+Start on current `main`. Preserve the measured one-level field ownership, roll-up boundaries, ordinal occurrences and single contribution to each eligible exposed field. The 512-byte study is an isolated point-target reference. Use the existing native controls to integrate the organizer’s full-mass self target from its direct members’ local change, then physical-neighbour targets inside moving frames. Trace the existing per-level receiving shares and the post-average occupancy decision as those paths come together. The owning issue lists source pins, current behaviour and the work for each component. [Active reconciliation](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) · [Composition contract](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#composition-scale-and-the-construct-origin)
+
+Recover the retained local geometry and reusable definition seeds from their reviewed source branches. Address the surviving child’s frame change and preserve a known interior when an enclosing seed is absent. The 20-language alphabet already contains two- and three-byte scalar endpoints and ordered multi-scalar letters. After runtime integration, review Cold definitions, build the objects from the reviewed data and assemble the sample study. [Frame-change regression](https://github.com/Human-Cognome-Project/human-cognome-project/issues/553) · [Seed composition finding](https://github.com/Human-Cognome-Project/human-cognome-project/pull/561#issuecomment-6380315098) · [Alphabet inventory](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#byte-to-code-child-lists-by-width) · [Cold bookkeeping](https://github.com/Human-Cognome-Project/human-cognome-project/issues/568)
+
+## Earlier assignments
+
 ### Use definition seeds in ordinary Warm assembly
 
-Start from the native addressing work in #559 at `2d14edd1`. Have the cache manager compose the direct members’ local offsets through the Warm connectors. Use those placements in ordinary admission and selective first opening. Track persistent retrieval of the same Cold definition seed in a fresh Warm assembly as the next part of the work. [Current coding-agent handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7783746271) · [Implementation sequence](../engine/docs/REUSABLE-STARTING-GEOMETRY.md#implementation-sequence)
+PR #561 built the Warm connector and native placement path on the #559 addressing branch at `2d14edd1`. The controls used revision-pinned seeds at ordinary admission and selective first opening. Persistent retrieval from Cold is tracked in #568. [Current coding-agent handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7783746271) · [Implementation sequence](../engine/docs/REUSABLE-STARTING-GEOMETRY.md#implementation-sequence)
 
 ### Complete the folded catalogue’s family memberships
 
