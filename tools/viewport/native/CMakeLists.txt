@@ -37,8 +37,19 @@ target_link_libraries(viewport_direct_placement PRIVATE field_core)
 target_compile_options(viewport_direct_placement PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
 add_test(NAME viewport_direct_placement_cpu COMMAND viewport_direct_placement cpu)
 add_test(NAME viewport_native_pair_placement_cpu COMMAND viewport_direct_placement cpu --native-pair)
+add_test(NAME viewport_native_neighbour_placement_cpu COMMAND viewport_direct_placement cpu --native-neighbours)
 add_test(NAME viewport_centroid_self_cpu COMMAND viewport_direct_placement cpu --centroid-self)
-set_tests_properties(viewport_direct_placement_cpu viewport_native_pair_placement_cpu viewport_centroid_self_cpu PROPERTIES
+add_test(NAME viewport_live_centroid_self_cpu COMMAND viewport_direct_placement cpu --live-centroid-self)
+set_tests_properties(viewport_direct_placement_cpu viewport_native_pair_placement_cpu
+  viewport_native_neighbour_placement_cpu viewport_centroid_self_cpu viewport_live_centroid_self_cpu PROPERTIES
+  ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 180)
+
+add_executable(viewport_two_group_bytes ../../../research/field/two-group-bytes/trace.cpp)
+target_link_libraries(viewport_two_group_bytes PRIVATE viewport_snapshot)
+target_include_directories(viewport_two_group_bytes PRIVATE . ../../../engine/tests)
+target_compile_options(viewport_two_group_bytes PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
+add_test(NAME viewport_two_group_bytes_cpu COMMAND viewport_two_group_bytes cpu 2)
+set_tests_properties(viewport_two_group_bytes_cpu PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 180)
 
 add_test(NAME viewport_live_malformed_commands
@@ -129,17 +140,19 @@ endforeach()
 add_executable(viewport_prepared_retained_profile_test prepared_retained_profile_test.cpp)
 target_link_libraries(viewport_prepared_retained_profile_test PRIVATE viewport_snapshot)
 target_include_directories(viewport_prepared_retained_profile_test PRIVATE ../../../engine/tests)
-target_compile_options(viewport_prepared_retained_profile_test PRIVATE -Wall -Wextra -Werror)
+target_compile_options(viewport_prepared_retained_profile_test PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
 add_test(NAME viewport_composed_capacity_retry
   COMMAND viewport_prepared_retained_profile_test --composed-budget)
 add_test(NAME viewport_composed_restart_cover
   COMMAND viewport_prepared_retained_profile_test --composed-restart-cover)
 add_test(NAME viewport_composed_organizers
   COMMAND viewport_prepared_retained_profile_test --composed-organizers)
+add_test(NAME viewport_composed_boundaries
+  COMMAND viewport_prepared_retained_profile_test --composed-boundaries)
 add_test(NAME viewport_point_targets
   COMMAND viewport_prepared_retained_profile_test --point-targets)
 set_tests_properties(viewport_composed_capacity_retry viewport_composed_restart_cover
-  viewport_composed_organizers viewport_point_targets PROPERTIES
+  viewport_composed_organizers viewport_composed_boundaries viewport_point_targets PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 300)
 foreach(workers 1 2)
   foreach(path bulk direct)

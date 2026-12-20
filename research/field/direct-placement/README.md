@@ -74,6 +74,37 @@ The local CPU and RTX 3060 comparison used the same retained Release
 configuration and Taichi revision as the earlier probe. The sorted
 JSON with the backend header removed had SHA-256
 `b5aa3ffc59542f91c9994e0143758ab05f9136ccc726f72ec34d13bc926010f6` on both backends.
+
+## Changing physical neighbour targets
+
+`--native-neighbours` uses the ordinary prepared owner and tick in
+`PhysicalNeighbourTargets` mode. It binds the adjacent links of a
+three-body chain with exact whole-particle participation and the sum
+of each pair's occupied radii. The first link is touching and the
+second has a 3-base-unit gap. Each tick uses the accepted starting
+positions. The native response inspection records both raw targets
+and the associated offsets. The trace reconstructs the average from
+those offsets and one self contribution per body and checks it against
+the publication. Both activity modes use a two-tick limit.
+[Measurements and model boundary](../../../engine/docs/ORDERED-CODE-GEOMETRY.md#changing-targets-on-physical-neighbour-links)
+
+```bash
+cmake --build "$BUILD" --target viewport_direct_placement
+source "$BUILD/engine-env.sh"
+ctest --test-dir "$BUILD" -R '^viewport_native_neighbour_placement_cpu$' --output-on-failure
+for backend in cpu cuda; do
+  "$BUILD/viewport/viewport_direct_placement" "$backend" --native-neighbours \
+    > "$EVIDENCE/neighbours-$backend.json"
+done
+diff -u <(jq -S 'del(.backend,.device)' "$EVIDENCE/neighbours-cpu.json") \
+        <(jq -S 'del(.backend,.device)' "$EVIDENCE/neighbours-cuda.json")
+```
+
+The local CPU and RTX 3060 comparison used the retained Release build
+with Taichi `a94a9eb350c94dfa2eb586bee49c53e0ee886648`. The sorted
+measurements with the backend header removed had shared SHA-256
+`c2be1d3bde1d99a9d1572cf48ff94c145e9110de2f38e005862129174287b245`.
+
 ## Centroid self at the enclosing frame
 
 `--centroid-self` runs the measured member transition, a shifted
@@ -107,3 +138,32 @@ archives in the CUDA-enabled Release build with Taichi
 the backend and device labels had SHA-256
 `54c8fffee07feca82bea983d10be8ca38d8f50a601657fd489649147d5cb6d08`
 on both backends. All three local placement CTests passed.
+
+## Live centroid self
+
+`--live-centroid-self` advances the physical neighbour chain through
+two child ticks. The same enclosing centroid uses each child
+publication in the corresponding enclosing tick. It advances once
+more while the child holds its second pose. The native readback
+includes child tick numbers and local poses, both reduced centres,
+the frame displacement, the enclosing start and targets, the two
+receiving rows, and each requested and published position.
+[Measurements and scope](../../../engine/docs/ORDERED-CODE-GEOMETRY.md#centroid-self-across-live-child-publications)
+
+```bash
+cmake --build "$BUILD" --target viewport_direct_placement retained_centroid_targets_test
+source "$BUILD/engine-env.sh"
+ctest --test-dir "$BUILD" -R '^(viewport_(direct_placement|native_pair_placement|native_neighbour_placement|live_centroid_self)_cpu|retained_centroid_targets_cpu)$' --output-on-failure
+for backend in cpu cuda; do
+  "$BUILD/viewport/viewport_direct_placement" "$backend" --live-centroid-self \
+    > "$EVIDENCE/live-centroid-self-$backend.json"
+done
+diff -u <(jq -S 'del(.backend,.device)' "$EVIDENCE/live-centroid-self-cpu.json") \
+        <(jq -S 'del(.backend,.device)' "$EVIDENCE/live-centroid-self-cuda.json")
+```
+
+The local CPU and RTX 3060 runs used a CUDA-enabled Clang 15 Release
+build with Taichi `a94a9eb350c94dfa2eb586bee49c53e0ee886648`. The sorted
+JSON with the backend and device labels removed had SHA-256
+`067eee8728a5c8bd4dc685ae91dbba7bfe8c388e17b0cadb3b34b35ce3be42d9`
+on both backends.

@@ -392,6 +392,50 @@ control stopped at its scripted tick limit of 2. This witness covers
 the physical pair with a defined axis and clear targets. Contested
 occupancy and the span and matching reaction of aggregate fields
 remain open. [Reproduction and trace digest](../../research/field/direct-placement/README.md#native-physical-pair)
+
+### Changing targets on physical neighbour links
+
+The follow-up on the reviewed #574 head `c428c0c8` prepared three
+mass-2 byte slots and two physical links, `0–1` and `1–2`. Each slot
+had an occupied radius of 1 base unit. Each link declared the
+resulting span of 2. The retained physical-neighbour motion mode
+reads both full-mass sources directly from the accepted XYZ array.
+The same native binary calculation forms the targets for both
+receivers. The prepared row loop accumulates one full-mass target
+per link and adds the self mass once to each slot's divisor. Only
+the three physical particles participate in this fixture.
+[Native pair calculation](../src/field/physical_pair_target.h)
+· [Retained target and publication](../src/field/live_hierarchy.cpp)
+· [Reproduction](../../research/field/direct-placement/README.md#changing-physical-neighbour-targets)
+
+The first link starts touching. The middle slot reads its current X
+from that link and from self, both with full mass. It also reads the
+other link's target at X `0.5`. The divisor is 6, so the middle
+requests X `−0.5`. The outer slots each have divisor 4. At tick 2
+the middle reads X `−0.75` and `0.375` from the two links, plus
+self at `−0.5`. The native FP32 request and the publication both
+give X `−0.291666687`.
+
+| Tick | Starting X by slot | Raw X targets 0–1 | Raw X targets 1–2 | Requested and published X by slot | Published gaps 0–1, 1–2 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | (−3, −1, 4) | (−3, −1) | (0.5, 2.5) | (−3, −0.5, 3.25) | (0.5, 1.75) |
+| 2 | (−3, −0.5, 3.25) | (−2.75, −0.75) | (0.375, 2.375) | (−2.875, −0.291666687, 2.8125) | (0.583333313, 1.104166687) |
+
+Both target pairs on tick 2 came from tick 1's published geometry.
+Each binary target pair preserves its own barycentre. The middle
+slot averages two links while each outer slot averages one. The
+physical chain barycentre moved from zero to X `−0.083333333`
+and then `−0.118055562` in the fixed study frame. The initially
+touching link opened as the other link moved the middle slot.
+
+Native CPU and RTX 3060 produced identical measurements, and
+selective and all-loaded ticking agreed. Dirty physical links
+schedule both receivers because a pair can change its targets
+while preserving its published centroid. The represented
+positions fit both links without any occupancy offset. All runs
+stopped at the scripted tick limit of 2. Contested occupancy and
+virtual group spans and reactions remain open.
+
 ### Centroid self contribution across one enclosing boundary
 
 The three-byte neighbour trace at `091d901c` supplies the direct-member
@@ -433,3 +477,46 @@ prescribed whole-particle targets. The native live hierarchy's scheduling
 of successive boundaries remains open.
 [Handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#the-centroids-self-contribution-one-level-up)
 [Reproduction and trace digest](../../research/field/direct-placement/README.md#centroid-self-at-the-enclosing-frame)
+
+### Centroid self across live child publications
+
+A retained child frame runs the same two physical neighbour links
+as the three-byte trace. The three direct members have mass 2 each.
+The driver advances the child, reads its accepted local coordinates,
+and reduces the previous and completed poses in native FP32. At
+unit scale in matching axes the centre difference is the change in
+enclosing units. The child local origin remains `(0, 0, 0)`.
+[Native neighbour source](https://github.com/Human-Cognome-Project/human-cognome-project/blob/091d901c8005d801aa77fd1e15a3ec0d2eb2ba26/engine/docs/ORDERED-CODE-GEOMETRY.md#changing-targets-on-physical-neighbour-links)
+[One-boundary readback](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c33cc16fd2a21bb0aa80112ef216d5e2cf83f3c8/engine/docs/ORDERED-CODE-GEOMETRY.md#centroid-self-contribution-across-one-enclosing-boundary)
+
+The enclosing fixture retains the same centroid claim throughout.
+A prepared source replacement refreshes the radius-zero carrier
+for `x + Δmembers` before each tick. The other carrier supplies
+the whole target at X = 6. The native response ledger contains one
+row of weight 6 from each carrier, with divisor 12. The request is
+reconstructed from those rows and checked against the published pose
+after applying the retained position rounding rule. All coordinates
+below are X and displayed decimals are rounded.
+
+| Enclosing tick | Child publications read | Local centres before → after | Member shift | Enclosing start | Self target | Request → publication |
+| ---: | --- | --- | ---: | ---: | ---: | --- |
+| 1 | 0 → 1 | 0 → −0.083333254 | −0.083333254 | 4 | 3.916666746 | 4.958333492 → 4.958333969 |
+| 2 | 1 → 2 | −0.083333254 → −0.118055582 | −0.034722328 | 4.958333969 | 4.923611641 | 5.461805820 → 5.461805344 |
+| 3 | 2 → 2 | −0.118055582 → −0.118055582 | 0 | 5.461805344 | 5.461805344 | 5.730902672 → 5.730902672 |
+
+Enclosing tick 2 starts at the first publication and uses the
+second child displacement, about `−5/144` base unit. The driver
+holds the child at its second publication for tick 3. The enclosing
+centroid has already translated, but the two local member snapshots
+are identical and the self target equals the enclosing start.
+Only the supplied whole target moves it during that tick.
+
+Native CPU and RTX 3060 agreed on all three records. Both child
+transitions reproduced the physical-neighbour run. Enclosing tick 1
+reproduced the earlier replay's self target, request and publication.
+Both prepared fixtures stayed installed through their scripted
+stops at child tick 2 and enclosing tick 3. The experimental driver
+sequences one boundary with two Harness instances. Successive
+boundaries in the live composed hierarchy remain open.
+[Handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation)
+[Reproduction and trace digest](../../research/field/direct-placement/README.md#live-centroid-self)

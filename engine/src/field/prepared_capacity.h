@@ -87,7 +87,7 @@ enum class PreparedHierarchyMode {
   ExpressedTree, ScopedNibbleBootstrap, ScopedEndpointBootstrap, ScopedCatalogue,
   CrossLanguageCatalogue, IndependentFields
 };
-enum class PreparedMotion { ForceVelocity, DirectTarget };
+enum class PreparedMotion { ForceVelocity, DirectTarget, PhysicalNeighbourTargets };
 
 // Checked logical limits and current numerical layout arithmetic only. Does
 // not allocate backing, bind kernels, or certify scratch for a future batch.
@@ -104,7 +104,8 @@ class PreparedCapacity {
   PreparedHierarchyMode hierarchy_mode() const { return hierarchy_; }
   PreparedMotion motion() const { return motion_; }
   bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }
-  bool direct_targets() const { return motion_ == PreparedMotion::DirectTarget; }
+  bool direct_targets() const { return motion_ == PreparedMotion::DirectTarget || physical_neighbour_targets(); }
+  bool physical_neighbour_targets() const { return motion_ == PreparedMotion::PhysicalNeighbourTargets; }
   bool owned_positions() const { return owned_positions_; }
   bool scoped_rows() const {
     return hierarchy_ != PreparedHierarchyMode::ExpressedTree && !independent_fields();

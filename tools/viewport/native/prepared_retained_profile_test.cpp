@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <tuple>
@@ -596,6 +597,253 @@ void composed_organizers() {
   std::cout << "PASS: composed opening, selective frames, exact upper shares and stable refold\n";
 }
 
+void composed_boundaries(bool cuda) {
+  using namespace assembly;
+  using warm::OccurrenceId;
+  using viewport::Json;
+  using XYZ = field::FrameAnchor;
+  const auto owner = warm::new_uuid(), epoch = warm::new_uuid();
+  warm::Bundle recipe;
+  recipe.ref = {warm::new_uuid(),warm::new_uuid()};
+  recipe.owner = recipe.creator = owner;
+  recipe.recipe_version = 3;
+  recipe.nodes = {{-1,warm::ScaleRole::Root,1.}};
+  const auto define = [&](std::uint64_t mass, std::vector<warm::Parent> members = {}) {
+    const auto object = letter_fixture::object(letter_fixture::floor_address(3100+recipe.tools.size()));
+    recipe.tools.push_back({{object,warm::new_uuid()},epoch,"composed-boundary-observation",
+                            {},mass,{},{},owner});
+    recipe.tools.back().parents.assign(members.begin(),members.end());
+    return recipe.tools.back().ref;
+  };
+  const auto byte0 = define(2), byte1 = define(2), byte2 = define(2);
+  const std::vector<warm::Parent> bytes{{byte0,0,{},2},{byte1,1,{},2},{byte2,2,{},2}};
+  const auto whole_a = define(1), whole_p = define(1);
+  const auto tile_a = define(6,bytes);
+  recipe.tools.back().member_of = {whole_a};
+  const auto tile_b = define(6,bytes);
+  const auto parent = define(12,{{tile_a,0,{},6},{tile_b,1,{},6}});
+  recipe.tools.back().member_of = {whole_p};
+  const auto point_a = define(6);
+  recipe.tools.back().member_of = {whole_a};
+  const auto point_p = define(12);
+  recipe.tools.back().member_of = {whole_p};
+  recipe.focal_fields = {{warm::FieldKind::Membership,whole_p.object}};
+  const OccurrenceId p{7,{}}, a{7,{0}}, b{7,{1}}, a0{7,{0,0}}, a1{7,{0,1}}, a2{7,{0,2}};
+  const OccurrenceId outer_a{8,{}}, outer_p{9,{}};
+  recipe.structural_occurrences = {{p,parent.object,0},{a,tile_a.object,0},{b,tile_b.object,0},
+      {a0,byte0.object,0},{a1,byte1.object,0},{a2,byte2.object,0},
+      {{7,{1,0}},byte0.object,0},{{7,{1,1}},byte1.object,0},{{7,{1,2}},byte2.object,0},
+      {outer_a,point_a.object,0},{outer_p,point_p.object,0}};
+  recipe.selections = {{7,warm::Exposure::Parts,{p,a,a0,a1,a2,b}},
+      {8,warm::Exposure::Aggregate,{}},{9,warm::Exposure::Aggregate,{}}};
+  const auto source = std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  auto request = viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
+      field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+  // Reuse the held-child pose with both equal-mass tiles initially centred at A's accepted start.
+  constexpr float start_a = 5.4618053436279296875f;
+  const std::map<OccurrenceId,double> start{{p,0},{a,start_a},{b,start_a},
+      {a0,float(start_a-2.875)},{a1,float(start_a-0.2916666865348816)},{a2,float(start_a+2.8125)},
+      {outer_a,12-start_a},{outer_p,-2}};
+  auto &restart = request.restart.emplace();
+  for (const auto &body : request.bindings.bodies) {
+    const auto &id = body.occurrence.source;
+    check(request.bindings.layout.at(body.node).units == 1, "boundary readback requires unit-scale connectors");
+    restart.positions.push_back({id,body.definition,1.,{start.at(id),0.,0.}});
+  }
+  check(restart.positions.size() == start.size(), "composed startup lost a selected occurrence");
+
+  engine::InstanceSettings settings;
+  settings.read_environment = false;
+  settings.cpu_threads = 2;
+  settings.cuda = cuda;
+  ActiveSession session(settings);
+  check(session.on_cuda() == cuda, "requested native backend is unavailable");
+  const auto opened = session.submit_prepared(std::move(request),owner);
+  if (!opened.handle)
+    throw std::runtime_error("composed boundary admission refused, plan " +
+        std::to_string(int(opened.preparation_status)) + ", publication " +
+        std::to_string(int(opened.publication.status)) + ", budget " + field::budget_name(opened.failure.budget));
+  const auto handle = *opened.handle;
+  const auto observe = [&] {
+    auto state = viewport::observe(session,owner,handle,{},viewport::ResponseRequest{1000000});
+    check(state.response_trace.at("status") == "ok" && state.report.numerical_profile.retained_float(),
+          "composed response extraction did not observe a completed retained pose");
+    return state;
+  };
+  const auto claim = [&](const viewport::CompletedState &state, const OccurrenceId &id) {
+    const auto key = occurrence_text({handle.study,id},3);
+    const auto &bodies = state.report.prepared.particles;
+    const auto it = std::find_if(bodies.begin(),bodies.end(),[&](const auto &body) {
+      return std::string_view(body.occurrence.id) == key;
+    });
+    check(it != bodies.end(), "composed boundary lost an occurrence");
+    return state.body_records.at(it-bodies.begin());
+  };
+  const auto position = [&](const viewport::CompletedState &state, const OccurrenceId &id) {
+    const auto slot = claim(state,id).record;
+    XYZ xyz{};
+    for (int axis = 0; axis < 3; ++axis)
+      xyz[axis] = state.report.particle_value(axis*state.report.prepared.capacity+slot);
+    return xyz;
+  };
+  const auto minus = [](const XYZ &x, const XYZ &y) {
+    return XYZ{x[0]-y[0],x[1]-y[1],x[2]-y[2]};
+  };
+  auto previous = observe();
+  for (const auto &[id,x] : start)
+    check(position(previous,id) == XYZ{x,0,0}, "composed startup changed the supplied pose");
+  const std::map<OccurrenceId,std::uint64_t> masses{{p,12},{a,6},{b,6},{a0,2},{a1,2},{a2,2},
+      {outer_a,6},{outer_p,12}};
+  for (const auto &[id,mass] : masses) {
+    const auto record = claim(previous,id).record;
+    const auto &bodies = previous.report.prepared.particles;
+    const auto it = std::find_if(bodies.begin(),bodies.end(),[&](const auto &body) {
+      return body.occurrence.slot == record;
+    });
+    check(it != bodies.end() && it->exact_mass == mass, "composed fixture lost an exact source mass");
+  }
+  Json ticks = Json::array();
+  field::Parameters64 params;
+  params.dt = 1e-6;
+  for (std::uint64_t tick = 1; tick <= 3; ++tick) {
+    const auto result = session.tick_prepared(handle,owner,params);
+    check(result.status == field::TickStatus::Ok && result.completed_ticks == tick &&
+              result.positions && !result.positions->invalid,
+          "composed boundary failed to publish a valid tick");
+    auto current = observe();
+    check(current.tick == tick && previous.tick + 1 == tick &&
+              current.prepared_generation == previous.prepared_generation,
+          "composed boundary changed study generation or missed a publication");
+    const auto boundary = [&](const OccurrenceId &receiver,const std::vector<OccurrenceId> &members,
+                              const XYZ &outer_before,const XYZ &outer_after,std::uint64_t member_mass) {
+      const auto read_local = [&](const viewport::CompletedState &state) {
+        const auto origin = position(state,receiver);
+        std::vector<XYZ> local;
+        XYZ centre{};
+        for (const auto &member : members) {
+          local.push_back(minus(position(state,member),origin));
+          for (int axis = 0; axis < 3; ++axis)
+            centre[axis] += local.back()[axis] / members.size();
+        }
+        return std::make_pair(local,centre);
+      };
+      const auto [before,centre_before] = read_local(previous);
+      const auto [after,centre_after] = read_local(current);
+      const auto delta = minus(centre_after,centre_before);
+      const auto body = claim(previous,receiver);
+      check(field::detail::same_handle(body,claim(current,receiver)), "tick replaced an organizer claim");
+      const auto x = position(previous,receiver);
+      const auto &trace = previous.response_trace;
+      Json rows = Json::array();
+      std::array<float,3> sum{};
+      std::uint64_t weight = 0, preferred = 0;
+      for (const auto &row : trace.at("rows")) {
+        if (row.at("body").at("record") != body.record) continue;
+        const auto packet_id = row.at("parent");
+        const auto &packets = trace.at("packets");
+        const auto packet = std::find_if(packets.begin(),packets.end(),[&](const auto &item) {
+          return item.at("slot") == packet_id;
+        });
+        check(packet != packets.end(), "response packet is missing");
+        const auto node = std::find_if(previous.comparisons.begin(),previous.comparisons.end(),
+            [&](const auto &n) { return packet->at("comparison") == std::to_string(n.comparison); });
+        check(node != previous.comparisons.end(), "response comparison is missing");
+        const auto &groups = previous.report.prepared.groups;
+        const auto &group = groups.at(node->field.record);
+        const auto share = std::stoull(row.at("numerator").get<std::string>());
+        const auto d = row.at("delta").get<XYZ>();
+        XYZ selected{};
+        for (int axis = 0; axis < 3; ++axis) {
+          selected[axis] = previous.report.group_value(axis*groups.size()+node->field.record);
+          check(float(selected[axis])-float(x[axis]) == d[axis], "response did not read the prior selected packet");
+          sum[axis] += float(share)*float(d[axis]);
+        }
+        if (row.at("kind") == "preferred_point") {
+          check(share == member_mass && row.at("source_mass") == member_mass,
+                "native organizer lost its one full-mass member row");
+          ++preferred;
+        }
+        weight += share;
+        rows.push_back({{"kind",row.at("kind")},{"field",group.value},{"use",group.use},
+            {"weight",share},{"source_mass",row.at("source_mass")},
+            {"packet_in_enclosing",minus(selected,outer_before)},{"offset",d}});
+      }
+      check(preferred == 1 && weight > member_mass, "native boundary is missing a preferred or other target");
+      const auto carry = minus(outer_after,outer_before);
+      const auto publication = position(current,receiver);
+      XYZ requested{};
+      for (int axis = 0; axis < 3; ++axis) {
+        float value = float(x[axis]) + (sum[axis]/float(weight) + float(carry[axis]));
+        requested[axis] = value;
+        std::uint32_t bits;
+        std::memcpy(&bits,&value,sizeof(bits));
+        bits = (bits + ((bits >> 1) & 1U)) & 0xfffffffeU;
+        std::memcpy(&value,&bits,sizeof(bits));
+        check(publication[axis] == value, "selected packets and accepted outer carry did not reproduce publication");
+      }
+      return Json{{"selected_packet_tick",previous.tick},{"receiving_tick",tick},
+          {"member_positions_before",before},{"member_positions_after",after},
+          {"member_centre_before",centre_before},{"member_centre_after",centre_after},
+          {"member_change_in_enclosing_units",delta},{"connector_scale",1},
+          {"enclosing_start",minus(x,outer_before)},{"rows",rows},{"weight",weight},
+          {"accepted_outer_carry",carry},{"requested_in_study",requested},
+          {"published_in_study",publication},{"published_in_enclosing",minus(publication,outer_after)}};
+    };
+    ticks.push_back({{"tick",tick},
+        {"parent",boundary(p,{a,b},{},{},12)},
+        {"tile_a",boundary(a,{a0,a1,a2},position(previous,p),position(current,p),6)},
+        {"tile_b_enclosing_before",minus(position(previous,b),position(previous,p))},
+        {"tile_b_enclosing_after",minus(position(current,b),position(current,p))}});
+    previous = std::move(current);
+  }
+  const auto pa = position(previous,a), pb = position(previous,b), pp = position(previous,p);
+  const auto point = position(previous,a2);
+  const auto a_local = minus(point,pa), a_to_p = minus(pa,pp), b_to_p = minus(pb,pp);
+  const auto &responses = previous.response_trace.at("rows");
+  const auto p_record = claim(previous,p).record;
+  const auto parent_target = std::find_if(responses.begin(),responses.end(),[&](const auto &row) {
+    return row.at("body").at("record") == p_record && row.at("kind") == "preferred_point";
+  });
+  check(parent_target != responses.end(), "same-pose parent packet is unavailable");
+  const auto member_offset = [&](const OccurrenceId &id) {
+    const auto record = claim(previous,id).record;
+    const auto found = std::find_if(responses.begin(),responses.end(),[&](const auto &row) {
+      return row.at("body").at("record") == record && row.at("kind") == "local" &&
+          row.at("parent") == parent_target->at("parent");
+    });
+    check(found != responses.end(), "same-pose sibling did not read the shared packet");
+    return found->at("delta").get<XYZ>();
+  };
+  const auto native_a_from_b = minus(member_offset(b),member_offset(a));
+  XYZ in_parent{}, in_b{}, back_in_a{};
+  for (int axis = 0; axis < 3; ++axis) {
+    in_parent[axis] = float(a_to_p[axis]) + float(a_local[axis]);
+    in_b[axis] = float(in_parent[axis]) - float(b_to_p[axis]);
+    back_in_a[axis] = (float(b_to_p[axis]) + float(in_b[axis])) - float(a_to_p[axis]);
+  }
+  check(in_b == minus(point,pb) && back_in_a == a_local, "sibling read through the shared parent lost retained coordinates");
+  for (int axis = 0; axis < 3; ++axis)
+    check(float(a_local[axis]) + float(native_a_from_b[axis]) == in_b[axis],
+          "sibling conversion differs from the two native offsets to the shared packet");
+  // Translate this completed pose as a readback control using one representable base unit.
+  const auto translated = [](const XYZ &x) { return XYZ{float(x[0]+1),x[1],x[2]}; };
+  check(minus(translated(pa),translated(pp)) == a_to_p && minus(translated(pb),translated(pp)) == b_to_p,
+        "rigid translation changed a tile connector");
+  for (const auto &id : {a0,a1,a2}) {
+    const auto byte = position(previous,id);
+    check(minus(translated(byte),translated(pa)) == minus(byte,pa),
+          "rigid translation changed a byte's local position");
+  }
+  Json out = {{"backend",previous.backend},{"ticks",ticks},
+      {"sibling_read",{{"tick",previous.tick},{"source_path",a2.path},{"destination_path",b.path},
+          {"entry",a.entry},{"a_to_parent",a_to_p},{"b_to_parent",b_to_p},
+          {"native_a_from_b",native_a_from_b},{"rigid_translation_control",{1,0,0}},
+          {"a_scale",1},{"b_scale",1},{"in_a",a_local},{"in_parent",in_parent},
+          {"in_b",in_b},{"back_in_a",back_in_a}}},
+      {"stop",{{"reason","scripted_tick_limit"},{"tick",previous.tick}}}};
+  std::cout << out.dump(2) << '\n';
+}
+
 void run(int workers, field::HostPath path) {
   using namespace assembly;
   retained_membership_fixture::Input input;
@@ -696,6 +944,12 @@ void run(int workers, field::HostPath path) {
 }
 int main(int argc, char **argv) {
   try {
+    if ((argc == 2 || argc == 3) && std::string_view(argv[1]) == "--composed-boundaries") {
+      const bool cuda = argc == 3 && std::string_view(argv[2]) == "--cuda";
+      check(argc == 2 || cuda, "expected --composed-boundaries [--cuda]");
+      composed_boundaries(cuda);
+      return 0;
+    }
     if (argc==2 && std::string_view(argv[1])=="--point-targets") {
       point_targets();
       invalid_point_target();
