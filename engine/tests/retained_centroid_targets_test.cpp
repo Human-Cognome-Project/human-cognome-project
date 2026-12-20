@@ -51,7 +51,9 @@ void check(bool ok, const char *message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-enum class Control { Independent, Carried, Contextual, Rounding, Sleeping, Nested, FrameAllocation, MemberSelf };
+enum class Control {
+  Independent, Carried, Contextual, Rounding, Sleeping, Nested, FrameAllocation, MemberSelf, SparseSelf
+};
 
 PreparedCapacity capacity(int fields, bool framed, int particles = 5,
                           std::uint64_t installed_scratch = 0) {
@@ -142,15 +144,17 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   const bool sleeping = mode == Control::Sleeping;
   const bool nested = mode == Control::Nested;
   const bool allocation = mode == Control::FrameAllocation;
-  const bool member_self = mode == Control::MemberSelf;
-  const int fields = contextual ? 4 : 2;
+  const bool sparse = mode == Control::SparseSelf;
+  const bool member_self = mode == Control::MemberSelf || sparse;
+  const int fields = sparse ? 3 : contextual ? 4 : 2;
   Harness h(runtime, capacity(fields, framed && !allocation, allocation ? 2263 : 5));
   std::vector<UpdateCommand> commands(4 + fields);
   std::array<PlacementIntrinsic, 4> bodies;
   double component = sleeping ? 0 : 2;
   if (mode == Control::Rounding) component = std::nextafter(2.f, 3.f);
   const std::array<FrameAnchor, 4> starts{{{member_self ? component : -component, 0, 0}, {component, 0, 0},
-                                            {0, 0, 0}, {2 * enclosure, 0, 0}}};
+                                            {sparse ? enclosure : 0, 0, 0},
+                                            {sparse ? component : 2 * enclosure, 0, 0}}};
   for (std::size_t i = 0; i < bodies.size(); ++i) {
     commands[i].operation = UpdateOp::DefineParticle;
     commands[i].address = int(i);
@@ -180,8 +184,12 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   const auto member_shares = shares.size();
   give_share(organizer, enclosing_field, 0, 2);
   const auto anchor_row = shares.size();
-  give_share(anchor, enclosing_field, 0, 2);
+  if (!sparse) give_share(anchor, enclosing_field, 0, 2);
   const auto context_begin = shares.size();
+  if (sparse) {
+    give_share(left_member, 2, 0, 2);
+    give_share(anchor, 2, 0, 2);
+  }
   if (contextual) {
     give_share(left_member, 2, 0, 2);
     give_share(right_member, 3, 0, 2);
@@ -201,7 +209,7 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   nodes[enclosing_field].cohort_count = context_begin - member_shares;
   for (int i = 2; i < fields; ++i) {
     nodes[i].cohort_begin = context_begin + i - 2;
-    nodes[i].cohort_count = 1;
+    nodes[i].cohort_count = sparse ? 2 : 1;
   }
   std::array<LiveRefreshOrganizer, 2> bindings{{
       {member_field, UpdateRef::pending(organizer), 2, member_self},
@@ -209,9 +217,11 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   const std::array<LiveRefreshFrame, 3> frames{{
       nested ? LiveRefreshFrame{enclosing_field, member_shares} : LiveRefreshFrame{member_field, 0},
       {member_field, member_shares - 1}, {member_field, split ? 1u : 0u}}};
+  const LiveRefreshRecipient extra{enclosing_field, UpdateRef::pending(anchor), 2};
   const LiveRefreshSpec hierarchy{nodes.data(), nodes.size(), nullptr, 0, shares.data(), shares.size(),
                                   false, bindings.data(), nested ? 2u : 1u,
-                                  frames.data(), framed && !allocation ? (split ? 3u : 2u) : 0u};
+                                  frames.data(), framed && !allocation ? (split ? 3u : 2u) : 0u,
+                                  sparse ? &extra : nullptr, sparse ? 1u : 0u};
   if (split) {
     bindings[0].particle = UpdateRef::pending(left_member);
     const auto rejected = testing::TickExecutionAccess::admit(h, commands, bodies, starts, hierarchy, true);
@@ -231,7 +241,7 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   if (opened.status != UpdateStatus::Ok)
     throw std::runtime_error("centroid control bootstrap failed, status " +
         std::to_string(int(opened.status)) + ", budget " + budget_name(opened.failure.budget));
-  check(opened.responses == shares.size() + hierarchy.organizer_count,
+  check(opened.responses == shares.size() + hierarchy.organizer_count + hierarchy.recipient_count,
         "each preferred point must supply exactly one response");
   const auto &storage = h.prepared_storage();
   check(storage.live.edges == shares.size(), "target binding added a participation row");
@@ -314,7 +324,8 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
       const auto selected = 4 * packets.selectors[slot];
       for (int axis = 0; axis < 3; ++axis)
         trace.centres.at(field)[axis] = packets.slots32[(selected + axis) * pitch + slot];
-      check(packets.slots32[(selected + 3) * pitch + slot] == (field < 2 ? 4 : 2),
+      const auto expected_mass = sparse ? (field == enclosing_field ? 2 : 4) : (field < 2 ? 4 : 2);
+      check(packets.slots32[(selected + 3) * pitch + slot] == expected_mass,
             "preferred-point recipient changed represented mass");
       trace.publications.at(field) = packets.visits[pitch + slot];
     }
@@ -327,8 +338,9 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   for (std::size_t i = 0; i < inputs.responses; ++i) {
     if (inputs.identities[i] != records[organizer]) continue;
     const auto kind = LiveResponseKind(inputs.identities[3 * inputs.capacity + i]);
+    const bool eligible = !sparse || kind == LiveResponseKind::PreferredPoint;
     check(inputs.fractions[i] == 2 && inputs.fractions[inputs.capacity + i] == 2 &&
-        inputs.values[8 * inputs.capacity + i] == 1, "organizer input has the wrong weight or eligibility");
+        inputs.values[8 * inputs.capacity + i] == eligible, "organizer input has the wrong weight or eligibility");
     if (kind == LiveResponseKind::PreferredPoint) ++preferred_inputs;
     if (kind == LiveResponseKind::Local) ++enclosing_inputs;
   }
@@ -366,6 +378,33 @@ std::vector<Trace> control(engine::Runtime &runtime, Control mode, double enclos
   std::vector<Trace> trace{read()};
   check(trace.front().positions == starts && trace.front().centres[member_field][0] == (member_self ? 2 : 0) &&
         trace.front().centres[enclosing_field][0] == enclosure, "unexpected initial centres or positions");
+  if (sparse) {
+    // Only the anchor moves at first. Its field wakes the left member while
+    // the organizer and right member sleep. Growth gives fresh tick scratch.
+    const auto first = advance(opened.generation, 1);
+    check(first.positions[anchor][0] == 3 && first.centres[2][0] == 2.5,
+          "the context field did not wake the left member");
+    auto grown = testing::TickExecutionAccess::grow(h, capacity(fields, true, 6,
+        storage.capacity.limits()[Budget::ScratchBytes]));
+    const auto tick = grown->tick_prepared(opened.generation, {});
+    check(tick.status == TickStatus::Ok && tick.completed_ticks == 2 && tick.positions,
+          "partly sleeping cohort failed to tick after growth");
+    auto evaluated = testing::TickExecutionAccess::evaluated(*grown, *tick.positions);
+    std::sort(evaluated.begin(), evaluated.end());
+    std::vector<int> expected{records[left_member], records[anchor]};
+    std::sort(expected.begin(), expected.end());
+    check(evaluated == expected, "sparse control evaluated a sleeping body");
+    const auto &response = grown->inspect_live_responses(UINT64_MAX);
+    check(response.status == CascadeStatus::Ok, "missing sparse self readback");
+    for (std::size_t i = 0; i < response.responses; ++i) {
+      if (LiveResponseKind(response.identities[3 * response.capacity + i]) != LiveResponseKind::PreferredPoint)
+        continue;
+      check(response.identities[i] == records[organizer] && response.values[i] == 0.125,
+            "the member displacement lost the sleeping organizer or sibling after growth");
+      return {first};
+    }
+    throw std::runtime_error("missing sparse organizer response");
+  }
   if (member_self) {
     for (const auto x : {4., 5., 5.25}) {
       const auto &response = h.inspect_live_responses(UINT64_MAX);
@@ -508,6 +547,7 @@ int main(int argc, char **argv) {
     check(argc == 1 || settings.cuda, "expected --cuda or no arguments");
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    control(runtime, Control::SparseSelf, 4);
     control(runtime, Control::Independent, 8);
     const auto positive = control(runtime, Control::Carried, 8);
     check(positive == control(runtime, Control::Carried, 8, true),

@@ -168,6 +168,13 @@ members with their mass-2 organizer. Their absolute centre advances
 from 2 to 6, 7 and 7.25. Their local centre stays at 2, so the exact
 self weight of 2 contributes zero displacement to the divisor of 4.
 
+The sparse control grows the retained storage between two ticks.
+On tick 2 one member moves from 2 to 2.25 while its sibling stays at
+2 and the organizer stays at 4. Both sleeping records supply their
+accepted coordinates. With equal member masses the local centre
+changes from −2 to −1.875, giving a self offset of +0.125. The test
+checks the evaluated records as well as the organizer's native input.
+
 ```bash
 ctest --test-dir "$BUILD" -R '^(retained_centroid_targets_cpu|viewport_composed_(organizers|boundaries|member_self|restart_cover))$' --output-on-failure
 "$BUILD/viewport/viewport_prepared_retained_profile_test" --composed-member-self > "$EVIDENCE/member-self-cpu.json"

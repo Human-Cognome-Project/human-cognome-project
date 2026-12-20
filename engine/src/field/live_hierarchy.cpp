@@ -324,11 +324,35 @@ Stmt *member_self_row(IRBuilder &b, const Args &a, Stmt *kind, Stmt *node) {
       b.create_cmp_gt(read(b, a.cfg, cell(b, SelfOrganizer, node)), b.get_int32(0)));
 }
 
+// Candidate XYZ exists only for evaluated records. Sleeping records keep
+// their accepted coordinates, including on the first tick after growth.
+std::array<Stmt *, 3> poll_position(IRBuilder &b, const Args &a, Stmt *body,
+                                    ArgLoadStmt *accepted, ArgLoadStmt *position_work) {
+  std::array<Stmt *, 3> xyz{};
+  if (!position_work) {
+    for (int k = 0; k < 3; ++k)
+      xyz[k] = read(b, accepted, cell(b, kPosX + k, body));
+    return xyz;
+  }
+  std::array<AllocaStmt *, 3> position{};
+  for (auto &axis : position)
+    axis = b.create_local_var(PrimitiveType::f32);
+  auto *written = b.create_if(b.create_cmp_gt(read(b, position_work, cell(b, 0, body)), b.get_int32(0)));
+  for (bool candidate : {true, false}) {
+    auto guard = b.get_if_guard(written, candidate);
+    for (int k = 0; k < 3; ++k)
+      b.create_local_store(position[k], read(b, candidate ? a.bodies : accepted, cell(b, kPosX + k, body)));
+  }
+  for (int k = 0; k < 3; ++k)
+    xyz[k] = b.create_local_load(position[k]);
+  return xyz;
+}
+
 // Both poses belong to this tick transaction. Form the two local centres
 // before differencing. The admitted coordinates already use study units.
 void publish_member_displacement(IRBuilder &b, const Args &a, Stmt *node,
-                                 ArgLoadStmt *accepted, Stmt *mass, Stmt *advancing,
-                                 NativeSet particles) {
+                                 ArgLoadStmt *accepted, ArgLoadStmt *position_work,
+                                 Stmt *mass, Stmt *advancing, NativeSet particles) {
   auto *encoded = read(b, a.cfg, cell(b, SelfOrganizer, node));
   auto update = b.get_if_guard(b.create_if(b.create_logical_and(
       b.create_cmp_gt(encoded, b.get_int32(0)), advancing)), true);
@@ -336,12 +360,12 @@ void publish_member_displacement(IRBuilder &b, const Args &a, Stmt *node,
   auto *first = read(b, a.cfg, cell(b, SourceBegin, node));
   auto *end = b.create_add(first, read(b, a.cfg, cell(b, SourceCount, node)));
   auto *anchor_body = read(b, a.sources, cell(b, 0, first));
-  const auto local_centre = [&](ArgLoadStmt *pose) {
-    std::array<Stmt *, 3> origin{}, anchor{};
+  const auto local_centre = [&](ArgLoadStmt *work) {
+    const auto origin = poll_position(b, a, organizer, accepted, work);
+    auto anchor = poll_position(b, a, anchor_body, accepted, work);
     std::array<AllocaStmt *, 3> sum{};
     for (int axis = 0; axis < 3; ++axis) {
-      origin[axis] = read(b, pose, cell(b, kPosX + axis, organizer));
-      anchor[axis] = b.create_sub(read(b, pose, cell(b, kPosX + axis, anchor_body)), origin[axis]);
+      anchor[axis] = b.create_sub(anchor[axis], origin[axis]);
       sum[axis] = b.create_local_var(PrimitiveType::f32);
       b.create_local_store(sum[axis], b.get_float32(0));
     }
@@ -350,9 +374,10 @@ void publish_member_displacement(IRBuilder &b, const Args &a, Stmt *node,
       auto scope = b.get_loop_guard(rows);
       auto *row = b.get_loop_index(rows);
       auto *member = read(b, a.sources, cell(b, 0, row));
+      const auto xyz = poll_position(b, a, member, accepted, work);
       auto *weight = b.create_cast(read(b, a.ratios, cell(b, 0, row)), PrimitiveType::f32);
       for (int axis = 0; axis < 3; ++axis) {
-        auto *local = b.create_sub(read(b, pose, cell(b, kPosX + axis, member)), origin[axis]);
+        auto *local = b.create_sub(xyz[axis], origin[axis]);
         auto *weighted = b.create_mul(weight, b.create_sub(local, anchor[axis]));
         b.create_local_store(sum[axis], b.create_add(b.create_local_load(sum[axis]), weighted));
       }
@@ -361,7 +386,7 @@ void publish_member_displacement(IRBuilder &b, const Args &a, Stmt *node,
       anchor[axis] = b.create_add(anchor[axis], b.create_div(b.create_local_load(sum[axis]), mass));
     return anchor;
   };
-  const auto before = local_centre(accepted), after = local_centre(a.bodies);
+  const auto before = local_centre(nullptr), after = local_centre(position_work);
   Stmt *nonzero = b.get_int32(0);
   for (int axis = 0; axis < 3; ++axis) {
     auto *change = b.create_sub(after[axis], before[axis]);
@@ -1233,23 +1258,9 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       const auto from_body = [&](Stmt *source) {
         std::array<Stmt *, 4> value{};
         auto *body = read(b, a.sources, cell(b, 0, source));
-        if (accepted) {
-          std::array<AllocaStmt *, 3> position;
-          for (auto &axis : position)
-            axis = b.create_local_var(PrimitiveType::f32);
-          auto *written = b.create_if(read(b,position_work,cell(b,0,body)));
-          for (bool candidate : {true,false}) {
-            auto guard = b.get_if_guard(written,candidate);
-            for (int k = 0; k < 3; ++k)
-              b.create_local_store(position[k],read(b,candidate ? a.bodies : accepted,
-                                                   cell(b,kPosX+k,body)));
-          }
-          for (int k = 0; k < 3; ++k)
-            value[k] = b.create_local_load(position[k]);
-        } else {
-          for (int k = 0; k < 3; ++k)
-            value[k] = read(b, a.bodies, cell(b, kPosX + k, body));
-        }
+        const auto xyz = poll_position(b, a, body, accepted ? accepted : a.bodies, position_work);
+        for (int k = 0; k < 3; ++k)
+          value[k] = xyz[k];
         value[3] = direct_targets || !a.wide
             ? static_cast<Stmt *>(b.create_cast(read(b, a.ratios, cell(b, 0, source)), h.real_type()))
             : b.create_mul(
@@ -1327,7 +1338,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     }
     mark_nonfinite(b, a.stats, next[3], Errors, a.wide);
     if (member_self)
-      publish_member_displacement(b, a, node, accepted, next[3], advancing, particle_selection);
+      publish_member_displacement(b, a, node, accepted, position_work, next[3], advancing, particle_selection);
     if (physical_neighbours) {
       // A changed endpoint can change contact targets while its pair centroid
       // stays fixed. Each dirty physical link schedules both endpoints.
