@@ -118,13 +118,12 @@ function checkExposure(event, exposure) {
     return new Map(event.participation.filter(row => row.field_record === record)
       .map(row => [row.occurrence, row.exact_count]));
   };
-  for (const edge of event.participation) {
-    const field = fields.get(edge.field_record);
-    if (edge.occurrence === branch[1] && field.kind === 1 && !field.organizer) {
-      assert.equal(edge.ordinal, 1);
-      assert.equal(edge.exact_count, mass(2));
-    }
-  }
+  const ordered = event.participation.filter(row => {
+    const field = fields.get(row.field_record);
+    return row.occurrence === other && field.kind === 1 && field.object === object('Z2');
+  });
+  assert.deepEqual(ordered.map(row => [row.ordinal, row.exact_count]),
+    expanded ? [[0, mass(4)], [1, mass(4)]] : []);
   const preferred = new Map();
   if (expanded) {
     preferred.set(root, [[branch[1],0,mass(4)], [sibling,1,mass(4)]]);
@@ -132,17 +131,19 @@ function checkExposure(event, exposure) {
   }
   if (children) preferred.set(middle, [[branch[6],0,mass(1)], [secondLeaf,1,mass(1)]]);
   assert.deepEqual(preferredMembers(event), preferred);
-  assert.equal(fields.size, children ? 22 : expanded ? 21 : 3);
-  assert.equal(event.participation.length, children ? 32 : expanded ? 29 : 8);
-  for (const suffix of ['ZA', 'ZB'])
-    assert.deepEqual(group(suffix, 3), new Map(expanded ? [[middle, mass(2)]] : []));
-  assert.deepEqual(group('Z8', 1), new Map(expanded ? [[branch[1], mass(4)]] : []));
-  assert.deepEqual(group('Z8', 3), new Map(expanded ? [[branch[4], mass(2)]] : []));
+  assert.equal(fields.size, children ? 15 : expanded ? 14 : 2);
+  assert.equal(event.participation.length, children ? 36 : expanded ? 30 : 4);
+  const detail = children ? [[branch[6], mass(1)], [secondLeaf, mass(1)]] : [[middle, mass(2)]];
+  const active = [[other, mass(2)], ...detail];
+  assert.deepEqual(group('ZA', 3), new Map(expanded && !children ? active : []));
+  assert.deepEqual(group('Z9', 3), new Map(children ? active : []));
+  assert.deepEqual(group('ZB', 3), new Map(expanded ? active : []));
+  assert.deepEqual(group('Z8', 0), new Map([[other, mass(8)], ...(expanded ?
+    [[branch[1], mass(2)], [sibling, mass(4)], ...detail] : [[root, mass(8)]])]));
   const focus = event.observation.frame.focal_fields;
-  assert.deepEqual(focus.map(field => field.level_node), expanded ? [0, 1, 3, 5] : [0]);
-  assert(focus.every(field => field.value === object('Z8')));
-  assert.deepEqual(focus.map(field => field.mass), (expanded ? [16, 4, 2, 4] : [16])
-    .map(units => Math.fround(Number(mass(units)))));
+  assert.deepEqual(focus.map(field => field.level_node), [0]);
+  assert.equal(focus[0].value, object('Z8'));
+  assert.equal(focus[0].mass, Math.fround(Number(mass(16))));
 }
 for (const event of [created, firstTick, refused, folded, foldedTick, unchanged])
   checkExposure(event, 'folded');

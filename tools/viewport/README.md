@@ -238,10 +238,11 @@ the engine's legacy origin, expressed as negative reference. Last-tick
 advance conceptual level; compression/naming roles inherit it at 1:1. No raw
 SNode depth or unit-factor logarithm determines level.
 
-Composed focal fields carry `level_node`, the binding ID of their root or
-primary node. Two sibling primary nodes can share a depth and units while
-identifying distinct fields. The reader checks each focal identity using
-its kind, value and level node. Legacy snapshots use kind and value.
+Composed focal fields carry `level_node` as declaration provenance.
+The native study resolves a shared field across all levels by its kind,
+pinned object and declared use. Each occurrence-specific organizer keeps
+its own member packet. The snapshot reader also accepts older captures
+with separate level-qualified focal records.
 
 `native/snapshot.h` exposes a value writer and an owner-checked capture entry
 point. The trusted synchronous caller binds `CaptureContext` to its submitted

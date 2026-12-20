@@ -55,30 +55,26 @@ void composed_admission(const std::filesystem::path &path) {
     return Field{kind,shared+"00.00.00.00.Z"+suffix,level,{},std::move(owner)};
   };
   // Fixture ledger from the declared construction and membership pins.
-  // Upper membership credits the same-level organizer for its covered shares.
+  // The other entry stays folded. Its declared ordinals participate
+  // once in each field opened here, even for a pin used at two levels.
+  const Shares deep{{{folded,0},2*s},{{branch[6],0},s},{{second_leaf,0},s}};
   const std::map<Field,Shares> expected{
       {field(0,'1',0),{{{folded,0},8*s},{{expanded,0},8*s}}},
-      {field(0,'2',1),{{{branch[1],0},2*s}}},
-      {field(0,'4',1),{{{branch[3],0},2*s}}},
-      {field(0,'7',3),{{{branch[6],0},s},{{second_leaf,0},s}}},
-      {field(0,'2',5),{{{sibling,0},4*s}}},
+      {field(0,'2',1),{{{folded,0},8*s},{{branch[1],0},2*s},{{branch[3],0},2*s},{{sibling,0},4*s}}},
+      {field(0,'4',1),{{{folded,0},2*s},{{branch[3],0},2*s}}},
+      {field(0,'7',3),deep},
       {field(1,'2',0),{{{folded,0},4*s},{{folded,1},4*s},{{expanded,0},4*s},{{expanded,1},4*s}}},
-      {field(1,'3',1),{{{branch[1],1},2*s}}},
-      {field(1,'5',1),{{{branch[3],0},2*s}}},
-      {field(1,'3',5),{{{sibling,0},2*s},{{sibling,1},2*s}}},
+      {field(1,'5',1),{{{folded,0},2*s},{{branch[3],0},2*s}}},
       {field(1,'1',0,expanded),{{{branch[1],0},4*s},{{sibling,1},4*s}}},
       {field(1,'2',1,branch[1]),{{{branch[2],0},2*s}}},
       {field(1,'3',1,branch[2]),{{{branch[3],0},2*s}}},
       {field(1,'4',1,branch[3]),{{{branch[4],0},2*s}}},
       {field(1,'5',3,branch[4]),{{{branch[5],0},2*s}}},
       {field(1,'6',3,branch[5]),{{{branch[6],0},s},{{second_leaf,1},s}}},
-      {field(2,'8',0),{{{folded,0},8*s},{{expanded,0},8*s}}},
-      {field(2,'8',1),{{{branch[1],0},4*s}}},
-      {field(2,'8',3),{{{branch[4],0},2*s}}},
-      {field(2,'9',3),{{{branch[6],0},s},{{second_leaf,0},s}}},
-      {field(2,'A',3),{{{branch[5],0},2*s}}},
-      {field(2,'B',3),{{{branch[5],0},2*s}}},
-      {field(2,'8',5),{{{sibling,0},4*s}}}};
+      {field(2,'8',0),{{{folded,0},8*s},{{branch[1],0},2*s},{{sibling,0},4*s},
+                       {{branch[6],0},s},{{second_leaf,0},s}}},
+      {field(2,'9',3),deep},
+      {field(2,'B',3),deep}};
   const auto total=[](const Shares &rows) {
     std::uint64_t n=0;
     for (const auto &[key,count] : rows) n+=count;
@@ -98,9 +94,9 @@ void composed_admission(const std::filesystem::path &path) {
            "incorrect focal membership identity or mass");
       levels.push_back(level);
     }
-    need(levels==std::vector<int>{0,1,3,5} &&
+    need(levels==std::vector<int>{0} &&
          snapshot.at("bindings").at(1).at("level")==snapshot.at("bindings").at(5).at("level"),
-         "focus must distinguish sibling primary levels at the same depth");
+         "one focal comparison must cover the sibling primary levels");
     std::set<std::string> sources;
     for (const auto &row : event->at("source_occurrences")) {
       const auto id=row.at("id").get<std::string>();
@@ -175,7 +171,7 @@ void composed_admission(const std::filesystem::path &path) {
   for (std::size_t i=0;i<masses.size();++i)
     moved |= before.at("particles").at(i).at("position")!=after.at("particles").at(i).at("position");
   need(moved,"the composed tick did not publish a position change");
-  std::cout << "Verified composed open retry, 10 native records and 32 exact shares across 22 fields, "
+  std::cout << "Verified composed open retry, 10 native records and 36 exact shares across 15 fields, "
                "including six preferred points at ticks zero and one.\n";
 }
 bool positive(const Json &j) {

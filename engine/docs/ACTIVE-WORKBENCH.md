@@ -25,15 +25,31 @@ The [acquired control](../tests/composed_projection_fixture.h) publishes two
 identical non-text objects to Warm. It follows one through a six-ordinal path,
 partial and full expansion, and refolding while the other stays folded.
 
-Fresh v3 admission uses the retained CPU operator and independent native
-fields. The session builds the declared native nodes and validates their
-supplied units. Each field is qualified by the conceptual level that
-introduces its space binding. The native ledger records exact source shares,
-parent ordinals and membership counts. With the organizer bindings in #543, an
-active parent keeps its particle at zero residual mass and uses its declared
-receiving mass. Its occurrence-scoped field reduces the disclosed members.
-Compatible same-level membership fields can credit the organizer for the
-covered shares. [Organizer review](https://github.com/Human-Cognome-Project/human-cognome-project/pull/543) · [Branch exchange and restart](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511)
+### Shared fields in native admission and exchange
+
+The logical projection describes the available representations. Native
+admission resolves [one field per declared use across the study](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7891751792).
+The selected paths with represented mass expose their definitions and
+membership closures. A named construction role exposes its selected
+share. An ordinary stored slot needs an exposed child to open its parent
+comparison. The observer can follow a field without activating it.
+
+Admission visits each terminal occurrence or unexpanded ordinal once.
+For each exact share it walks the declaration path outward, crediting each
+active field once. Definition and construction roles use the declared
+representation. Membership shares follow their deepest exposed body,
+including when a folded path qualifies through its retained membership.
+Repeated ordinals retain their mass. A fully distributed organizer can
+still receive its whole-field comparison while its member reduction
+supplies the local self input and frame carry.
+
+An edit preserves the claims of other entries. The first primary use
+adds eligible rows from those entries, and the last close retires them.
+Capacity includes those rows in the batch for the edited entry. The
+[shared-field control](../../tools/viewport/native/prepared_retained_profile_test.cpp)
+checks the selected sources, receivers, folded-only tick and restart.
+The [readback](COMPOSED-BOUNDARY-READBACK.md#shared-field-control)
+records the CPU and CUDA results.
 
 ### Qualify the full retained catalogue through Warm v3
 

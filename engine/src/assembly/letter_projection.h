@@ -55,7 +55,7 @@ std::string occurrence_text(const warm::Uuid &study, const warm::OccurrenceId &s
 struct FieldKey {
   GroupKind kind;
   warm::ObjectKey object;
-  int level_node{-1};  // V3 qualifies fields by conceptual level.
+  int level_node{-1};  // V3 declaration provenance. Shared comparisons span levels.
   FieldUse use{FieldUse::Ordinary};
   // Within the immutable V3 projection, the owner of a preferred member field.
   std::optional<std::size_t> organizer{};

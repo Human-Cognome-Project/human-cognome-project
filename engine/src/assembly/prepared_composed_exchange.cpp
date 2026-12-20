@@ -361,7 +361,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       const auto at=std::find_if(field_sources_.begin(),field_sources_.end(),[&](const auto &candidate) {
         work.charge(1);
         const auto &a=candidate.field,&b=row.field;
-        return a.kind==b.kind && a.level_node==b.level_node && a.use==b.use &&
+        return a.kind==b.kind && a.use==b.use &&
             a.organizer==b.organizer && work.equal(a.object,b.object);
       });
       if (at!=field_sources_.end()) {
@@ -429,15 +429,14 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
         frames.push_back({field,cursor});
       contributions[cursor++]=row;
     };
-    // The native ledger retains unedited rows in their original order.
-    // New participation for this entry follows those survivors.
+    // A first or last primary use changes participation in other entries.
+    // Keep those entries' claims and rows wherever the field survives.
     std::uint64_t position=0;
     for (std::size_t i=0;i<s.live.edges;++i) {
       work.charge(1);
       const auto &edge=s.edges[i];
-      if (!old_selected[edge.first.record]) {
-        const auto field=field_indexes[edge.second.record];
-        require_mapping(field>=0);
+      const auto field=field_indexes[edge.second.record];
+      if (!old_selected[edge.first.record] && field>=0) {
         const auto body=spec.frame_count ? old_body_indexes[edge.first.record] : 0;
         append(field,{UpdateRef::existing(edge.first),{generation_,i,edge.ordinal},-1},body);
         ++position;
@@ -455,7 +454,8 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       auto command=plan.commands()[i];
       const auto body=std::size_t(command.first.command),field=std::size_t(command.second.command)-P;
       require_mapping(command.operation==UpdateOp::InsertParticipation);
-      if (plan.occurrences()[body].occurrence.entry!=request.entry) continue;
+      if (plan.occurrences()[body].occurrence.entry!=request.entry && field_refs[field].command<0)
+        continue;
       command.first=body_refs[body];
       command.second=field_refs[field];
       command.position=position++;
