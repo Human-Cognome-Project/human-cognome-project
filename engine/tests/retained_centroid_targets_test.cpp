@@ -77,6 +77,82 @@ PreparedCapacity capacity(int fields, bool framed, int particles = 5,
   return PreparedCapacity(limits, profile, hierarchy, motion, true);
 }
 
+// P carries C. G pulls C, and T pulls both P and G. The second tick's
+// member displacement cancels T exactly while P's absolute inputs hold.
+using ExpirationTrace = std::array<std::array<double, 4>, 3>;
+ExpirationTrace self_expiration(engine::Runtime &runtime, TickMode mode) {
+  constexpr int P = 0, C = 1, G = 2, T = 3;
+  Harness h(runtime, capacity(4, true));
+  h.set_tick_mode(mode);
+  const std::array<FrameAnchor, 4> starts{{{0,0,0}, {3,0,0}, {-9,0,0}, {9,0,0}}};
+  std::array<PlacementIntrinsic, 4> bodies{};
+  std::array<LiveRefreshNode, 4> nodes{};
+  std::array<LiveRefreshContribution, 4> shares{};
+  std::vector<UpdateCommand> commands(12);
+  for (int i = 0; i < 4; ++i) {
+    commands[i].operation = UpdateOp::DefineParticle;
+    commands[i].address = i;
+    commands[i].exact_mass = 2;
+    bodies[i] = {std::size_t(i), std::size_t(i), 2, 0, {}};
+    commands[4+i].operation = UpdateOp::DefineField;
+    commands[4+i].address = i;
+    auto &edge = commands[8+i];
+    edge.operation = UpdateOp::InsertParticipation;
+    edge.first = UpdateRef::pending(i);
+    edge.second = UpdateRef::pending(4+i);
+    edge.position = i;
+    edge.exact_count = 2;
+    edge.share = 1;
+    shares[i] = {edge.first, {}, 8+i};
+    auto &node = nodes[i];
+    node.field_command = 4+i;
+    node.comparison = i+1;
+    node.cohort_begin = i;
+    node.cohort_count = 1;
+    node.retained_fraction_bits = 23;
+    node.calculation = node.storage = Real::F32;
+  }
+  const LiveRefreshOrganizer organizer{C, UpdateRef::pending(P), 2, true};
+  const LiveRefreshFrame frame{C, C};
+  const LiveRefreshRecipient recipients[] = {
+      {G, UpdateRef::pending(C), 2}, {T, UpdateRef::pending(P), 2}, {T, UpdateRef::pending(G), 2}};
+  const LiveRefreshSpec hierarchy{nodes.data(), nodes.size(), nullptr, 0, shares.data(), shares.size(),
+                                  false, &organizer, 1, &frame, 1, recipients, 3};
+  const auto opened = testing::TickExecutionAccess::admit(h, commands, bodies, starts, hierarchy, true);
+  check(opened.status == UpdateStatus::Ok && opened.responses == 8, "self expiration admission failed");
+  std::array<int, 4> records{};
+  for (const auto &handle : h.prepared_storage().particle_headers)
+    if (handle.record >= 0) records.at(handle.address) = handle.record;
+
+  ExpirationTrace trace{};
+  const std::array<double, 3> expected_self{0, -6, 0}, expected_target{9, 6, 6};
+  for (std::size_t step = 0; step < trace.size(); ++step) {
+    const auto &inputs = h.inspect_live_responses(UINT64_MAX);
+    check(inputs.status == CascadeStatus::Ok, "missing expiration inputs");
+    int local = 0, self = 0, context = 0;
+    for (std::size_t i = 0; i < inputs.responses; ++i) {
+      if (inputs.identities[i] != records[P]) continue;
+      check(inputs.fractions[i] == 2 && inputs.fractions[inputs.capacity+i] == 2,
+            "unexpected organizer weight during cancellation");
+      const auto kind = LiveResponseKind(inputs.identities[3*inputs.capacity+i]);
+      if (kind == LiveResponseKind::Local && inputs.values[i] == 0) ++local;
+      if (kind == LiveResponseKind::PreferredPoint && inputs.values[i] == expected_self[step]) ++self;
+      if (kind == LiveResponseKind::ContextualTarget && inputs.values[i] == expected_target[step]) ++context;
+    }
+    check(local == 1 && self == 1 && context == 1, "unexpected offsets before organizer tick");
+    const auto tick = h.tick_prepared(opened.generation, {});
+    check(tick.status == TickStatus::Ok && tick.completed_ticks == step+1 && tick.positions &&
+              !tick.positions->invalid, "self expiration tick failed");
+    h.inspect_prepared();
+    auto &x = trace[step];
+    for (std::size_t i = 0; i < records.size(); ++i)
+      x[i] = h.supplied_position(0, records[i]);
+    std::cout << "expiration_mode=" << (mode == TickMode::Selective ? "selective" : "all_loaded")
+              << " tick=" << step+1 << " x=(" << x[P] << ',' << x[C] << ',' << x[G] << ',' << x[T] << ")\n";
+  }
+  return trace;
+}
+
 struct Trace {
   std::array<FrameAnchor, 4> positions;
   std::array<FrameAnchor, 4> centres;
@@ -547,6 +623,11 @@ int main(int argc, char **argv) {
     check(argc == 1 || settings.cuda, "expected --cuda or no arguments");
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    const auto reference = self_expiration(runtime, TickMode::AllLoaded);
+    check(reference == ExpirationTrace{{{3, 0, 0, 9}, {3, 0, 4.5, 9}, {5, 4.25, 6.75, 9}}},
+          "unexpected all-loaded cancellation trajectory");
+    check(self_expiration(runtime, TickMode::Selective) == reference,
+          "selective execution missed the expiration of a cancelling self input");
     control(runtime, Control::SparseSelf, 4);
     control(runtime, Control::Independent, 8);
     const auto positive = control(runtime, Control::Carried, 8);

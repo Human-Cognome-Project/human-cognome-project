@@ -387,14 +387,19 @@ void publish_member_displacement(IRBuilder &b, const Args &a, Stmt *node,
     return anchor;
   };
   const auto before = local_centre(nullptr), after = local_centre(position_work);
-  Stmt *nonzero = b.get_int32(0);
+  Stmt *needs_wake = b.get_int32(0);
   for (int axis = 0; axis < 3; ++axis) {
     auto *change = b.create_sub(after[axis], before[axis]);
     mark_nonfinite(b, a.stats, change, Errors, false);
-    write(b, a.old, cell(b, member_displacement_begin + axis, node), change);
-    nonzero = b.create_logical_or(nonzero, b.create_cmp_ne(change, b.get_float32(0)));
+    const auto slot = cell(b, member_displacement_begin + axis, node);
+    // Expiring a displacement can end a cancellation even when the
+    // organizer and its absolute member packet both held this tick.
+    auto *consumed = read(b, a.old, slot);
+    needs_wake = b.create_logical_or(needs_wake, b.create_cmp_ne(consumed, b.get_float32(0)));
+    needs_wake = b.create_logical_or(needs_wake, b.create_cmp_ne(change, b.get_float32(0)));
+    write(b, a.old, slot, change);
   }
-  auto wake = b.get_if_guard(b.create_if(nonzero), true);
+  auto wake = b.get_if_guard(b.create_if(needs_wake), true);
   particles.activate(b, organizer);
 }
 

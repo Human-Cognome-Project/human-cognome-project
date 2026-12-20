@@ -149,7 +149,10 @@ exact receiving weights as the preceding probe. It checks the native
 rows against the direct members' actual accepted positions. P's two
 rows each have weight 12. A's three rows each have weight 6. The
 trace reports each selected point, row weight, carry and rounded
-position. All coordinates below show X.
+position. Both tiles use one addressing level. This checks nested
+frame carry. Shared fields across zooms and their first and last
+primary uses remain separate [study controls](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476).
+All coordinates below show X.
 
 | Receiver | Source poses | Receiving tick | Self offset | Divisor | Parent carry | Published position |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -175,8 +178,26 @@ accepted coordinates. With equal member masses the local centre
 changes from −2 to −1.875, giving a self offset of +0.125. The test
 checks the evaluated records as well as the organizer's native input.
 
+The [expiration control](https://github.com/Human-Cognome-Project/human-cognome-project/pull/581#issuecomment-7890798849)
+starts four equal masses at X = (0, 3, −9, 9). P carries C, G pulls C,
+and T pulls P and G. Each of P's three rows has weight 2. Selective
+and `AllLoaded` execution gave the same poses on CPU and CUDA.
+
+| Advancing tick | P offsets (local, self, T) | Accepted X (P, C, G, T) |
+| ---: | --- | --- |
+| 1 | 0, 0, +9 | 3, 0, 0, 9 |
+| 2 | 0, −6, +6 | 3, 0, 4.5, 9 |
+| 3 | 0, 0, +6 | 5, 4.25, 6.75, 9 |
+
+On tick 2 the offsets cancel. P and C hold, so the next self input
+is zero and P's absolute packets stay unchanged. Expiring the −6
+wakes P for tick 3. P advances by 2 × 6 / 6 = 2 and C receives that
+carry once. Before the fix, selective execution on `960719a3` left
+P at 3 and C at 2.25.
+
 ```bash
 ctest --test-dir "$BUILD" -R '^(retained_centroid_targets_cpu|viewport_composed_(organizers|boundaries|member_self|restart_cover))$' --output-on-failure
+"$BUILD/retained_centroid_targets_test" --cuda > "$EVIDENCE/retained-centroid-targets-cuda.log"
 "$BUILD/viewport/viewport_prepared_retained_profile_test" --composed-member-self > "$EVIDENCE/member-self-cpu.json"
 "$BUILD/viewport/viewport_prepared_retained_profile_test" --composed-member-self --cuda > "$EVIDENCE/member-self-cuda.json"
 diff -u <(jq -S 'del(.backend)' "$EVIDENCE/member-self-cpu.json") \
