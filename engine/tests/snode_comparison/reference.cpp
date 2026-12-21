@@ -46,8 +46,15 @@ Trace reference(const Input &input, const Schedule &schedule) {
   auto owner = input.bundle.owner;
   auto source = std::make_shared<const assembly::ActiveAssembly>(
       assembly::ActiveAssembly::assemble(input.bundle,owner,false));
+#ifdef HCP_CONTACT_REFERENCE
+  auto request = viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
+      field::PreparedMotion::ComposedNeighbourTargets,field::NumericalProfile::retained(),
+      {},nullptr,true,input.spans);
+#else
+  require(input.spans.empty(),"contact case requires #584 reference");
   auto request = viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
       field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+#endif
   auto &bindings = request.bindings;
   auto &restart = request.restart.emplace();
   for (const auto &body : bindings.bodies) {
@@ -61,13 +68,19 @@ Trace reference(const Input &input, const Schedule &schedule) {
   engine::Runtime runtime(settings);
   require(!runtime.on_cuda() && runtime.cpu_threads()==schedule.threads,"reference CPU");
   // The main-branch session API has no tick mode switch. Use its prepared
-  // owner directly with the same single declared space and owned XYZ.
+  // owner directly with the same declared spaces and owned XYZ.
   engine::SNodeTreeOwner layout;
   layout.program = &runtime.program();
   auto root = std::make_unique<SNode>(0,SNodeType::root);
-  require(bindings.layout.size()==1 && bindings.layout.front().units==1,"single unit space");
+  std::vector<SNode *> spaces{root.get()};
   bindings.layout.front().node.layout = root.get();
-  root->insert_children(SNodeType::place).dt = PrimitiveType::i32;
+  for (std::size_t i=1;i<bindings.layout.size();++i) {
+    auto &node=bindings.layout[i].node;
+    spaces.push_back(&spaces.at(node.parent)->dense(Axis(0),1));
+    node.layout=spaces.back();
+  }
+  for (auto *space:spaces)
+    if (space->ch.empty()) space->insert_children(SNodeType::place).dt = PrimitiveType::i32;
   layout.node = layout.program->add_snode_tree(std::move(root),false);
   auto &cap = request.capacity;
   field::Harness h(runtime,field::PreparedCapacity(cap.limits(),cap.profile(),cap.hierarchy_mode(),cap.motion(),true),request.path);
@@ -117,6 +130,13 @@ Trace reference(const Input &input, const Schedule &schedule) {
       auto slot = node.field.record;
       auto &g = state.report.prepared.groups.at(slot);
       auto key = g.organizer.empty() ? g.value : "members/"+name(paths.at(g.organizer));
+      if (g.organizer.empty() && g.kind==assembly::GroupKind::ParentValue) key="ordinal/"+key;
+#ifdef HCP_CONTACT_REFERENCE
+      if (g.kind==assembly::GroupKind::PhysicalNeighbour) {
+        auto split=g.value.find(" / ");
+        key="pair/"+name(paths.at(g.value.substr(0,split)))+"/to/"+name(paths.at(g.value.substr(split+3)));
+      }
+#endif
       require(field::detail::same_handle(field_claims.emplace(key,node.field).first->second,node.field),"field reuse");
       fields.emplace(slot,key);
       auto &point = out.fields[key];
@@ -125,15 +145,35 @@ Trace reference(const Input &input, const Schedule &schedule) {
       for (auto &p : trace.at("packets"))
         if (p.at("comparison")==std::to_string(node.comparison)) packets.emplace(p.at("slot").get<int>(),key);
     }
-    for (const auto &edge : state.report.prepared.participation)
-      out.fields.at(fields.at(edge.group)).sources[bodies.at(edge.slot)] += edge.exact_count;
+    for (const auto &edge : state.report.prepared.participation) {
+      auto &point=out.fields.at(fields.at(edge.group));
+      point.sources[bodies.at(edge.slot)] += edge.exact_count;
+      point.ordered.emplace_back(bodies.at(edge.slot),edge.ordinal,edge.exact_count);
+    }
     for (auto &row : trace.at("rows")) {
-      auto &body = out.bodies.at(bodies.at(row.at("body").at("record").get<int>()));
+      const auto &id=bodies.at(row.at("body").at("record").get<int>());
+      auto &body = out.bodies.at(id);
       body.rows.push_back({packets.at(row.at("parent").get<int>()),
           std::stoull(row.at("numerator").get<std::string>()),
           std::stoull(row.at("denominator").get<std::string>()),
           row.at("delta").get<XYZ>(), row.at("kind")=="preferred_point"});
+      auto &r=body.rows.back();
+      r.contextual=!r.self && !out.fields.at(r.field).sources.count(id);
+      if (r.field.find("pair/")==0) r.pair_target=row.at("packet_target").get<XYZ>();
+      body.divisor+=float(r.numerator);
     }
+#ifdef HCP_CONTACT_REFERENCE
+    // Independent fixture oracle. Only folded B has partial readings.
+    for (auto &[id,body]:out.bodies) {
+      unsigned whole=1,partial=0;
+      for (const auto &r:body.rows) if (!r.self) {
+        if (r.numerator==r.denominator) ++whole;
+        else ++partial;
+      }
+      require(partial==(id==Id{7,{1}} ? 4u : 0u),"partial level inventory");
+      body.divisor=float(body.rows.front().denominator)*float(whole+(partial ? 2 : 0));
+    }
+#endif
     return out;
   };
   Trace result{capture(0)};

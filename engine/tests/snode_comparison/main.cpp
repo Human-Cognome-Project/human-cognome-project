@@ -68,6 +68,7 @@ void equal(const std::string &label,const XYZ &expected,const XYZ &actual) {
   for (int a=0;a<3;++a) equal(label+"."+std::string(1,"xyz"[a]),expected[a],actual[a]);
 }
 std::string short_key(const std::string &key) {
+  if (key.find("ordinal/")==0) return "ordinal/"+short_key(key.substr(8));
   return key.substr(key.find('/')==36 ? 37 : 0);
 }
 void compare(const Trace &ref,const Trace &tree,std::size_t steps,bool check_work) {
@@ -80,14 +81,21 @@ void compare(const Trace &ref,const Trace &tree,std::size_t steps,bool check_wor
       auto &y=b.fields.at(key);
       auto label=prefix+key;
       require(x.sources==y.sources,label+" exact sources");
+      require(x.ordered==y.ordered,label+" ordered sources/ordinals");
       equal(label+" mass",x.mass,y.mass);
       equal(label+" centre",x.xyz,y.xyz);
-      if (check_work) std::cout << prefix << short_key(key) << " centre=" << y.xyz[0]
-                                << " mass=" << y.mass << '\n';
+      if (check_work) {
+        std::cout << prefix << short_key(key) << " centre=" << y.xyz[0] << " mass=" << y.mass
+                  << " dirty=" << y.dirty << " scatter=" << y.scattered;
+        if (!t) for (const auto &[id,ordinal,n]:y.ordered)
+          std::cout << " " << name(id) << "[" << ordinal << "]*" << n;
+        std::cout << '\n';
+      }
     }
     for (auto &[id,x] : a.bodies) {
       const auto &y=b.bodies.at(id);
       auto label=prefix+name(id);
+      equal(label+" divisor",x.divisor,y.divisor);
       if (check_work) {
         require(x.evaluated==y.evaluated,label+" evaluation expected "+std::to_string(x.evaluated)+" observed "+std::to_string(y.evaluated));
         require(x.pending==y.pending,label+" next wake expected "+std::to_string(x.pending)+" observed "+std::to_string(y.pending));
@@ -98,7 +106,7 @@ void compare(const Trace &ref,const Trace &tree,std::size_t steps,bool check_wor
       if (t && check_work && x.evaluated) {
         auto &prev=ref[t-1].bodies.at(id);
         XYZ carry{}, sum{};
-        float weight=0;
+        const float weight=prev.divisor;
         Id parent=id;
         while (!parent.path.empty()) {
           parent.path.pop_back();
@@ -109,7 +117,6 @@ void compare(const Trace &ref,const Trace &tree,std::size_t steps,bool check_wor
         }
         equal(label+" carry",carry,y.carry);
         for (auto &row:prev.rows) {
-          weight+=float(row.numerator);
           for (int k=0;k<3;++k) sum[k]+=float(row.numerator)*row.offset[k];
         }
         require(weight>0,label+" divisor");
@@ -128,11 +135,14 @@ void compare(const Trace &ref,const Trace &tree,std::size_t steps,bool check_wor
       for (std::size_t j=0;j<x.rows.size();++j) {
         const auto &r=x.rows[j], &v=y.rows[j];
         auto tag=label+" operand "+std::to_string(j)+" "+r.field;
-        require(r.field==v.field && r.self==v.self,tag+" role or field "+v.field);
+        require(r.field==v.field && r.self==v.self && r.contextual==v.contextual,
+                tag+" role or field "+v.field);
+        equal(tag+" link target",r.pair_target,v.pair_target);
         require(r.numerator==v.numerator && r.denominator==v.denominator,tag+" exact fraction");
         equal(tag,r.offset,v.offset);
-        if (check_work) std::cout << " " << short_key(v.field) << (v.self?"[self]":"")
+        if (check_work) std::cout << " " << short_key(v.field) << (v.self?"[self]":v.contextual?"[context]":"")
                                   << "*" << v.numerator << "/" << v.denominator << "@" << v.offset[0];
+        if (check_work && v.field.find("pair/")==0) std::cout << "->" << v.pair_target[0];
       }
       if (check_work) std::cout << '\n';
     }
@@ -184,17 +194,27 @@ void disappearing_carry(const Trace &trace,const Input &input) {
           "unchanged recheck did not sleep");
 }
 
-Trace run(const std::string &label,const Input &input,int threads,const std::vector<bool> &steps) {
+Trace exercise(const std::string &label,const Input &input,int threads,const std::vector<bool> &steps) {
   Trace selective;
   for (bool all : {false,true}) {
     std::cout << label << " CPU workers=" << threads << " all=" << all << std::endl;
     Schedule schedule{threads,all,steps,label=="carry-retry"};
     const auto tree=direct(input,schedule);
-    const auto ref=reference(input,schedule);
-    compare(ref,tree,steps.size(),true);
+#ifndef HCP_CONTACT_REFERENCE
+    if (input.spans.empty())
+#endif
+    {
+      const auto ref=reference(input,schedule);
+      compare(ref,tree,steps.size(),true);
+    }
     if (all) compare(selective,tree,steps.size(),false);
     else selective=tree;
   }
+  return selective;
+}
+
+Trace run(const std::string &label,const Input &input,int threads,const std::vector<bool> &steps) {
+  auto selective=exercise(label,input,threads,steps);
   const Id p{7,{}}, other{9,{}};
   auto child=input.bundle.selections.front().parts.back();
   auto &one=selective.at(1), &two=selective.at(2);
@@ -227,10 +247,14 @@ Trace run(const std::string &label,const Input &input,int threads,const std::vec
 
 int main(int argc,char **argv) try {
   using namespace comparison;
-  require(argc==2,"supply CPU workers");
+  require(argc==2 || argc==3,"supply CPU workers and optional case");
   auto threads=std::stoi(argv[1]);
   std::cout << std::setprecision(9);
   require(threads==1 || threads==2,"expected one or two workers");
+  if (argc==3) {
+    phase_two(argv[2],threads);
+    return 0;
+  }
   auto open=fixture(false,false), hidden=fixture(true,false);
   corrections(open,threads,-1,18);
   corrections(hidden,threads,-1,19);

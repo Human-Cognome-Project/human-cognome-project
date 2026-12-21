@@ -1,21 +1,61 @@
-# Two ticks on a composed tree
+# Direct Warm v3 comparison
 
 [Phase 1](../../../docs/snode-realignment-plan.md#1-establish-direct-execution)
-compares two independent executions of the same validated single-level Warm v3
-bundle. The reference uses the production projection, prepared owner, restart
-and tick. The test constructs its one-space Harness directly so it can select
-either tick mode on the baseline. The candidate receives only the bundle,
-pose and schedule. Its supported shape is P with one C and two ordered
-terminal ordinals, with one primary membership and one folded use.
+and [Phase 2](../../../docs/snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply)
+start from a validated bundle, exposure, study-coordinate pose and schedule.
+The prepared reference uses the production projection, a Harness with the
+declared spaces, prepared owner, restart and tick. The independent candidate
+specializes native reads from the pinned definitions before projection.
+Each comparison uses fresh runtimes. The observer never supplies a tick input.
 
-With a Release engine build configured with `HCP_WITH_VIEWPORT=ON`, run the
-[reference controls](../../../docs/snode-realignment-plan.md#reproduction-notes-for-the-first-comparison)
-separately. For the new comparison use
+## Reproduction
+
+Use a Release engine build with the matching Taichi fork and
+`HCP_WITH_VIEWPORT=ON`. Run the [reference controls](../../../docs/snode-realignment-plan.md#reproduction-notes-for-the-first-comparison)
+separately. The comparison tests use one and two CPU workers.
 
 ```sh
 cmake --build "$BUILD" --target snode_comparison
-ctest --test-dir "$BUILD" --no-tests=error -V -R '^snode_comparison_[12]$'
+ctest --test-dir "$BUILD" --no-tests=error -V -R '^snode_.*_[12]$'
 ```
+
+| CTest prefix | Evidence |
+|---|---|
+| `snode_comparison` | Original carry, cancellation, hold, retry, changed ordinal, self expiry and sleep controls on #590 |
+| `snode_fields` | Rebuilt first use, partial, full, last close and reopening through the other branch. F has mass 10, moment 50 and X = 5 whenever open. G stays dormant. The closed selection drops the inactive focal request. |
+| `snode_omitted` | Seven listed paths and eight pinned ordinals. The unlisted unit stays on the folded cover. |
+| `snode_large` | The six-ordinal fixture with a 64-bit entry and exact shares above 2⁵³. Check Z9 before emitting FP32 and compare repeated membership credits in ZB. |
+| `snode_context` | The same parcel reaches F through two membership paths and its organizer. F counts it once. The organizer reads F without contributing. The dirty second poll includes a sleeping entry. |
+| `snode_pairs` | Direct execution in both modes against pinned mixed-divisor and publication controls. A second pair scatters wakes while its centre holds. |
+
+### Separate prepared contact reference
+
+The #590 base lacks the mixed prepared motion. The normal build therefore
+runs the pair tests on the direct tree only. For the independent prepared
+comparison use [#584 at `26324d3c`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/26324d3c0c0388222ec004747df1008d6c2f1dbc).
+Use a separate checkout and a separate build directory configured with the
+same engine options. `CMAKE_PROJECT_INCLUDE` adds only a test target to that
+build. Its library, fixture headers and engine headers come from #584. Its
+candidate and observer sources come from this directory.
+
+```sh
+comparison="$PWD/engine/tests/snode_comparison"
+cmake -S "$CONTACT_SOURCE/engine" -B "$CONTACT_BUILD" \
+  -DCMAKE_PROJECT_INCLUDE="$comparison/contact-reference.cmake"
+cmake --build "$CONTACT_BUILD" --target snode_contact_reference \
+  viewport_prepared_retained_profile_test retained_centroid_targets_test
+ctest --test-dir "$CONTACT_BUILD" --no-tests=error -V \
+  -R '^(snode_contact_reference_[12]|viewport_composed_neighbours|retained_linked_expiration_cpu)$'
+```
+
+Both endpoints read the completed pose with the existing native pair law.
+The candidate derives each mixed divisor from one self, whole responses
+and the distinct levels of the partial source declarations. The reference
+observer independently uses the fixture's two partial levels for B. The
+test compares every ordered offset, link target, reconstructed raw request,
+publication, evaluation and pending bit. This does not add contacts to #590.
+
+## Reading the trace
 
 The three supplied corrections check native traversal before the real targets.
 For each pose, the log prints X, evaluated and pending bits, and the ordered
@@ -55,18 +95,45 @@ the same clean result.
 The separate `expiry` case checks consumption of a cancelling self input and
 same-tick carry to a sleeping child on tick 3.
 
-## Test storage and work
+## What the tree supplies
 
-| Owner and lifetime | Job and cost |
+The entry lane and ordinal axes address exposed bodies and any intervening
+connectors. The generator follows the tool's ordered edges, skips absent
+subtrees and emits the active paths in a single outer native traversal.
+Each child receives its nearest exposed parent's completed displacement
+once. Local centres and self changes live at the organizer coordinate.
+There is no projected occurrence hierarchy, frame lookup or global depth loop.
+
+A path alone cannot establish whether another branch opens a comparison,
+where a hidden parcel is represented, or which physical peer to read.
+[Binding](bindings.h) walks the entire pinned construction twice at selection.
+The first walk opens comparisons from primary uses. The second credits
+terminal parcels, suppressing repeated routes within each parcel. Definition
+and ordinal roles use the finest exposed cover at the declaration's level
+when exposed. Membership uses the finest exposed position across levels.
+An unlisted branch inherits its enclosing level. The test supports ordinary
+Warm roles, positive whole child contributions and fixed selections. It
+rebuilds bindings and generated kernels on any recipe, span or exposure change.
+
+## Cost and lifetime
+
+| Owner and lifetime | What fails without it and what it costs |
 |---|---|
-| Fixture and lowering, one execution | The validated pins, two lanes, selected masses, and ordered active field sources specialize the emitted reads. Temporary maps resolve declarations and covers during construction. Rebuild on any recipe or exposure change. No occurrence projection, record lookup, frame table, frame search or depth launch loop in the candidate. |
-| Native shape, one execution | One pointer axis and two dense ordinal axes. Each use has a 64-bit lane tag and one bitmasked traversal cell. Each of the four paths has accepted XYZ or a retained offset, trial XYZ, pending and evaluated words, plus carry and raw target for test readback. That is 56 logical bytes per path including 24 for diagnostics. Presence and exposure are fixed by specialization. |
-| Native fields, one execution | One coordinate per active comparison. Current and trial centre/mass plus current and trial self XYZ cost 56 logical bytes per field. The uniform layout reserves the self lanes even on ordinary fields. The fixture uses six fields with C exposed and four with C hidden. |
-| Motion, each tick | Rebuild entry selection from pending bits and control invalidation, clearing evaluated flags over exposed paths. One outer struct-for per shape. Serial statements and ordinal loops pass the finished displacement once. This bounded setup visits even sleeping paths to select entries. |
-| Reduction and commit, each tick | After motion the test visits active field bindings to derive dirtiness. It stages unchanged values, recomputes dirty points from their ordered contributors, checks trial values and reads one 4-byte status. Only then does a serialized commit publish evaluated bodies followed by fields and wakes. The host records completion after synchronization. |
-| Test observers, admission and each tick | The candidate reads 11 floats per exposed body, three per response and four per field, 440 bytes exposed or 316 hidden. The reference uses detached viewport observations, one pending word per particle slot and two workspace words per slot. These diagnostic copies and both detached traces can go away when the comparison ends. Neither observer feeds the next tick. |
+| Selection temporaries | Pin and listed-path maps resolve revisions and level declarations. Membership closure stores distinct targets per pin. The recursive path and per-parcel set prevent duplicate credit. Active role maps combine exact slices by occurrence, ordinal and receiving level. Dropped after specialization. Two walks can expand repeated subtrees exponentially in definition depth. |
+| Test shape, one run | One entry ID per lane, one tool pointer per selected prefix, one mass per exposed path and one width per depth are needed to emit and decode coordinates. Each ordered source stores an occurrence, ordinal and 64-bit count. Each reading stores a field index, exact weight and two role flags. Receiver-only sets prevent adding contextual mass. Mixed cases retain one target count per receiver. Host maps survive for diagnostics. There is no per-tick upload of these bindings or edit index. |
+| Native bodies, one run | A pointer lane holds an 8-byte tag, a 4-byte visit witness and one bitmasked work cell with a 4-byte leaf. Each coordinate reserves 56 logical bytes for accepted or saved XYZ, trial XYZ, carry, raw target and two flags. The raw target and lane witness are diagnostic. Dense capacity at depth d is lane count times the product of the first d selected ordinal widths, including holes. |
+| Native packets, one run | Each packet reserves 64 logical bytes for two XYZ centres, two masses, two self vectors, a dirty word and a diagnostic scatter word. There is a packet at every coordinate of an organizing depth plus a shared array sized to active fields. Local indices leave holes in the shared array. Only the shared coordinate for F is used for F. |
+| Motion and field work, each attempt | Reset dirty words over active fields and scan exposed pending bits to select lanes. Moved sources mark fields atomically. Only evaluated bodies consume ordered responses. The reduction visits active packets, staging unchanged values and recomputing dirty centres from all ordered contributors. A dirty organizer also polls both local poses. Validation covers exposed bodies and active fields, then reads four status bytes. Serialized commit consumes bodies before scattering wakes. The host synchronizes before recording completion. |
+| Test readback, admission and completed steps | The direct observer copies 4 bytes per lane, 44 per exposed body, 12 per reading, another 12 per link reading and 24 per field. It visits sleepers too. The reference uses detached viewport observations, one pending word and two workspace words per particle slot. Both traces retain decoded responses and field inventories per state. The retry checks add a snapshot around refusal or discard. |
 
-These counts describe logical payloads. They exclude padding, compiler state,
-runtime pools, traversal lists and container capacities. Live editing, failure
-recovery, scalable scheduling, physical links, occupancy and CUDA qualification
-remain outside this test.
+`selection` reports each binding inventory. `visits` uses native lane,
+evaluation and dirty witnesses. Response and source counts sum the ordered
+rows on those witnesses once per logical calculation, excluding repeated
+axis loads, validation and observer scans. `dormant` counts lanes skipped by
+motion. `skipped_in_lane` counts exposed paths skipped inside visited lanes.
+Dormant lanes still incur selection and validation work. Potential membership
+and unlisted ordinals are never scanned at tick time.
+
+Logical bytes exclude container overhead, path allocations, padding,
+compiler state, traversal lists and pools. Live editing, storage reuse,
+performance, CUDA, occupancy and production retirement remain unqualified.
