@@ -406,7 +406,7 @@ settings are unchanged.
 ```bash
 "$BUILD/retained_centroid_targets_test" --linked-expiration --cuda
 "$BUILD/retained_centroid_targets_test" --cuda
-ctest --test-dir "$BUILD" --output-on-failure -R '^(retained_(centroid_targets|linked_expiration)_cpu|viewport_(composed_neighbours|native_(pair|neighbour)_placement_cpu|two_group_bytes_cpu))
+ctest --test-dir "$BUILD" --output-on-failure -R '^(retained_(centroid_targets|linked_expiration)_cpu|viewport_(composed_neighbours|native_(pair|neighbour)_placement_cpu|two_group_bytes_cpu))$'
 
 "$BUILD/viewport/viewport_prepared_retained_profile_test" --composed-neighbours > "$EVIDENCE/cpu.json"
 "$BUILD/viewport/viewport_prepared_retained_profile_test" --composed-neighbours --cuda > "$EVIDENCE/cuda.json"
