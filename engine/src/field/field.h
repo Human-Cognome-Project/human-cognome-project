@@ -476,7 +476,7 @@ class Harness {
     const std::array<float,3> *restore{};
     std::array<float,3> *save{};
     std::array<float,3> position{};
-    bool anchored{};
+    bool needed{}, anchored{};
   };
   bool stage_composed_points(ComposedPoint *, std::size_t, std::size_t, PlacementResult &);
   UpdateResult stage_current_admission(std::uint64_t,

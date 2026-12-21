@@ -790,6 +790,7 @@ bool Harness::stage_composed_points(ComposedPoint *points, std::size_t count,
     bool changed=false;
     for (std::size_t i=0;i<count;++i) {
       auto &point=points[i];
+      if (!point.needed) continue;
       const auto *parent=point.parent<0 ? nullptr : &points[point.parent];
       const bool anchored=parent && parent->anchored;
       point.anchored=anchored || point.record>=0 || point.command>=0;

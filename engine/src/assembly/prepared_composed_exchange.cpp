@@ -499,29 +499,36 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     auto points=table<Point>(domain,work,composed_organizers_ ? parcels.size() : 0);
     bool geometry=false;
     if (composed_organizers_) {
-      for (std::size_t i=0;i<parcels.size();++i) {
+      points.resize(parcels.size());
+      // Children follow their parents in the projection. Walk backwards to
+      // request only the origins consumed by this edit. A live record or a
+      // first disclosure supplies its own position and ends that dependency.
+      for (std::size_t i=parcels.size();i-- > 0;) {
         const auto &row=parcels[i];
-        auto &point=points.emplace_back();
-        point.parent=row.parent;
+        auto &point=points[i];
         const bool old=row.before<occurrences_.size(), next_live=row.after<P;
-        if (old) point.record=bodies_[row.before].record;
-        else if (next_live) {
-          point.command=body_refs[row.after].command;
-          require_mapping(point.command>=0 && std::size_t(point.command)<groups.size());
-        }
-        if (row.parent<0) continue;
+        if (!point.needed && (old==next_live || row.parent<0)) continue;
+        point.parent=row.parent;
         const auto index=first_row+i;
-        if (old && !next_live) {
-          work.charge(sizeof(DormantOffsets::value_type));
-          point.save=&retiring[index];
-          geometry=true;
-        } else if (!old) {
+        if (old) {
+          point.record=bodies_[row.before].record;
+          if (!next_live && row.parent>=0) {
+            work.charge(sizeof(DormantOffsets::value_type));
+            point.save=&retiring[index];
+          }
+        } else {
           const auto saved=dormant_offsets_.find(index);
-          if (saved!=dormant_offsets_.end()) {
-            point.restore=&saved->second;
-            geometry|=next_live;
+          if (saved!=dormant_offsets_.end()) point.restore=&saved->second;
+          if (next_live) {
+            if (!point.needed && !point.restore) continue;
+            point.command=body_refs[row.after].command;
+            require_mapping(point.command>=0 && std::size_t(point.command)<groups.size());
           }
         }
+        point.needed=true;
+        geometry=true;
+        if (row.parent>=0 && (point.save || point.restore || (!old && !next_live)))
+          points[row.parent].needed=true;
       }
       if (geometry) {
         work.elements(groups.size(),2*sizeof(LocalOffset));

@@ -1,5 +1,8 @@
 #include "prepared_letter_profile.h"
 #include "composed_projection_fixture.h"
+#include "assembly/prepared_study_owner.h"
+#include "engine/snode_tree_owner.h"
+#include "prepared_fixture.h"
 #include "retained_membership_fixture.h"
 #include "snapshot.h"
 #include "field/cascade_source.h"
@@ -744,6 +747,95 @@ void composed_restart_cover() {
   std::cout << "PASS: direct composed restart preserves the live cover on refusal and accepts the folded remainder\n";
 }
 
+void composed_siblings(bool cuda) {
+  using namespace assembly;
+  using field::UpdateStatus;
+  using field::testing::PreparedFixtureAccess;
+  const auto owner=warm::new_uuid();
+  auto recipe=composed_fixture::separated(warm::new_uuid(),owner,warm::new_uuid());
+  recipe.nodes.resize(1);
+  for (auto &row : recipe.structural_occurrences) row.node=0;
+  recipe.selections.front()={7,warm::Exposure::Parts,{{7,{}},{7,{0}},{7,{0,0}},{7,{0,1}}}};
+  auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  auto request=viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
+      field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+  PreparedRestart start;
+  for (const auto &body : request.bindings.bodies) {
+    const auto &id=body.occurrence.source;
+    const double x=id.path.empty() ? 10. : id.path==warm::OccurrencePath{0,0} ? 15. : 12.;
+    start.positions.push_back({id,body.definition,1.,{x,0.,0.}});
+  }
+
+  // Use the prepared owner directly to supply the two translated FP32 poses
+  // through the existing test fixture, without a tick or a production setter.
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  settings.cuda=cuda;
+  engine::Runtime runtime(settings);
+  check(runtime.on_cuda()==cuda,"requested sibling backend unavailable");
+  using namespace taichi::lang;
+  auto root=std::make_unique<SNode>(0,SNodeType::root);
+  root->insert_children(SNodeType::place).dt=PrimitiveType::i32;
+  request.bindings.layout.front().node.layout=root.get();
+  engine::SNodeTreeOwner layout;
+  layout.program=&runtime.program();
+  layout.node=runtime.program().add_snode_tree(std::move(root),false);
+  const auto &cap=request.capacity;
+  field::Harness h(runtime,field::PreparedCapacity(cap.limits(),cap.profile(),cap.hierarchy_mode(),
+                                                   cap.motion(),true),request.path);
+  auto prepared=detail::PreparedStudyOwner::prepare(h,source,warm::new_uuid(),request.bindings,
+      request.resources,request.plan_work,request.metadata_work);
+  check(bool(prepared.owner),"sibling owner preparation failed");
+  auto &study=*prepared.owner;
+  const auto handle=study.handle();
+  check(study.bootstrap(owner,handle,UINT64_MAX,1,UINT64_MAX,&start).status==UpdateStatus::Ok,
+        "sibling bootstrap failed");
+  const auto record=[&](const warm::OccurrencePath &path) {
+    const auto rows=study.associations(owner,handle).read();
+    for (std::size_t i=0;i<rows.bodies.size();++i)
+      if (rows.body(i).source.occurrence.path==path) return rows.body(i).claim.record;
+    throw std::runtime_error("missing sibling path");
+  };
+  const auto edit=[&](std::vector<warm::OccurrencePath> paths) {
+    return study.exchange_composed(owner,handle,{7,study.generation(),std::move(paths)}).publication;
+  };
+  const auto x=[&](const warm::OccurrencePath &path) {
+    h.inspect_prepared();
+    return h.particle(field::kPosX,record(path));
+  };
+  check(edit({}).status==UpdateStatus::Ok && edit({{},{0,0}}).status==UpdateStatus::Ok &&
+        study.bodies(owner,handle).size()==2 && x({0,0})==15.f,
+        "returning child lost its hidden connector at 10 + 2 + 3");
+  const std::vector<warm::OccurrencePath> all{{},{0},{0,0},{0,1}};
+  check(edit(all).status==UpdateStatus::Ok && x({0})==12.f,"hidden connector offset was consumed");
+
+  constexpr float large=0x1.fp127f;
+  PreparedFixtureAccess::inject_position_value(h,record({0}),0.f);
+  PreparedFixtureAccess::inject_position_value(h,record({0,0}),large);
+  check(edit({{},{0},{0,1}}).status==UpdateStatus::Ok,"could not fold A");
+  PreparedFixtureAccess::inject_position_value(h,record({0}),0x1p124f);
+  PreparedFixtureAccess::inject_position_value(h,record({0,1}),0x1.4p124f);
+  check(edit({{},{0}}).status==UpdateStatus::Ok,"dormant A vetoed folding B");
+
+  const std::vector<warm::OccurrencePath> open_a{{},{0},{0,0}};
+  const auto before=viewport::observe(study,owner,handle);
+  const auto refused=edit(open_a);
+  const auto after=viewport::observe(study,owner,handle);
+  check(refused.status==UpdateStatus::InvalidNumerics && !refused.claims.sampled &&
+        before.tick==after.tick && before.prepared_generation==after.prepared_generation &&
+        before.report.particles==after.report.particles && before.report.groups==after.report.groups &&
+        std::equal(before.body_records.begin(),before.body_records.end(),
+                   after.body_records.begin(),after.body_records.end(),field::detail::same_handle),
+        "overflowing A was accepted or changed the completed study");
+  PreparedFixtureAccess::inject_position_value(h,record({0}),0.f);
+  check(edit(open_a).status==UpdateStatus::Ok && x({0,0})==large,
+        "valid retry lost A's saved offset");
+  check(edit(all).status==UpdateStatus::Ok && x({0,1})==0x1p122f,
+        "folding B did not save its exact offset");
+  std::cout << "PASS: hidden connector, isolated sibling fold, FP32 overflow refusal and retry\n";
+}
+
 void composed_organizers(bool cuda,field::HostPath path) {
   using namespace assembly;
   const auto owner=warm::new_uuid();
@@ -1456,6 +1548,12 @@ int main(int argc, char **argv) {
       const bool cuda = argc == 3 && std::string_view(argv[2]) == "--cuda";
       check(argc == 2 || cuda, "expected an optional --cuda backend");
       composed_boundaries(cuda,mode == "--composed-member-self");
+      return 0;
+    }
+    if (mode=="--composed-siblings") {
+      const bool cuda=argc==3 && std::string_view(argv[2])=="--cuda";
+      check(argc==2 || cuda,"expected an optional --cuda backend");
+      composed_siblings(cuda);
       return 0;
     }
     if (mode=="--composed-geometry") {
