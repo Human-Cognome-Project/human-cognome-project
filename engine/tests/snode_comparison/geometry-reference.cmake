@@ -4,6 +4,7 @@ if(PROJECT_NAME STREQUAL "engine_workspace")
   function(add_geometry_comparison)
     set(test_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     add_executable(snode_geometry_reference
+        "${test_dir}/reuse.cpp"
         "${test_dir}/live.cpp" "${test_dir}/main.cpp" "${test_dir}/cases.cpp"
         "${test_dir}/direct.cpp" "${test_dir}/reference.cpp")
     target_link_libraries(snode_geometry_reference PRIVATE viewport_snapshot)
@@ -15,7 +16,7 @@ if(PROJECT_NAME STREQUAL "engine_workspace")
       add_executable(snode_cost EXCLUDE_FROM_ALL
         "${test_dir}/live.cpp" "${test_dir}/main.cpp" "${test_dir}/cases.cpp"
         "${test_dir}/direct.cpp" "${test_dir}/reference.cpp" "${test_dir}/cost.cpp"
-        "${test_dir}/sparse.cpp")
+        "${test_dir}/sparse.cpp" "${test_dir}/reuse.cpp")
       target_link_libraries(snode_cost PRIVATE viewport_live_study_commands warm_toolbox)
       target_include_directories(snode_cost PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
       target_compile_definitions(snode_cost PRIVATE HCP_GEOMETRY_REFERENCE HCP_COST)
@@ -35,6 +36,9 @@ if(PROJECT_NAME STREQUAL "engine_workspace")
         "-Wl,--wrap=_ZdlPvm")
     endif()
     foreach(workers 1 2)
+      add_test(NAME snode_reuse_reference_${workers} COMMAND snode_geometry_reference ${workers} reuse)
+      set_tests_properties(snode_reuse_reference_${workers} PROPERTIES
+        ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 900)
       add_test(NAME snode_geometry_reference_${workers} COMMAND snode_geometry_reference ${workers} live)
       set_tests_properties(snode_geometry_reference_${workers} PROPERTIES
         ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 900)

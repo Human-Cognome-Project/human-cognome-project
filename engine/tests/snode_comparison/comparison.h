@@ -106,6 +106,7 @@ Input fixture(bool,bool);
 Input role_input();
 void compare(const Trace &,const Trace &,std::size_t,bool);
 void live(int);
+void reuse(int,bool);
 Trace direct_live(const Study &,int,bool,bool);
 void phase_two(const std::string &,int);
 Trace reference(const Input &, const Schedule &,const Study *study=nullptr);
