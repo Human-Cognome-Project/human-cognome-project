@@ -100,12 +100,18 @@ struct Menu {
       start=&bind(request,std::move(small));
       return;
     }
-    auto request=key(input);
+    auto committed=key(input);
     for (const auto &action:study.actions) {
       if (action.tick) continue;
-      auto branch=entry(input,action);
-      request.at(branch)=action.paths;
-      if (choices.count(request)) continue;
+      auto request=committed;
+      request.at(entry(input,action))=action.paths;
+      // Prebind the scripted alternatives only. A numeric refusal can
+      // have a valid shape. Live::change still determines actual success
+      // and lookup always starts from the installed input.
+      if (choices.count(request)) {
+        if (choices.at(request) && action.expected==Outcome::Applied) committed=request;
+        continue;
+      }
       auto next=input;
       for (auto &use:next.bundle.selections) {
         const auto &paths=request.at(use.entry);
@@ -115,6 +121,7 @@ struct Menu {
       }
       try {
         bind(request,std::move(next));
+        if (action.expected==Outcome::Applied) committed=request;
       } catch (const Uncovered &) {
         choices.emplace(request,nullptr);
       }

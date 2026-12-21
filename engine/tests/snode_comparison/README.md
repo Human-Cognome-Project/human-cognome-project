@@ -140,4 +140,6 @@ and unlisted ordinals are never scanned at tick time.
 Logical bytes exclude container overhead, path allocations, padding,
 compiler state, traversal lists and pools. The [live comparison](LIVE.md) adds bounded edits and coordinate reuse.
 [Phase 4](COST.md) measures bounded CPU and CUDA cases separately.
+[Definition reuse](REUSE.md) follows one compiled traversal across live
+population, exposure and coordinate changes on CPU and CUDA.
 Occupancy and production retirement remain open.

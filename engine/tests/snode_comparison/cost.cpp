@@ -29,7 +29,6 @@ struct CompileTimer {
 
 // Count only scalar C++ allocations issued by linked objects during the
 // requested host scope. Separate accounting replay from timing.
-bool audit=false;
 thread_local bool tracking=false;
 thread_local std::unordered_map<void *,std::size_t> active;
 thread_local Count bytes{},peak{};

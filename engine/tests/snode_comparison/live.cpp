@@ -67,6 +67,35 @@ Study crossing() {
   return s;
 }
 
+// A refused edit of 7 must not change the starting selection for 9.
+void after_refusal(int threads) {
+  auto rejected=crossing();
+  rejected.actions.resize(1);
+  rejected.actions.push_back({"open-9",{{},{0},{0,1}},Outcome::Applied,{},false,Roster::Keep,9});
+  rejected.actions.push_back(advance);
+  auto clean=rejected;
+  clean.actions.erase(clean.actions.begin());
+  for (bool all:{false,true}) {
+    auto actual=direct_live(rejected,threads,all,false);
+    auto expected=direct_live(clean,threads,all,false);
+#ifdef HCP_GEOMETRY_REFERENCE
+    auto prepared=reference(rejected.input,{threads,all,{}},&rejected);
+    compare(prepared,actual,actual.size()-1,false);
+#endif
+    check_preserved(actual.front(),actual.at(1));
+    actual.erase(actual.begin());
+    compare(expected,actual,expected.size()-1,false);
+    for (std::size_t i=0;i<expected.size();++i) {
+      auto &x=actual[i],&y=expected[i];
+      check_preserved(y,x);
+      require(x.tick==y.tick && x.generation==y.generation && x.saved==y.saved &&
+              x.bodies_claimed==y.bodies_claimed && x.fields_claimed==y.fields_claimed,
+              "refusal contaminated next entry");
+    }
+    require(actual.at(1).bodies.count({9,{0,1}}) && actual.at(1).generation==2,"missing entry 9");
+  }
+}
+
 constexpr float large=0x1.fp127f;
 Study siblings() {
   Study s;
@@ -315,6 +344,7 @@ Study workload(const std::string &which) {
 }  // namespace cost
 #endif
 void live(int threads) {
+  after_refusal(threads);
   for (bool low:{false,true}) run_live(disclosure(low),threads);
   for (auto make:{crossing,siblings,growth,cover,hidden}) run_live(make(),threads);
 }

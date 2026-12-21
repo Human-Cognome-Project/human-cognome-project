@@ -5,7 +5,7 @@
 namespace engine { class Runtime; }
 namespace comparison::cost {
 #ifdef HCP_COST
-inline bool cuda{},direct{},profiling{},packed{};
+inline bool cuda{},direct{},profiling{},packed{},audit{};
 void mark(const char *phase);
 void sample(engine::Runtime &runtime,const char *phase);
 void allocations(bool begin,const char *label);

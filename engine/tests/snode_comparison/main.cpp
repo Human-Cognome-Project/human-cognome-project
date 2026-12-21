@@ -257,6 +257,13 @@ int main(int argc,char **argv) try {
   require(threads==1 || threads==2,"expected one or two workers");
   if (argc==3) {
 #ifndef HCP_CONTACT_REFERENCE
+#ifdef HCP_COST
+    cost::cuda=std::string(argv[2])=="reuse-cuda";
+#endif
+    if (cost::cuda || std::string(argv[2])=="reuse" || std::string(argv[2])=="reuse-ir") {
+      reuse(threads,std::string(argv[2])=="reuse-ir");
+      return 0;
+    }
     if (std::string(argv[2])=="live") live(threads);
     else
 #endif
