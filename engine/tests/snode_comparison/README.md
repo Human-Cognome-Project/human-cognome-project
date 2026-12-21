@@ -6,7 +6,8 @@ start from a validated bundle, exposure, study-coordinate pose and schedule.
 The prepared reference uses the production projection, a Harness with the
 declared spaces, prepared owner, restart and tick. The independent candidate
 specializes native reads from the pinned definitions before projection.
-Each comparison uses fresh runtimes. The observer never supplies a tick input.
+Each side uses a separate Runtime. The live cases keep one native tree across
+all edits and ticks in a replay. The observer never supplies a tick input.
 
 ## Reproduction
 
@@ -27,6 +28,8 @@ ctest --test-dir "$BUILD" --no-tests=error -V -R '^snode_.*_[12]$'
 | `snode_large` | The six-ordinal fixture with a 64-bit entry and exact shares above 2⁵³. Check Z9 before emitting FP32 and compare repeated membership credits in ZB. |
 | `snode_context` | The same parcel reaches F through two membership paths and its organizer. F counts it once. The organizer reads F without contributing. The dirty second poll includes a sleeping entry. |
 | `snode_pairs` | Direct execution in both modes against pinned mixed-divisor and publication controls. A second pair scatters wakes while its centre holds. |
+| `snode_roles` | F and M are unit aggregates. Definition F at 2, definition M and membership F at 7 are separate observations, with separate claims and ordered inputs. |
+| `snode_live` | [Live exposure, recovery and reuse](LIVE.md) on one native tree per study. |
 
 ### Separate prepared contact reference
 
@@ -111,7 +114,7 @@ The first walk opens comparisons from primary uses. The second credits
 terminal parcels, suppressing repeated routes within each parcel. Definition
 and ordinal roles use the finest exposed cover at the declaration's level
 when exposed. Membership uses the finest exposed position across levels.
-An unlisted branch inherits its enclosing level. The test supports ordinary
+An unlisted branch inherits its enclosing level. The fixed comparison supports ordinary
 Warm roles, positive whole child contributions and fixed selections. It
 rebuilds bindings and generated kernels on any recipe, span or exposure change.
 
@@ -135,5 +138,5 @@ Dormant lanes still incur selection and validation work. Potential membership
 and unlisted ordinals are never scanned at tick time.
 
 Logical bytes exclude container overhead, path allocations, padding,
-compiler state, traversal lists and pools. Live editing, storage reuse,
-performance, CUDA, occupancy and production retirement remain unqualified.
+compiler state, traversal lists and pools. The [live comparison](LIVE.md) adds bounded edits and coordinate reuse.
+Performance, CUDA, occupancy and production retirement remain unqualified.

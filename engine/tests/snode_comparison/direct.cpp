@@ -31,21 +31,29 @@ struct Packet {
       change(triple(node)),delta(triple(node)),mass(leaf(node)),next_mass(leaf(node)),
       dirty(leaf(node,PrimitiveType::i32)),scattered(leaf(node,PrimitiveType::i32)) {}
 };
+struct Saved {
+  Leaves offset;
+  SNode *valid;
+  explicit Saved(SNode &n):offset(triple(n)),valid(leaf(n,PrimitiveType::i32)) {}
+};
 struct Layout {
   SNode &uses, &work;
   SNode *entry,*visited;
   std::vector<Cell> cells;
   std::map<std::size_t,Packet> local;
   Packet shared;
-  Layout(SNode &r,const Shape &s) :
+  std::vector<Saved> saved;
+  std::map<std::string,int> slots;
+  Layout(SNode &r,const Shape &s,int capacity=0) :
       uses(r.pointer(Axis(0),s.entries.size())),work(uses.bitmasked(Axis(1),1)),
       entry(leaf(uses,PrimitiveType::u64)),visited(leaf(uses,PrimitiveType::i32)),
-      shared(r.dense(Axis(0),s.fields.size())) {
+      shared(r.dense(Axis(0),capacity ? capacity : s.fields.size())) {
     leaf(work,PrimitiveType::i32);
     SNode *node=&uses;
     for (std::size_t depth=0;depth<=s.widths.size();++depth) {
       if (depth) node=&node->dense(Axis(depth),s.widths[depth-1]);
       cells.emplace_back(*node);
+      if (capacity) saved.emplace_back(*node);
       for (const auto &f:s.fields) if (f.organizer && f.organizer->path.size()==depth)
         local.try_emplace(depth,*node);
     }
@@ -100,6 +108,7 @@ struct Emit : IRBuilder {
     offsets([&](SNode *v,Index ix,Stmt *value){ write(v,ix,value); });
   }
   template<class F> void offsets(F emit) {
+    if (!l.saved.empty()) return;
     for (const auto &[id,x]:s.input.pose) {
       if (s.masses.count(id) || !s.branches.count(id)) continue;
       Id parent=id;
@@ -126,18 +135,21 @@ struct Emit : IRBuilder {
 
   Index coordinate(std::size_t j) {
     const auto &f=s.fields[j];
-    return f.organizer ? path(*f.organizer) : Index{get_int32(j)};
+    return f.organizer ? path(*f.organizer) : Index{get_int32(l.slots.empty() ? int(j) : l.slots.at(f.key))};
   }
-  Vec pair_target(const Field &f,const Id &id) {
+  field::detail::PhysicalPairTarget pair_values(const Field &f,bool trial) {
     const auto &[left,i,m]=f.sources.at(0);
     const auto &[right,k,n]=f.sources.at(1);
     Vec a{},b{};
     for (int axis=0;axis<3;++axis) {
-      a[axis]=read(l.cell(left).x[axis],path(left));
-      b[axis]=read(l.cell(right).x[axis],path(right));
+      a[axis]=position(left,axis,trial);
+      b[axis]=position(right,axis,trial);
     }
-    const auto pair=field::detail::physical_pair_target(*this,a,b,get_uint64(m),get_uint64(n),get_float32(f.span));
-    return left==id ? pair.first : pair.second;
+    return field::detail::physical_pair_target(*this,a,b,get_uint64(m),get_uint64(n),get_float32(f.span));
+  }
+  Vec pair_target(const Field &f,const Id &id) {
+    const auto pair=pair_values(f,false);
+    return std::get<0>(f.sources.front())==id ? pair.first : pair.second;
   }
   Vec operand(std::size_t j,const Id &id,const Index &ix) {
     const auto &f=s.fields[j];
@@ -352,6 +364,8 @@ struct Emit : IRBuilder {
     for (std::size_t j=0;j<s.fields.size();++j) {
       auto &packet=l.packet(s.fields[j]);
       auto ix=coordinate(j);
+      if (s.fields[j].span) for (bool trial:{false,true})
+        ok=create_logical_and(ok,pair_values(s.fields[j],trial).valid);
       for (auto v : packet.next) check(read(v,ix));
       for (auto d : packet.delta) check(read(d,ix));
       check(read(packet.next_mass,ix));
@@ -382,6 +396,14 @@ struct Emit : IRBuilder {
       put(read(packet.mass,ix));
       put(create_cast(read(packet.dirty,ix),PrimitiveType::f32));
       put(create_cast(read(packet.scattered,ix),PrimitiveType::f32));
+    }
+    // Test-only audit. Read valid offsets separately from active responses.
+    if (!l.saved.empty()) for (const auto &row:s.input.bundle.structural_occurrences) {
+      if (row.id.path.empty()) continue;
+      auto &saved=l.saved.at(row.id.path.size());
+      auto ix=path(row.id);
+      put(create_cast(read(saved.valid,ix),PrimitiveType::f32));
+      for (auto *v:saved.offset) put(read(v,ix));
     }
     return n;
   }
@@ -414,6 +436,7 @@ State decode(const Shape &s,const std::vector<float> &data,std::size_t step) {
     if (!s.mixed_targets.empty()) body.divisor=float(mass)*float(s.mixed_targets.at(id));
   }
   for (auto &f : s.fields) {
+    require(!state.fields.count(f.key),"duplicate direct field "+f.key);
     auto &p = state.fields[f.key];
     p.xyz = xyz();
     p.mass = data.at(n++);
@@ -429,6 +452,15 @@ State decode(const Shape &s,const std::vector<float> &data,std::size_t step) {
       }
     }
   }
+  if (n<data.size()) for (const auto &row:s.input.bundle.structural_occurrences) {
+    if (row.id.path.empty()) continue;
+    auto valid=data.at(n++);
+    auto offset=xyz();
+    if (valid) {
+      require(!s.masses.count(row.id),"active offset "+name(row.id)+" flag "+std::to_string(valid));
+      state.saved.emplace(row.id,offset);
+    }
+  }
   require(n==data.size(),"observation width");
   if (step) std::cout<<"visits tick="<<step<<" lanes="<<visited.size()
       <<" dormant="<<s.entries.size()-visited.size()<<" skipped_in_lane="<<skipped
@@ -436,6 +468,111 @@ State decode(const Shape &s,const std::vector<float> &data,std::size_t step) {
       <<" source_rows="<<sources<<" sleeping_sources="<<sleeping<<'\n';
   return state;
 }
+
+using engine::Param;
+using Kernel=engine::CompiledKernel;
+Kernel compile(engine::Runtime &r,Emit &e,const char *label,std::vector<Param> args={}) {
+  // Multiple specializations coexist in one CPU Program.
+  static unsigned serial=0;
+  return Kernel(r,std::string(label)+"_"+std::to_string(++serial),e.extract_ir(),args,engine::MathMode::Strict);
+}
+
+void initialize(engine::Runtime &r,const Shape &s,Layout &l,bool supplied) {
+  Emit start(s,l);
+  start.seed(supplied);
+  start.reduce(true,nullptr,nullptr);
+  auto init=compile(r,start,"direct_init");
+  auto ctx=init.make_context();
+  init.launch(ctx);
+  r.synchronize();
+}
+
+// A specialization borrows the same tree throughout its lifetime. Compile
+// motion only for selections on which the caller actually requests a tick.
+struct Runner {
+  engine::Runtime &r;
+  const Shape &s;
+  Layout &l;
+  Kernel observe,motion,reduce,publish;
+  int width;
+  std::unique_ptr<Ndarray> output;
+  Ndarray status;
+  bool compiled{};
+
+  Runner(engine::Runtime &r,const Shape &s,Layout &l)
+      :r(r),s(s),l(l),status(&r.program(),PrimitiveType::i32,{1}) {
+    Emit read(s,l);
+    width=read.observe();
+    std::size_t sources=0,readings=0,contexts=0;
+    for (const auto &f:s.fields) {
+      sources+=f.sources.size();
+      contexts+=f.contextual.size();
+    }
+    for (const auto &[id,rows]:s.reads) readings+=rows.size();
+    std::cout<<"selection lanes="<<s.entries.size()<<" parcels_per_walk="<<s.parcels
+             <<" unlisted="<<s.unlisted<<" exposed="<<s.masses.size()
+             <<" active_fields="<<s.fields.size()<<" sources="<<sources
+             <<" readings="<<readings<<" contexts="<<contexts
+             <<" readback_bytes="<<width*sizeof(float)<<'\n';
+    observe=compile(r,read,"direct_observe",{Param::array(PrimitiveType::f32)});
+    output=std::make_unique<Ndarray>(&r.program(),PrimitiveType::f32,std::vector<int>{width});
+  }
+
+  State capture(std::size_t step) {
+    auto ctx=observe.make_context();
+    ctx.set_arg_ndarray({0},*output);
+    observe.launch(ctx);
+    r.synchronize();
+    std::vector<float> data(width);
+    engine::readback(*output,data.data(),sizeof(float)*data.size());
+    return decode(s,data,step);
+  }
+
+  void prepare(std::optional<float> supplied) {
+    const auto integer=Param::scalar(PrimitiveType::i32);
+    Emit move(s,l),gather(s,l),commit(s,l);
+    auto force = move.create_arg_load({0},PrimitiveType::i32,false,0);
+    auto advance = move.create_arg_load({1},PrimitiveType::i32,false,0);
+    move.prepare(force);
+    move.descend(r.cpu_threads(),force,advance,supplied);
+    motion = compile(r,move,"direct_descent",{integer,integer});
+    gather.reduce(false,gather.create_arg_load({1},PrimitiveType::i32,false,0),
+                  gather.create_arg_load({2},PrimitiveType::i32,false,0));
+    gather.validate();
+    reduce = compile(r,gather,"direct_field",{Param::array(PrimitiveType::i32),integer,integer});
+    commit.publish(commit.create_arg_load({0},PrimitiveType::i32,false,0));
+    publish = compile(r,commit,"direct_commit",{integer});
+    compiled=true;
+  }
+
+  bool stage(bool force,bool step,bool all) {
+    if (!compiled) prepare({});
+    auto ctx = motion.make_context();
+    ctx.set_arg_int({0},force);
+    ctx.set_arg_int({1},step);
+    motion.launch(ctx);
+    auto field = reduce.make_context();
+    field.set_arg_ndarray({0},status);
+    field.set_arg_int({1},step);
+    field.set_arg_int({2},all);
+    reduce.launch(field);
+    r.synchronize();
+    int valid=0;
+    engine::readback(status,&valid,sizeof(valid));
+    return valid==1;
+  }
+
+  void commit(bool step) {
+    auto apply=publish.make_context();
+    apply.set_arg_int({0},step);
+    publish.launch(apply);
+    r.synchronize();
+  }
+};
+
+#ifndef HCP_CONTACT_REFERENCE
+#include "live_tree.inc"
+#endif
 
 Trace execute(const Input &input,const Schedule &schedule,std::optional<float> supplied) {
   Shape s(input);
@@ -449,89 +586,40 @@ Trace execute(const Input &input,const Schedule &schedule,std::optional<float> s
   engine::SNodeTreeOwner tree;
   tree.program = &r.program();
   tree.node = r.program().add_snode_tree(std::move(root),false);
-  using engine::Param;
-  auto compile = [&](Emit &e,const char *label,std::vector<Param> args={}) {
-    return engine::CompiledKernel(r,label,e.extract_ir(),args,engine::MathMode::Strict);
-  };
-  const auto integer = Param::scalar(PrimitiveType::i32);
-  Emit start(s,l),move(s,l),gather(s,l),commit(s,l),read(s,l);
-  start.seed(supplied.has_value());
-  start.reduce(true,nullptr,nullptr);
-  auto init = compile(start,"direct_init");
-  auto force = move.create_arg_load({0},PrimitiveType::i32,false,0);
-  auto advance = move.create_arg_load({1},PrimitiveType::i32,false,0);
-  move.prepare(force);
-  move.descend(r.cpu_threads(),force,advance,supplied);
-  auto motion = compile(move,"direct_descent",{integer,integer});
-  gather.reduce(false,gather.create_arg_load({1},PrimitiveType::i32,false,0),
-                gather.create_arg_load({2},PrimitiveType::i32,false,0));
-  gather.validate();
-  auto reduce = compile(gather,"direct_field",{Param::array(PrimitiveType::i32),integer,integer});
-  commit.publish(commit.create_arg_load({0},PrimitiveType::i32,false,0));
-  auto publish = compile(commit,"direct_commit",{integer});
-  int width = read.observe();
-  std::size_t sources=0,readings=0,contexts=0;
-  for (const auto &f:s.fields) {
-    sources+=f.sources.size();
-    contexts+=f.contextual.size();
-  }
-  for (const auto &[id,rows]:s.reads) readings+=rows.size();
-  std::cout<<"selection lanes="<<s.entries.size()<<" parcels_per_walk="<<s.parcels
-           <<" unlisted="<<s.unlisted<<" exposed="<<s.masses.size()
-           <<" active_fields="<<s.fields.size()<<" sources="<<sources
-           <<" readings="<<readings<<" contexts="<<contexts
-           <<" readback_bytes="<<width*sizeof(float)<<'\n';
-  auto observe = compile(read,"direct_observe",{Param::array(PrimitiveType::f32)});
-  Ndarray output(&r.program(),PrimitiveType::f32,{width}), status(&r.program(),PrimitiveType::i32,{1});
+  Runner run(r,s,l);
   engine::SNodeTreeOwner::Drain drain(tree);
-  auto launch = [](engine::CompiledKernel &kernel) {
-    auto ctx = kernel.make_context();
-    kernel.launch(ctx);
-  };
-  Trace trace;
-  auto capture = [&](std::size_t step) {
-    auto ctx = observe.make_context();
-    ctx.set_arg_ndarray({0},output);
-    observe.launch(ctx);
-    r.synchronize();
-    std::vector<float> data(width);
-    engine::readback(output,data.data(),sizeof(float)*data.size());
-    return decode(s,data,step);
-  };
-  launch(init);
-  trace.push_back(capture(0));
-  bool advancing = true;
-  auto stage = [&](bool step) {
-    auto ctx = motion.make_context();
-    ctx.set_arg_int({0},schedule.all || step!=advancing);
-    ctx.set_arg_int({1},step);
-    motion.launch(ctx);
-    auto field = reduce.make_context();
-    field.set_arg_ndarray({0},status);
-    field.set_arg_int({1},step);
-    field.set_arg_int({2},schedule.all);
-    reduce.launch(field);
-    r.synchronize();
-    int valid=0;
-    engine::readback(status,&valid,sizeof(valid));
-    require(valid==1,"invalid trial");
+  initialize(r,s,l,supplied.has_value());
+  run.prepare(supplied);
+  Trace trace{run.capture(0)};
+  bool advancing=true;
+  auto stage=[&](bool step) {
+    require(run.stage(schedule.all || step!=advancing,step,schedule.all)!=schedule.refuse_pair,
+            "unexpected trial validity");
   };
   for (bool step : schedule.advance) {
     if (schedule.retry_second && trace.size()==2) {
       // Discard a staged recheck before commit, then run it again.
       stage(step);
-      check_preserved(trace.back(),capture(0));
+      check_preserved(trace.back(),run.capture(0));
     }
     stage(step);
-    auto apply = publish.make_context();
-    apply.set_arg_int({0},step);
-    publish.launch(apply);
-    trace.push_back(capture(trace.size()));
+    if (schedule.refuse_pair) {
+      check_preserved(trace.back(),run.capture(0));
+      return trace;
+    }
+    run.commit(step);
+    trace.push_back(run.capture(trace.size()));
     advancing = step;
   }
   return trace;
 }
 }  // namespace
+
+#ifndef HCP_CONTACT_REFERENCE
+Trace direct_live(const Study &study,int workers,bool all,bool retry) {
+  return replay(study,workers,all,retry);
+}
+#endif
 
 Trace direct(const Input &input,const Schedule &schedule) {
   return execute(input,schedule,std::nullopt);
@@ -542,7 +630,7 @@ void corrections(const Input &input,int threads,float local,float expected) {
   auto &end = trace.back();
   auto id = input.bundle.selections.front().parts.back();
   auto &child = end.bodies.at(id);
-  auto &point = end.fields.at(warm::key(input.bundle.focal_fields.front().object));
+  auto &point = end.fields.at(membership(input.bundle.focal_fields.front().object));
   if (end.bodies.count({7,{0}}))
     require(end.bodies.at({7,{0}}).xyz[0]==16+local,"supplied connector");
   require(child.xyz[0]==expected && child.evaluated==(expected!=15) &&

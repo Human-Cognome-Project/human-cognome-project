@@ -1,4 +1,6 @@
 #include "comparison.h"
+#include "prepared_fixture.h"
+#include <iostream>
 #include "prepared_letter_profile.h"
 #include "snapshot.h"
 #include "assembly/prepared_study_owner.h"
@@ -40,7 +42,7 @@ struct TickExecutionAccess {
 }
 
 namespace comparison {
-Trace reference(const Input &input, const Schedule &schedule) {
+Trace reference(const Input &input, const Schedule &schedule,const Study *study) {
   using namespace taichi::lang;
   using Access = field::testing::TickExecutionAccess;
   auto owner = input.bundle.owner;
@@ -57,7 +59,7 @@ Trace reference(const Input &input, const Schedule &schedule) {
 #endif
   auto &bindings = request.bindings;
   auto &restart = request.restart.emplace();
-  for (const auto &body : bindings.bodies) {
+  if (!study || !study->fresh) for (const auto &body : bindings.bodies) {
     const auto &id = body.occurrence.source;
     const auto &x = input.pose.at(id);
     restart.positions.push_back({id,body.definition,bindings.layout.at(body.node).units,{x[0],x[1],x[2]}});
@@ -91,13 +93,13 @@ Trace reference(const Input &input, const Schedule &schedule) {
   auto &run = *built.owner;
   auto handle = run.handle();
   auto opened = run.bootstrap(owner,handle,request.placement_work,request.placement_cells,
-                              request.hierarchy_work,&restart);
+                              request.hierarchy_work,study && study->fresh ? nullptr : &restart);
   require(opened.status==field::UpdateStatus::Ok,"bootstrap "+std::to_string(int(opened.status)));
   auto reader = Access::reader(runtime,h);
   Ndarray mask(&runtime.program(),PrimitiveType::i32,{h.particle_capacity()});
   std::map<Id,engine::RecordHandle> claims;
   std::map<std::string,engine::RecordHandle> field_claims;
-  auto capture = [&](std::size_t step) {
+  auto capture = [&](std::size_t step,bool edit=false) {
     auto state = viewport::observe(run,owner,handle,{},viewport::ResponseRequest{1000000});
     auto &trace = state.response_trace;
     require(trace.at("status")=="ok" && state.tick==step,"reference observation");
@@ -107,10 +109,12 @@ Trace reference(const Input &input, const Schedule &schedule) {
     runtime.synchronize();
     std::vector<int> pending(h.particle_capacity());
     engine::readback(mask,pending.data(),pending.size()*sizeof(int));
-    const auto seen = Access::evaluated(h,step ? h.demand().particles_evaluated : 0);
+    const auto seen = Access::evaluated(h,step && !edit ? h.demand().particles_evaluated : 0);
     State out;
     auto view = run.associations(owner,handle);
     auto rows = view.read();
+    decltype(claims) current;
+    decltype(field_claims) active;
     std::map<int,Id> bodies;
     std::map<std::string,Id> paths;
     for (std::size_t i=0;i<rows.bodies.size();++i) {
@@ -118,6 +122,7 @@ Trace reference(const Input &input, const Schedule &schedule) {
       const auto &id = body.source.occurrence;
       auto slot = body.claim.record;
       require(field::detail::same_handle(claims.emplace(id,body.claim).first->second,body.claim),"body reuse");
+      current.emplace(id,body.claim);
       bodies.emplace(slot,id);
       paths.emplace(assembly::occurrence_text({handle.study,id},3),id);
       auto &item = out.bodies[id];
@@ -129,16 +134,20 @@ Trace reference(const Input &input, const Schedule &schedule) {
     for (auto &node : state.comparisons) {
       auto slot = node.field.record;
       auto &g = state.report.prepared.groups.at(slot);
-      auto key = g.organizer.empty() ? g.value : "members/"+name(paths.at(g.organizer));
-      if (g.organizer.empty() && g.kind==assembly::GroupKind::ParentValue) key="ordinal/"+key;
+      using K=warm::FieldKind;
+      auto key=identity(g.kind==assembly::GroupKind::SiblingDefinition ? K::SiblingDefinition :
+                        g.kind==assembly::GroupKind::ParentValue ? K::ParentValue : K::Membership,
+                        g.value,g.use,g.organizer.empty() ? "" : name(paths.at(g.organizer)));
 #ifdef HCP_CONTACT_REFERENCE
       if (g.kind==assembly::GroupKind::PhysicalNeighbour) {
         auto split=g.value.find(" / ");
-        key="pair/"+name(paths.at(g.value.substr(0,split)))+"/to/"+name(paths.at(g.value.substr(split+3)));
+        key=pair_key(paths.at(g.value.substr(0,split)),paths.at(g.value.substr(split+3)));
       }
 #endif
       require(field::detail::same_handle(field_claims.emplace(key,node.field).first->second,node.field),"field reuse");
+      active.emplace(key,node.field);
       fields.emplace(slot,key);
+      require(!out.fields.count(key),"duplicate prepared field "+key);
       auto &point = out.fields[key];
       for (int a=0;a<3;++a) point.xyz[a]=state.report.group_value(a*h.field_capacity()+slot);
       point.mass = state.report.group_value(3*h.field_capacity()+slot);
@@ -174,9 +183,44 @@ Trace reference(const Input &input, const Schedule &schedule) {
       body.divisor=float(body.rows.front().denominator)*float(whole+(partial ? 2 : 0));
     }
 #endif
+    claims.swap(current);
+    field_claims.swap(active);
+    if (study) {
+      out.generation=run.generation();
+      out.tick=step;
+      std::cout<<"prepared generation="<<run.generation()<<" tick="<<step;
+      for (auto &[id,b]:out.bodies)
+        std::cout<<" "<<name(id)<<"@"<<claims.at(id).record<<"="<<b.xyz[0]<<","<<b.xyz[1]<<","<<b.xyz[2];
+      std::cout<<std::endl;
+    }
     return out;
   };
   Trace result{capture(0)};
+  if (study) {
+    using Status=field::UpdateStatus;
+    std::size_t tick=0;
+    for (const auto &action:study->actions) {
+      std::cout<<"prepared "<<action.label<<std::endl;
+      const auto generation=run.generation();
+      for (auto &[id,x]:action.inject)
+        field::testing::PreparedFixtureAccess::inject_position_value(h,claims.at(id).record,x);
+      if (action.tick) {
+        field::Parameters64 params{};
+        params.dt=1e-6;
+        auto result=run.tick(owner,handle,params);
+        require(result.status==field::TickStatus::Ok && result.completed_ticks==++tick,"live tick");
+      } else {
+        auto result=run.exchange_composed(owner,handle,{7,generation,action.paths}).publication;
+        auto expected=action.expected==Outcome::Applied ? Status::Ok :
+                      action.expected==Outcome::Unchanged ? Status::NoChange :
+                      action.expected==Outcome::Incomplete ? Status::InvalidInput : Status::InvalidNumerics;
+        require(result.status==expected && run.generation()==generation+(expected==Status::Ok),
+                action.label+" prepared edit status "+std::to_string(int(result.status)));
+      }
+      result.push_back(capture(tick,!action.tick));
+      if (action.expected!=Outcome::Applied) check_preserved(result.at(result.size()-2),result.back());
+    }
+  }
   for (std::size_t step=1;step<=schedule.advance.size();++step) {
     field::Parameters64 params{};
     params.dt = schedule.advance[step-1] ? 1 : 0;

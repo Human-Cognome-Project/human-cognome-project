@@ -20,6 +20,23 @@ inline std::string name(const Id &id) {
   for (auto k : id.path) s += "/" + std::to_string(k);
   return s;
 }
+// Ordinary use has an empty name. Pin text alone cannot distinguish a
+// definition from its membership group, or repeated organizers of that pin.
+inline std::string identity(warm::FieldKind kind,const std::string &pin,
+                            const std::string &use={},const std::string &owner={}) {
+  using K=warm::FieldKind;
+  std::string role=kind==K::Membership ? "membership/" :
+                   kind==K::ParentValue ? "ordinal/" : "definition/";
+  if (!use.empty()) role+="use/"+std::to_string(use.size())+"/"+use+"/";
+  if (!owner.empty()) role+="owner/"+owner+"/";
+  return role+pin;
+}
+inline std::string membership(const warm::ObjectKey &pin) {
+  return identity(warm::FieldKind::Membership,warm::key(pin));
+}
+inline std::string pair_key(const Id &a,const Id &b) {
+  return "pair/"+name(a)+"/to/"+name(b);
+}
 struct Input {
   warm::Bundle bundle;
   std::map<Id,XYZ> pose;
@@ -51,6 +68,10 @@ struct Point {
 struct State {
   std::map<Id,Body> bodies;
   std::map<std::string,Point> fields;
+  std::map<Id,XYZ> saved;
+  std::map<Id,Count> bodies_claimed;
+  std::map<std::string,Count> fields_claimed;
+  Count generation{},tick{};
 };
 using Trace = std::vector<State>;
 struct Schedule {
@@ -58,11 +79,34 @@ struct Schedule {
   bool all;
   std::vector<bool> advance;
   bool retry_second{};
+  bool refuse_pair{};
 };
 void check_preserved(const State &before,const State &after);
 Trace exercise(const std::string &,const Input &,int,const std::vector<bool> &);
+using Paths=std::vector<warm::OccurrencePath>;
+enum class Outcome { Applied, Unchanged, Incomplete, Overflow };
+enum class Roster { Keep, Remove, Add };
+struct Action {
+  std::string label;
+  Paths paths{};
+  Outcome expected{Outcome::Applied};
+  std::map<Id,float> inject{};
+  bool tick{};
+  Roster roster{};
+};
+struct Study {
+  Input input;
+  std::vector<Action> actions;
+  bool fresh{};
+  bool grow{};
+};
+Input fixture(bool,bool);
+Input role_input();
+void compare(const Trace &,const Trace &,std::size_t,bool);
+void live(int);
+Trace direct_live(const Study &,int,bool,bool);
 void phase_two(const std::string &,int);
-Trace reference(const Input &, const Schedule &);
+Trace reference(const Input &, const Schedule &,const Study *study=nullptr);
 Trace direct(const Input &, const Schedule &);
 void corrections(const Input &, int threads, float local, float expected);
 }  // namespace comparison

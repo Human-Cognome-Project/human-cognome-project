@@ -26,6 +26,9 @@ inline Id child(Id id, const warm::Parent &edge) {
 
 // Admission-only specialization for the bounded comparisons. Walk the actual
 // pins, including unlisted ordinals. The stack dies before kernel execution.
+struct Uncovered : std::runtime_error {
+  Uncovered():std::runtime_error("uncovered parcel") {}
+};
 struct Shape {
   const Input &input;
   std::vector<Count> entries;
@@ -92,7 +95,7 @@ struct Shape {
         cover[n.level]=n.id;
         finest=n.id;
       }
-      require(bool(finest),"uncovered parcel");
+      if (!finest) throw Uncovered();
       std::set<Role> credited;
       for (std::size_t i=path.size();i--;) {
         const auto &id=path[i].id;
@@ -129,6 +132,9 @@ struct Shape {
       if (masses.count(id)) {
         if (!bind) {
           require(listed.count(id) && t->mass,"invalid active path");
+          for (std::size_t i=1;i<path.size();++i)
+            if (path[i-1].level!=path[i].level && !masses.count(path[i-1].id))
+              throw Uncovered();
           masses.at(id)=*t->mass;
           if (parent) local[*parent].emplace_back(id,id.path.back(),*t->mass);
           for (const auto &n:path) {
@@ -184,7 +190,9 @@ struct Shape {
     for (Kind kind:{Definition,Ordinal,Membership}) {
       for (const auto &[role,slices]:active) if (role.first==kind) {
         Field f;
-        f.key=(kind==Ordinal ? "ordinal/" : "")+warm::key(role.second);
+        using K=warm::FieldKind;
+        f.key=identity(kind==Definition ? K::SiblingDefinition :
+                       kind==Ordinal ? K::ParentValue : K::Membership,warm::key(role.second));
         if (kind==Membership) for (const auto &member:local) {
           const auto &id=member.first;
           if (!groups(groups,*branches.at(id)).count(role.second)) continue;
@@ -195,11 +203,11 @@ struct Shape {
         append(std::move(f),slices);
       }
       if (kind==Ordinal) for (const auto &[id,members]:local)
-        append({"members/"+name(id),id,members,{}},{});
+        append({identity(warm::FieldKind::ParentValue,warm::key(branches.at(id)->ref.object),{},name(id)),id,members,{}},{});
     }
     for (std::size_t i=0;i<b.contacts.size();++i) {
       const auto &[a,c]=b.contacts[i];
-      append({"pair/"+name(a)+"/to/"+name(c),{},{{a,0,masses.at(a)},{c,1,masses.at(c)}},
+      append({pair_key(a,c),{},{{a,0,masses.at(a)},{c,1,masses.at(c)}},
               {},in.spans[i]}, {});
     }
     for (const auto &[id,m]:masses) {
