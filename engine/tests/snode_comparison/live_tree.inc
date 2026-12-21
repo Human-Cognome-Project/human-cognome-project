@@ -31,14 +31,22 @@ struct Selection {
       if (entry) {
         // A surviving packet retains outside rows before reinserted sources.
         // A reopened packet starts again in declared occurrence order.
-        const bool retained=previous.order.count(f.key);
-        auto precedes=[&](const Source &x,const Source &y) {
-          const auto &a=std::get<0>(x),&b=std::get<0>(y);
-          if (retained && (a.entry==entry)!=(b.entry==entry)) return b.entry==entry;
-          return a<b;
-        };
-        if (!std::is_sorted(f.sources.begin(),f.sources.end(),precedes)) {
-          std::stable_sort(f.sources.begin(),f.sources.end(),precedes);
+        auto prior=std::find_if(previous.shape.fields.begin(),previous.shape.fields.end(),
+            [&](const Field &p){return p.key==f.key;});
+        std::vector<Source> ordered;
+        if (prior!=previous.shape.fields.end()) {
+          for (auto &row:prior->sources)
+            if (std::get<0>(row).entry!=entry) ordered.push_back(row);
+          for (auto &row:f.sources)
+            if (std::get<0>(row).entry==entry) ordered.push_back(row);
+          require(std::is_permutation(ordered.begin(),ordered.end(),f.sources.begin(),f.sources.end()),
+                  "edit changed an outside share");
+        } else {
+          ordered=f.sources;
+          std::stable_sort(ordered.begin(),ordered.end());
+        }
+        if (ordered!=f.sources) {
+          f.sources.swap(ordered);
           changed=true;
         }
       }
@@ -56,16 +64,31 @@ struct Selection {
 };
 
 struct Menu {
-  std::map<Paths,std::unique_ptr<Selection>> choices;
+  using Key=std::map<Count,Paths>;
+  std::map<Key,std::unique_ptr<Selection>> choices;
   std::map<std::string,int> slots;
+  std::set<std::size_t> depths;
   Selection *full{},*start{};
 
+  static Key key(const Input &in) {
+    Key key;
+    for (auto &use:in.bundle.selections) {
+      auto &paths=key[use.entry];
+      for (auto &id:use.parts) paths.push_back(id.path);
+    }
+    return key;
+  }
+  static Count entry(const Input &in,const Action &action) {
+    return action.entry ? action.entry : in.bundle.selections.front().entry;
+  }
+  Selection *lookup(const Input &in,const Action &action) const {
+    auto request=key(in);
+    request.at(entry(in,action))=action.paths;
+    return choices.at(request).get();
+  }
   explicit Menu(const Study &study) {
     const auto &input=study.input;
-    warm::validate(input.bundle);
-    Paths initial;
-    for (const auto &id:input.bundle.selections.front().parts) initial.push_back(id.path);
-    full=start=&bind(initial,input);
+    full=start=&bind(key(input),input);
     if (study.grow) {
       Input small=input;
       auto &b=small.bundle;
@@ -73,27 +96,38 @@ struct Menu {
       b.selections.resize(1);
       b.focal_fields.resize(1);
       small.pose.erase({2,{}});
-      start=&bind({{}},std::move(small));
-    } else for (const auto &action:study.actions) {
-      if (action.tick || choices.count(action.paths)) continue;
+      auto request=key(small);
+      start=&bind(request,std::move(small));
+      return;
+    }
+    auto request=key(input);
+    for (const auto &action:study.actions) {
+      if (action.tick) continue;
+      auto branch=entry(input,action);
+      request.at(branch)=action.paths;
+      if (choices.count(request)) continue;
       auto next=input;
-      auto &use=next.bundle.selections.front();
-      use.exposure=action.paths.empty() ? warm::Exposure::Aggregate : warm::Exposure::Parts;
-      use.parts.clear();
-      for (auto &path:action.paths) use.parts.push_back({use.entry,path});
+      for (auto &use:next.bundle.selections) {
+        const auto &paths=request.at(use.entry);
+        use.exposure=paths.empty() ? warm::Exposure::Aggregate : warm::Exposure::Parts;
+        use.parts.clear();
+        for (auto &path:paths) use.parts.push_back({use.entry,path});
+      }
       try {
-        bind(action.paths,std::move(next));
+        bind(request,std::move(next));
       } catch (const Uncovered &) {
-        choices.emplace(action.paths,nullptr);
+        choices.emplace(request,nullptr);
       }
     }
   }
 
-  Selection &bind(const Paths &key,Input in) {
+  Selection &bind(const Key &key,Input in) {
     warm::validate(in.bundle);
     auto selected=std::make_unique<Selection>(std::move(in));
-    for (const auto &f:selected->shape.fields) if (!f.organizer)
-      slots.try_emplace(f.key,int(slots.size()));
+    for (const auto &f:selected->shape.fields) {
+      if (f.organizer) depths.insert(f.organizer->path.size());
+      else slots.try_emplace(f.key,int(slots.size()));
+    }
     return *choices.emplace(key,std::move(selected)).first->second;
   }
 };
@@ -128,8 +162,11 @@ struct Edit : Emit {
       const auto base=origin(parent(id));
       const auto &saved=l.saved.at(id.path.size());
       auto ix=path(id);
-      ok=create_logical_and(ok,flag(saved.valid,ix));
-      for (int k=0;k<3;++k) x[k]=create_add(base[k],read(saved.offset[k],ix));
+      // In these complete-root covers a first disclosure inherits the
+      // enclosing donor's current pose. A valid zero is still a restoration.
+      auto valid=flag(saved.valid,ix);
+      for (int k=0;k<3;++k)
+        x[k]=create_select(valid,create_add(base[k],read(saved.offset[k],ix)),base[k]);
     } else if (std::find(before.entries.begin(),before.entries.end(),id.entry)==before.entries.end()) {
       for (int k=0;k<3;++k) x[k]=get_float32(s.input.pose.at(id)[k]);
     } else {
@@ -335,7 +372,11 @@ class Live {
   }
  private:
   void publish(const std::string &label,bool step) {
+    cost::mark(step ? "tick" : claims.generation==1 ? "initialize" : "edit");
+    cost::allocations(true,"observation");
     last=snapshot(step);
+    cost::allocations(false,"observation");
+    cost::mark("observe");
     ready=true;
     std::cout<<label<<" generation="<<claims.generation<<" tick="<<claims.tick
              <<" allocated_lanes="<<runtime.program().get_snode_num_dynamically_allocated(&layout.uses)
@@ -354,6 +395,8 @@ class Live {
       for (auto &[id,ordinal,n]:p.ordered) std::cout<<" "<<name(id)<<"["<<ordinal<<"]*"<<n;
       std::cout<<'\n';
     }
+    cost::mark("log");
+    if (!step) cost::sample(runtime,label.c_str());
   }
 
  public:
@@ -377,24 +420,29 @@ class Live {
   Outcome change(const Action &action,bool retry) {
     require(ready,"edit of failed owner");
     auto *next=action.roster==Roster::Remove ? menu.start :
-               action.roster==Roster::Add ? menu.full : menu.choices.at(action.paths).get();
+               action.roster==Roster::Add ? menu.full : menu.lookup(current->input,action);
     if (!next) return Outcome::Incomplete;
     if (next==current) return Outcome::Unchanged;
-    next->bind_order(*current,action.roster==Roster::Keep ? current->shape.entries.front() : 0);
+    next->bind_order(*current,action.roster==Roster::Keep ? Menu::entry(current->input,action) : 0);
+    cost::allocations(true,"proposed");
     auto proposed=claims.select(next->shape);
+    cost::allocations(false,"proposed");
     Edit ir(layout,current->shape,next->shape,action);
     ir.build();
     auto edit=compile(runtime,ir,"live_edit",{Param::array(PrimitiveType::i32),Param::scalar(PrimitiveType::i32)});
     ++edits;
-    Ndarray status(&runtime.program(),PrimitiveType::i32,{1});
+    std::unique_ptr<Ndarray> status;
+    if (!cost::direct) status=std::make_unique<Ndarray>(&runtime.program(),PrimitiveType::i32,std::vector<int>{1});
     auto attempt=[&](bool apply) {
       auto ctx=edit.make_context();
-      ctx.set_arg_ndarray({0},status);
+      int valid=0;
+      if (cost::direct)
+        ctx.set_arg_external_array_with_shape({0},reinterpret_cast<uintptr_t>(&valid),sizeof(valid),{1});
+      else ctx.set_arg_ndarray({0},*status);
       ctx.set_arg_int({1},apply);
       edit.launch(ctx);
       runtime.synchronize();
-      int valid=0;
-      engine::readback(status,&valid,sizeof(valid));
+      if (!cost::direct) engine::readback(*status,&valid,sizeof(valid));
       return valid!=0;
     };
     if (retry) {
@@ -418,16 +466,22 @@ Trace replay(const Study &study,int workers,bool all,bool retry) {
   engine::InstanceSettings settings;
   settings.read_environment=false;
   settings.cpu_threads=workers;
+  settings.cuda=cost::cuda;
   engine::Runtime r(settings);
-  require(!r.on_cuda() && r.cpu_threads()==workers,"live CPU");
+  require(r.on_cuda()==cost::cuda && r.cpu_threads()==workers,"live backend");
+  cost::mark("runtime");
   engine::SNodeTreeOwner tree;
+  cost::allocations(true,"menu");
   Menu menu(study);
+  cost::allocations(false,"menu");
+  cost::mark("menu");
   auto root=std::make_unique<SNode>(0,SNodeType::root);
-  Layout l(*root,menu.full->shape,int(menu.slots.size()));
+  Layout l(*root,menu.full->shape,int(menu.slots.size()),menu.depths);
   l.slots=menu.slots;
   tree.program=&r.program();
   tree.node=r.program().add_snode_tree(std::move(root),false);
   engine::SNodeTreeOwner::Drain drain(tree);
+  cost::mark("layout");
   Live live(r,l,menu);
   Trace trace{*live.output()};
   auto ticket=live.ticket(trace.front().bodies.begin()->first);
@@ -446,6 +500,7 @@ Trace replay(const Study &study,int workers,bool all,bool retry) {
   wrong.owner.reset();
   require(!live.read(wrong),"expired owner");
   std::optional<Ticket> retired;
+  cost::mark("trace");
   for (auto &action:study.actions) {
     if (action.tick) live.advance(all,retry);
     else {
@@ -462,7 +517,10 @@ Trace replay(const Study &study,int workers,bool all,bool retry) {
         }
       }
     }
+    cost::allocations(true,"trace");
     trace.push_back(*live.output());
+    cost::allocations(false,"trace");
+    cost::mark("trace");
   }
   if (retry && study.fresh) {
     ticket=live.ticket(trace.back().bodies.begin()->first);
@@ -470,5 +528,6 @@ Trace replay(const Study &study,int workers,bool all,bool retry) {
     live.advance(all,false,true);
     require(!live.output() && !live.read(ticket),"read through failed publication");
   }
+  cost::sample(r,"end");
   return trace;
 }

@@ -1,6 +1,11 @@
 #include "comparison.h"
 #include "composed_projection_fixture.h"
 #include <iostream>
+#ifdef HCP_COST
+#include "shared_manager.h"
+#include "signal_guard.h"
+#include "live_restart.h"
+#endif
 
 namespace comparison {
 namespace {
@@ -33,6 +38,22 @@ Study hidden() {
   s.actions={{"hide-C",{{},{0,1}}},{"fold-B"},
       {"move-P-reopen-B",{{},{0,1}},Outcome::Applied,{{root,16}}},
       {"show-C",{{},{0},{0,1}}},advance};
+  return s;
+}
+
+Study disclosure(bool low) {
+  Study s=hidden();
+  auto &use=s.input.bundle.selections.front();
+  use.exposure=low ? warm::Exposure::Parts : warm::Exposure::Aggregate;
+  use.parts.clear();
+  s.input.pose.erase(a);
+  s.input.pose.erase(right);
+  if (low) {
+    use.parts={root,left};
+    s.input.pose[left]={11,0,0};
+  }
+  s.actions={{"first-B",{{},{0,1}}},{"first-C",{{},{0},{0,1}}},
+             {"fold-new"},{"return-new",{{},{0,1}},Outcome::Applied,{{root,16}}},advance};
   return s;
 }
 
@@ -105,6 +126,12 @@ void verify(const Study &s,const Trace &trace) {
             trace.at(4).fields.at(membership(pin)).xyz[0]==7 &&
             trace.at(4).fields_claimed.at(membership(pin))!=trace.at(1).fields_claimed.at(membership(pin)),
             "F role reuse");
+  } else if (s.actions.front().label=="first-B") {
+    require(trace.front().saved.empty() && !trace.front().bodies.count(right) &&
+            trace.at(1).bodies.at(right).xyz==XYZ{14,0,0} &&
+            trace.at(2).bodies.at(a).xyz==XYZ{14,0,0} &&
+            trace.at(3).saved.at(right)==XYZ{} && trace.at(3).saved.at(a)==XYZ{} &&
+            trace.at(4).bodies.at(right).xyz==XYZ{16,0,0},"first disclosure or zero restoration");
   } else if (s.input.bundle.nodes.size()==2) {
     require(trace.at(1).generation==1 && trace.at(2).saved.at(right)==XYZ{3,0,0} &&
             trace.at(3).bodies.at(right).xyz[0]==19,"declared level crossing");
@@ -138,7 +165,7 @@ void geometry(const Study &s,const Trace &prepared,const Trace &tree) {
     require(ref.generation==tree[i].generation && ref.tick==tree[i].tick,"live epoch");
     for (auto &[id,body]:ref.bodies)
       require(body.pending==tree[i].bodies.at(id).pending,"live pending "+name(id));
-    if (!s.input.pose.count(left) || i<4) {
+    if (s.actions.front().label!="fold-all" || i<4) {
       compare({ref},{tree[i]},0,false);
       continue;
     }
@@ -191,7 +218,104 @@ void run_live(const Study &s,int threads) {
   }
 }
 }  // namespace
+#ifdef HCP_COST
+namespace cost {
+Study workload(const std::string &which) {
+  if (which=="hidden") return hidden();
+  if (which=="low" || which=="folded") return disclosure(which=="low");
+  if (which=="warm" || which=="restore") {
+    using namespace warm;
+    require(std::getenv("HCP_RETAINED_WARM_CONTEXT") && std::getenv("HCP_WARM_TEST_CONNINFO"),"missing Warm settings");
+    auto context=viewport::Json::parse(std::getenv("HCP_RETAINED_WARM_CONTEXT"));
+    const auto &ref=context.at("composed_recipe");
+    BundleRef pin{Uuid(ref.at("selection").get<std::string>()),Uuid(ref.at("revision").get<std::string>())};
+    Toolbox store(std::getenv("HCP_WARM_TEST_CONNINFO"),
+                  {new_uuid(),Uuid(context.at("instance").get<std::string>()),WriterRole::Reader});
+    SharedManager manager(store,{{{},codec::decode_token_id("00").value()}},{},{pin});
+    auto ticket=manager.configured_ticket(pin);
+    auto consumer=new_uuid();
+    auto [acquired,lease]=viewport::acquire_guarded(
+        [&]{ return manager.acquire(ticket,consumer); },[&]{ manager.release(ticket,consumer); });
+    auto s=cover();
+    require(acquired.bundle.recipe_version==3 && acquired.bundle.selections.size()==1 &&
+            acquired.bundle.selections.front().entry==7,"expected acquired cover");
+    s.input.bundle=std::move(acquired.bundle);
+    if (which=="restore") {
+      auto path=std::getenv("HCP_COMPARISON_V5");
+      require(path,"missing folded cover checkpoint");
+      auto saved=viewport::read_retained_restart(path);
+      require(saved.composed() && saved.packed->disclosed->empty() && saved.tick==2 &&
+              saved.dt==1e-6,"expected folded V5 at tick two");
+      auto state=viewport::prepare_retained_restart(saved,s.input.bundle);
+      require(state.positions.size()==1 && state.positions.front().occurrence==root &&
+              state.frame==field::FrameAnchor{},"expected a single root in study coordinates");
+      auto &use=s.input.bundle.selections.front();
+      use.parts.clear();
+      use.exposure=Exposure::Aggregate;
+      auto x=state.positions.front().position;
+      s.input.pose={{root,{float(x[0]),float(x[1]),float(x[2])}}};
+      s.fresh=false;
+      s.actions.clear();
+    }
+    return s;
+  }
+  if (which=="deep" || which=="packed") {
+    using namespace composed_fixture;
+    Study s;
+    auto owner=warm::new_uuid();
+    auto &r=s.input.bundle;
+    r=folded(owner,owner,warm::new_uuid());
+    expand(r,r.tools[7].ref,2);
+    s.input.pose[{folded_entry,{}}]={6,0,0};
+    for (auto &id:r.selections.back().parts) s.input.pose[id]={2,0,0};
+    return s;
+  }
+  Study s=hidden();
+  s.actions.clear();
+  auto &r=s.input.bundle;
+  auto &pose=s.input.pose;
+  if (which=="wide") {
+    auto &p=r.tools.back();
+    p.mass=8;
+    p.parents.clear();
+    r.structural_occurrences={{root,p.ref.object,0}};
+    r.selections={{7,warm::Exposure::Parts,{root}}};
+    pose={{root,{10,0,0}}};
+    for (unsigned i=0;i<8;++i) {
+      auto unit=r.tools.at(2).ref;
+      p.parents.push_back({unit,i,{},1});
+      Id id{7,{i}};
+      r.structural_occurrences.push_back({id,unit.object,0});
+      r.selections.front().parts.push_back(id);
+      pose[id]={float(i),0,0};
+    }
+    p.ref.revision=warm::new_uuid();
+  } else {
+    bool mixed=which=="mixed",sleep=which=="sleep";
+    require(mixed || sleep || which=="copies2" || which=="copies4" || which=="copies8","unknown case");
+    unsigned n=which=="copies2" ? 2 : which=="copies4" ? 4 : 8;
+    auto listed=r.structural_occurrences;
+    for (unsigned i=2;i<n;++i) {
+      Count entry=8+i;
+      r.selections.push_back({entry,warm::Exposure::Aggregate,{}});
+      if (mixed && i%2) r.structural_occurrences.push_back({{entry,{}},r.tools[1].ref.object,0});
+      else for (auto row:listed) if (row.id.entry==7) {
+        row.id.entry=entry;
+        r.structural_occurrences.push_back(row);
+      }
+      pose[{entry,{}}]={float(10+i),0,0};
+    }
+    if (sleep) for (auto &[id,x]:pose) x={10,0,0};
+    else s.actions={{"open-9",{{},{0,1}},Outcome::Applied,{},false,Roster::Keep,9},
+                    {"close-7"},{"close-9",{},Outcome::Applied,{},false,Roster::Keep,9}};
+  }
+  r.ref.revision=warm::new_uuid();
+  return s;
+}
+}  // namespace cost
+#endif
 void live(int threads) {
+  for (bool low:{false,true}) run_live(disclosure(low),threads);
   for (auto make:{crossing,siblings,growth,cover,hidden}) run_live(make(),threads);
 }
 }  // namespace comparison
