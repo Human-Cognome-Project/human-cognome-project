@@ -2,11 +2,15 @@
 
 ## Current assignment for the coding agent
 
+### Phase 3 of SNode realignment
+
+Proceed with [live exposure changes, refusal and storage reuse](snode-realignment-plan.md#3-change-exposure-refuse-edits-and-reuse-storage) in the native comparison. First separate the two field roles in the [#592 readback case](https://github.com/Human-Cognome-Project/human-cognome-project/pull/592#issuecomment-7920143078). Then fold and reopen a child after parent motion in one live study. Preserve survivor claims and prove refusal, retry and stale-handle rejection. Keep the direct path in tests. Return the PR, source revisions and CPU evidence on [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) before Phase 4.
+
+## Earlier assignments
+
 ### Phase 2 of SNode realignment
 
 Proceed with [shared fields, receivers and declared neighbours](snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply) in the native C++ test comparison. Start with one field across unlike branches and vary which paths are exposed. Show which relationships the SNode definition can supply directly and justify any additional storage. Preserve the [#590 carry correction](https://github.com/Human-Cognome-Project/human-cognome-project/pull/590#issuecomment-7918851043) and keep the prepared path available as the independent reference. Return the PR, exact revisions, CPU results and remaining structures on [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) before Phase 3.
-
-## Earlier assignments
 
 ### Phase 1 of SNode realignment
 
