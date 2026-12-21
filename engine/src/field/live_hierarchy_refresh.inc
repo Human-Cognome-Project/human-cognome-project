@@ -456,6 +456,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
   const bool separate_memberships = s.capacity.separate_membership_roots();
   const bool independent = s.capacity.independent_fields();
   const bool physical_neighbours = s.capacity.physical_neighbour_targets();
+  const bool mixed = s.capacity.composed_neighbours();
   const bool member_self = s.capacity.composed_self_targets();
   const auto cap = limits[Budget::CascadeWork];
   const auto budget = work_limit == UINT64_MAX ? cap : work_limit;
@@ -498,7 +499,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       reject(UpdateStatus::Unsupported);
     if (spec.recipient_count && (!independent || !s.capacity.direct_targets()))
       reject(UpdateStatus::Unsupported);
-    if (physical_neighbours && (spec.organizer_count || spec.recipient_count || spec.frame_count))
+    if (physical_neighbours && !mixed && (spec.organizer_count || spec.recipient_count || spec.frame_count))
       reject(UpdateStatus::Unsupported);
     if (spec.frame_count && !s.capacity.owned_positions())
       reject(UpdateStatus::Unsupported);
@@ -556,7 +557,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
           !within(node.child_begin, node.child_count, spec.child_count))
         reject(UpdateStatus::InvalidInput);
       const float span = spec.nodes[i].contact_span;
-      if (physical_neighbours) {
+      if (physical_neighbours && (!mixed || span!=0)) {
         if (node.cohort_count != 2 || !std::isfinite(span) || span <= 0)
           reject(UpdateStatus::InvalidInput);
       } else if (span != 0)
@@ -660,6 +661,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         if (int(row) <= last)
           reject(UpdateStatus::InvalidInput);
         last = int(row);
+        if (mixed) r.levels[ns]=input.receiving_level<0 ? node.level : input.receiving_level;
         r.sources[ns] = occurrence.record;
         r.sources[a.S + ns] = int(row);
         r.ratios[ns] = c;
@@ -689,14 +691,15 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       const auto full = std::size_t(group_ends[field] - group_begins[field]);
       if (full != ns - source_begin)
         reject(UpdateStatus::Unsupported);
-      if (physical_neighbours) {
+      const bool link=spec.nodes[logical].contact_span!=0;
+      if (link) {
         const auto left = source_begin, right = source_begin + 1;
         if (ns - source_begin != 2 || r.sources[left] == r.sources[right] ||
             r.ratios[left] != r.ratios[a.S + left] ||
             r.ratios[right] != r.ratios[a.S + right] ||
             r.ratios[left] > UINT64_MAX - r.ratios[right])
           reject(UpdateStatus::InvalidInput);
-        auto &word = config(ContactSpan, slot);
+        auto &word = config(span_column(member_self), slot);
         std::memcpy(&word, &spec.nodes[logical].contact_span, sizeof(float));
       }
       const auto child_begin = nl;
@@ -808,6 +811,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       config(MultipleBodies, slot) = nc - cover_begin > 1;
       const auto add_recipient = [&](UpdateRef input, std::uint64_t count, LiveResponseKind kind) {
         charge();
+        if (link) reject(UpdateStatus::InvalidInput);
         const auto particle = ref(input, true);
         if (!count || count > s.prospective_source_masses[particle.record])
           reject(UpdateStatus::InvalidInput);
@@ -832,6 +836,7 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       if (organizer_index < spec.organizer_count &&
           spec.organizers[organizer_index].member_node == logical) {
         const auto &organizer = spec.organizers[organizer_index++];
+        if (mixed && !organizer.member_displacement) reject(UpdateStatus::InvalidInput);
         if (organizer.member_displacement) {
           if (!member_self || !spec.frame_count || node.child_count)
             reject(UpdateStatus::Unsupported);
@@ -861,7 +866,8 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         repair = a.masks[slot] != r.masks[slot] ||
                  a.config(SourceCount, slot) != config(SourceCount, slot) ||
                  a.config(ChildCount, slot) != config(ChildCount, slot) ||
-                 (physical_neighbours && a.config(ContactSpan, slot) != config(ContactSpan, slot));
+                 (physical_neighbours &&
+                  a.config(span_column(member_self), slot) != config(span_column(member_self), slot));
         if (member_self) {
           int organizer = config(SelfOrganizer, slot);
           repair |= a.config(SelfOrganizer, slot) != organizer ||
@@ -1047,11 +1053,34 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
         reject(UpdateStatus::InvalidInput);
       r.offsets[body] = int(nr);
       bool local = false;
+      int targets = 1; // Simple self or the unique preferred member row.
+      // The first S entries hold per-source provenance. The remaining
+      // S+U slots cover all partial sources and target-only recipients.
+      std::size_t end_level=a.S;
+      const auto count_level = [&](int level) {
+        for (auto j=std::size_t(a.S);j<end_level;++j) {
+          charge();
+          if (r.levels[j]==level) return;
+        }
+        r.levels[end_level++]=level;
+        ++targets;
+      };
       const auto add = [&](int kind, int slot, int parent, std::uint64_t c,
                            std::uint64_t d) {
         charge();
         if (nr == limits[Budget::LiveResponses])
           exhaust(Budget::LiveResponses, nr + 1, limits[Budget::LiveResponses]);
+        if (mixed && kind != int(LiveResponseKind::PreferredPoint)) {
+          if (c==d) ++targets;
+          else if (kind==int(LiveResponseKind::ContextualTarget)) count_level(r.nodes[slot].level);
+          else {
+            const auto begin=config(SourceBegin,slot);
+            for (int j=begin;j<begin+config(SourceCount,slot);++j) {
+              charge();
+              if (r.sources[j]==body) count_level(r.levels[j]);
+            }
+          }
+        }
         r.influences[nr] = body;
         r.influences[a.R + nr] = slot;
         r.influences[2 * a.R + nr] = parent;
@@ -1074,7 +1103,18 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
             add(int(r.coverage_sum[j]), slot, slot, recipient.count, s.prospective_source_masses[body]);
           }
         }
-        if (!config(ChildCount, slot))
+        if (mixed) {
+          // Coverage combines a receiver's ordinals in this comparison.
+          // Preserve the separate source rows for the centroid calculation.
+          const auto begin=config(CoverBegin,slot);
+          for (int j=begin;j<begin+config(CoverCount,slot);++j) {
+            charge();
+            const auto &row=r.exact[j];
+            if (r.coverage[j]!=body || !row.denominator) continue;
+            local=true;
+            add(int(LiveResponseKind::Local),slot,slot,row.count,row.denominator);
+          }
+        } else if (!config(ChildCount, slot))
           for (int j = config(SourceBegin, slot);
                j < config(SourceBegin, slot) + config(SourceCount, slot); ++j) {
             charge();
@@ -1116,7 +1156,9 @@ UpdateStatus LiveHierarchy::Impl::plan_refresh(PreparedSourceStorage &s,
       r.offsets[a.P + body] = int(nr);
       if (s.prospective_particles[body].record >= 0 && !local)
         reject(UpdateStatus::InvalidInput);
+      if (mixed) r.offsets[2*a.P+body]=targets;
       bool different =
+          (mixed && a.offsets[2*a.P+body]!=targets) ||
           a.offsets[a.P + body] - a.offsets[body] != int(nr) - r.offsets[body];
       for (int j = r.offsets[body]; !different && j < int(nr); ++j) {
         charge();
@@ -1272,6 +1314,7 @@ void LiveHierarchy::commit_refresh(UpdateResult &out) {
       continue;
     a.offsets[target] = r.offsets[body];
     a.offsets[a.P + target] = r.offsets[a.P + body];
+    if (s.capacity.composed_neighbours()) a.offsets[2*a.P+target] = r.offsets[2*a.P+body];
   }
   for (std::size_t j = 0; j < r.responses; ++j)
     r.influences[j] = s.destinations[r.influences[j]];

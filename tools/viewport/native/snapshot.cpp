@@ -31,6 +31,7 @@ const char *kind(assembly::GroupKind k) {
     case assembly::GroupKind::SiblingDefinition: return "sibling_definition";
     case assembly::GroupKind::ParentValue: return "parent_value";
     case assembly::GroupKind::Membership: return "membership";
+    case assembly::GroupKind::PhysicalNeighbour: return "physical_neighbour";
   }
   throw std::invalid_argument("viewport: unknown group kind");
 }

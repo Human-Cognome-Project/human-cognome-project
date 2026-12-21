@@ -61,6 +61,38 @@ checks the selected sources, receivers, folded-only tick and restart.
 The [readback](COMPOSED-BOUNDARY-READBACK.md#shared-field-control)
 records the CPU and CUDA results.
 
+### Declared neighbours inside moving frames
+
+For an ordinary Warm v3 selection with contacts, use
+`retained_population_submission` with retained FP32,
+`PreparedMotion::ComposedNeighbourTargets`, organizers enabled and
+one positive FP32 span per Warm contact in recipe order. A span is
+the sum of the occupied radii in study units. The two endpoints must
+be distinct active occurrences. An absent span refuses admission.
+A binary packet for a declared link contains two full-mass sources.
+A shared comparison with two sources still supplies its point centroid.
+
+[Structural admission](../src/assembly/structural_admission_plan.cpp)
+preserves the level of each partial share at its declaration.
+[Live refresh](../src/field/live_hierarchy_refresh.inc) counts each
+receiver's whole fields and participating partial levels, including
+when a shared packet first opened at another level. This count plus
+one self term is stored alongside the receiver's response offsets.
+A simple self contributes zero displacement. An organizer's preferred
+row contributes its completed member change with full weight.
+
+The [retained kernel](../src/field/live_hierarchy.cpp) reads both
+endpoints at tick start, even when the parent already has an accepted
+candidate. It adds the accepted parent shift once before rounding.
+Dirty physical links schedule both endpoints even if their centroid
+holds. Changed shared packets still schedule all their recipients.
+
+The [moving-frame control](COMPOSED-BOUNDARY-READBACK.md#declared-contacts-in-moving-frames)
+uses a fixed selection. The existing composed exchange guard still
+refuses contact-bearing recipes. The direct tick has no post-average
+span placement. Neither interaction ties nor coincident axes are
+resolved by this profile.
+
 ### Qualify the full retained catalogue through Warm v3
 
 The local probe publishes a new composed study from an exact retained v2

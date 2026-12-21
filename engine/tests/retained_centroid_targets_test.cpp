@@ -56,13 +56,15 @@ enum class Control {
 };
 
 PreparedCapacity capacity(int fields, bool framed, int particles = 5,
-                          std::uint64_t installed_scratch = 0) {
+                          std::uint64_t installed_scratch = 0,
+                          PreparedMotion motion = PreparedMotion::DirectTarget) {
   BudgetDemand limits;
   limits[Budget::Potential] = std::max(8, particles);
   limits[Budget::Particles] = particles;
   limits[Budget::Fields] = limits[Budget::CascadeNodes] = fields;
   limits[Budget::Participation] = limits[Budget::CascadeReferences] = fields + 3;
-  limits[Budget::CascadeCoverage] = limits[Budget::LiveResponses] = fields + 4;
+  limits[Budget::CascadeCoverage] = limits[Budget::LiveResponses] = fields + 4 +
+      (motion==PreparedMotion::ComposedNeighbourTargets);
   limits[Budget::CascadeLinks] = framed ? 2 : 0;
   limits[Budget::References] = 96;
   limits[Budget::CascadeLevels] = limits[Budget::PlacementCells] = 1;
@@ -71,7 +73,6 @@ PreparedCapacity capacity(int fields, bool framed, int particles = 5,
   limits[Budget::PlacementWork] = limits[Budget::TickWork] = limits[Budget::CascadeWork] = 1 << 20;
   const auto profile = NumericalProfile::retained();
   constexpr auto hierarchy = PreparedHierarchyMode::IndependentFields;
-  constexpr auto motion = PreparedMotion::DirectTarget;
   limits[Budget::ScratchBytes] = detail::PreparedStorage::required_scratch(
       limits, false, profile, hierarchy, motion, true) + 32 * 1024 * 1024 + installed_scratch;
   return PreparedCapacity(limits, profile, hierarchy, motion, true);
@@ -80,52 +81,71 @@ PreparedCapacity capacity(int fields, bool framed, int particles = 5,
 // P carries C. G pulls C, and T pulls both P and G. The second tick's
 // member displacement cancels T exactly while P's absolute inputs hold.
 using ExpirationTrace = std::array<std::array<double, 4>, 3>;
+template<bool linked=false>
 ExpirationTrace self_expiration(engine::Runtime &runtime, TickMode mode) {
   constexpr int P = 0, C = 1, G = 2, T = 3;
-  Harness h(runtime, capacity(4, true));
+  // In the linked variant P and the fifth particle reach contact on
+  // tick one. Neither endpoint moves on tick two. The expiring self
+  // input must still wake P on tick three.
+  constexpr int n = linked ? 5 : 4;
+  Harness h(runtime, capacity(4, true, 5, 0, linked ? PreparedMotion::ComposedNeighbourTargets
+                                                   : PreparedMotion::DirectTarget));
   h.set_tick_mode(mode);
-  const std::array<FrameAnchor, 4> starts{{{0,0,0}, {3,0,0}, {-9,0,0}, {9,0,0}}};
-  std::array<PlacementIntrinsic, 4> bodies{};
+  std::array<FrameAnchor, n> starts{};
+  if constexpr (linked) starts={{{0,0,0},{-126,0,0},{-234,0,0},{63,0,0},{54,0,0}}};
+  else starts={{{0,0,0},{3,0,0},{-9,0,0},{9,0,0}}};
+  std::array<PlacementIntrinsic, n> bodies{};
   std::array<LiveRefreshNode, 4> nodes{};
-  std::array<LiveRefreshContribution, 4> shares{};
-  std::vector<UpdateCommand> commands(12);
-  for (int i = 0; i < 4; ++i) {
+  std::array<LiveRefreshContribution, n> shares{};
+  std::vector<UpdateCommand> commands(2*n+4);
+  for (int i = 0; i < n; ++i) {
     commands[i].operation = UpdateOp::DefineParticle;
     commands[i].address = i;
     commands[i].exact_mass = 2;
     bodies[i] = {std::size_t(i), std::size_t(i), 2, 0, {}};
-    commands[4+i].operation = UpdateOp::DefineField;
-    commands[4+i].address = i;
-    auto &edge = commands[8+i];
+  }
+  for (int i = 0; i < n; ++i) {
+    const int body = linked && i==1 ? 4 : i-int(linked && i>1);
+    const int field = body==4 ? P : body;
+    auto &edge = commands[n+4+i];
     edge.operation = UpdateOp::InsertParticipation;
-    edge.first = UpdateRef::pending(i);
-    edge.second = UpdateRef::pending(4+i);
+    edge.first = UpdateRef::pending(body);
+    edge.second = UpdateRef::pending(n+field);
     edge.position = i;
     edge.exact_count = 2;
     edge.share = 1;
-    shares[i] = {edge.first, {}, 8+i};
+    shares[i] = {edge.first, {}, n+4+i};
+  }
+  for (int i = 0; i < 4; ++i) {
+    commands[n+i].operation = UpdateOp::DefineField;
+    commands[n+i].address = i;
     auto &node = nodes[i];
-    node.field_command = 4+i;
+    node.field_command = n+i;
     node.comparison = i+1;
-    node.cohort_begin = i;
-    node.cohort_count = 1;
+    node.cohort_begin = i+int(linked && i>0);
+    node.cohort_count = 1+int(linked && i==P);
+    if (linked && i==P) node.contact_span=18;
     node.retained_fraction_bits = 23;
     node.calculation = node.storage = Real::F32;
   }
   const LiveRefreshOrganizer organizer{C, UpdateRef::pending(P), 2, true};
-  const LiveRefreshFrame frame{C, C};
+  const LiveRefreshFrame frame{C, C+int(linked)};
   const LiveRefreshRecipient recipients[] = {
       {G, UpdateRef::pending(C), 2}, {T, UpdateRef::pending(P), 2}, {T, UpdateRef::pending(G), 2}};
   const LiveRefreshSpec hierarchy{nodes.data(), nodes.size(), nullptr, 0, shares.data(), shares.size(),
                                   false, &organizer, 1, &frame, 1, recipients, 3};
   const auto opened = testing::TickExecutionAccess::admit(h, commands, bodies, starts, hierarchy, true);
-  check(opened.status == UpdateStatus::Ok && opened.responses == 8, "self expiration admission failed");
-  std::array<int, 4> records{};
+  if (opened.status!=UpdateStatus::Ok)
+    throw std::runtime_error("self expiration admission failed, status " + std::to_string(int(opened.status)) +
+                             ", budget " + budget_name(opened.failure.budget));
+  check(opened.responses == 8+linked, "self expiration response count changed");
+  std::array<int, n> records{};
   for (const auto &handle : h.prepared_storage().particle_headers)
     if (handle.record >= 0) records.at(handle.address) = handle.record;
 
   ExpirationTrace trace{};
-  const std::array<double, 3> expected_self{0, -6, 0}, expected_target{9, 6, 6};
+  const std::array<double, 3> expected_self{0, linked ? -36. : -6., 0};
+  const std::array<double, 3> expected_target{linked ? 63. : 9., linked ? 36. : 6., linked ? 36. : 6.};
   for (std::size_t step = 0; step < trace.size(); ++step) {
     const auto &inputs = h.inspect_live_responses(UINT64_MAX);
     check(inputs.status == CascadeStatus::Ok, "missing expiration inputs");
@@ -135,7 +155,7 @@ ExpirationTrace self_expiration(engine::Runtime &runtime, TickMode mode) {
       check(inputs.fractions[i] == 2 && inputs.fractions[inputs.capacity+i] == 2,
             "unexpected organizer weight during cancellation");
       const auto kind = LiveResponseKind(inputs.identities[3*inputs.capacity+i]);
-      if (kind == LiveResponseKind::Local && inputs.values[i] == 0) ++local;
+      if (kind == LiveResponseKind::Local && inputs.values[i] == (linked && step==0 ? 18 : 0)) ++local;
       if (kind == LiveResponseKind::PreferredPoint && inputs.values[i] == expected_self[step]) ++self;
       if (kind == LiveResponseKind::ContextualTarget && inputs.values[i] == expected_target[step]) ++context;
     }
@@ -145,7 +165,8 @@ ExpirationTrace self_expiration(engine::Runtime &runtime, TickMode mode) {
               !tick.positions->invalid, "self expiration tick failed");
     h.inspect_prepared();
     auto &x = trace[step];
-    for (std::size_t i = 0; i < records.size(); ++i)
+    if (linked) check(h.supplied_position(0,records[4])==45,"link endpoint left contact early");
+    for (std::size_t i = 0; i < x.size(); ++i)
       x[i] = h.supplied_position(0, records[i]);
     std::cout << "expiration_mode=" << (mode == TickMode::Selective ? "selective" : "all_loaded")
               << " tick=" << step+1 << " x=(" << x[P] << ',' << x[C] << ',' << x[G] << ',' << x[T] << ")\n";
@@ -619,10 +640,20 @@ int main(int argc, char **argv) {
     engine::InstanceSettings settings;
     settings.read_environment = false;
     settings.cpu_threads = 2;
-    settings.cuda = argc == 2 && std::string_view(argv[1]) == "--cuda";
-    check(argc == 1 || settings.cuda, "expected --cuda or no arguments");
+    const bool linked_only = argc >= 2 && std::string_view(argv[1]) == "--linked-expiration";
+    const int backend = linked_only ? 2 : 1;
+    settings.cuda = argc == backend+1 && std::string_view(argv[backend]) == "--cuda";
+    check(argc == backend || settings.cuda, "expected [--linked-expiration] [--cuda]");
     engine::Runtime runtime(settings);
     check(runtime.on_cuda() == settings.cuda, "requested native backend is unavailable");
+    if (linked_only) {
+      const auto linked = self_expiration<true>(runtime, TickMode::AllLoaded);
+      check(linked == ExpirationTrace{{{27,-135,-135,63},{27,-135,-69,63},{39,-101,-25,63}}},
+            "unexpected linked cancellation trajectory");
+      check(self_expiration<true>(runtime, TickMode::Selective) == linked,
+            "a stationary link masked an expired self input");
+      return 0;
+    }
     const auto reference = self_expiration(runtime, TickMode::AllLoaded);
     check(reference == ExpirationTrace{{{3, 0, 0, 9}, {3, 0, 4.5, 9}, {5, 4.25, 6.75, 9}}},
           "unexpected all-loaded cancellation trajectory");

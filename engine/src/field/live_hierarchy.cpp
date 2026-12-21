@@ -34,11 +34,16 @@ enum Config {
   MultipleBodies,
   Complement,
   Columns,
-  ContactSpan = Columns,
   SelfOrganizer = Columns
 };
+int span_column(bool member_self) {
+  return Columns + member_self;
+}
+int offset_columns(const PreparedCapacity &capacity) {
+  return 2 + capacity.composed_neighbours();
+}
 int control_columns(const PreparedCapacity &capacity) {
-  return Columns + (capacity.physical_neighbour_targets() || capacity.composed_self_targets());
+  return Columns + capacity.physical_neighbour_targets() + capacity.composed_self_targets();
 }
 constexpr int member_displacement_begin = 4;
 int history_rows(const PreparedCapacity &capacity) {
@@ -211,7 +216,7 @@ struct ContactTarget {
 };
 
 ContactTarget neighbour_target(IRBuilder &b, const Args &a, ArgLoadStmt *accepted,
-                               Stmt *node, Stmt *body) {
+                               Stmt *node, Stmt *body, bool member_self) {
   auto *first = read(b, a.cfg, cell(b, SourceBegin, node));
   auto *second = b.create_add(first, b.get_int32(1));
   auto *left = read(b, a.sources, cell(b, 0, first));
@@ -221,7 +226,7 @@ ContactTarget neighbour_target(IRBuilder &b, const Args &a, ArgLoadStmt *accepte
     start_a[axis] = read(b, accepted, cell(b, kPosX + axis, left));
     start_b[axis] = read(b, accepted, cell(b, kPosX + axis, right));
   }
-  auto *span = b.create_bit_cast(read(b, a.cfg, cell(b, ContactSpan, node)), PrimitiveType::f32);
+  auto *span = b.create_bit_cast(read(b, a.cfg, cell(b, span_column(member_self), node)), PrimitiveType::f32);
   const auto pair = physical_pair_target(b, start_a, start_b,
       read(b, a.ratios, cell(b, 0, first)), read(b, a.ratios, cell(b, 0, second)), span);
   auto *is_left = b.create_cmp_eq(body, left);
@@ -229,6 +234,31 @@ ContactTarget neighbour_target(IRBuilder &b, const Args &a, ArgLoadStmt *accepte
   for (int axis = 0; axis < 3; ++axis)
     selected.xyz[axis] = b.create_select(is_left, pair.first[axis], pair.second[axis]);
   return selected;
+}
+
+// Branch before looking up either endpoint. A point can have any number
+// of sources, including one, and can be read by contextual recipients.
+ContactTarget selected_target(IRBuilder &b, const Args &a, ArgLoadStmt *accepted,
+                              Stmt *node, Stmt *body, bool member_self) {
+  std::array<AllocaStmt *,3> xyz{};
+  for (auto &v : xyz) v=b.create_local_var(PrimitiveType::f32);
+  auto *valid=b.create_local_var(PrimitiveType::i32);
+  auto *link=b.create_if(b.create_cmp_ne(
+      read(b,a.cfg,cell(b,span_column(member_self),node)),b.get_int32(0)));
+  {
+    auto scope=b.get_if_guard(link,true);
+    const auto target=neighbour_target(b,a,accepted,node,body,member_self);
+    for (int k=0;k<3;++k) b.create_local_store(xyz[k],target.xyz[k]);
+    b.create_local_store(valid,b.create_cast(target.valid,PrimitiveType::i32));
+  }
+  {
+    auto scope=b.get_if_guard(link,false);
+    const auto centre=packet(b,a,node);
+    for (int k=0;k<3;++k) b.create_local_store(xyz[k],centre[k]);
+    b.create_local_store(valid,b.get_int32(1));
+  }
+  return {{b.create_local_load(xyz[0]),b.create_local_load(xyz[1]),b.create_local_load(xyz[2])},
+          b.create_cmp_ne(b.create_local_load(valid),b.get_int32(0))};
 }
 
 std::array<Stmt *, 4> substitute(IRBuilder &b,
@@ -408,13 +438,13 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
                     NumericalProfile profile, ArgLoadStmt *accepted,
                     ArgLoadStmt *position_work, ArgLoadStmt *evaluated,
                     ArgLoadStmt *frames, Stmt *frame, Stmt *frame_count,
-                    bool physical_neighbours, bool member_self) {
+                    bool physical_neighbours, bool member_self, bool mixed) {
   const auto type = real_type(a.wide);
   std::array<Stmt *, 3> position{};
   std::array<Stmt *, 3> next_position{};
   std::array<AllocaStmt *, 3> sum{};
-  auto *weight = b.create_local_var(type);
-  b.create_local_store(weight, a.real(b,0));
+  auto *weight = mixed ? nullptr : b.create_local_var(type);
+  if (weight) b.create_local_store(weight, a.real(b,0));
   auto *self_mass = physical_neighbours ? b.create_local_var(type) : nullptr;
   if (self_mass) b.create_local_store(self_mass, a.real(b,0));
   auto *advancing = b.create_cmp_gt(a.op, b.get_int32(0));
@@ -433,13 +463,12 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     // Use the exact receiving numerator for both membership and preferred points.
     // Each ordered share participates even at zero displacement.
     auto *share = b.create_cast(read(b, a.weights, cell(b, 0, ref)), type);
-    b.create_local_store(weight, b.create_add(b.create_local_load(weight), share));
+    if (weight) b.create_local_store(weight, b.create_add(b.create_local_load(weight), share));
     std::array<Stmt *, 3> target{};
     if (physical_neighbours) {
-      const auto contact = neighbour_target(b, a, accepted, node, body);
+      const auto contact = selected_target(b, a, accepted, node, body, member_self);
       target = contact.xyz;
-      // The binding verifies every physical row has the recipient's full mass.
-      b.create_local_store(self_mass, share);
+      b.create_local_store(self_mass, b.create_cast(read(b,a.weights,cell(b,1,ref)),type));
       auto invalid = b.get_if_guard(b.create_if(b.create_logical_not(contact.valid)), true);
       count(b, a.stats, Errors);
     } else {
@@ -468,8 +497,16 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     count(b, a.stats, ResponseReads);
     count(b, a.activity, ForceRequests);
   }
-  Stmt *total = b.create_local_load(weight);
-  if (self_mass) total = b.create_add(total, b.create_local_load(self_mass));
+  Stmt *total = nullptr;
+  // The mixed binding counted one target per whole field and per
+  // participating partial level, plus one self (including member change).
+  if (mixed) {
+    total = b.create_mul(b.create_local_load(self_mass),
+        b.create_cast(read(b, a.offsets, cell(b, 2, body)), type));
+  } else {
+    total = b.create_local_load(weight);
+    if (self_mass) total = b.create_add(total, b.create_local_load(self_mass));
+  }
   auto *divisor = b.create_select(b.create_cmp_gt(total, a.real(b,0)), total, a.real(b,1));
   std::array<AllocaStmt *, 3> shifts{};
   if (frames) {
@@ -617,7 +654,7 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   add("live-coverage-bodies", u, 4);
   add("live-response-controls", 4 * r, 4);
   add("live-response-ratios", 2 * r, 8);
-  add("live-response-offsets", 2 * p, 4);
+  add("live-response-offsets", offset_columns(capacity) * p, 4);
   if (reserves_frames(capacity)) {
     const auto links = l[Budget::CascadeLinks];
     add("live-member-frames", FrameColumns * links, sizeof(int));
@@ -647,6 +684,8 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   add("refresh-masks", h, sizeof(std::uint64_t));
   add("refresh-plan", PlanRows * h, sizeof(int));
   add("refresh-ranks", h, sizeof(int), 1);
+  if (capacity.composed_neighbours())
+    add("refresh-receiving-levels", 2*s+u, sizeof(int), 1);
   add("refresh-node-identities", 2 * h, sizeof(CascadeNode), 1);
   add("refresh-source-identities", s, sizeof(CascadeSourceRow), 1);
   add("refresh-exact-coverage", u, sizeof(CascadeCoverage), 1);
@@ -654,7 +693,7 @@ void LiveHierarchy::append_layout(const PreparedCapacity &capacity,
   add("refresh-coverage-bodies", u, sizeof(int), 1);
   add("refresh-response-controls", 4 * r, sizeof(int), 1);
   add("refresh-response-ratios", 2 * r, sizeof(std::uint64_t), 1);
-  add("refresh-response-offsets", 2 * p, sizeof(int), 1);
+  add("refresh-response-offsets", offset_columns(capacity) * p, sizeof(int), 1);
   add("refresh-movement-fields", g, sizeof(int), 1);
   add("refresh-owners", g, sizeof(int), 1);
 }
@@ -686,7 +725,7 @@ struct LiveHierarchy::Impl {
   std::unique_ptr<Ndarray> frame_array;
   struct Refresh {
     std::vector<int> cfg, children, sources, coverage, influences, offsets,
-        movement, owners, plan, rank, frames;
+        movement, owners, plan, rank, frames, levels;
     std::vector<std::uint64_t> ratios, masks, weights, coverage_sum;
     std::vector<CascadeNode> nodes, proposed;
     std::vector<CascadeSourceRow> source_headers;
@@ -703,12 +742,13 @@ struct LiveHierarchy::Impl {
           sources(2 * a.S),
           coverage(a.U),
           influences(4 * a.R),
-          offsets(2 * std::max(a.P, 1)),
+          offsets(a.offsets.size()),
           movement(std::max(a.G, 1)),
           owners(std::max(a.G, 1), -1),
           plan(PlanRows * a.H),
           rank(a.H),
           frames(a.frames.size()),
+          levels(a.h.prepared_->capacity.composed_neighbours() ? 2*std::size_t(a.S)+a.U : 0),
           ratios(2 * a.S),
           masks(a.H),
           weights(2 * a.R),
@@ -738,7 +778,7 @@ struct LiveHierarchy::Impl {
         sources(2 * S),
         coverage(U),
         influences(4 * R),
-        offsets(2 * std::max(P, 1)),
+        offsets(offset_columns(capacity) * std::max(P, 1)),
         movement(std::max(G, 1)),
         owners(std::max(G, 1), -1),
         frames(FrameColumns * std::size_t(frame_capacity)),
@@ -806,7 +846,7 @@ struct LiveHierarchy::Impl {
          {U},
          {4, R},
          {2, R},
-         {2, std::max(P, 1)},
+         {offset_columns(capacity), std::max(P, 1)},
          {history_rows(capacity), H},
          {Counts},
          {TrialCounterCount},
@@ -1038,7 +1078,7 @@ void LiveHierarchy::Impl::prepare_response_observation() {
     Stmt *valid = b.get_int32(1);
     for (auto *v : child) valid = b.create_logical_and(valid, supported_real(b, v, a.wide));
     for (auto *v : ancestor) valid = b.create_logical_and(valid, supported_real(b, v, a.wide));
-    const auto contact = physical_neighbours ? neighbour_target(b, a, a.bodies, node, body)
+    const auto contact = physical_neighbours ? selected_target(b, a, a.bodies, node, body, member_self)
                                              : ContactTarget{};
     if (physical_neighbours) valid = b.create_logical_and(valid, contact.valid);
     for (int k = 0; k < 3; ++k) {
@@ -1100,7 +1140,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
   const bool scoped_rows = h.prepared_->capacity.scoped_rows();
   const bool scoped_responses = h.prepared_->capacity.scoped_responses();
   const bool direct_targets = h.prepared_->capacity.direct_targets();
-  const bool physical_neighbours = h.prepared_->capacity.physical_neighbour_targets();
+  const bool physical_neighbours = owned_positions && h.prepared_->capacity.physical_neighbour_targets();
   const bool member_self = owned_positions && h.prepared_->capacity.composed_self_targets();
   auto position_signature = signature(h.profile_.wide(),direct_targets);
   if (owned_positions) {
@@ -1156,7 +1196,8 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
       const auto publish = [&](Stmt *frame) {
         publish_target(b, a, body, particle_selection, centroid_selection, h.profile_,
                        accepted, position_work, evaluated, frames, frame, frame_count,
-                       physical_neighbours && owned_positions, member_self);
+                       physical_neighbours, member_self,
+                       owned_positions && h.prepared_->capacity.composed_neighbours());
       };
       if (frames) {
         auto *frame = find_member_frame(b, frames, frame_count, body);
@@ -1347,6 +1388,8 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     if (physical_neighbours) {
       // A changed endpoint can change contact targets while its pair centroid
       // stays fixed. Each dirty physical link schedules both endpoints.
+      auto link = b.get_if_guard(b.create_if(b.create_cmp_ne(
+          read(b,a.cfg,cell(b,span_column(member_self),node)),b.get_int32(0))),true);
       auto *begin = read(b, a.cfg, cell(b, SourceBegin, node));
       for (int i = 0; i < 2; ++i)
         particle_selection.activate(b, read(b, a.sources, cell(b, 0, b.create_add(begin, b.get_int32(i)))));
@@ -1387,7 +1430,7 @@ std::array<engine::CompiledKernel, 3> LiveHierarchy::Impl::build_kernels(
     count(b, a.activity, AdjacencyVisits);
     if (direct_targets) {
       // A changed complete packet schedules its recipients for the next body phase.
-      if (!physical_neighbours) particle_selection.activate(b, body);
+      if (!physical_neighbours || h.prepared_->capacity.composed_neighbours()) particle_selection.activate(b, body);
     } else {
       std::array<AllocaStmt *, 3> before{}, after{};
       for (int k = 0; k < 3; ++k) {
@@ -1501,7 +1544,7 @@ void LiveHierarchy::Impl::copy_retained_ledger_from(const Impl &source) {
   copy_retained_rows(source.coverage, coverage);
   copy_retained_rows(source.influences, influences, 4);
   copy_retained_rows(source.weights, weights, 2);
-  copy_retained_rows(source.offsets, offsets, 2);
+  copy_retained_rows(source.offsets, offsets, offset_columns(h.prepared_->capacity));
   copy_retained_rows(source.frames, frames, FrameColumns);
   copy_retained_rows(source.movement, movement);
   copy_retained_rows(source.owners, owners);

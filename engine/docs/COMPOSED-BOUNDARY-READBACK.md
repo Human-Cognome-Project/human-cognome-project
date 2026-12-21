@@ -296,5 +296,124 @@ checks. The normalized adjacent member-self traces produced by the
 commands above both had SHA-256
 `06418259130ca3fd986f688406f810a1498fbdc21f58afd57fc6f4a7eae22b64`.
 These controls use prepared study coordinates. Local geometry
-retention, new placement seeds and physical-neighbour integration
-remain separate work.
+retention and new placement seeds remain separate work.
+
+## Declared contacts in moving frames
+
+The [ordinary Warm v3 control](../../tools/viewport/native/prepared_retained_profile_test.cpp)
+extends the adjacent fixture on `529a1d3c`. P encloses tiles A and B.
+A exposes bytes 0, 1 and 2. B starts four units to the right of A.
+Warm contacts A–B, 0–1 and 1–2 have spans 2, 1 and 1 in study units.
+All axes agree and the supplied positions lie on X. Both levels have
+unit scale. The independent 512-byte point control is unchanged.
+
+The [link calculation](../src/field/physical_pair_target.h) reads
+the starting endpoints. For an axis from A to B, each moves toward
+the other by its partner's mass fraction times the signed gap.
+On tick 1 A and B start at 5.461805344 and 9.461805344. Their raw
+targets are 6.461805344 and 8.461805344. The ordinary two-source
+member field still supplies the same point 7.461805344 to both.
+
+The table lists A's four targets in the common frame. The two points
+are P's member centre and A's whole membership. A's self target adds
+the preceding completed change in its members' local centre. A
+refused tick left the response trace intact. Tick 2 held the accepted
+pose at zero duration and preserved the pending self input.
+
+| Tick | Start | Self | Member point | Whole point | A–B target |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5.461805344 | 5.461805344 | 7.461805344 | 5.940972328 | 6.461805344 |
+| 3 | 7.682291031 | 7.758321762 | 8.321303368 | 6.989693642 | 7.321303368 |
+| 4 | 8.643566132 | 8.110315323 | 8.873035431 | 7.312134743 | 7.873035431 |
+
+The numerator is the FP32 sum of exact receiving weights times
+target offsets. Divide by the receiver mass times the target count.
+Add the accepted parent shift to this correction, then add the
+starting coordinate. Round once at publication. The local request
+column shows the position before carry for comparison.
+
+| Tick | Receiver | Start | Numerator | Divisor | Local request | Carry | Requested | Accepted |
+| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | P | 0 | 32.416664 | 24 | 1.350694 | 0 | 1.350694299 | 1.350694180 |
+| 1 | A | 5.461805 | 20.875002 | 24 | 6.331597 | 1.350694 | 7.682291031 | 7.682291031 |
+| 1 | B | 9.461805 | −77.791664 | 42 | 7.609623 | 1.350694 | 8.960316658 | 8.960315704 |
+| 1 | Byte 1 | 5.170139 | 1.763890 | 14 | 5.296131 | 2.220486 | 7.516616821 | 7.516616821 |
+| 3 | A | 7.682291 | −2.031252 | 24 | 7.597655 | 1.045910 | 8.643565178 | 8.643566132 |
+| 3 | Byte 1 | 7.516617 | −6.157712 | 14 | 7.076780 | 0.961275 | 8.038055420 | 8.038055420 |
+| 4 | A | 8.643566 | −14.434462 | 24 | 8.042130 | 0.956623 | 8.998752594 | 8.998752594 |
+| 4 | Byte 1 | 8.038055 | −6.704273 | 14 | 7.559179 | 0.355186 | 7.914365292 | 7.914365768 |
+
+Byte 1 has mass 2, one simple self, four whole points and two
+physical links. On tick 1 its link targets are 4.378472328 and
+6.222222328. Its carry is A's entire accepted change. Adding P's
+change again would double count it.
+
+B has mass 6, one simple self, three whole points, one link and
+four partial shares of 2 each. The last folded byte belongs to a
+second level even though A opened its comparison at the root.
+The four offsets contribute their own weights in the numerator.
+Their two levels contribute 12 to the divisor. In the development
+control with all four shares on one level, the divisor was 36 and
+tick 1 accepted B at 8.651618958. Moving the last share to the
+second level gives 42 and 8.960315704. The tick-1 numerator holds.
+
+### Occupancy after averaging
+
+[Direct tick execution](../src/field/tick_execution.cpp) runs the
+target and field passes. [Publication](../src/field/live_hierarchy.cpp)
+checks numerical validity and rounds the request. There is no
+subsequent search for a free span. On tick 1 the raw A–B targets
+fit exactly. The accepted separation is 1.278024673 against span 2.
+The signed gaps below use accepted positions. A negative value
+means overlap.
+
+| Tick | A–B | 0–1 | 1–2 |
+| ---: | ---: | ---: | ---: |
+| 1 | −0.721975 | −0.275297 | 0.095652 |
+| 3 | −1.541061 | −0.746374 | −0.655668 |
+| 4 | −1.581654 | −0.907543 | −0.889261 |
+
+The run stopped at the scripted limit of three advancing ticks.
+Post-average placement remains open. The control assigns no tie
+winner, coincident direction or virtual opposition span. All three
+links had a defined axis throughout. This selection stays fixed.
+The current composed exchange guard excludes Warm contacts.
+
+### Separate controls and reproduction
+
+The [isolated pair and chain](../../research/field/direct-placement/trace.cpp)
+retain their span of 2. The equal pair at (−4, 4) reads (−1, 1)
+and accepts (−2.5, 2.5) then (−1.75, 1.75). The 3-to-1 pair at
+(−2, 6) reads (−0.5, 1.5) and accepts (−1.25, 3.75) then
+(−0.875, 2.625). The touching pair holds. The chain keeps divisors
+(4, 6, 4) and finishes its second tick at (−2.875, −0.291666687,
+2.8125), the three local starts used above.
+
+The [linked cancellation check](../tests/retained_centroid_targets_test.cpp)
+has an organizer starting at 0 with its neighbour at 54 and span 18.
+They reach 27 and 45 on tick 1. The organizer's −36 self offset
+cancels the +36 contextual offset on tick 2. Both endpoints hold.
+The pending change expires and the organizer wakes to reach 39
+on tick 3. Selective and all-loaded execution agree.
+
+The first CUDA run combined both cancellation variants with all
+the existing centroid controls in one Taichi runtime. Both variants
+passed before the runtime exhausted its preallocated CUDA memory
+after the frame allocation control. The linked case now has a
+separate CTest process and a fresh runtime. The device allocation
+settings are unchanged.
+
+```bash
+"$BUILD/retained_centroid_targets_test" --linked-expiration --cuda
+"$BUILD/retained_centroid_targets_test" --cuda
+ctest --test-dir "$BUILD" --output-on-failure -R '^(retained_(centroid_targets|linked_expiration)_cpu|viewport_(composed_neighbours|native_(pair|neighbour)_placement_cpu|two_group_bytes_cpu))
+
+"$BUILD/viewport/viewport_prepared_retained_profile_test" --composed-neighbours > "$EVIDENCE/cpu.json"
+"$BUILD/viewport/viewport_prepared_retained_profile_test" --composed-neighbours --cuda > "$EVIDENCE/cuda.json"
+diff -u <(jq -S 'del(.backend)' "$EVIDENCE/cpu.json") <(jq -S 'del(.backend)' "$EVIDENCE/cuda.json")
+```
+
+The Clang 15 Release CPU and CUDA mixed traces agreed for every
+receiver under both scheduling modes. The sorted JSON above,
+excluding the backend label, had SHA-256
+`c9d4c326f216f19520d81b001c84fc09e97406011b36d0fd1d87b58fc2fd207b`.

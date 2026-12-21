@@ -212,7 +212,7 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
       } else {
         require(v.status == field::CascadeStatus::Ok && v.generation == s.generation &&
                     v.completed_ticks == out.tick && v.frame_anchor == r.frame_anchor &&
-                    v.responses <= v.capacity && v.values.size() == 10*v.capacity &&
+                    v.responses <= v.capacity && v.values.size() == (s.capacity.physical_neighbour_targets()?13:10)*v.capacity &&
                     v.identities.size() == 4*v.capacity && v.fractions.size() == 2*v.capacity,
                 "viewport: inconsistent response observation");
         trace["status"] = "ok";
@@ -244,8 +244,10 @@ CompletedState observe_prepared(field::Harness &h, Binding &&binding,
               {"body_mass",number(6)}, {"source_mass",number(7)},
               {"production_eligible",s.capacity.direct_targets() || scalar(8) == 1},
               {"extraction_valid",scalar(9) == 1}});
+          if (s.capacity.physical_neighbour_targets())
+            trace["rows"].back()["packet_target"]={number(10),number(11),number(12)};
         }
-        out.numeric_copy_bytes += v.responses*8*sizeof(double);
+        out.numeric_copy_bytes += v.responses*(s.capacity.physical_neighbour_targets()?11:8)*sizeof(double);
         out.requested_readback_bytes += v.readback_bytes;
       }
     }

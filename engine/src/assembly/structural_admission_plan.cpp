@@ -149,6 +149,15 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   const auto &limits = capacity.limits();
   const bool independent = capacity.independent_fields();
   const bool organizers = b.composed_organizers;
+  const bool physical_links = capacity.composed_neighbours();
+  if (physical_links) {
+    need(organizers && b.composed_member_self && !recipe.contacts.empty() &&
+         b.contact_spans.size()==recipe.contacts.size());
+    for (float span : b.contact_spans) {
+      w.charge(1);
+      need(std::isnormal(span) && span>0,AdmissionPlanStatus::InvalidNumerics);
+    }
+  } else need(b.contact_spans.empty());
   need(!organizers || (composed && independent && capacity.profile().retained_float() &&
                        capacity.direct_targets() && capacity.owned_positions()),
        AdmissionPlanStatus::Unsupported);
@@ -457,7 +466,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   int next_field=0;
   for (auto &entry : derived) entry.second.index=next_field++;
 
-  using RowKey=std::tuple<std::size_t,int,std::uint64_t>;
+  using RowKey=std::tuple<std::size_t,int,std::uint64_t,int>;
   using RowEntry=std::pair<const RowKey,std::uint64_t>;
   std::map<RowKey,std::uint64_t,std::less<>,ReservationAllocator<RowEntry>>
       sources(std::less<>{},ReservationAllocator<RowEntry>(domain_.get()));
@@ -502,11 +511,11 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
         need(parent.has_value());
         body=*parent;
       }
-      const auto credit=[&](std::size_t source,int field,std::uint64_t ordinal) {
+      const auto credit=[&](std::size_t source,int field,std::uint64_t ordinal,int at_level) {
         w.charge(1);
         if (seen[field]==parcel) return;
         seen[field]=parcel;
-        auto &mass=sources[{source,field,ordinal}];
+        auto &mass=sources[{source,field,ordinal,physical_links ? at_level : 0}];
         mass=sum(mass,count);
       };
       for (auto index=leaf;;) {
@@ -519,7 +528,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
         const auto resolve=[&](GroupKind kind,const warm::ObjectKey &object,FieldUse use,
                                std::uint64_t ordinal) {
           const auto at=derived.find({composed_field_kind(kind,use),&object,binding.level_node,use});
-          if (at!=derived.end()) credit(active ? owner.second : body,at->second.index,ordinal);
+          if (at!=derived.end()) credit(active ? owner.second : body,at->second.index,ordinal,binding.level_node);
         };
         resolve(GroupKind::SiblingDefinition,definition.ref.object,definition_use(index,definition),0);
         if (slot) {
@@ -528,7 +537,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
             resolve(GroupKind::ParentValue,edge.target.object,*use,*slot);
         }
         const auto range=memberships.equal_range(index);
-        for (auto it=range.first;it!=range.second;++it) credit(body,it->second,0);
+        for (auto it=range.first;it!=range.second;++it) credit(body,it->second,0,binding.level_node);
         if (!binding.parent) break;
         slot=ProjectionAccess::row(p,index).source.path.back();
         index=*binding.parent;
@@ -542,7 +551,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
           // A declaration already credited on the enclosing path covers
           // the whole parcel. Otherwise keep all of its eligible ordinals.
           if (seen[field]==parcel) continue;
-          auto &total=sources[{body,field,ordinal}];
+          auto &total=sources[{body,field,ordinal,physical_links ? level(leaf) : 0}];
           total=sum(total,mass);
         }
       }
@@ -561,7 +570,10 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       reserve(contextual,memberships.size(),w);
       for (const auto &[index,field] : memberships) {
         w.charge(1);
-        if (member_mass[index] && !sources.count({index,field,0}))
+        if (!member_mass[index]) continue;
+        const auto source=sources.lower_bound({index,field,0,0});
+        if (source==sources.end() || std::get<0>(source->first)!=index ||
+            std::get<1>(source->first)!=field)
           contextual.push_back({index,std::size_t(field),*ProjectionAccess::tool(p,index,&w).mass});
       }
     }
@@ -569,9 +581,17 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
   } else {
     edges=sum(edges,members.contributions_.size());
   }
-  cap(Budget::Participation,edges); cap(Budget::Contacts,recipe.contacts.size());
-  const auto field_count = independent ? derived.size() : b.fields.size();
-  const auto commands = sum(sum(ordered.size(),field_count),sum(edges,recipe.contacts.size()));
+  // A composed contact is one binary target with two full sources. Keep
+  // the force/velocity contact ledger separate.
+  const auto contacts=physical_links ? 0 : recipe.contacts.size();
+  if (physical_links) edges=sum(edges,sum(recipe.contacts.size(),recipe.contacts.size()));
+  cap(Budget::Participation,edges); cap(Budget::Contacts,contacts);
+  const auto field_count = independent ? sum(derived.size(),b.contact_spans.size()) : b.fields.size();
+  if (physical_links) {
+    cap(Budget::Fields,field_count);
+    cap(Budget::CascadeNodes,field_count);
+  }
+  const auto commands = sum(sum(ordered.size(),field_count),sum(edges,contacts));
   cap(Budget::BootstrapCommands,commands);
   need(commands <= INT_MAX,AdmissionPlanStatus::Overflow);
   std::sort(ordered.begin(),ordered.end(),[&](std::size_t a, std::size_t c) {
@@ -662,6 +682,12 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     need(binding.index == int(fields_.size()));
     define_field(key.kind,*key.object,1,binding.index,key.level,key.use,key.organizer);
   }
+  for (std::size_t i=0;i<b.contact_spans.size();++i) {
+    const auto left=location(recipe.contacts[i].a);
+    define_field(GroupKind::PhysicalNeighbour,ProjectionAccess::tool(p,left,&w).ref.object,
+                 1,int(fields_.size()),level(left));
+    fields_.back().contact=int(i);
+  }
   for (std::size_t i=0; i<b.fields.size(); ++i) {
     w.charge(1); const auto &f = b.fields[i];
     need(f.kind > 0 && f.kind <= 255 && f.address >= 0 &&
@@ -686,6 +712,11 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     }
     throw Refusal{AdmissionPlanStatus::InvalidInput};
   };
+  ReservedVector<int> receiving_levels{ReservationAllocator<int>(domain_.get())};
+  if (physical_links) {
+    reserve(receiving_levels,edges,w);
+    receiving_levels.resize(edges,-1);
+  }
   std::uint64_t position = 0;
   const auto insert = [&](std::size_t body,std::size_t field,std::uint64_t count,std::uint64_t ordinal) {
     const auto mass=*commands_[body].exact_mass;
@@ -727,9 +758,10 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     const auto &t = *resolved;
     if (composed) {
       const auto index=ordered[i];
-      auto row=sources.lower_bound({index,0,0});
+      auto row=sources.lower_bound({index,0,0,0});
       for (;row!=sources.end() && std::get<0>(row->first)==index;++row) {
         w.charge(1);
+        if (physical_links) receiving_levels.at(position)=std::get<3>(row->first);
         insert(i,std::get<1>(row->first),row->second,std::get<2>(row->first));
       }
       if (frame_count && frame_parent[index]!=no_parent)
@@ -776,7 +808,6 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       }
     }
   }
-  need(position == edges);
   for (const auto &share : contextual) {
     recipients_.push_back({share.field,UpdateRef::pending(int(body_index[share.body])),share.count});
   }
@@ -799,6 +830,13 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     w.charge(1); const auto &contact = recipe.contacts[i];
     const int a = occurrence_index(contact.a), c = occurrence_index(contact.b);
     need(a != c);
+    if (physical_links) {
+      // Warm validation has already ruled out repeated unordered pairs.
+      const auto link=derived.size()+i;
+      insert(a,link,*commands_[a].exact_mass,0);
+      insert(c,link,*commands_[c].exact_mass,1);
+      continue;
+    }
     for (std::size_t j=0; j<i; ++j) {
       w.charge(1); const auto &old = commands_[contact_begin+j];
       need(!((old.first.command == a && old.second.command == c) ||
@@ -808,6 +846,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
     command.first = UpdateRef::pending(a); command.second = UpdateRef::pending(c);
     command.position = i; append(command);
   }
+  need(position == edges);
   need(commands_.size() == commands);
   // Every declared field owns all and only its emitted source rows. The caller
   // chooses the tree, while cohort order comes from this one canonical ledger.
@@ -887,7 +926,8 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       field::LiveRefreshNode node;
       node.field_command = fields_[i].command;
       node.comparison = i+1;
-      node.level = 0;
+      node.level = physical_links ? fields_[i].field.level_node : 0;
+      if (fields_[i].contact>=0) node.contact_span=b.contact_spans[fields_[i].contact];
       if (capacity.profile().retained_float()) {
         node.calculation = node.storage = engine::numeric::Real::F32;
         node.retained_fraction_bits = capacity.profile().field_fraction_bits;
@@ -907,6 +947,7 @@ void StructuralAdmissionPlan::prepare(const ActiveAssembly &assembly,
       const auto field=index_of(edge);
       const auto row=cursor[field]++;
       contributions_[row] = {edge.first,{},int(i)};
+      if (physical_links) contributions_[row].receiving_level=receiving_levels.at(i-first_edge);
       if (frame!=frame_commands.end() && std::size_t(*frame)==i) {
         frames_.push_back({field,row});
         ++frame;

@@ -63,6 +63,8 @@ struct AdmissionBindings {
   std::vector<AdmissionNibbleScope> nibble_scopes;
   bool composed_organizers{};
   bool composed_member_self{true};
+  // Warm contact order, measured in the common study frame.
+  std::vector<float> contact_spans{};
 };
 struct AdmissionOccurrenceCommand {
   // The enclosing immutable plan owns the common study in source().study.
@@ -74,6 +76,7 @@ struct AdmissionOccurrenceCommand {
 struct AdmissionFieldCommand {
   FieldKey field;
   int command{-1};
+  int contact{-1}; // Exact Warm link identity, independent of endpoint definitions.
 };
 enum class AdmissionPlanStatus {
   Ok, InvalidInput, Unsupported, InvalidNumerics, CapacityExhausted,

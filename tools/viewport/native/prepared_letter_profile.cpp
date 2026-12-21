@@ -670,7 +670,8 @@ assembly::PreparedStudySubmission retained_population_submission(
     std::uint64_t insertion_slots,std::optional<warm::Exposure> initial_exposure,
     field::PreparedMotion motion, field::NumericalProfile profile,
     const std::vector<assembly::PreparedRootClone> &initial_clones,
-    const std::vector<std::uint64_t> *initially_live,bool composed_organizers) {
+    const std::vector<std::uint64_t> *initially_live,bool composed_organizers,
+    const std::vector<float> &contact_spans) {
   using namespace assembly;
   using field::Budget;
   constexpr std::uint64_t address_axis = 1u<<30;
@@ -680,11 +681,15 @@ assembly::PreparedStudySubmission retained_population_submission(
   if (initial_clones.size()>address_axis)
     throw field::CapacityError({Budget::Potential,initial_clones.size(),address_axis});
   const bool composed = source->shared_recipe().recipe_version == 3;
+  const bool links=motion==field::PreparedMotion::ComposedNeighbourTargets;
+  if (links ? (!composed_organizers || contact_spans.empty() ||
+               contact_spans.size()!=source->shared_recipe().contacts.size()) : !contact_spans.empty())
+    throw warm::Error("composed neighbour targets require one span per Warm contact");
   if (composed_organizers &&
-      (!composed || !profile.retained_float() || motion!=field::PreparedMotion::DirectTarget))
+      (!composed || !profile.retained_float() || (!links && motion!=field::PreparedMotion::DirectTarget)))
     throw warm::Error("composed organizers require retained FP32 direct targets");
-  if (composed && (initial_exposure || insertion_slots || !source->shared_recipe().contacts.empty()))
-    throw warm::Error("composed admission requires a contact-free declared selection");
+  if (composed && (initial_exposure || insertion_slots || (!links && !source->shared_recipe().contacts.empty())))
+    throw warm::Error("composed admission requires a declared selection and explicit neighbour spans");
   if (!initial_exposure && (initially_live || !initial_clones.empty()))
     throw warm::Error("retained clone roster requires a uniform exposure");
   std::shared_ptr<const ActiveAssembly> parts;
@@ -857,6 +862,12 @@ assembly::PreparedStudySubmission retained_population_submission(
     reserved_particles=potential=recipe.structural_occurrences.size();
     reserved_organizers=organizer_occurrences.size();
     groups=add_extent(Budget::Fields,fields.size(),reserved_organizers);
+    if (links) {
+      primary.binding.contact_spans=contact_spans;
+      groups=add_extent(Budget::Fields,groups,contact_spans.size());
+      reserved_edges=add_extent(Budget::Participation,reserved_edges,
+          reserve_extent(Budget::Participation,2,contact_spans.size()));
+    }
     opening_commands=commands=reserved_particles+groups+reserved_edges;
     // A first or last use can insert or remove the other entries' rows
     // for that field. Unrelated fields and body claims stay in place.
@@ -935,7 +946,7 @@ assembly::PreparedStudySubmission retained_population_submission(
   }
   const auto metadata_bytes = 2*1024*1024 + 2048*(reserved_rows+recipe.tools.size());
   PreparedStudySubmission request{std::move(source),std::move(primary.binding),
-      field::PreparedCapacity(limits,profile,mode,motion),
+      field::PreparedCapacity(limits,profile,mode,motion,links),
       std::make_shared<detail::ReservationDomain>(
           detail::ReservationBudget{metadata_bytes,metadata_bytes})};
   request.path = path;
