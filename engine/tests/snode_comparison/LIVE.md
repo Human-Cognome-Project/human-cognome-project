@@ -11,7 +11,7 @@ observation, address or claim supplies its calculations. The separate
 
 Use the [ordinary build and contact checks](README.md#reproduction). The
 normal target includes `snode_live_1` and `snode_live_2`. Both run selective
-and all-loaded. The four prepared geometry comparisons use the separate
+and all-loaded. The six prepared geometry comparisons use the separate
 [#586 checkout](https://github.com/Human-Cognome-Project/human-cognome-project/commit/b689eb9f7526761b42d061f950d49244d478551f).
 Configure both Release builds with the same LLVM 15 CPU settings, viewport
 enabled and Taichi tree `a94a9eb350c94dfa2eb586bee49c53e0ee886648`.
@@ -82,9 +82,10 @@ The bounded admission menu owns one Warm input and shape for each distinct
 valid exposure. This pays the two full pin walks from [Phase 2](README.md)
 up front per alternative and retains host copies, including seed poses and
 source and response vectors. Invalid covers have no executable selection.
-The menu cannot accept arbitrary unplanned paths. The largest initial
-selection supplies the axes and local depths. A union of shared keys reserves
-dense packet coordinates. No layout migration occurs.
+The menu cannot accept arbitrary unplanned paths. In Phase 3 the largest
+initial selection supplied the axes and local depths. [Phase 4](COST.md)
+reserves every listed ordinal, even for a folded start, and takes the union
+of organizer depths and shared keys across the menu. No migration occurs.
 
 An edit scans the two active binding sets. Continuing packets retain their
 response rank. New ones take the first free ranks. Source rows outside the
