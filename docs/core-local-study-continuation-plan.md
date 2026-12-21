@@ -2,6 +2,12 @@
 
 ## Current assignment for the coding agent
 
+### Phase 1 of SNode realignment
+
+Proceed with the [first native C++ comparison](snode-realignment-plan.md#first-change-for-the-coding-agent) and [Phase 1 checks](snode-realignment-plan.md#1-establish-direct-execution). Use the same pinned Warm v3 inputs for two successive ticks on the current and direct paths. Begin the direct calculation at the active SNode coordinates, with no parallel occurrence projection or frame table. Keep production execution and the numerical model unchanged. Return the test PR and evidence to [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) for review.
+
+## Earlier assignments
+
 ### Reconcile the ordinary composed path
 
 [PR #581](https://github.com/Human-Cognome-Project/human-cognome-project/pull/581) integrated the organizer’s full-mass self target from its direct members’ local change. Preserve this term and the accepted parent carry through each boundary. [PR #582](https://github.com/Human-Cognome-Project/human-cognome-project/pull/582) covers the shared-field calculation. Exposure at the current base activates a field. Every eligible share of the pinned construction contributes once, including folded ordinals without separate occurrence rows. See the [active handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) for the reviewed base and integration status.
@@ -9,8 +15,6 @@
 Bring declared physical-neighbour targets into moving frames on the ordinary Warm v3 path. Trace the receiver’s self term, individual link targets, whole fields and partial shares from each parent level through the positional average. Keep shared centroids as point readings. Trace where occupancy is decided after the average and record both the requested and accepted positions. Use the [pair and chain controls](https://github.com/Human-Cognome-Project/human-cognome-project/pull/575) and the [adjacent-boundary readback](../engine/docs/COMPOSED-BOUNDARY-READBACK.md#organizer-self-input-on-the-ordinary-warm-v3-path). The 512-byte study remains an isolated reference. [Composition contract](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#composition-scale-and-the-construct-origin)
 
 Recover the retained local geometry and reusable definition seeds from their reviewed source branches. Address the surviving child’s frame change and preserve a known interior when an enclosing seed is absent. The 20-language alphabet already contains two- and three-byte scalar endpoints and ordered multi-scalar letters. After runtime integration, review Cold definitions, build the objects from the reviewed data and assemble the sample study. [Frame-change regression](https://github.com/Human-Cognome-Project/human-cognome-project/issues/553) · [Seed composition finding](https://github.com/Human-Cognome-Project/human-cognome-project/pull/561#issuecomment-6380315098) · [Alphabet inventory](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#byte-to-code-child-lists-by-width) · [Cold bookkeeping](https://github.com/Human-Cognome-Project/human-cognome-project/issues/568)
-
-## Earlier assignments
 
 ### Use definition seeds in ordinary Warm assembly
 
