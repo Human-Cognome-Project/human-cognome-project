@@ -2,11 +2,15 @@
 
 ## Current assignment for the coding agent
 
+### Phase 4 of SNode realignment
+
+Proceed with [paired resource measurements](snode-realignment-plan.md#4-measure-the-complete-replacement) from [#594 at `ecaf2a15`](https://github.com/Human-Cognome-Project/human-cognome-project/pull/594#issuecomment-7921657876). Check the folded start and later exposure of a higher ordinal. Compare identical studies first, then increase copies and vary shapes. Separate shared layout and compilation costs, mutable state per occurrence and active relationships. Include admission, edits, steady ticks and observation. Run both CPU transfer modes and supported comparisons on real CUDA hardware. Keep the candidate in tests. Return the PR, source pins, measurements and limits on [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) before Phase 5.
+
+## Earlier assignments
+
 ### Phase 3 of SNode realignment
 
 Proceed with [live exposure changes, refusal and storage reuse](snode-realignment-plan.md#3-change-exposure-refuse-edits-and-reuse-storage) in the native comparison. First separate the two field roles in the [#592 readback case](https://github.com/Human-Cognome-Project/human-cognome-project/pull/592#issuecomment-7920143078). Then fold and reopen a child after parent motion in one live study. Preserve survivor claims and prove refusal, retry and stale-handle rejection. Keep the direct path in tests. Return the PR, source revisions and CPU evidence on [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) before Phase 4.
-
-## Earlier assignments
 
 ### Phase 2 of SNode realignment
 
