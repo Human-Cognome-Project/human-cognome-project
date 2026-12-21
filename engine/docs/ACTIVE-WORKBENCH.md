@@ -61,6 +61,34 @@ checks the selected sources, receivers, folded-only tick and restart.
 The [readback](COMPOSED-BOUNDARY-READBACK.md#shared-field-control)
 records the CPU and CUDA results.
 
+### Local positions across live cover edits
+
+On the retained FP32 organizer path, surviving claims keep their study
+coordinates. [Composed exchange](../src/assembly/prepared_composed_exchange.cpp)
+indexes folded children by the immutable projection row for their entry
+and ordinal path. A fold records the child's accepted XYZ minus its
+parent's XYZ. When the parent returns in that edit, its native weighted
+placement supplies the origin. On disclosure the departing parent can
+still supply that origin.
+
+[Admission](../src/field/prepared_update.cpp) resolves the construction
+from parent to child before the prospective field reduction. A first
+disclosure takes its native donor placement. A returning child adds its
+saved FP32 offset to the current parent position. A nested reopen uses
+the restored parent. The owner publishes additions and removals from
+the saved offsets only after the edit succeeds. These offsets belong to
+the live study and do not extend the checkpoint format.
+
+The [Warm cover check](../../tools/viewport/tests/check-composed-corrections.mjs)
+tracks both shares of 2, the surviving claim and the immediate field
+centre at completed tick 1. Run the
+[native controls](../../tools/viewport/native/prepared_retained_profile_test.cpp)
+with `ctest --test-dir engine/build -R '^viewport_composed_(organizers|geometry)$' --output-on-failure`.
+They exercise a refused reopen and retry after parent movement and a
+two-level reopen without an intervening observation. For a CUDA build
+run `viewport_prepared_retained_profile_test` separately with
+`--composed-organizers --cuda` and `--composed-geometry --cuda`.
+
 ### Declared neighbours inside moving frames
 
 For an ordinary Warm v3 selection with contacts, use

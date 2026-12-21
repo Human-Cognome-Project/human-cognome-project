@@ -149,6 +149,8 @@ add_test(NAME viewport_composed_restart_cover
   COMMAND viewport_prepared_retained_profile_test --composed-restart-cover)
 add_test(NAME viewport_composed_organizers
   COMMAND viewport_prepared_retained_profile_test --composed-organizers)
+add_test(NAME viewport_composed_geometry
+  COMMAND viewport_prepared_retained_profile_test --composed-geometry)
 add_test(NAME viewport_composed_boundaries
   COMMAND viewport_prepared_retained_profile_test --composed-boundaries)
 add_test(NAME viewport_composed_member_self
@@ -158,7 +160,7 @@ add_test(NAME viewport_composed_neighbours
 add_test(NAME viewport_point_targets
   COMMAND viewport_prepared_retained_profile_test --point-targets)
 set_tests_properties(viewport_composed_shared_fields viewport_composed_capacity_retry viewport_composed_restart_cover
-  viewport_composed_organizers viewport_composed_boundaries viewport_composed_member_self
+  viewport_composed_organizers viewport_composed_geometry viewport_composed_boundaries viewport_composed_member_self
   viewport_composed_neighbours viewport_point_targets PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 300)
 foreach(workers 1 2)

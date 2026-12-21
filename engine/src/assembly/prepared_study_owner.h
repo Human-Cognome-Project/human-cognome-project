@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include "assembly/structural_admission_plan.h"
 #include "assembly/prepared_occurrence_edit.h"
 
@@ -122,6 +123,12 @@ class PreparedStudyOwner {
   ReservedVector<ScaleBinding> scales_; // Pointer-free reporting metadata.
   ReservedVector<AdmissionLayout> composed_layout_; // Borrows session-owned nodes.
   bool composed_organizers_{}, composed_member_self_{true};
+  // The pinned projection gives each (entry, ordinal path) a stable row.
+  // Only folded constituents retain offsets, never particle claims.
+  using LocalOffset = std::array<float,3>;
+  using DormantOffsets = std::map<std::size_t,LocalOffset,std::less<>,
+      ReservationAllocator<std::pair<const std::size_t,LocalOffset>>>;
+  DormantOffsets dormant_offsets_;
   ReservedVector<FieldKey> composed_focus_;
   // Moved from the private plan after all native claim checks. No key copy or
   // allocation at publication. Original command ordinals are historical only;

@@ -111,8 +111,11 @@ if (mode === 'composed-sparse') {
   assert.deepEqual(particle(residual, root).position,
     mean(particle(logical, a).position, particle(logical, b).position).map(Math.fround));
   assert.equal(childOnly.source_occurrences.some(row => row.id === root), false);
-  assert.deepEqual(particle(childOnly, b).position, particle(residual, root).position);
-  for (const event of [residual, childOnly]) {
+  // The returning organizer supplied the fold origin. Reopening at the
+  // same tick must recover the previous position, distinct from that origin.
+  assert.notDeepEqual(particle(logical, b).position, particle(residual, root).position);
+  assert.deepEqual(particle(childOnly, b).position, particle(logical, b).position);
+  for (const event of [logical, residual, childOnly]) {
     assert.deepEqual(native(event, a), native(before, a));
     assert.deepEqual(particle(event, a).position, particle(before, a).position);
   }
