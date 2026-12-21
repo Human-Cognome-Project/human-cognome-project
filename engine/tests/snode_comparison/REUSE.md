@@ -2,7 +2,10 @@
 
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7923121618)
 on #596 at `c8e7aaa0ff5a1d52da61cc0a25b6356f84525fe2`.
-[The witness](reuse.cpp) extends [#350's indexed storage check](../../docs/NATIVE-INSTANCE-INSPECTION.md#focused-executable-witness)
+These measurements describe [#597 at `1064ccc8`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/1064ccc83ec2ba6b4d191367fdaafecebda99c09).
+For current code and reproduction see [two live parent definitions](MIXED.md).
+
+[The original witness](https://github.com/Human-Cognome-Project/human-cognome-project/blob/1064ccc83ec2ba6b4d191367fdaafecebda99c09/engine/tests/snode_comparison/reuse.cpp) extends [#350's indexed storage check](../../docs/NATIVE-INSTANCE-INSPECTION.md#focused-executable-witness)
 to motion, carry, organizer history and a shared reduction. It lives
 alongside [the whole-selection comparison](COST.md). Production still uses
 the prepared owner. Phase 5 remains on hold.
