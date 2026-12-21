@@ -68,7 +68,8 @@ void equal(const std::string &label,const XYZ &expected,const XYZ &actual) {
   for (int a=0;a<3;++a) equal(label+"."+std::string(1,"xyz"[a]),expected[a],actual[a]);
 }
 std::string short_key(const std::string &key) {
-  if (key.find("ordinal/")==0) return "ordinal/"+short_key(key.substr(8));
+  for (std::string prefix:{"definition/","membership/","ordinal/"})
+    if (key.find(prefix)==0) return prefix+short_key(key.substr(prefix.size()));
   return key.substr(key.find('/')==36 ? 37 : 0);
 }
 void compare(const Trace &ref,const Trace &tree,std::size_t steps,bool check_work) {
@@ -163,7 +164,7 @@ void check_preserved(const State &before,const State &after) {
 void disappearing_carry(const Trace &trace,const Input &input) {
   const Id p{7,{}}, other{9,{}};
   const auto b=input.bundle.selections.front().parts.back();
-  const auto key=warm::key(input.bundle.focal_fields.front().object);
+  const auto key=membership(input.bundle.focal_fields.front().object);
   const auto &one=trace[1].bodies.at(b), &two=trace[2].bodies.at(b);
   constexpr float u=0x1p-20f;
   // In units of an FP32 ulp at 10, (3 + 8 + 0 + 3)/4 = 3.5.
@@ -218,7 +219,7 @@ Trace run(const std::string &label,const Input &input,int threads,const std::vec
   const Id p{7,{}}, other{9,{}};
   auto child=input.bundle.selections.front().parts.back();
   auto &one=selective.at(1), &two=selective.at(2);
-  const auto &f=selective.front().fields.at(warm::key(input.bundle.focal_fields.front().object));
+  const auto &f=selective.front().fields.at(membership(input.bundle.focal_fields.front().object));
   require(f.sources==std::map<Id,Count>{{child,1},{other,1}} && f.mass==2,"shared F cover");
   if (label=="expiry") {
     require(self(one,p)!=0 && self(two,p)==0 && two.bodies.at(p).pending,"self expiry");
@@ -252,7 +253,11 @@ int main(int argc,char **argv) try {
   std::cout << std::setprecision(9);
   require(threads==1 || threads==2,"expected one or two workers");
   if (argc==3) {
-    phase_two(argv[2],threads);
+#ifndef HCP_CONTACT_REFERENCE
+    if (std::string(argv[2])=="live") live(threads);
+    else
+#endif
+      phase_two(argv[2],threads);
     return 0;
   }
   auto open=fixture(false,false), hidden=fixture(true,false);

@@ -21,6 +21,45 @@ struct Recipe : Input {
   }
 };
 
+}  // namespace
+
+Input role_input() {
+  Recipe in;
+  auto &b=in.bundle;
+  const auto f=in.define(1),m=in.define(1);
+  b.tools.back().member_of={f};
+  const Id a{1,{}},c{2,{}};
+  b.structural_occurrences={{a,f.object,0},{c,m.object,0}};
+  b.selections={{1,warm::Exposure::Aggregate,{}},{2,warm::Exposure::Aggregate,{}}};
+  using K=warm::FieldKind;
+  b.focal_fields={{K::SiblingDefinition,f.object},{K::Membership,f.object}};
+  in.pose={{a,{2,0,0}},{c,{7,0,0}}};
+  warm::validate(b);
+  return in;
+}
+
+namespace {
+void roles(int threads) {
+  auto in=role_input();
+  const Id a{1,{}},c{2,{}};
+  using K=warm::FieldKind;
+  const auto &f=in.bundle.tools.front().ref,&m=in.bundle.tools.back().ref;
+  const auto def=identity(K::SiblingDefinition,warm::key(f.object));
+  const auto member=membership(f.object);
+  const auto other=identity(K::SiblingDefinition,warm::key(m.object));
+  for (const auto &state:exercise("roles",in,threads,{true})) {
+    require(state.fields.size()==3,"overlapping definition/membership");
+    for (const auto &key:{def,other,member}) {
+      auto id=key==def ? a : c;
+      auto &point=state.fields.at(key);
+      require(point.ordered==std::vector<Source>{{id,0,1}} && point.mass==1 &&
+              point.xyz==in.pose.at(id),"role centre or source");
+    }
+    require(state.bodies.at(a).rows.at(0).field==def && state.bodies.at(c).rows.at(0).field==other &&
+            state.bodies.at(c).rows.at(1).field==member,"role response");
+  }
+}
+
 void shared(unsigned left,unsigned right,bool missing,int threads) {
   Recipe input(true);
   auto &b=input.bundle;
@@ -55,10 +94,10 @@ void shared(unsigned left,unsigned right,bool missing,int threads) {
   auto trace=exercise("shared-"+std::to_string(left)+"-"+std::to_string(right)+
                       (missing?"-omitted":""),input,threads,{true,true});
   for (const auto &state:trace) {
-    require(!state.fields.count(warm::key(g.object)) && !state.fields.count(warm::key(hidden.object)),
+    require(!state.fields.count(membership(g.object)) && !state.fields.count(identity(warm::FieldKind::SiblingDefinition,warm::key(hidden.object))),
             "dormant G opened");
     if (!left && !right) {
-      require(state.fields.size()==3 && !state.fields.count(warm::key(f.object)),"last close");
+      require(state.fields.size()==3 && !state.fields.count(membership(f.object)),"last close");
       for (const auto &[id,body]:state.bodies)
         require(body.rows.size()==1 && body.divisor==body.rows.front().denominator,"remaining divisor");
     }
@@ -70,7 +109,7 @@ void shared(unsigned left,unsigned right,bool missing,int threads) {
       require(!body.evaluated && !body.pending && body.xyz==input.pose.at(id),"last close woke a body");
     return;
   }
-  const auto &point=trace[0].fields.at(warm::key(f.object));
+  const auto &point=trace[0].fields.at(membership(f.object));
   std::map<Id,Count> expected;
   for (Count e:{1,2}) {
     const unsigned total=e==1 ? 2 : 8, open=e==1 ? left : right;
@@ -115,7 +154,7 @@ void symmetric(int threads,bool linked) {
   warm::validate(r);
   const auto trace=exercise(linked ? "fixed-centre" : "context",in,threads,{true,true});
   const auto &two=trace[2];
-  const auto key=warm::key(f.object);
+  const auto key=membership(f.object);
   const auto &point=two.fields.at(key);
   require(point.sources==std::map<Id,Count>{{a,1},{b,1},{c,1}} && point.mass==3 &&
           point.dirty && !two.bodies.at(c).evaluated,"dirty F lost sleeping source");
@@ -128,6 +167,13 @@ void symmetric(int threads,bool linked) {
     require(pair.dirty && pair.scattered && pair.xyz==XYZ{} && trace[1].bodies.at(a).xyz!=in.pose.at(a) &&
             trace[1].bodies.at(a).pending && trace[1].bodies.at(b).pending,
             "dirty pair with stationary centre lost a wake");
+    in.pose[b]=in.pose[a];
+    for (bool all:{false,true}) {
+      auto refused=direct(in,{threads,all,{true},false,true});
+      require(refused.size()==1,"published coincident pair");
+      for (const auto &row:refused.front().bodies.at(a).rows)
+        if (row.field==pair_key(a,b)) require(row.pair_target==in.pose[a],"expected finite target");
+    }
   }
 }
 
@@ -141,7 +187,7 @@ void large(int threads) {
   warm::validate(b);
   in.pose[{folded_entry,{}}]={6,0,0};
   for (const auto &id:b.selections.back().parts) in.pose[id]={2,0,0};
-  const auto key=warm::key(b.tools[8].ref.object);
+  const auto key=membership(b.tools[8].ref.object);
   const std::map<Id,Count> expected{{{folded_entry,{}},8*share},{{expanded_entry,{0}},2*share},
       {{expanded_entry,{1}},4*share},{{expanded_entry,{0,0,0,0,0,0}},share},
       {{expanded_entry,{0,0,0,0,0,1}},share}};
@@ -157,7 +203,7 @@ void large(int threads) {
   const auto trace=exercise("large",in,threads,{true,true});
   const auto &p=trace.front().fields.at(key);
   require(p.sources==expected && p.mass==float(total),"large field publication");
-  require(trace.front().fields.at(warm::key(b.tools[10].ref.object)).sources==expected,
+  require(trace.front().fields.at(membership(b.tools[10].ref.object)).sources==expected,
           "repeated membership credited twice");
   std::cout<<"Z9 exact="<<total<<" sources="<<p.sources.size()<<"\n";
 }
@@ -214,7 +260,8 @@ void contacts(int threads) {
 }  // namespace
 
 void phase_two(const std::string &which,int threads) {
-  if (which=="fields") {
+  if (which=="roles") roles(threads);
+  else if (which=="fields") {
     shared(2,0,false,threads);
     shared(2,3,false,threads);
     shared(2,8,false,threads);
