@@ -141,6 +141,8 @@ add_executable(viewport_prepared_retained_profile_test prepared_retained_profile
 target_link_libraries(viewport_prepared_retained_profile_test PRIVATE viewport_snapshot)
 target_include_directories(viewport_prepared_retained_profile_test PRIVATE ../../../engine/tests)
 target_compile_options(viewport_prepared_retained_profile_test PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
+add_test(NAME viewport_composed_shared_fields
+  COMMAND viewport_prepared_retained_profile_test --shared-fields)
 add_test(NAME viewport_composed_capacity_retry
   COMMAND viewport_prepared_retained_profile_test --composed-budget)
 add_test(NAME viewport_composed_restart_cover
@@ -153,7 +155,7 @@ add_test(NAME viewport_composed_member_self
   COMMAND viewport_prepared_retained_profile_test --composed-member-self)
 add_test(NAME viewport_point_targets
   COMMAND viewport_prepared_retained_profile_test --point-targets)
-set_tests_properties(viewport_composed_capacity_retry viewport_composed_restart_cover
+set_tests_properties(viewport_composed_shared_fields viewport_composed_capacity_retry viewport_composed_restart_cover
   viewport_composed_organizers viewport_composed_boundaries viewport_composed_member_self
   viewport_point_targets PROPERTIES
   ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 300)

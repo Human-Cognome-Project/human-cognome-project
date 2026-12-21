@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {parseSnapshot} from '../model.mjs';
 
 export const composedFieldKey = field =>
-  JSON.stringify([field.kind, field.object, field.level_node, field.use ?? '', field.organizer ?? '']);
+  JSON.stringify([field.kind, field.object, field.use ?? '', field.organizer ?? '']);
 
 export function preferredMembers(event) {
   const fields = new Map(event.live_fields.filter(field => field.organizer)

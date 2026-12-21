@@ -395,8 +395,9 @@ through `HCP_WARM_TEST_CONNINFO`. Start `viewport_live_study --retained
 --paused`, enter `open`, and use `tick 1` to advance the declared selection.
 Mixed exposure and the supplied space units come from the acquired recipe.
 This admission route uses contact-free independent fields.
-An unqualified focus selects its participating levels. Each focal field
-in the snapshot carries the binding ID of its root or primary node.
+A shared field has one study-wide centre across levels. Selecting a camera
+target leaves exposure unchanged. A field stays dormant until its first
+primary use and drops out of focus after its last use closes.
 
 Use `expand ENTRY PATH [PATH ...]` to select declared paths for one entry.
 Use `.` for the root and slash-separated construction ordinals such as
@@ -407,16 +408,18 @@ same-level children, `. 0` keeps the second child's mass in the root, and
 at the current completed tick. Use `refold ENTRY` to return that entry to
 aggregate exposure.
 These commands publish on the current handle at its completed tick. Other
-entries keep their current exposure and native particle claims. Disclosure
-and refolding transfer position and motion from the bodies that represented
-the same construction shares. A positive residual retains its native claim.
+entries keep their current exposure and native particle claims. Opening
+or closing a field can change their participation and receiving rows.
+Disclosure and refolding transfer position and motion from the bodies
+that represented the same construction shares. A positive residual retains its native claim.
 The exact Warm publication supplies the declarations throughout. Use `tick 1`
 to advance the updated fields.
 
 Each composed observation lists the active source paths, including fully represented
 parents with zero residual mass. The body records and exact participation
 rows show the positive represented shares admitted to native state. Each
-field reports the node that introduces its conceptual level.
+shared field reports a declaring node for provenance. Its participating
+occurrences may span several nodes.
 
 Pass `--composed-surface FILE` to apply explicit field formulas to the acquired
 study. The JSON file contains a `formulas` array. Each row names the exact

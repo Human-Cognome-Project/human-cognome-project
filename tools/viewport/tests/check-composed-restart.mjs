@@ -64,7 +64,7 @@ compareState(folded, restoredFolded);
 compareState(rootParts, restoredRootParts);
 assert.equal(fresh.source_occurrences.length, 10);
 assert.equal(fresh.live_occurrences.length, 10);
-assert.equal(fresh.participation.length, 32);
+assert.equal(fresh.participation.length, 46);
 const zeroResidual = ['/0/0', '/0/0/0/0', '/0/0/0/0/0'].map(path => expandedRoot+path);
 assert.deepEqual(fresh.source_occurrences.filter(o => o.represented_mass === '0').map(o => o.id), zeroResidual);
 for (const id of zeroResidual) {

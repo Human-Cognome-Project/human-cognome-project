@@ -119,6 +119,9 @@ ActiveAssembly ActiveAssembly::select_composed(warm::RecipeTable<warm::Selection
       shared_recipe().selections.end(),[](const auto &a,const auto &b) { return a.entry==b.entry; }));
   auto view=shared_recipe();
   view.selections=std::move(selections);
+  // The pinned recipe already validated its observation requests. A live
+  // selection can close the last user while retaining the camera request.
+  view.focal_fields.clear();
   auto active=project_recipe(view,study());
   // The projected occurrences and counts are live study state. Definition and
   // declaration lookups continue to use the exact acquired publication.
@@ -280,7 +283,7 @@ void ActiveAssembly::require_complete_composed_cover() const {
 }
 MembershipFields ActiveAssembly::composed_membership_inventory() const {
   require(shared_recipe().recipe_version==3);
-  return MembershipFields::collect(projection_,true);
+  return MembershipFields::collect(projection_,true,{},nullptr,MembershipBasis::OwningLetter,true);
 }
 ActiveAssembly ActiveAssembly::restart() const {
   auto rebuilt = assemble(projection_.recipe(),owner_,requires_local_,local_,{},membership_basis_);

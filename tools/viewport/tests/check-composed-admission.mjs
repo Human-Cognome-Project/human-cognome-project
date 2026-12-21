@@ -10,11 +10,11 @@ for (const event of captures) {
   const snapshot = parseSnapshot(JSON.stringify(event.observation));
   assert.equal(snapshot.source.kind, 'retained_warm_to_active');
   const focus = snapshot.frame.focal_fields;
-  assert.deepEqual(focus.map(field => field.level_node), [0, 1, 3, 5]);
+  assert.deepEqual(focus.map(field => field.level_node), [0]);
   assert.equal(new Set(focus.map(field => field.value)).size, 1);
   assert.equal(snapshot.bindings[1].level, snapshot.bindings[5].level);
 }
-console.log('Snapshot reader verified four focal fields including sibling level nodes at ticks zero and one.');
+console.log('Snapshot reader verified one shared focal field across sibling level nodes at ticks zero and one.');
 
 const explicit = completed(process.argv[3]);
 assert.deepEqual(explicit.map(event => event.completed_tick), [0, 1]);

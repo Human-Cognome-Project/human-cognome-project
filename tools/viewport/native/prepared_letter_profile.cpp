@@ -1,4 +1,5 @@
 #include "prepared_letter_profile.h"
+#include "assembly/folded_field_shares.h"
 #include "field/prepared_storage.h"
 #include <array>
 #include <algorithm>
@@ -612,7 +613,6 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
     binding.bodies.push_back({{source.study(),id},definition,node,3,int(binding.bodies.size()),
         double(mass),{definitions.at(definition.object)+1,1,true}});
   };
-  std::map<warm::OccurrenceId,int> levels;
   if (composed) {
     if (const auto *targets=source.composed_focus())
       binding.focus.assign(targets->begin(),targets->end());
@@ -625,29 +625,9 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
       if (!row.active || (!organizers && !composition.represented_mass)) continue;
       body(row.key.source,row.definition,row.node,
            organizers ? composition.exact_mass : composition.represented_mass);
-      levels.emplace(row.key.source,composition.level_node);
-      if (composition.represented_mass) {
-        plan.fields.emplace(GroupKind::SiblingDefinition,row.definition.object,composition.level_node,
-                            source.composed_definition_use(row.definition,composition.level_node));
-        ++plan.edges;
-      }
-      if (organizers) {
-        auto parent=row.key.source;
-        while (!parent.path.empty()) {
-          parent.path.pop_back();
-          if (!levels.count(parent)) continue;
-          plan.organizers.insert(std::move(parent));
-          ++plan.edges;
-          break;
-        }
-      }
     }
-    for (std::size_t i=0;i<source.projected_parent_count();++i)
-      if (const auto parent=source.composed_parent_field(i)) {
-        const auto &field=parent->field;
-        plan.fields.emplace(field.kind,field.object,field.level_node,field.use);
-        ++plan.edges;
-      }
+    // The complete construction below bounds initial and later field rows.
+    return plan;
   }
   const auto &memberships=source.memberships();
   plan.edges+=memberships.contribution_count();
@@ -655,10 +635,9 @@ RetainedPopulationPlan retained_population_plan(const assembly::ActiveAssembly &
   for (std::size_t i=0; i<memberships.contribution_count(); ++i) {
     const auto member = memberships.contribution(i);
     add_field(member.occurrence.source.entry, {member.kind, member.target.object,
-        composed ? levels.at(member.occurrence.source) : -1, FieldUse::Ordinary});
+        -1, FieldUse::Ordinary});
     if (size_insertion) ++insertions[member.occurrence.source.entry].rows;
   }
-  if (composed) return plan;
   for (const auto &row : recipe.structural_occurrences) {
     const bool aggregate = source.exposure(row.id.entry)==warm::Exposure::Aggregate;
     if (row.id.path.empty()!=aggregate) continue;
@@ -787,61 +766,106 @@ assembly::PreparedStudySubmission retained_population_submission(
     std::map<warm::ObjectKey,const warm::Tool *> tools;
     for (const auto &tool : recipe.tools)
       tools.emplace(tool.ref.object,&tool);
-    using Field=std::tuple<GroupKind,warm::ObjectKey,int,FieldUse>;
+    using Field=std::tuple<GroupKind,warm::ObjectKey,FieldUse>;
     struct Entry {
       std::uint64_t bodies{}, edges{}, organizers{};
-      std::set<Field> fields;
+      std::map<Field,std::uint64_t> fields;
     };
     std::map<std::uint64_t,Entry> entries;
-    std::set<Field> fields;
+    std::map<Field,std::uint64_t> fields;
     std::set<warm::OccurrenceId> organizer_occurrences;
-    std::map<warm::OccurrenceId,int> levels;
+    // A declaration may fan out to distributed descendants, or collapse
+    // onto one enclosing point. Count the possible source and receiver
+    // rows in its subtree, including a partial remainder at the root.
+    std::map<warm::OccurrenceId,std::uint64_t> extent;
+    for (const auto &item : recipe.structural_occurrences) {
+      auto id=item.id;
+      for (;;) {
+        ++extent[id];
+        if (id.path.empty()) break;
+        id.path.pop_back();
+      }
+    }
     reserved_edges=0;
-    const auto add=[&](Entry &entry,GroupKind kind,const warm::ObjectKey &object,int level,
-                       FieldUse use=FieldUse::Ordinary) {
-      if (++reserved_edges>address_axis)
+    const auto add=[&](Entry &entry,GroupKind kind,const warm::ObjectKey &object,
+                       FieldUse use,std::uint64_t rows) {
+      reserved_edges=add_extent(Budget::Participation,reserved_edges,rows);
+      if (reserved_edges>address_axis)
         throw field::CapacityError({Budget::Participation,reserved_edges,address_axis});
-      ++entry.edges;
-      const auto field_kind=composed_field_kind(kind,use);
-      fields.emplace(field_kind,object,level,use);
-      entry.fields.emplace(field_kind,object,level,use);
+      const Field key{composed_field_kind(kind,use),object,use};
+      fields[key]+=rows;
+      entry.fields[key]+=rows;
+      entry.edges+=rows;
     };
     for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
       const auto row=source->projected_occurrence(i);
       const auto level=row.composition->level_node;
       const auto &tool=*tools.at(row.definition.object);
-      auto &entry=entries[row.key.source.entry];
+      const auto &id=row.key.source;
+      auto &entry=entries[id.entry];
       ++entry.bodies;
-      levels.emplace(row.key.source,level);
       if (composed_organizers && row.composition->parent) {
         ++reserved_frames;
         ++reserved_edges;
         ++entry.edges;
-        maximum_frame_depth=std::max<std::uint64_t>(maximum_frame_depth,row.key.source.path.size());
+        maximum_frame_depth=std::max<std::uint64_t>(maximum_frame_depth,id.path.size());
         if (organizer_occurrences.insert(row.composition->parent->occurrence.source).second)
           ++entry.organizers;
       }
-      add(entry,GroupKind::SiblingDefinition,row.definition.object,level,
-          source->composed_definition_use(row.definition,level));
-      for (const auto &parent : tool.parents)
-        if (const auto use=source->composed_parent_use(row.definition,level,parent.ordinal))
-          add(entry,GroupKind::ParentValue,parent.target.object,level,*use);
+      add(entry,GroupKind::SiblingDefinition,row.definition.object,
+          source->composed_definition_use(row.definition,level),extent.at(id));
+      for (const auto &parent : tool.parents) {
+        const auto use=source->composed_parent_use(row.definition,level,parent.ordinal);
+        if (!use) continue;
+        auto child=id;
+        child.path.push_back(parent.ordinal);
+        const auto at=extent.find(child);
+        add(entry,GroupKind::ParentValue,parent.target.object,*use,at==extent.end()?1:at->second);
+      }
     }
     const auto members=source->composed_membership_inventory();
     for (std::size_t i=0;i<members.contribution_count();++i) {
       const auto member=members.contribution(i);
       const auto &id=member.occurrence.source;
-      add(entries.at(id.entry),member.kind,member.target.object,levels.at(id));
+      add(entries.at(id.entry),member.kind,member.target.object,FieldUse::Ordinary,extent.at(id));
+    }
+    // Hidden descendants can only join a field already in the declaration
+    // union. Charge their rows to the covering entry, including when an
+    // edit elsewhere opens or closes that field. No child claim is needed.
+    detail::PreparationWork work(UINT64_MAX);
+    detail::FoldedFieldShares folded(*source,work,nullptr);
+    const auto eligible=[&](GroupKind kind,const warm::ObjectKey &object,FieldUse use) {
+      return fields.count({kind,object,use})!=0;
+    };
+    for (std::size_t i=0;i<source->projected_occurrence_count();++i) {
+      const auto row=source->projected_occurrence(i);
+      const auto &tool=*tools.at(row.definition.object);
+      const auto &id=row.key.source;
+      std::set<detail::FoldedFieldShares::Key> hidden;
+      for (const auto &parent : tool.parents) {
+        auto child=id;
+        child.path.push_back(parent.ordinal);
+        if (extent.count(child)) continue;
+        for (const auto &share : folded.get(parent.target,row.composition->level_node,eligible))
+          hidden.insert(share.first);
+      }
+      for (const auto &[kind,target,use,ordinal] : hidden) {
+        (void)ordinal;
+        add(entries.at(id.entry),kind,folded.object(target),use,1);
+      }
     }
     reserved_particles=potential=recipe.structural_occurrences.size();
     reserved_organizers=organizer_occurrences.size();
     groups=add_extent(Budget::Fields,fields.size(),reserved_organizers);
-    commands=reserved_particles+groups+reserved_edges;
-    // A batch can remove and insert the edited entry's ledgers. All other
-    // entries retain their claims and participation.
-    for (const auto &[entry,extent] : entries) {
+    opening_commands=commands=reserved_particles+groups+reserved_edges;
+    // A first or last use can insert or remove the other entries' rows
+    // for that field. Unrelated fields and body claims stay in place.
+    for (const auto &[entry,local] : entries) {
       (void)entry;
-      batch=std::max(batch,extent.bodies+extent.fields.size()+extent.organizers+2*extent.edges);
+      auto demand=local.bodies+local.fields.size()+local.organizers+2*local.edges;
+      for (const auto &[key,rows] : local.fields)
+        demand=add_extent(Budget::Batch,demand,fields.at(key)-rows);
+      batch=std::max(batch,demand);
     }
   }
   if (potential>address_axis) throw field::CapacityError({Budget::Potential,potential,address_axis});

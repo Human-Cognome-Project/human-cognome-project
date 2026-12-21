@@ -150,9 +150,10 @@ rows against the direct members' actual accepted positions. P's two
 rows each have weight 12. A's three rows each have weight 6. The
 trace reports each selected point, row weight, carry and rounded
 position. Both tiles use one addressing level. This checks nested
-frame carry. Shared fields across zooms and their first and last
-primary uses remain separate [study controls](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476).
-All coordinates below show X.
+frame carry. The following table and digest record the earlier
+[organizer control at a5ce0bda](https://github.com/Human-Cognome-Project/human-cognome-project/pull/581).
+The [shared-field control](#shared-field-control) below records the
+changed source positions. All coordinates below show X.
 
 | Receiver | Source poses | Receiving tick | Self offset | Divisor | Parent carry | Published position |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -208,3 +209,92 @@ CPU and CUDA produced identical normalized traces in the Clang 15
 Release build with the Taichi revision used above. Sorted JSON with
 the backend removed had SHA-256
 `2e1091bbebf68ee3c92d4455c27501ca2e55cecedf66a86b39f340baaafb9cf8`.
+
+## Shared-field control
+
+The Warm v3 `--shared-fields` fixture uses two addressing levels.
+Two units start at X = 0 and 2. An object at X = 6 holds eight
+repeated unit ordinals. A separate folded path carries membership
+in G throughout. Each row below checks the exact sources, the
+single F comparison, and each receiver's weight and offset to X = 5.
+
+| Open units in entry 1 | Open units in entry 2 | Sources in F | Mass in F | Centre X |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 0 | 3 | 10 | 5 |
+| 2 | 3 | 6 | 10 | 5 |
+| 2 | 8 | 10 | 10 | 5 |
+| 0 | 8 | 9 | 10 | 5 |
+| 0 | 0 | 0 | 0 | dormant |
+| 0 | 8 | 9 | 10 | 5 |
+| 2 | 8 | 10 | 10 | 5 |
+
+The partial fold retains five units at the aggregate. Closing the
+last use removes F from focus and leaves three whole-definition
+responses. An advancing tick holds the folded bodies. Reopening
+restores the other entry's shares and the study moves again.
+G stays dormant. A separate restore places both enclosing bodies
+at 40 and the eight children at 1, 3, 5, 5, 7, 7, 9 and 11.
+The first moment is still 50. Both zero-offset participants at 5
+remain in the calculation.
+
+### Pinned shares without listed child paths
+
+A second variant removes just the last child path of entry 2 and
+keeps all eight construction ordinals. The reviewed head `1b1b519f`
+gave mass 9 and X = 4.88889 on CPU. With the pinned shares included,
+the folded body supplies 8 at X = 6. F again has mass 10, moment 50
+and X = 5. Closing entry 1 retires F. A placement-budget refusal
+leaves the generation, tick, body claims and folded response count
+unchanged. Retrying opens F with the full eight-unit share. Opening
+the seven listed children leaves one unit on the covering body.
+
+The [acquired six-ordinal control](../../tools/viewport/native/retained_capture_check.cpp)
+uses `s = 9007199254740993`. Each Z1 contains eight Z7 leaves.
+Only two have separate leaf paths. With Z9 open, the exact shares
+before FP32 conversion are as follows.
+
+| Source | Z9 share |
+| --- | ---: |
+| Folded entry | 8s |
+| Open entry at `/0` | 2s |
+| Open entry at `/1` | 4s |
+| First exposed leaf | s |
+| Second exposed leaf | s |
+| Total | 16s |
+
+The capacity control opens one unit in a study with eight other
+folded entries. Each folded definition covers 1,048,576 leaves.
+Half qualify through a named use and two membership paths to the
+same group. Each applicable field receives 524,288 per folded
+entry. Participation rises from 9 to 44 and returns to 9 on
+closure. The study keeps nine live bodies throughout.
+
+### Adjacent-boundary comparison
+
+The adjacent fixture now distributes whole memberships to the
+exposed sources. Tile B supplies folded mass to the byte comparisons
+opened by A. At admission P's whole field reads X = 1.701388836
+and A's reads X = 5.940972328. Their divisors remain 24 and 18.
+Tick 2 still holds at zero duration.
+
+| Receiver | Receiving tick | Self offset | Parent carry | Published X |
+| --- | ---: | ---: | ---: | ---: |
+| P | 1 | 0 | 0 | 0.850694418 |
+| A | 1 | 0 | 0.850694418 | 6.472222328 |
+| P | 3 | −0.397569180 | 0 | 1.559895992 |
+| A | 3 | −0.746527672 | 0.709201574 | 6.563947678 |
+| P | 4 | −0.559823036 | 0 | 2.136773109 |
+| A | 4 | −0.687500358 | 0.576877117 | 6.406040192 |
+
+```bash
+ctest --test-dir "$BUILD" -R '^viewport_composed_shared_fields$' --output-on-failure
+"$BUILD/viewport/viewport_prepared_retained_profile_test" --shared-fields --cuda
+```
+
+The Clang 15 Release CPU and CUDA runs agreed on the shared-field
+checks. The normalized adjacent member-self traces produced by the
+commands above both had SHA-256
+`06418259130ca3fd986f688406f810a1498fbdc21f58afd57fc6f4a7eae22b64`.
+These controls use prepared study coordinates. Local geometry
+retention, new placement seeds and physical-neighbour integration
+remain separate work.

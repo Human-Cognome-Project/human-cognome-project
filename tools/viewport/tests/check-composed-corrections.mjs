@@ -89,12 +89,14 @@ if (mode === 'composed-sparse') {
   const direct = new Map([[a, '2'], [b, '2']]);
   const summarized = new Map([[root, '4']]);
   const mean = (left, right) => left.map((value, i) => (value + right[i]) / 2);
-  for (const event of [before, residual, refolded, ticked]) {
+  for (const event of [refolded, ticked]) {
     assert.deepEqual(exact(event), summarized);
     near(field(event).position, particle(event, root).position);
     assert.equal(particle(event, root).exact_mass, '4');
   }
-  for (const event of [logical, childOnly]) {
+  assert.deepEqual(exact(residual), new Map([[root, '2'], [a, '2']]));
+  near(field(residual).position, mean(particle(residual, root).position, particle(residual, a).position));
+  for (const event of [before, logical, childOnly]) {
     assert.deepEqual(exact(event), direct);
     near(field(event).position, mean(particle(event, a).position, particle(event, b).position));
   }
@@ -104,11 +106,8 @@ if (mode === 'composed-sparse') {
   assert.deepEqual(preferredMembers(refolded), new Map());
   assert.equal(logical.source_occurrences.some(row => row.id === root), false);
   assert.deepEqual(logical.live_occurrences, before.live_occurrences.filter(row => row.id !== root));
-  const bParent = residual.live_fields.find(row => row.kind === 1 && !row.organizer &&
-    row.object === particle(before, b).definition);
-  const contribution = residual.participation.find(row => row.field_record === bParent.record && row.occurrence === root);
-  assert.equal(contribution.ordinal, 1);
-  assert.equal(contribution.exact_count, '2');
+  assert(!residual.live_fields.some(row => !row.organizer &&
+    row.object === particle(before, b).definition), 'folded slot cannot activate a comparison');
   assert.deepEqual(particle(residual, root).position,
     mean(particle(logical, a).position, particle(logical, b).position).map(Math.fround));
   assert.equal(childOnly.source_occurrences.some(row => row.id === root), false);
@@ -141,7 +140,9 @@ if (mode === 'composed-sparse') {
   const shares = event => new Map(group(event).map(row => [row.occurrence, row.exact_count]));
   assert.notDeepEqual(particle(before, a).position, particle(before, b).position);
   for (const event of frames) {
-    assert.deepEqual(shares(event), new Map([[a, '2'], [b, '2']]));
+    const left = event === partial ? [[a, '1'], [first, '1']] :
+      event === full || event === fullTick ? [[first, '1'], [second, '1']] : [[a, '2']];
+    assert.deepEqual(shares(event), new Map([...left, [b, '2']]));
     assert.equal(field(event).mass, 4);
   }
   const rootMembers = [[a,0,'2'], [b,1,'2']];
@@ -151,7 +152,7 @@ if (mode === 'composed-sparse') {
   for (const [old, next] of [[before, partial], [partial, full], [fullTick, folded]]) {
     assert.deepEqual(native(next, b), native(old, b));
     assert.deepEqual(particle(next, b).position, particle(old, b).position);
-    near(field(next).position, field(old).position);
+    if (next !== folded) near(field(next).position, field(old).position);
   }
   assert.deepEqual(native(partial, a), native(before, a));
   assert.deepEqual(particle(partial, a).position, particle(before, a).position);

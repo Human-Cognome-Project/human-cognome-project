@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {preferredMembers} from './check-composed-point-frame.mjs';
+import {composedFieldKey, pointFrame, preferredMembers} from './check-composed-point-frame.mjs';
 
 const events = readFileSync(process.argv[2], 'utf8').trim().split('\n').map(line => JSON.parse(line));
 assert.deepEqual(events.map(event => event.command), [
@@ -26,12 +26,17 @@ const record = (event, id) => event.live_occurrences.find(row => row.id === id);
 assert.equal(created.capacities.particles, 7977);
 assert.deepEqual(frames.map(event => event.completed_tick), [0, 1, 1, 2, 2, 3, 3, 4]);
 assert.deepEqual(frames.map(event => event.generation), [1, 1, 2, 2, 3, 3, 4, 4]);
-assert.deepEqual(frames.map(event => [event.live_occurrences.length, event.live_fields.length,
-  event.participation.length]), [
-  [2133, 2996, 8823], [2133, 2996, 8823], [2135, 3009, 8835], [2135, 3009, 8835],
-  [2136, 3012, 8843], [2136, 3012, 8843], [2133, 2996, 8823], [2133, 2996, 8823],
-]);
+assert.deepEqual(frames.map(event => event.live_occurrences.length),
+  [2133, 2133, 2135, 2135, 2136, 2136, 2133, 2133]);
+const ledger = event => {
+  const fields = new Map(event.live_fields.map(row => [row.record, composedFieldKey(row)]));
+  return event.participation.map(row =>
+    JSON.stringify([row.occurrence, fields.get(row.field_record), row.ordinal, row.exact_count])).sort();
+};
+for (const [before, after] of [[created, folded], [partial, partialTick], [full, fullTick],
+  [refolded, finalTick], [folded, refolded]]) assert.deepEqual(ledger(after), ledger(before));
 for (const event of frames) {
+  pointFrame(event);
   assert.equal(event.status, 'ok');
   assert.equal(event.observation.numerics.profile, 'retained_f32');
   assert.equal(event.observation.source.kind, 'retained_warm_to_active');
@@ -78,18 +83,15 @@ assert.deepEqual(preferredMembers(full),
   new Map([[root, [[character,0,'4']]], [character, [[c3,0,'2'], [ad,1,'2']]]]));
 assert.deepEqual(preferredMembers(refolded), new Map());
 
-const frenchAlphabet = (event, level) => {
-  const field = event.live_fields.find(row => row.kind === 2 && row.level_node === level &&
-    address(row.object) === '02.01.00.00.01');
-  const rows = event.participation.filter(row => row.field_record === field?.record);
-  if (level === 1) assert.equal(rows.reduce((sum, row) => sum + BigInt(row.exact_count), 0n), 408n);
+const frenchAlphabet = event => {
+  const fields = event.live_fields.filter(row => row.kind === 2 && address(row.object) === '02.01.00.00.01');
+  assert.equal(fields.length, 1);
+  const rows = event.participation.filter(row => row.field_record === fields[0].record);
+  assert.equal(rows.reduce((sum, row) => sum + BigInt(row.exact_count), 0n), 408n);
   return rows.filter(row => inBranch(row.occurrence)).map(row => [row.occurrence, row.exact_count]);
 };
-assert.deepEqual(frenchAlphabet(folded, 1), [[root, '4']]);
-assert.deepEqual(frenchAlphabet(partial, 1), [[root, '4']]);
-assert.deepEqual(frenchAlphabet(partial, 0), [[c3, '2']]);
-assert.deepEqual(frenchAlphabet(full, 1), [[root, '4']]);
-assert.deepEqual(frenchAlphabet(full, 0), [[c3, '2'], [ad, '2']]);
-assert.deepEqual(frenchAlphabet(refolded, 1), [[root, '4']]);
-assert.deepEqual(frenchAlphabet(refolded, 0), []);
+assert.deepEqual(frenchAlphabet(folded), [[root, '4']]);
+assert.deepEqual(frenchAlphabet(partial), [[character, '2'], [c3, '2']]);
+assert.deepEqual(frenchAlphabet(full), [[c3, '2'], [ad, '2']]);
+assert.deepEqual(frenchAlphabet(refolded), [[root, '4']]);
 console.log('Verified full Warm v3 catalogue admission, four FP32 ticks, exact French í shares and unchanged unrelated claims through exchange.');

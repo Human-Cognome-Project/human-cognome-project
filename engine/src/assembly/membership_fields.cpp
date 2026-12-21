@@ -100,7 +100,7 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
 }
 MembershipFields MembershipFields::collect(const LetterProjection &projection, bool alternatives,
     const std::shared_ptr<detail::ReservationDomain> &domain, detail::PreparationWork *meter,
-    MembershipBasis basis, bool include_zero_residual) {
+    MembershipBasis basis, bool direct_only) {
   detail::PreparationWork standalone(UINT64_MAX);
   auto &work = meter ? *meter : standalone;
   work.charge(1);
@@ -202,7 +202,7 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
     need(live.mass && *live.mass > 0, "membership: unknown live mass");
     const auto count = composed && !alternatives
         ? detail::ProjectionAccess::composition(projection,i).represented_mass : *live.mass;
-    if (!count && !include_zero_residual) continue;
+    if (!count) continue;
     const auto append = [&](const warm::ObjectKey &group) {
       work.charge(1);
       work.copy_key(o.source);
@@ -225,6 +225,12 @@ MembershipFields MembershipFields::collect(const LetterProjection &projection, b
           GroupKind::Membership,target_index,count};
       out.contributions_.push_back(std::move(contribution));
     };
+    if (composed && direct_only) {
+      // Shared field preparation resolves coverage against the complete
+      // construction. Inherited groups there must not trigger primary use.
+      for (const auto &group : follow(live.ref)) append(group);
+      continue;
+    }
     if (composed) {
       Targets emitted{MembershipKeyLess{&work},
                       detail::SharedReservationAllocator<warm::ObjectKey>(domain)};
