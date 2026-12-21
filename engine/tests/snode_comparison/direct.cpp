@@ -341,8 +341,12 @@ struct Emit : IRBuilder {
     for (auto &[id,mass] : s.masses) {
       auto &cell = l.cell(id);
       auto ix = path(id);
-      bit(cell.pending,ix,moved(id));
       auto selected = get_if_guard(create_if(flag(cell.evaluated,ix)),true);
+      // Only a current evaluation wrote carry. A held child needs one
+      // recheck when that input expires, independent of movement.
+      Vec carry;
+      for (int a=0;a<3;++a) carry[a] = read(cell.carry[a],ix);
+      bit(cell.pending,ix,create_logical_or(moved(id),create_logical_and(advance,any(carry))));
       for (int a=0;a<3;++a) write(cell.x[a],ix,read(cell.trial[a],ix));
     }
     for (std::size_t j=0;j<s.fields.size();++j) {
@@ -499,12 +503,12 @@ Trace execute(const Input &input,const Schedule &schedule,std::optional<float> s
     r.synchronize();
     std::vector<float> data(width);
     engine::readback(output,data.data(),sizeof(float)*data.size());
-    trace.push_back(decode(s,data));
+    return decode(s,data);
   };
   launch(init);
-  capture();
+  trace.push_back(capture());
   bool advancing = true;
-  for (bool step : schedule.advance) {
+  auto stage = [&](bool step) {
     auto ctx = motion.make_context();
     ctx.set_arg_int({0},schedule.all || step!=advancing);
     ctx.set_arg_int({1},step);
@@ -518,10 +522,18 @@ Trace execute(const Input &input,const Schedule &schedule,std::optional<float> s
     int valid=0;
     engine::readback(status,&valid,sizeof(valid));
     require(valid==1,"invalid trial");
+  };
+  for (bool step : schedule.advance) {
+    if (schedule.retry_second && trace.size()==2) {
+      // Discard a staged recheck before commit, then run it again.
+      stage(step);
+      check_preserved(trace.back(),capture());
+    }
+    stage(step);
     auto apply = publish.make_context();
     apply.set_arg_int({0},step);
     publish.launch(apply);
-    capture();
+    trace.push_back(capture());
     advancing = step;
   }
   return trace;

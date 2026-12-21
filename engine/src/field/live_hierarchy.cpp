@@ -488,6 +488,7 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
     }
   }
   Stmt *changed = b.get_int32(0), *attempted = b.get_int32(0);
+  Stmt *carried = frames ? b.get_int32(0) : nullptr;
   Stmt *valid = b.get_int32(1);
   for (int axis = 0; axis < 3; ++axis) {
     Stmt *correction = b.create_div(b.create_local_load(sum[axis]), divisor);
@@ -495,8 +496,9 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
       auto *shift = b.create_local_load(shifts[axis]);
       // Target differences already use a common frame. Compose the local
       // correction and the one accepted parent displacement before rounding.
-      correction = b.create_select(b.create_cmp_ne(shift, a.real(b, 0)),
-                                   b.create_add(correction, shift), correction);
+      auto *nonzero = b.create_cmp_ne(shift, a.real(b, 0));
+      carried = b.create_logical_or(carried, nonzero);
+      correction = b.create_select(nonzero, b.create_add(correction, shift), correction);
     }
     auto *target = b.create_add(position[axis], correction);
     if (!accepted)
@@ -580,7 +582,14 @@ void publish_target(IRBuilder &b, const Args &a, Stmt *body,
   }
   {
     auto unchanged = b.get_if_guard(movement, false);
-    pending_points.deactivate(b, body);
+    // Carry may have cancelled local motion. Recheck once with the next
+    // parent displacement, without propagating motion or dirtying fields.
+    if (frames) {
+      auto consume = b.get_if_guard(b.create_if(b.create_logical_and(advancing, carried)), false);
+      pending_points.deactivate(b, body);
+    } else {
+      pending_points.deactivate(b, body);
+    }
     count(b, a.activity, Rejected);
   }
 }

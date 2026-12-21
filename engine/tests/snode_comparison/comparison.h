@@ -48,7 +48,9 @@ struct Schedule {
   int threads;
   bool all;
   std::vector<bool> advance;
+  bool retry_second{};
 };
+void check_preserved(const State &before,const State &after);
 Trace reference(const Input &, const Schedule &);
 Trace direct(const Input &, const Schedule &);
 void corrections(const Input &, int threads, float local, float expected);

@@ -31,21 +31,27 @@ activity. It checks the same body and field handles throughout each reference
 run. Candidate coordinates are fixed under one live tree, with lane identity
 and any saved connector offset checked before each commit.
 
-## Reading a mode difference
+## Rechecking a held child
 
-Each direct run must match its reference in the same mode. The ordinary
-comparisons also require identical numerical results across modes. The
-`carry-end` case isolates a separate discrepancy on the reference at
-`fcf50dda`. It checks the following arithmetic and also permits full agreement
-if the child is reevaluated. This is an observation for review.
+Each direct run must match its reference, including evaluations and pending
+work. All cases require identical numerical results across modes. In
+[`carry-end`](https://github.com/Human-Cognome-Project/human-cognome-project/issues/589)
+the selective path keeps the existing work bit when a child consumes nonzero
+parent carry on an advancing tick. A held child transmits zero displacement.
 
 Use u = 2⁻²⁰, one FP32 ulp at 10. Start P at 10, B at 10 − 22u and the folded
 root at 10 − 16u, with C hidden. On tick 1 the four unit-weight B offsets are
 3u, 8u, 0 and 3u. The mean is 3.5u. P supplies −4u. B holds and its fields
-hold, so it goes to sleep. On tick 2 P holds. B has the same inputs with
-zero carry. Selective execution skips B at 0x411fffea. All-loaded execution
-evaluates B and publishes 0x411fffee. F moves from 0x411fffed to 0x411fffef
-only in the latter case. The first difference is evaluation eligibility.
+hold. On tick 2 P holds. B has the same inputs with zero carry. Both modes
+publish B = 0x411fffee, F = 0x411fffef and P's next self change = +4u.
+Folded entry 9 sleeps through selective motion and wakes on the field change.
+B clears pending on tick 10 and sleeps on tick 11.
+
+`carry-retry` refuses tick 2 with zero work budget on the prepared path and
+discards a staged candidate before direct commit. Both check committed state
+and pending work, then retry against the clean run. `carry-hold` inserts
+a zero-duration tick after the cancellation and checks resumption against
+the same clean result.
 The separate `expiry` case checks consumption of a cancelling self input and
 same-tick carry to a sleeping child on tick 3.
 

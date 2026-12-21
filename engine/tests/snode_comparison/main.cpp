@@ -70,8 +70,8 @@ void equal(const std::string &label,const XYZ &expected,const XYZ &actual) {
 std::string short_key(const std::string &key) {
   return key.substr(key.find('/')==36 ? 37 : 0);
 }
-void compare(const Trace &ref,const Trace &tree,const Schedule &schedule,bool check_work) {
-  require(ref.size()==tree.size() && tree.size()==schedule.advance.size()+1,"tick inventory");
+void compare(const Trace &ref,const Trace &tree,std::size_t steps,bool check_work) {
+  require(ref.size()==tree.size() && tree.size()==steps+1,"tick inventory");
   for (std::size_t t=0;t<ref.size();++t) {
     std::string prefix="tick "+std::to_string(t)+" ";
     const auto &a=ref[t], &b=tree[t];
@@ -142,46 +142,57 @@ float self(const State &state,Id id) {
   for (auto &r : state.bodies.at(id).rows) if (r.self) return r.offset[0];
   throw std::runtime_error("missing self");
 }
-// Characterize the reference's disappearing carry separately. Both paths
-// must match within each mode. No other case permits a numerical mode split.
-void disappearing_carry(const Trace &selective,const Trace &all,const Input &input) {
-  compare({selective[0],selective[1]},{all[0],all[1]},{1,false,{true}},false);
+// Trial diagnostics can change on a discarded attempt. Only committed
+// poses, ordered inputs, field values and outstanding work must survive.
+void check_preserved(const State &before,const State &after) {
+  compare({before},{after},0,false);
+  for (const auto &[id,b] : before.bodies)
+    require(b.pending==after.bodies.at(id).pending,name(id)+" pending changed");
+}
+
+void disappearing_carry(const Trace &trace,const Input &input) {
+  const Id p{7,{}}, other{9,{}};
   const auto b=input.bundle.selections.front().parts.back();
   const auto key=warm::key(input.bundle.focal_fields.front().object);
-  const auto &one=selective[1].bodies.at(b);
-  const auto &sleeping=selective[2].bodies.at(b), &awake=all[2].bodies.at(b);
+  const auto &one=trace[1].bodies.at(b), &two=trace[2].bodies.at(b);
   constexpr float u=0x1p-20f;
   // In units of an FP32 ulp at 10, (3 + 8 + 0 + 3)/4 = 3.5.
   // Carry -4 holds B on tick one. Without it, +3.5 rounds to +4.
+  require(one.evaluated && one.pending && two.evaluated,"lost carry recheck");
   equal("prior carry",-4*u,one.carry[0]);
-  equal("carry ended",0,awake.carry[0]);
   equal("held child",10-22*u,one.xyz[0]);
-  equal("reevaluated child",10-18*u,awake.xyz[0]);
-  equal("all F",10-17*u,all[2].fields.at(key).xyz[0]);
-  if (sleeping.evaluated) {
-    compare(selective,all,{1,false,{true,true}},false);
-    return;
+  equal("held F",10-19*u,trace[1].fields.at(key).xyz[0]);
+  equal("carry ended",XYZ{},two.carry);
+  equal("reevaluated child",10-18*u,two.xyz[0]);
+  equal("updated F",10-17*u,trace[2].fields.at(key).xyz[0]);
+  equal("next self",4*u,self(trace[2],p));
+  require(!trace[1].bodies.at(other).pending && !trace[2].bodies.at(other).evaluated &&
+          trace[2].bodies.at(other).pending && trace[3].bodies.at(other).evaluated,
+          "folded entry must sleep through motion then wake on field change");
+  const auto &six=trace[6].bodies.at(b), &seven=trace[7].bodies.at(b);
+  require(!six.pending && seven.evaluated && seven.pending,"renewed carry missed sleeping B");
+  equal("renewed carry",-2*u,seven.carry[0]);
+  equal("renewed carry held B",six.xyz,seven.xyz);
+  for (int tick : {9,10,11}) {
+    const auto &folded=trace[tick].bodies.at(other);
+    require(!folded.evaluated && !folded.pending,"unaffected entry woke");
   }
-  require(!one.pending && awake.evaluated,"carry selection");
-  equal("sleeping child",10-22*u,sleeping.xyz[0]);
-  equal("selective F",10-19*u,selective[2].fields.at(key).xyz[0]);
-  for (auto &[id,body]:selective[2].bodies)
-    if (!(id==b)) equal(name(id),body.xyz,all[2].bodies.at(id).xyz);
-  std::cout << "observed mode difference at tick 2 " << name(b)
-            << " skipped vs evaluated, X 0x" << std::hex << bits(sleeping.xyz[0])
-            << " vs 0x" << bits(awake.xyz[0]) << std::dec << '\n';
+  equal("final recheck carry",XYZ{},trace[10].bodies.at(b).carry);
+  equal("unchanged recheck",trace[9].bodies.at(b).xyz,trace[10].bodies.at(b).xyz);
+  require(trace[10].bodies.at(b).evaluated && !trace[10].bodies.at(b).pending &&
+          !trace[11].bodies.at(b).evaluated && !trace[11].bodies.at(b).pending,
+          "unchanged recheck did not sleep");
 }
 
-void run(const std::string &label,const Input &input,int threads,const std::vector<bool> &steps) {
+Trace run(const std::string &label,const Input &input,int threads,const std::vector<bool> &steps) {
   Trace selective;
   for (bool all : {false,true}) {
     std::cout << label << " CPU workers=" << threads << " all=" << all << std::endl;
-    Schedule schedule{threads,all,steps};
+    Schedule schedule{threads,all,steps,label=="carry-retry"};
     const auto tree=direct(input,schedule);
     const auto ref=reference(input,schedule);
-    compare(ref,tree,schedule,true);
-    if (all && label=="carry-end") disappearing_carry(selective,tree,input);
-    else if (all) compare(selective,tree,schedule,false);
+    compare(ref,tree,steps.size(),true);
+    if (all) compare(selective,tree,steps.size(),false);
     else selective=tree;
   }
   const Id p{7,{}}, other{9,{}};
@@ -199,17 +210,18 @@ void run(const std::string &label,const Input &input,int threads,const std::vect
     require(!two.bodies.at(other).pending && !three.bodies.at(other).evaluated,
             "folded contributor should sleep through tick three");
   } else if (label=="carry-end") {
-    require(!one.bodies.at(other).pending && !two.bodies.at(other).evaluated,"sleeping entry");
+    disappearing_carry(selective,input);
   } else if (label=="descendant") {
     require(!one.bodies.at(p).pending && !two.bodies.at(p).evaluated &&
             two.bodies.at(child).evaluated,"awake descendant did not select its entry");
-  } else if (label=="hold") {
+  } else if (label=="hold" || label=="carry-hold") {
     require(self(one,p)!=0 && self(one,p)==self(two,p),"hold consumed self");
     for (auto &[id,b] : two.bodies) equal("hold",one.bodies.at(id).xyz,b.xyz);
-  } else {
+  } else if (label=="open" || label=="hidden") {
     require(two.bodies.at(p).xyz!=input.pose.at(p) && two.bodies.at(other).xyz!=input.pose.at(other),
             "both entries must move");
   }
+  return selective;
 }
 }  // namespace comparison
 
@@ -240,7 +252,15 @@ int main(int argc,char **argv) try {
   run("expiry",hidden,threads,{true,true,true});
   hidden.pose.at(b)[0]=10-11*unit;
   hidden.pose.at({9,{}})[0]=10-8*unit;
-  run("carry-end",hidden,threads,{true,true});
+  const auto clean=run("carry-end",hidden,threads,std::vector<bool>(11,true));
+  const auto retry=run("carry-retry",hidden,threads,{true,true});
+  check_preserved(clean[2],retry[2]);
+  for (const auto &[id,body] : clean[2].bodies)
+    require(body.evaluated==retry[2].bodies.at(id).evaluated,name(id)+" retry selection");
+  const auto hold=run("carry-hold",hidden,threads,{true,false,true});
+  require(hold[3].bodies.at(b).evaluated,"resume skipped B");
+  equal("resume carry",XYZ{},hold[3].bodies.at(b).carry);
+  check_preserved(clean[2],hold[3]);
 } catch (const std::exception &error) {
   std::cerr << "snode comparison: " << error.what() << '\n';
   return 1;

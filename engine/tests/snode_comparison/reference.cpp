@@ -84,14 +84,7 @@ Trace reference(const Input &input, const Schedule &schedule) {
   Ndarray mask(&runtime.program(),PrimitiveType::i32,{h.particle_capacity()});
   std::map<Id,engine::RecordHandle> claims;
   std::map<std::string,engine::RecordHandle> field_claims;
-  Trace result;
-  for (std::size_t step=0;step<=schedule.advance.size();++step) {
-    if (step) {
-      field::Parameters64 params{};
-      params.dt = schedule.advance[step-1] ? 1 : 0;
-      auto tick = run.tick(owner,handle,params);
-      require(tick.status==field::TickStatus::Ok && tick.completed_ticks==step,"reference tick");
-    }
+  auto capture = [&](std::size_t step) {
     auto state = viewport::observe(run,owner,handle,{},viewport::ResponseRequest{1000000});
     auto &trace = state.response_trace;
     require(trace.at("status")=="ok" && state.tick==step,"reference observation");
@@ -102,7 +95,7 @@ Trace reference(const Input &input, const Schedule &schedule) {
     std::vector<int> pending(h.particle_capacity());
     engine::readback(mask,pending.data(),pending.size()*sizeof(int));
     const auto seen = Access::evaluated(h,step ? h.demand().particles_evaluated : 0);
-    auto &out = result.emplace_back();
+    State out;
     auto view = run.associations(owner,handle);
     auto rows = view.read();
     std::map<int,Id> bodies;
@@ -141,6 +134,22 @@ Trace reference(const Input &input, const Schedule &schedule) {
           std::stoull(row.at("denominator").get<std::string>()),
           row.at("delta").get<XYZ>(), row.at("kind")=="preferred_point"});
     }
+    return out;
+  };
+  Trace result{capture(0)};
+  for (std::size_t step=1;step<=schedule.advance.size();++step) {
+    field::Parameters64 params{};
+    params.dt = schedule.advance[step-1] ? 1 : 0;
+    if (schedule.retry_second && step==2) {
+      const auto refused = run.tick(owner,handle,params,0);
+      require(refused.status==field::TickStatus::CapacityExhausted &&
+              refused.failure.budget==field::Budget::TickWork && refused.completed_ticks==1,
+              "expected a tick work refusal before the recheck");
+      check_preserved(result.back(),capture(1));
+    }
+    auto tick = run.tick(owner,handle,params);
+    require(tick.status==field::TickStatus::Ok && tick.completed_ticks==step,"reference tick");
+    result.push_back(capture(step));
   }
   return result;
 }
