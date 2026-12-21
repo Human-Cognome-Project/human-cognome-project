@@ -770,6 +770,66 @@ UpdateResult Harness::check_insertion_request(const PreparedCapacity &capacity,
   }
   return out;
 }
+// Resolve edited paths against the actual native donor results before the
+// candidate hierarchy reads them. Survivors never leave study coordinates.
+bool Harness::stage_composed_points(ComposedPoint *points, std::size_t count,
+    std::size_t bodies, PlacementResult &placed) {
+  auto &s=*prepared_;
+  const auto bytes=kPositionComponents*bodies*sizeof(float);
+  try {
+    if (path_==HostPath::BulkCopy) {
+      runtime_->synchronize();
+      ++placed.synchronizations;
+      particle_values_.readback(*particle_array_);
+      placed.readback_bytes+=particle_values_.bytes();
+    }
+    if (bytes) {
+      engine::readback(*s.new_rows_array,s.new_rows.data(),bytes);
+      placed.readback_bytes+=bytes;
+    }
+    bool changed=false;
+    for (std::size_t i=0;i<count;++i) {
+      auto &point=points[i];
+      if (!point.needed) continue;
+      const auto *parent=point.parent<0 ? nullptr : &points[point.parent];
+      const bool anchored=parent && parent->anchored;
+      point.anchored=anchored || point.record>=0 || point.command>=0;
+      for (int axis=0;axis<kPositionComponents;++axis) {
+        const float origin=anchored ? parent->position[axis] : 0.f;
+        auto &value=point.position[axis];
+        if (point.record>=0) {
+          value=particle(kPosX+axis,point.record);
+          if (point.save && anchored) {
+            auto &offset=(*point.save)[axis];
+            offset=value-origin;
+            if (!std::isfinite(offset)) return false;
+          }
+        } else if (point.restore && anchored) {
+          value=origin+(*point.restore)[axis];
+          if (!std::isfinite(value)) return false;
+          if (point.command>=0) {
+            s.new_rows[kPositionComponents*std::size_t(point.command)+axis]=value;
+            changed=true;
+          }
+        } else {
+          value=point.command<0 ? origin :
+              s.new_rows[kPositionComponents*std::size_t(point.command)+axis];
+        }
+      }
+    }
+    if (changed) {
+      engine::upload(*s.new_rows_array,s.new_rows.data(),bytes);
+      runtime_->synchronize();
+      placed.upload_bytes+=bytes;
+      ++placed.synchronizations;
+    }
+    return true;
+  } catch (...) {
+    ready_=false;
+    throw;
+  }
+}
+
 UpdateResult Harness::stage_current_admission(
     std::uint64_t expected, const UpdateCommand *commands, std::size_t count,
     const PlacementIntrinsic *intrinsics, std::size_t bodies,
@@ -778,7 +838,8 @@ UpdateResult Harness::stage_current_admission(
     bool bootstrap, const UpdateRef *focus, std::size_t focus_count,
     const engine::RecordHandle *outgoing, std::size_t outgoing_count,
     const PlacementExchangeGroup *exchange_groups, std::size_t exchange_group_count,
-    const FrameAnchor *starts, bool branch_anchor, const std::uint64_t *transfer_counts) {
+    const FrameAnchor *starts, bool branch_anchor, const std::uint64_t *transfer_counts,
+    ComposedPoint *points, std::size_t point_count) {
   UpdateResult out;
   if (!prepared_ || !ready_) {
     out.status = UpdateStatus::Unready;
@@ -813,7 +874,9 @@ UpdateResult Harness::stage_current_admission(
     if (commands[i].operation==UpdateOp::ReweightParticle && (!branch_anchor || i>=bodies)) return out;
   PlacementResult empty;
   empty.status=PlacementStatus::Ok;
-  const auto placed = branch_anchor && !bodies ? empty : (starts || (bootstrap && independent))
+  if (point_count && (!points || !branch_anchor || !prepared_->capacity.owned_positions() ||
+                      !prepared_->capacity.direct_targets() || !profile_.retained_float())) return out;
+  auto placed = branch_anchor && !bodies ? empty : (starts || (bootstrap && independent))
       ? placement_->stage_starts(bootstrap,commands,count,intrinsics,bodies,starts,placement_work)
       : outgoing
       ? placement_->stage_exchange(expected, commands, count, intrinsics, bodies,
@@ -831,8 +894,13 @@ UpdateResult Harness::stage_current_admission(
   if (bootstrap)
     mode=commit ? PreparedUpdateMode::BootstrapCommit : PreparedUpdateMode::BootstrapPreflight;
   if (branch_anchor) mode=PreparedUpdateMode::ComposedCommit;
-  out = update_prepared_impl(expected, commands, count, &hierarchy,
-                             hierarchy_work, nullptr, mode, focus, focus_count);
+  if (point_count && !stage_composed_points(points,point_count,bodies,placed)) {
+    prepared_->staged_points=0;
+    out.status=UpdateStatus::InvalidNumerics;
+  } else {
+    out = update_prepared_impl(expected, commands, count, &hierarchy,
+                               hierarchy_work, nullptr, mode, focus, focus_count);
+  }
   out.upload_bytes += placed.upload_bytes;
   out.readback_bytes += placed.readback_bytes;
   out.synchronizations += placed.synchronizations;

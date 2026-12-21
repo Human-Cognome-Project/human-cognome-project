@@ -40,7 +40,13 @@ using TransferKey=std::pair<std::size_t,std::size_t>; // Recipient, donor.
 using Transfer=std::pair<const TransferKey,std::uint64_t>;
 using Transfers=std::map<TransferKey,std::uint64_t,std::less<>,ReservationAllocator<Transfer>>;
 
-Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entry,
+struct BranchTransfers {
+  Transfers transfers;
+  ReservedVector<ConstructionParcel> parcels;
+  std::size_t first_row;
+};
+
+BranchTransfers branch_transfers(const LetterProjection &projection,std::uint64_t entry,
     const ReservedVector<AdmissionOccurrenceCommand> &before,
     const ReservedVector<AdmissionOccurrenceCommand> &after,
     std::size_t level_count,bool organizers,ReservationDomain *domain,PreparationWork &work) {
@@ -120,7 +126,7 @@ Transfers branch_transfers(const LetterProjection &projection,std::uint64_t entr
     if (!new_levels[root_level])
       throw warm::Error("composed disclosure leaves part of the entry uncovered");
   }
-  return transfers;
+  return {std::move(transfers),std::move(parcels),offset};
 }
 }
 
@@ -299,7 +305,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       return capacity(kind,cursor+1);
     };
     std::size_t particle_address=0,field_address=0;
-    const auto transfers=branch_transfers(source_->projection_,request.entry,occurrences_,
+    const auto &[transfers,parcels,first_row]=branch_transfers(source_->projection_,request.entry,occurrences_,
         plan.occurrences(),scales_.size(),composed_organizers_,domain,work);
     auto anchors=table<Handle>(domain,work,transfers.size());
     auto weights=table<std::uint64_t>(domain,work,transfers.size());
@@ -485,6 +491,51 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
     const field::LiveRefreshSpec hierarchy{nodes.data(),nodes.size(),nullptr,0,
         contributions.data(),contributions.size(),false,organizers.data(),organizers.size(),
         frames.data(),frames.size(),recipients.data(),recipients.size()};
+    // Keep the saved geometry private until native publication succeeds.
+    // An organizer can disappear on disclosure or return on fold. Include
+    // both sides of the edit so either supplies the accepted parent origin.
+    using Point=field::Harness::ComposedPoint;
+    DormantOffsets retiring(std::less<>{},dormant_offsets_.get_allocator());
+    auto points=table<Point>(domain,work,composed_organizers_ ? parcels.size() : 0);
+    bool geometry=false;
+    if (composed_organizers_) {
+      points.resize(parcels.size());
+      // Children follow their parents in the projection. Walk backwards to
+      // request only the origins consumed by this edit. A live record or a
+      // first disclosure supplies its own position and ends that dependency.
+      for (std::size_t i=parcels.size();i-- > 0;) {
+        const auto &row=parcels[i];
+        auto &point=points[i];
+        const bool old=row.before<occurrences_.size(), next_live=row.after<P;
+        if (!point.needed && (old==next_live || row.parent<0)) continue;
+        point.parent=row.parent;
+        const auto index=first_row+i;
+        if (old) {
+          point.record=bodies_[row.before].record;
+          if (!next_live && row.parent>=0) {
+            work.charge(sizeof(DormantOffsets::value_type));
+            point.save=&retiring[index];
+          }
+        } else {
+          const auto saved=dormant_offsets_.find(index);
+          if (saved!=dormant_offsets_.end()) point.restore=&saved->second;
+          if (next_live) {
+            if (!point.needed && !point.restore) continue;
+            point.command=body_refs[row.after].command;
+            require_mapping(point.command>=0 && std::size_t(point.command)<groups.size());
+          }
+        }
+        point.needed=true;
+        geometry=true;
+        if (row.parent>=0 && (point.save || point.restore || (!old && !next_live)))
+          points[row.parent].needed=true;
+      }
+      if (geometry) {
+        work.elements(groups.size(),2*sizeof(LocalOffset));
+        if (harness().path_==field::HostPath::BulkCopy)
+          work.charge(harness().particle_values_.bytes());
+      }
+    }
     out.preparation=work.result();
     out.preparation_ms=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
     const auto tick=s.completed_ticks;
@@ -494,7 +545,7 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
         request.hierarchy_work,true,false,focus.empty()?&empty_focus:focus.data(),focus.size(),
         anchors.empty()?nullptr:anchors.data(),anchors.size(),
         groups.empty()?nullptr:groups.data(),groups.size(),nullptr,true,
-        weights.empty()?nullptr:weights.data());
+        weights.empty()?nullptr:weights.data(),points.data(),geometry ? points.size() : 0);
     if (out.publication.status==UpdateStatus::Ok) {
       require_mapping(s.failure_point!=7 && s.completed_ticks==tick &&
                       s.generation==out.publication.generation);
@@ -518,6 +569,14 @@ PreparedOccurrenceEditResult PreparedStudyOwner::exchange_composed(
       occurrences_.swap(plan.occurrences_);
       field_sources_.swap(plan.fields_);
       source_.swap(next);
+      if (geometry) {
+        for (std::size_t i=0;i<points.size();++i) {
+          const auto &point=points[i];
+          if (point.restore && point.command>=0) dormant_offsets_.erase(first_row+i);
+          if (point.save && !points[point.parent].anchored) retiring.erase(first_row+i);
+        }
+        dormant_offsets_.merge(retiring);
+      }
       generation_=out.publication.generation;
       require_mapping(ready());
     }

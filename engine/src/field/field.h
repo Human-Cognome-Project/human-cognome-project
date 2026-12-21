@@ -468,6 +468,17 @@ class Harness {
       const UpdateCommand *, std::size_t, const PlacementIntrinsic *, std::size_t,
       const FrameAnchor *, const LiveRefreshSpec &, std::uint64_t placement_work,
       std::uint64_t hierarchy_work);
+  // Edit-local, in construction order. A record is an accepted position,
+  // a command is a native donor reduction. An absent intermediate can
+  // still carry its saved offset to a descendant.
+  struct ComposedPoint {
+    int parent{-1}, record{-1}, command{-1};
+    const std::array<float,3> *restore{};
+    std::array<float,3> *save{};
+    std::array<float,3> position{};
+    bool needed{}, anchored{};
+  };
+  bool stage_composed_points(ComposedPoint *, std::size_t, std::size_t, PlacementResult &);
   UpdateResult stage_current_admission(std::uint64_t,
                                         const UpdateCommand *, std::size_t,
                                         const PlacementIntrinsic *, std::size_t,
@@ -483,7 +494,8 @@ class Harness {
                                         std::size_t exchange_group_count = 0,
                                         const FrameAnchor *starts = nullptr,
                                         bool branch_anchor = false,
-                                        const std::uint64_t *transfer_counts = nullptr);
+                                        const std::uint64_t *transfer_counts = nullptr,
+                                        ComposedPoint *points = nullptr, std::size_t point_count = 0);
   UpdateResult update_prepared_impl(std::uint64_t,
                                     const UpdateCommand *,
                                     std::size_t,

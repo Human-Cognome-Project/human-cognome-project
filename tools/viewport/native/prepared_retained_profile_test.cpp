@@ -1,5 +1,8 @@
 #include "prepared_letter_profile.h"
 #include "composed_projection_fixture.h"
+#include "assembly/prepared_study_owner.h"
+#include "engine/snode_tree_owner.h"
+#include "prepared_fixture.h"
 #include "retained_membership_fixture.h"
 #include "snapshot.h"
 #include "field/cascade_source.h"
@@ -744,7 +747,96 @@ void composed_restart_cover() {
   std::cout << "PASS: direct composed restart preserves the live cover on refusal and accepts the folded remainder\n";
 }
 
-void composed_organizers() {
+void composed_siblings(bool cuda) {
+  using namespace assembly;
+  using field::UpdateStatus;
+  using field::testing::PreparedFixtureAccess;
+  const auto owner=warm::new_uuid();
+  auto recipe=composed_fixture::separated(warm::new_uuid(),owner,warm::new_uuid());
+  recipe.nodes.resize(1);
+  for (auto &row : recipe.structural_occurrences) row.node=0;
+  recipe.selections.front()={7,warm::Exposure::Parts,{{7,{}},{7,{0}},{7,{0,0}},{7,{0,1}}}};
+  auto source=std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  auto request=viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
+      field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+  PreparedRestart start;
+  for (const auto &body : request.bindings.bodies) {
+    const auto &id=body.occurrence.source;
+    const double x=id.path.empty() ? 10. : id.path==warm::OccurrencePath{0,0} ? 15. : 12.;
+    start.positions.push_back({id,body.definition,1.,{x,0.,0.}});
+  }
+
+  // Use the prepared owner directly to supply the two translated FP32 poses
+  // through the existing test fixture, without a tick or a production setter.
+  engine::InstanceSettings settings;
+  settings.read_environment=false;
+  settings.cpu_threads=2;
+  settings.cuda=cuda;
+  engine::Runtime runtime(settings);
+  check(runtime.on_cuda()==cuda,"requested sibling backend unavailable");
+  using namespace taichi::lang;
+  auto root=std::make_unique<SNode>(0,SNodeType::root);
+  root->insert_children(SNodeType::place).dt=PrimitiveType::i32;
+  request.bindings.layout.front().node.layout=root.get();
+  engine::SNodeTreeOwner layout;
+  layout.program=&runtime.program();
+  layout.node=runtime.program().add_snode_tree(std::move(root),false);
+  const auto &cap=request.capacity;
+  field::Harness h(runtime,field::PreparedCapacity(cap.limits(),cap.profile(),cap.hierarchy_mode(),
+                                                   cap.motion(),true),request.path);
+  auto prepared=detail::PreparedStudyOwner::prepare(h,source,warm::new_uuid(),request.bindings,
+      request.resources,request.plan_work,request.metadata_work);
+  check(bool(prepared.owner),"sibling owner preparation failed");
+  auto &study=*prepared.owner;
+  const auto handle=study.handle();
+  check(study.bootstrap(owner,handle,UINT64_MAX,1,UINT64_MAX,&start).status==UpdateStatus::Ok,
+        "sibling bootstrap failed");
+  const auto record=[&](const warm::OccurrencePath &path) {
+    const auto rows=study.associations(owner,handle).read();
+    for (std::size_t i=0;i<rows.bodies.size();++i)
+      if (rows.body(i).source.occurrence.path==path) return rows.body(i).claim.record;
+    throw std::runtime_error("missing sibling path");
+  };
+  const auto edit=[&](std::vector<warm::OccurrencePath> paths) {
+    return study.exchange_composed(owner,handle,{7,study.generation(),std::move(paths)}).publication;
+  };
+  const auto x=[&](const warm::OccurrencePath &path) {
+    h.inspect_prepared();
+    return h.particle(field::kPosX,record(path));
+  };
+  check(edit({}).status==UpdateStatus::Ok && edit({{},{0,0}}).status==UpdateStatus::Ok &&
+        study.bodies(owner,handle).size()==2 && x({0,0})==15.f,
+        "returning child lost its hidden connector at 10 + 2 + 3");
+  const std::vector<warm::OccurrencePath> all{{},{0},{0,0},{0,1}};
+  check(edit(all).status==UpdateStatus::Ok && x({0})==12.f,"hidden connector offset was consumed");
+
+  constexpr float large=0x1.fp127f;
+  PreparedFixtureAccess::inject_position_value(h,record({0}),0.f);
+  PreparedFixtureAccess::inject_position_value(h,record({0,0}),large);
+  check(edit({{},{0},{0,1}}).status==UpdateStatus::Ok,"could not fold A");
+  PreparedFixtureAccess::inject_position_value(h,record({0}),0x1p124f);
+  PreparedFixtureAccess::inject_position_value(h,record({0,1}),0x1.4p124f);
+  check(edit({{},{0}}).status==UpdateStatus::Ok,"dormant A vetoed folding B");
+
+  const std::vector<warm::OccurrencePath> open_a{{},{0},{0,0}};
+  const auto before=viewport::observe(study,owner,handle);
+  const auto refused=edit(open_a);
+  const auto after=viewport::observe(study,owner,handle);
+  check(refused.status==UpdateStatus::InvalidNumerics && !refused.claims.sampled &&
+        before.tick==after.tick && before.prepared_generation==after.prepared_generation &&
+        before.report.particles==after.report.particles && before.report.groups==after.report.groups &&
+        std::equal(before.body_records.begin(),before.body_records.end(),
+                   after.body_records.begin(),after.body_records.end(),field::detail::same_handle),
+        "overflowing A was accepted or changed the completed study");
+  PreparedFixtureAccess::inject_position_value(h,record({0}),0.f);
+  check(edit(open_a).status==UpdateStatus::Ok && x({0,0})==large,
+        "valid retry lost A's saved offset");
+  check(edit(all).status==UpdateStatus::Ok && x({0,1})==0x1p122f,
+        "folding B did not save its exact offset");
+  std::cout << "PASS: hidden connector, isolated sibling fold, FP32 overflow refusal and retry\n";
+}
+
+void composed_organizers(bool cuda,field::HostPath path) {
   using namespace assembly;
   const auto owner=warm::new_uuid();
   auto recipe=composed_fixture::single_level_cover(warm::new_uuid(),owner,warm::new_uuid());
@@ -760,7 +852,7 @@ void composed_organizers() {
   recipe.selections.push_back({9,warm::Exposure::Parts,{{9,{}},{9,{0}},{9,{1}}}});
   const auto source=std::make_shared<const ActiveAssembly>(
       ActiveAssembly::assemble(std::move(recipe),owner,false));
-  auto request=viewport::retained_population_submission(source,field::HostPath::CpuDirect,0,{},
+  auto request=viewport::retained_population_submission(source,path,0,{},
       field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
   auto &start=request.restart.emplace();
   for (const auto &body : request.bindings.bodies) {
@@ -771,7 +863,9 @@ void composed_organizers() {
   engine::InstanceSettings settings;
   settings.read_environment=false;
   settings.cpu_threads=2;
+  settings.cuda=cuda;
   ActiveSession session(settings);
+  check(session.on_cuda()==cuda,"requested organizer backend unavailable");
   const auto admitted=session.submit_prepared(std::move(request),owner);
   check(admitted.handle.has_value(),"composed organizer opening failed");
   const auto &handle=*admitted.handle;
@@ -822,6 +916,11 @@ void composed_organizers() {
   check(field::detail::same_handle(other_claim,claim(expanded,id(9,{0}))) &&
         field_record(expanded,GroupKind::ParentValue,{},id(9))==other_field,
         "selective expansion changed the other organizer");
+  const auto x=[&](const auto &state,const std::string &key) {
+    return float(state.report.particle_value(claim(state,key).record));
+  };
+  for (unsigned ordinal : {0,1})
+    check(x(expanded,id(7,{ordinal}))==x(folded,id(7)),"first disclosure missed its donor");
   const auto member=field_record(expanded,GroupKind::ParentValue,{},id(7));
   const auto glyph=field_record(expanded,GroupKind::SiblingDefinition,shared_glyph);
   check(member!=other_field && shares(expanded,member)==
@@ -866,11 +965,51 @@ void composed_organizers() {
         refolded.report.particle_value(root.record)==advanced.report.particle_value(root.record) &&
         shares(refolded,upper_record)==upper_shares,
         "refold changed accepted organizer state or upper source counts");
-  std::cout << "PASS: composed opening, selective frames, exact upper shares and stable refold\n";
+  // Fold a previously spread pair, then let the covering organizer move.
+  const auto parent=claim(refolded,id(9));
+  const auto left=x(refolded,id(9,{0}))-x(refolded,id(9));
+  const auto right=x(refolded,id(9,{1}))-x(refolded,id(9));
+  check(left!=right && left!=0 && right!=0,"expected two distinct live offsets");
+  PreparedComposedEdit close{9,*refolded.prepared_generation,{}};
+  check(session.exchange_composed(handle,owner,close).publication.status==field::UpdateStatus::Ok,
+        "second organizer refold failed");
+  check(session.tick_prepared(handle,owner,parameters).status==field::TickStatus::Ok,
+        "folded organizer tick failed");
+  const auto moved=observe();
+  PreparedComposedEdit reopen{9,*moved.prepared_generation,{{},{0},{1}}};
+  reopen.hierarchy_work=1;
+  const auto refused=session.exchange_composed(handle,owner,reopen).publication;
+  const auto unchanged=observe();
+  const auto origin=x(moved,id(9));
+  check(refused.status==field::UpdateStatus::CapacityExhausted &&
+        refused.failure.budget==field::Budget::CascadeWork && !refused.claims.sampled &&
+        moved.prepared_generation==unchanged.prepared_generation && moved.tick==unchanged.tick &&
+        moved.report.particles==unchanged.report.particles && moved.report.groups==unchanged.report.groups &&
+        moved.response_trace==unchanged.response_trace &&
+        std::equal(moved.body_records.begin(),moved.body_records.end(),
+                   unchanged.body_records.begin(),unchanged.body_records.end(),field::detail::same_handle) &&
+        *moved.prepared_generation==close.expected_generation+1 && moved.tick==refolded.tick+1 &&
+        moved.body_records.size()==2 && field::detail::same_handle(parent,claim(moved,id(9))) &&
+        origin!=x(refolded,id(9)),"late refusal did not preserve the moved folded state");
+  reopen.hierarchy_work=UINT64_MAX;
+  check(session.exchange_composed(handle,owner,reopen).publication.status==field::UpdateStatus::Ok,
+        "redisclosure retry failed");
+  const auto restored=observe();
+  const auto a=x(restored,id(9,{0})),b=x(restored,id(9,{1}));
+  check(restored.tick==moved.tick && *restored.prepared_generation==reopen.expected_generation+1 &&
+        field::detail::same_handle(parent,claim(restored,id(9))) && x(restored,id(9))==origin &&
+        a==origin+left && b==origin+right,"redisclosure lost the accepted parent-relative offsets");
+  const auto preferred=field_record(restored,GroupKind::ParentValue,{},id(9));
+  check(shares(restored,upper_record)==upper_shares &&
+        shares(restored,preferred)==std::map<std::string,std::uint64_t>{{id(9,{0}),2},{id(9,{1}),2}} &&
+        restored.report.group_value(field::kCenX*restored.report.prepared.groups.size()+preferred)==
+            (a+b)*0.5f,"reopened field did not read restored positions and exact shares");
+  std::cout << "PASS: organizer X " << x(refolded,id(9)) << " -> " << origin
+            << ", restored offsets " << left << ", " << right << " after refusal and retry\n";
 }
 
 void composed_boundaries(bool cuda, bool member_self, viewport::Json *physical=nullptr,
-                         field::TickMode mode=field::TickMode::Selective) {
+                         field::TickMode mode=field::TickMode::Selective, bool geometry=false) {
   using namespace assembly;
   using warm::OccurrenceId;
   using viewport::Json;
@@ -991,6 +1130,31 @@ void composed_boundaries(bool cuda, bool member_self, viewport::Json *physical=n
   auto previous = observe();
   for (const auto &[id,x] : start)
     check(position(previous,id) == XYZ{x,0,0}, "composed startup changed the supplied pose");
+  if (geometry) {
+    PreparedComposedEdit fold{7,*previous.prepared_generation,{}};
+    check(session.exchange_composed(handle,owner,fold).publication.status==field::UpdateStatus::Ok,
+          "nested fold refused");
+    check(session.tick_prepared(handle,owner,{}).status==field::TickStatus::Ok,
+          "folded parent movement refused");
+    PreparedComposedEdit open{7,fold.expected_generation+1,{{},{0},{0,0},{0,1},{0,2},{1}}};
+    check(session.exchange_composed(handle,owner,open).publication.status==field::UpdateStatus::Ok,
+          "nested reopen refused");
+    const auto restored=observe();
+    const auto origin=float(position(restored,p)[0]);
+    check(origin!=start.at(p) && field::detail::same_handle(claim(previous,p),claim(restored,p)),
+          "nested fold lost or did not move its root");
+    const auto translated=[&](const OccurrenceId &child,const OccurrenceId &parent,float x) {
+      const float offset=float(start.at(child))-float(start.at(parent));
+      check(offset!=0 && position(restored,child)==XYZ{x+offset,0,0},
+            "nested redisclosure missed the current construction parent");
+      return x+offset;
+    };
+    const auto tile=translated(a,p,origin);
+    translated(b,p,origin);
+    for (const auto &child : {a0,a1,a2}) translated(child,a,tile);
+    std::cout << "PASS: moved root, two tiles and three nested offsets at X " << origin << '\n';
+    return;
+  }
   const std::map<OccurrenceId,std::uint64_t> masses{{p,12},{a,6},{b,6},{a0,2},{a1,2},{a2,2},
       {outer_a,6},{outer_p,12}};
   for (const auto &[id,mass] : masses) {
@@ -1386,6 +1550,18 @@ int main(int argc, char **argv) {
       composed_boundaries(cuda,mode == "--composed-member-self");
       return 0;
     }
+    if (mode=="--composed-siblings") {
+      const bool cuda=argc==3 && std::string_view(argv[2])=="--cuda";
+      check(argc==2 || cuda,"expected an optional --cuda backend");
+      composed_siblings(cuda);
+      return 0;
+    }
+    if (mode=="--composed-geometry") {
+      const bool cuda=argc==3 && std::string_view(argv[2])=="--cuda";
+      check(argc==2 || cuda,"expected an optional --cuda backend");
+      composed_boundaries(cuda,true,nullptr,field::TickMode::Selective,true);
+      return 0;
+    }
     if (mode=="--composed-neighbours") {
       const bool cuda=argc==3 && std::string_view(argv[2])=="--cuda";
       check(argc==2 || cuda,"expected an optional --cuda backend");
@@ -1419,8 +1595,11 @@ int main(int argc, char **argv) {
       composed_restart_cover();
       return 0;
     }
-    if (argc==2 && std::string_view(argv[1])=="--composed-organizers") {
-      composed_organizers();
+    if (mode=="--composed-organizers") {
+      const bool cuda=argc==3 && std::string_view(argv[2])=="--cuda";
+      check(argc==2 || cuda,"expected an optional --cuda backend");
+      if (!cuda) composed_organizers(false,field::HostPath::CpuDirect);
+      composed_organizers(cuda,field::HostPath::BulkCopy);
       return 0;
     }
     if (argc != 3) throw std::runtime_error("workers path required");
