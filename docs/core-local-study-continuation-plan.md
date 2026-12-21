@@ -2,11 +2,15 @@
 
 ## Current assignment for the coding agent
 
+### Phase 2 of SNode realignment
+
+Proceed with [shared fields, receivers and declared neighbours](snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply) in the native C++ test comparison. Start with one field across unlike branches and vary which paths are exposed. Show which relationships the SNode definition can supply directly and justify any additional storage. Preserve the [#590 carry correction](https://github.com/Human-Cognome-Project/human-cognome-project/pull/590#issuecomment-7918851043) and keep the prepared path available as the independent reference. Return the PR, exact revisions, CPU results and remaining structures on [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) before Phase 3.
+
+## Earlier assignments
+
 ### Phase 1 of SNode realignment
 
 Proceed with the [first native C++ comparison](snode-realignment-plan.md#first-change-for-the-coding-agent) and [Phase 1 checks](snode-realignment-plan.md#1-establish-direct-execution). Use the same pinned Warm v3 inputs for two successive ticks on the current and direct paths. Begin the direct calculation at the active SNode coordinates, with no parallel occurrence projection or frame table. Keep production execution and the numerical model unchanged. Return the test PR and evidence to [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) for review.
-
-## Earlier assignments
 
 ### Reconcile the ordinary composed path
 
