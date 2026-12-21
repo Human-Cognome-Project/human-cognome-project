@@ -30,6 +30,7 @@ ctest --test-dir "$BUILD" --no-tests=error -V -R '^snode_.*_[12]$'
 | `snode_pairs` | Direct execution in both modes against pinned mixed-divisor and publication controls. A second pair scatters wakes while its centre holds. |
 | `snode_roles` | F and M are unit aggregates. Definition F at 2, definition M and membership F at 7 are separate observations, with separate claims and ordered inputs. |
 | `snode_live` | [Live exposure, recovery and reuse](LIVE.md) on one native tree per study. |
+| `snode_reuse` | [Mixed traversals](MIXED.md), path permutations, shared packets and guarded reuse. The ordinary build pairs admission and the first two advances. |
 
 ### Separate prepared contact reference
 
@@ -140,6 +141,6 @@ and unlisted ordinals are never scanned at tick time.
 Logical bytes exclude container overhead, path allocations, padding,
 compiler state, traversal lists and pools. The [live comparison](LIVE.md) adds bounded edits and coordinate reuse.
 [Phase 4](COST.md) measures bounded CPU and CUDA cases separately.
-[Definition reuse](REUSE.md) follows one compiled traversal across live
-population, exposure and coordinate changes on CPU and CUDA.
+[Mixed traversals](MIXED.md) extend [the first reuse study](REUSE.md)
+to two definitions advancing together on CPU and CUDA.
 Occupancy and production retirement remain open.
