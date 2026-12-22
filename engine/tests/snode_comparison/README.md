@@ -151,4 +151,6 @@ original SNode trees and test the two startup capacity settings.
 arrival and measure the code, storage and tick costs of sharing patterns.
 [Fixed totals and persistent mass](INVARIANTS.md) moves response totals
 to compilation, checks membership edits and compresses repeated addresses.
+[Occurrence-local moments](MOMENTS.md) combines source rows into one
+weighted XYZ publication per occurrence and participating field.
 Occupancy and production retirement remain open.

@@ -1,7 +1,9 @@
 # Phase 4 · Fixed response totals and persistent field mass
 
+See [occurrence-local moments](MOMENTS.md) for the next publication experiment.
+
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7960271954) ·
-[#605 control](COMPILED.md) · [Driver](composition.inc) ·
+[#605 control](COMPILED.md) · [Driver at #606](https://github.com/Human-Cognome-Project/human-cognome-project/blob/a9b8bf06f5bf9563ca01b9ad0116a7911b88f505/engine/tests/snode_comparison/composition.inc) ·
 [Emitted operations](invariant-ir.csv) · [Mixed trace](invariant-mix.txt) ·
 [Builds](invariant-builds.csv) · [Live edits](invariant-stages.csv) ·
 [Serial pairs](invariant-paired.csv)
