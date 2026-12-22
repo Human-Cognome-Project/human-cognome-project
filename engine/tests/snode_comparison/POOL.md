@@ -13,6 +13,9 @@ address list, ownership state and an edit pass over the highest address
 ever issued. A lightly occupied surface with frequent edits after a large
 peak is the case to watch.
 
+[Live composition](COMPOSITION.md) tests adding previously unknown
+definitions after ticks begin and measures the separate SNode ID limit.
+
 ## From a claim to a field contribution
 
 * [Layout and Emit](reuse.cpp) give the object definitions a common

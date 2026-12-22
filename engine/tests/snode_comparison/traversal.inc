@@ -254,10 +254,11 @@ void measure(engine::Runtime &r,Layout &l,Meter &meter,SNode &root,bool listed,b
 }
 
 #include "surface.inc"
+#include "composition.inc"
 } // namespace
 
 int traversal(int argc,char **argv) {
-  require(argc==5,"workers traversal cpu/cuda schedule/wide/mixed/million");
+  require(argc>=5,"workers traversal cpu/cuda schedule/wide/mixed/million");
   int workers=std::stoi(argv[1]);
   std::string backend=argv[3],mode=argv[4];
   require((workers==1 || workers==2) && (backend=="cpu" || backend=="cuda"),"backend");
@@ -266,8 +267,10 @@ int traversal(int argc,char **argv) {
   bool many=mode=="mixed" || mode=="mixed-list";
   bool million=mode=="million" || mode=="million-list" || mode=="million-batched";
   bool listed=mode=="wide-list" || mode=="mixed-list" || mode=="million-list";
+  bool compose=mode=="compose";
+  require(compose || argc==5,"unexpected arguments");
   bool pool=mode.rfind("pool",0)==0;
-  require(pool || scheduling || many || million || mode=="wide" || listed,"traversal mode");
+  require(compose || pool || scheduling || many || million || mode=="wide" || listed,"traversal mode");
   struct Restore {
     CompileConfig saved{default_compile_config};
     ~Restore() { default_compile_config=saved; }
@@ -279,6 +282,7 @@ int traversal(int argc,char **argv) {
   settings.cuda=cuda;
   engine::Runtime runtime(settings);
   require(runtime.on_cuda()==cuda && runtime.cpu_threads()==workers,"backend mismatch");
+  if (compose) return composition::study(runtime,argc,argv);
   if (pool) return pooled(runtime,mode);
   auto limits=scheduling ? std::vector<int>{8,3,2051} :
               million ? std::vector<int>(2,200000) :
