@@ -10,6 +10,7 @@
 #include "taichi/ir/transforms.h"
 #include "taichi/codegen/compiled_kernel_data.h"
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <set>
 #include <cmath>
@@ -286,16 +287,27 @@ struct Cells {
 struct Layout {
   // Maximum simultaneous copies of A, B and C in these studies.
   static constexpr int a=8,b=3,c=4,slots=a+b+c;
-  std::array<Cells,max_definitions> cells;
+  std::vector<Cells> cells;
+  static std::vector<Cells> branches(SNode &r,int parts,const std::vector<int> &limits) {
+    std::vector<Cells> out;
+    out.reserve(limits.size());
+    int base=0;
+    for (int count:limits) {
+      out.emplace_back(r,base,count,parts);
+      base+=count;
+    }
+    return out;
+  }
   SNode &shared;
   SNode *touched,*wake,*mass,*weight;
   Triple centre,moment;
-  Layout(SNode &r,int parts)
-      :cells{Cells(r,0,a,parts),Cells(r,a,b,parts),Cells(r,a+b,c,parts)},
-       shared(r.dense(Axis(0),max_fields)),
+  Layout(SNode &r,int parts,const std::vector<int> &limits={a,b,c})
+      :cells(branches(r,parts,limits)),shared(r.dense(Axis(0),int(limits.size())+2)),
        touched(place(shared,PrimitiveType::i32)),wake(place(shared,PrimitiveType::i32)),
        mass(place(shared)),weight(place(shared)),centre(triple(shared)),moment(triple(shared)) {}
 };
+
+enum class Traversal { Direct,Adaptive,Single };
 
 struct Emit : IRBuilder {
   engine::Runtime &r;
@@ -366,25 +378,43 @@ struct Emit : IRBuilder {
     });
   }
 
+  // A flat root pointer has a known coordinate domain. Test native
+  // activity before any payload access, including in the observer.
+  template<class F>
+  void each(Cells &l,Traversal method,F body) {
+    if (method!=Traversal::Direct) {
+      auto loop=create_struct_for(&l.lanes,false,r.cpu_threads(),method==Traversal::Single ? 1 : 0);
+      auto scope=get_loop_guard(loop);
+      body(get_loop_index(loop,0));
+      return;
+    }
+    auto loop=create_range_for(get_int32(0),get_int32(l.limit),false,r.cpu_threads());
+    auto scope=get_loop_guard(loop);
+    auto i=get_loop_index(loop);
+    auto ptr=create_global_ptr(&l.lanes,{i});
+    ptr->is_cell_access=true;
+    auto present=insert(Stmt::make_typed<SNodeOpStmt>(SNodeOpType::is_active,&l.lanes,ptr));
+    auto active=get_if_guard(create_if(present),true);
+    body(i);
+  }
+
   // One specialization per parent pin. Each repeated child is one
   // unit. The undisclosed final unit stays with its parent.
-  void walk(Cells &l,int width,bool member,int capacity,int parts) {
-    // A tiny CPU branch otherwise fits in one task. Give the scheduler
-    // one task per coordinate. CUDA already distributes a block's lanes.
-    auto loop=create_struct_for(&l.lanes,false,r.cpu_threads(),r.on_cuda() ? 0 : 1);
-    auto scope=get_loop_guard(loop);
-    auto i=get_loop_index(loop,0);
-    auto phase=[&](int n){return create_if(create_cmp_eq(arg(3),get_int32(n)));};
-    {
-      auto advance=get_if_guard(phase(0),true);
-      motion(l,i,width,member);
-    }
-    {
-      auto gather=get_if_guard(phase(1),true);
-      contribute(l,i,width,member,capacity,parts);
-    }
-    auto commit=get_if_guard(phase(2),true);
-    publish(l,i,width,member);
+  void walk(Cells &l,int width,bool member,int capacity,int parts,
+            Traversal method=Traversal::Direct) {
+    each(l,method,[&](V i) {
+      auto phase=[&](int n){return create_if(create_cmp_eq(arg(3),get_int32(n)));};
+      {
+        auto advance=get_if_guard(phase(0),true);
+        motion(l,i,width,member);
+      }
+      {
+        auto gather=get_if_guard(phase(1),true);
+        contribute(l,i,width,member,capacity,parts);
+      }
+      auto commit=get_if_guard(phase(2),true);
+      publish(l,i,width,member);
+    });
   }
 
   // Frame args describe the map from local positions to common units.
@@ -489,24 +519,27 @@ struct Emit : IRBuilder {
   static int trace_size(int capacity,int parts) { return 2+capacity+3*capacity*(parts+1); }
 
   void contribute(Cells &l,V i,int width,bool member,int capacity,int parts) {
-    auto trace=create_ndarray_arg_load({4},PrimitiveType::i32,1,0);
+    // The scale probe omits per-source diagnostics from timed walks.
+    auto trace=capacity ? create_ndarray_arg_load({4},PrimitiveType::i32,1,0) : nullptr;
     int stride=trace_size(capacity,parts);
     auto count=[&](V at) {
       return create_atomic_add(create_external_ptr(trace,{at}),get_int32(1));
     };
     auto parent=arg(2);
-    count(create_add(get_int32(max_fields*stride),parent));
-    auto coordinate=create_add(i,get_int32(l.base));
-    auto worker=insert(Stmt::make_typed<InternalFuncStmt>("linear_thread_idx",Ix{}));
-    auto tag=create_add(get_int32(max_fields*(stride+1)),coordinate);
-    create_global_store(create_external_ptr(trace,{tag}),create_add(worker,get_int32(1)));
+    if (trace) {
+      count(create_add(get_int32(max_fields*stride),parent));
+      auto coordinate=create_add(i,get_int32(l.base));
+      auto worker=insert(Stmt::make_typed<InternalFuncStmt>("linear_thread_idx",Ix{}));
+      auto tag=create_add(get_int32(max_fields*(stride+1)),coordinate);
+      create_global_store(create_external_ptr(trace,{tag}),create_add(worker,get_int32(1)));
+    }
     auto packet=[&](V f,bool shared) {
       auto dirty=get_if_guard(create_if(either(arg(1),flag(s.touched,{f}))),true);
       auto base=create_mul(f,get_int32(stride));
       auto put=[&](V pos,V value) {
         create_global_store(create_external_ptr(trace,{create_add(base,pos)}),value);
       };
-      put(create_add(count(base),get_int32(2)),coordinate);
+      if (trace) put(create_add(count(base),get_int32(2)),create_add(i,get_int32(l.base)));
       auto open=flag(l.open,{i});
       auto from=create_select(open,get_int32(shared),get_int32(0));
       auto n=create_select(open,get_int32(width+1),get_int32(1));
@@ -514,11 +547,13 @@ struct Emit : IRBuilder {
       auto slots=create_range_for(from,n,false,1);
       auto part=get_loop_guard(slots);
       auto j=get_loop_index(slots);
-      auto index=count(create_add(base,get_int32(1)));
-      auto start=create_add(get_int32(2+capacity),create_mul(index,get_int32(3)));
-      put(start,coordinate);
-      put(create_add(start,get_int32(1)),j);
-      put(create_add(start,get_int32(2)),exact);
+      if (trace) {
+        auto index=count(create_add(base,get_int32(1)));
+        auto start=create_add(get_int32(2+capacity),create_mul(index,get_int32(3)));
+        put(start,create_add(i,get_int32(l.base)));
+        put(create_add(start,get_int32(1)),j);
+        put(create_add(start,get_int32(2)),exact);
+      }
       auto weight=real(exact);
       create_atomic_add(create_global_ptr(s.weight,{f}),weight);
       for (int a=0;a<3;++a) {
@@ -596,10 +631,7 @@ struct Emit : IRBuilder {
       for (int a=0;a<3;++a) put(get_int32(4*f+a),read(s.centre[a],{get_int32(f)}));
       put(get_int32(4*f+3),read(s.mass,{get_int32(f)}));
     }
-    for (auto &l:s.cells) {
-      auto loop=create_struct_for(&l.lanes,false,r.cpu_threads());
-      auto scope=get_loop_guard(loop);
-      auto i=get_loop_index(loop,0);
+    for (auto &l:s.cells) each(l,Traversal::Direct,[&](V i) {
       auto coordinate=create_add(i,get_int32(l.base));
       create_global_store(create_external_ptr(tags,{coordinate}),read(l.id,{i}));
       auto base=create_mul(coordinate,get_int32(stride(parts)));
@@ -616,7 +648,7 @@ struct Emit : IRBuilder {
         emit(real(read(l.pending,ix)));
       }
       require(offset==4*max_fields+stride(parts),"reader stride");
-    }
+    });
   }
   static int stride(int parts) { return 8+14*(parts+1); }
 };
@@ -1011,7 +1043,7 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
   for (auto &cells:l.cells) nodes.insert(nodes.end(),{&cells.lanes,&cells.bodies});
   prepared_test::Metrics metrics(runtime,nodes);
   std::cout<<"bytes owner="<<sizeof(Owner)<<" layout="<<sizeof(Layout)
-           <<" definition="<<sizeof(Owner::Definition)<<" claim="<<sizeof(Claim)
+           <<" cells="<<l.cells.capacity()*sizeof(Cells)<<" definition="<<sizeof(Owner::Definition)<<" claim="<<sizeof(Claim)
            <<" claims_capacity="<<owner.claims.capacity()
            <<" diagnostic_buffers="<<Layout::slots*sizeof(Count)+(4*max_fields+Layout::slots*Emit::stride(parts))*sizeof(float)
            <<" trace="<<owner.trace.size()*sizeof(int)<<" code="<<sizeof(Code)<<std::endl;
@@ -1035,6 +1067,12 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
       for (auto h:owner.claims) std::cout<<owner.coordinate(h)<<"/"<<owner.worker(h)<<",";
     }
     auto sample=metrics.sample();
+    auto *exec=metrics.impl.get_runtime_executor();
+    for (auto &cells:l.cells) {
+      auto *list=metrics.query<void *>("LLVMRuntime_get_element_lists",
+                                      exec->get_llvm_runtime(),cells.lanes.id);
+      require(metrics.list_bytes(list)==0,"flat walk or observer built a traversal list");
+    }
     std::cout<<" lists="<<sample.chunks<<" requested="<<sample.requested<<std::endl;
     require(runtime.issued_snode_ids()==ids && owner.compiled()==Count(owner.builds) &&
             owner.builds==5+int(owner.definitions.size()),"new kernel or layout");
@@ -1195,6 +1233,17 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
       for (int rank=1;rank<int(b.selections.size());++rank) activate(in,rank);
       owner.step(canonical.all,true);
       Trace actual{owner.observe()};
+      // Check the supplied entry/path mapping before either history moves.
+      auto admitted=[&](const State &state) {
+        if (state.bodies.size()!=in.pose.size()) return false;
+        for (const auto &[id,x]:in.pose)
+          if (state.bodies.at(id).xyz!=x) return false;
+        return true;
+      };
+      require(admitted(actual.front()),"permutation changed initial path pose");
+      auto swapped=actual.front();
+      std::swap(swapped.bodies.at({claim.entry,{0}}).xyz,swapped.bodies.at({claim.entry,{1}}).xyz);
+      require(!admitted(swapped),"undetected repeated-child swap");
       owner.step(canonical.all,false);
       actual.push_back(owner.observe());
       for (int i:{0,1}) coherence::inventory(canonical.trace[i],actual[i]);
@@ -1343,6 +1392,10 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
   return tests;
 }
 } // namespace
+
+#ifdef HCP_COST
+#include "traversal.inc"
+#endif
 
 static void paired(int workers,bool dump,bool member) {
 #ifdef HCP_COST

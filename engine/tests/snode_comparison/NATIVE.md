@@ -2,7 +2,7 @@
 
 [Assignment on #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7953218966)
 on [#599 at `9bd16cec`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/9bd16cec29834079522d86d732989995ea7a387a).
-The [native test](reuse.cpp) can drop both successor chains. A shared
+The [#600 native test](https://github.com/Human-Cognome-Project/human-cognome-project/blob/fa295f09e759c308cb5d55a47e4586c96ec11173/engine/tests/snode_comparison/reuse.cpp) can drop both successor chains. A shared
 field receives contributions from each participating definition's own
 sparse walk. This makes parallel occurrence work possible. This layout uses
 more native list backing and three launches per live definition per
@@ -132,8 +132,10 @@ $13584 : struct for in S1pointer noneblock_dim=1 {
 
 B uses `$22647` over S34. Optimized LLVM contains serial clear,
 `listgen_S1pointer` and `struct_for` tasks and `atomicrmw fadd`.
-The default CPU block put a whole small branch in one task. With block
-size one the CPU helper receives eight splits for A and three for B.
+**Correction from the [same-tree scheduling check](RANGES.md#cpu-scheduling-correction).**
+The default and explicit size one both give the CPU helper eight splits
+for A and three for B. One observed worker can take several tasks.
+The current candidate uses [direct bounds](RANGES.md).
 In a two-worker eight-A advance, coordinates 0 through 7 recorded
 workers **1, 0, 1, 1, 1, 0, 1, 1**. The unit visited 0, 2, 3, 1, 4, 6,
 5, 7. A visited 0, 2, 3, 1, 4, 5, 6, 7. Some other launches ran on one
