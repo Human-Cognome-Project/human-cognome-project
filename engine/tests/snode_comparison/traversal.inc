@@ -253,6 +253,7 @@ void measure(engine::Runtime &r,Layout &l,Meter &meter,SNode &root,bool listed,b
   stage("reuse",many ? 4 : 32769);
 }
 
+#include "surface.inc"
 } // namespace
 
 int traversal(int argc,char **argv) {
@@ -265,7 +266,8 @@ int traversal(int argc,char **argv) {
   bool many=mode=="mixed" || mode=="mixed-list";
   bool million=mode=="million" || mode=="million-list" || mode=="million-batched";
   bool listed=mode=="wide-list" || mode=="mixed-list" || mode=="million-list";
-  require(scheduling || many || million || mode=="wide" || listed,"traversal mode");
+  bool pool=mode.rfind("pool",0)==0;
+  require(pool || scheduling || many || million || mode=="wide" || listed,"traversal mode");
   struct Restore {
     CompileConfig saved{default_compile_config};
     ~Restore() { default_compile_config=saved; }
@@ -277,6 +279,7 @@ int traversal(int argc,char **argv) {
   settings.cuda=cuda;
   engine::Runtime runtime(settings);
   require(runtime.on_cuda()==cuda && runtime.cpu_threads()==workers,"backend mismatch");
+  if (pool) return pooled(runtime,mode);
   auto limits=scheduling ? std::vector<int>{8,3,2051} :
               million ? std::vector<int>(2,200000) :
               many ? std::vector<int>(16,64) : std::vector<int>{32769,16385};

@@ -17,6 +17,10 @@ on CPU and a physical RTX 3060. Phase 5 remains on hold.
   gives one slot per split. CUDA has different scheduling. Explicit
   size one there severely reduced the number of participating threads.
 
+[Shared occurrence addresses](POOL.md) revisits these measurements.
+The paired owner now uses one pointer domain. The partitioned scale
+cases below remain available as controls.
+
 ## What the lists buy
 
 The [flat candidate](reuse.cpp) stores occurrence payload under one root
