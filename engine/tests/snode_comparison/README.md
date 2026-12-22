@@ -153,4 +153,7 @@ arrival and measure the code, storage and tick costs of sharing patterns.
 to compilation, checks membership edits and compresses repeated addresses.
 [Occurrence-local moments](MOMENTS.md) combines source rows into one
 weighted XYZ publication per occurrence and participating field.
+[Selective composition](DELTAS.md) follows changes through sleeping
+ancestors, late sources and next-tick receivers. It measures the
+remaining scans and compares the same inputs fully loaded.
 Occupancy and production retirement remain open.

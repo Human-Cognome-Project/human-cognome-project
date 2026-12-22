@@ -1,8 +1,11 @@
 # Phase 4 · One weighted vector per occurrence and field
 
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7961539929) · [#606 control](INVARIANTS.md) ·
-[Native comparison](composition.inc) · [IR and CUDA resources](moment-resources.csv) ·
+[Native comparison at #607](https://github.com/Human-Cognome-Project/human-cognome-project/blob/35318c75bb8e66948826ea5a0b692af5bdb18e38/engine/tests/snode_comparison/composition.inc) · [IR and CUDA resources](moment-resources.csv) ·
 [Audited stages](moment-stages.csv) · [Serial comparisons](moment-paired.csv)
+
+See the [selective comparison](DELTAS.md) for the follow-up with
+the fully loaded walk as the control.
 
 The full large case still evaluates 3,254,983 source vectors. It publishes
 108,731 combined vectors, or **326,193 shared scalar additions per tick**

@@ -1,0 +1,143 @@
+  // All predicates below are native. The recipe determines which field
+  // flags a group can read. No scheduling data comes back from the host.
+  std::set<int> related(const Run &run,bool sources) {
+    auto &p=recipe.parts[run.bodies.front()];
+    std::set<int> keys;
+    for (int k=p.begin;k<p.end;++k) {
+      auto &e=recipe.edges[k];
+      if (e.role==source || (!sources && e.role==context)) keys.insert(e.field);
+    }
+    return keys;
+  }
+  V any(SNode *flags,const std::set<int> &keys) {
+    V value=i(0);
+    for (int key:keys) value=create_logical_or(value,flag(flags,i(key)));
+    return value;
+  }
+  V different(const Triple &left,const Triple &right,V t) {
+    V value=i(0);
+    for (int axis=0;axis<3;++axis)
+      value=create_logical_or(value,create_cmp_ne(read(left[axis],t),read(right[axis],t)));
+    return value;
+  }
+  void motion(V lane,V base) {
+    auto init=create_cmp_eq(arg(1),i(2));
+    auto audit=arg(4);
+    // Many source ordinals can move together. Flag the destination
+    // globally only once per contributing occurrence.
+    std::map<int,AllocaStmt *> changed;
+    for (auto &credit:credits) {
+      auto v=create_local_var(PrimitiveType::i32);
+      create_local_store(v,i(0));
+      changed.emplace(credit.first,v);
+    }
+    for (auto &run:plan.runs) {
+      auto fields=related(run,true);
+      loop(i(0),i(int(run.bodies.size())),[&](V n) {
+        auto position=offset(run,n,[](int j){return j;});
+        auto t=plus(base,position);
+        auto parent=plus(base,offset(run,n,[&](int j){return recipe.parts[j].parent;}));
+        bool child=run.bodies.front()!=0;
+        when(audit,[&]{write(a.proof,t,i(0));});
+        // An unevaluated trial already equals the retained pose. Only
+        // admission needs to seed it before the first gather.
+        when(init,[&] {
+          when(flag(a.reduce,t),[&] {
+            for (int axis=0;axis<3;++axis) write(a.trial[axis],t,read(a.x[axis],t));
+          });
+        });
+        auto carry=child ? different(a.trial,a.x,parent) : i(0);
+        auto needed=create_logical_or(flag(a.pending,t),carry);
+        when(create_logical_and(create_cmp_eq(init,i(0)),needed),[&] {
+          evaluate(run,n,position,t,parent,i(0));
+          when(audit,[&]{write(a.proof,t,i(1));});
+          auto moved=different(a.trial,a.x,t);
+          write(a.pending,t,plus(bit(moved,displaced),bit(carry,incoming)));
+          when(moved,[&] {
+            if (recipe.parts[run.bodies.front()].width) write(a.reduce,t,i(1));
+            if (child) write(a.reduce,parent,i(1));
+            for (int field:fields) create_local_store(changed.at(field),i(1));
+          });
+        });
+      });
+    }
+    for (auto &entry:changed) when(create_local_load(entry.second),[&] {
+      create_atomic_or(create_global_ptr(a.dirty,{i(entry.first)}),i(1));
+    });
+    for (auto &run:plan.runs) if (recipe.parts[run.bodies.front()].width)
+      loop(i(0),i(int(run.bodies.size())),[&](V n) {
+        auto t=plus(base,offset(run,n,[](int j){return j;}));
+        auto branch=create_if(flag(a.reduce,t));
+        {
+          auto yes=get_if_guard(branch,true);
+          local_packet(run,n,base,init);
+          when(audit,[&]{mark(a.proof,t,2);});
+        }
+        {
+          // No relative change this tick. Retire an old self input
+          // without reading the children again, and recheck on expiry.
+          auto no=get_if_guard(branch,false);
+          when(create_cmp_eq(init,i(0)),[&] {
+            for (int axis=0;axis<3;++axis) {
+              auto zero=get_float32(0);
+              when(create_cmp_ne(read(a.change[axis],t),zero),[&] {
+                write(a.change[axis],t,zero);
+                mark(a.pending,t,history);
+              });
+            }
+          });
+        }
+      });
+    auto next=create_local_var(PrimitiveType::i32);
+    create_local_store(next,i(0));
+    loop(i(0),i(recipe.size()),[&](V j) {
+      auto t=plus(base,j);
+      write(a.reduce,t,i(0));
+      when(flag(a.pending,t),[&]{create_local_store(next,i(1));});
+      for (int axis=0;axis<3;++axis) write(a.x[axis],t,read(a.trial[axis],t));
+    });
+    select_lane(lane,create_local_load(next));
+  }
+
+  // All motion launches precede the first gather. Even a disabled lane
+  // must contribute to dirty fields. No incremental moment is retained.
+  void gather(V k,V lane,V base) {
+    std::set<int> keys;
+    for (auto &credit:credits) keys.insert(credit.first);
+    when(any(a.dirty,keys),[&] {
+      for (auto &credit:credits)
+        moments.emplace(credit.first,std::array{accumulator(),accumulator(),accumulator()});
+      for (auto &run:plan.runs) {
+        auto fields=related(run,true);
+        plan.group_tests+=int(fields.size());
+        when(any(a.dirty,fields),[&] {
+          loop(i(0),i(int(run.bodies.size())),[&](V n) {
+            auto t=plus(base,offset(run,n,[](int j){return j;}));
+            contribute(run,n,t,i(0));
+          });
+        });
+      }
+      publish(k,lane);
+    });
+  }
+  void wake(V lane,V base) {
+    for (auto &run:plan.runs) {
+      auto keys=related(run,false);
+      plan.wake_tests+=int(keys.size());
+      when(any(a.changed,keys),[&] {
+        activity(lane,SNodeOpType::activate);
+        loop(i(0),i(int(run.bodies.size())),[&](V n) {
+          auto t=plus(base,offset(run,n,[](int j){return j;}));
+          mark(a.pending,t,shared);
+        });
+      });
+    }
+  }
+  void selective(V k,V lane) {
+    auto base=read(a.base,lane);
+    when(create_cmp_lt(arg(1),i(gather_mode)),[&] {
+      when(activity(lane,SNodeOpType::is_active),[&]{motion(lane,base);});
+    });
+    when(create_cmp_eq(arg(1),i(gather_mode)),[&]{gather(k,lane,base);});
+    when(create_cmp_eq(arg(1),i(wake_mode)),[&]{wake(lane,base);});
+  }
