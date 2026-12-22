@@ -105,11 +105,15 @@ struct Schema {
 
 // Independent total budgets. An address names one live occupation.
 // Only that occurrence's actual number of bodies is claimed.
+enum Reason { admitted=1, displaced=2, incoming=4, history=8, neighbour_mean=16, shared=32 };
+constexpr int gather_mode=5,wake_mode=6;
 struct Arena {
+  SNode *work{},*pending{},*reduce{},*proof{},*dirty{},*changed{},*finished{};
+  bool selective() const { return work!=nullptr; }
   SNode *id,*pin,*base,*members;
   Triple x,trial,carry,target,mean,change,centre,moment;
   SNode *hits,*writes,*mass,*visits;
-  Arena(SNode &root,int slots,int bodies,int fields) {
+  Arena(SNode &root,int slots,int bodies,int fields,bool deltas=false) {
     auto &a=root.dense(Axis(0),slots);
     id=place(a,PrimitiveType::u64);
     pin=number(a); base=number(a); members=number(a);
@@ -119,6 +123,12 @@ struct Arena {
     auto &f=root.dense(Axis(0),fields);
     centre=triple(f); moment=triple(f);
     writes=number(f); mass=place(f); visits=number(f); hits=number(f);
+    if (deltas) {
+      work=&a.bitmasked(Axis(1),1);
+      number(*work);
+      pending=number(b); reduce=number(b); proof=number(b);
+      dirty=number(f); changed=number(f); finished=number(f);
+    }
   }
 };
 
@@ -148,6 +158,21 @@ struct Writer : IRBuilder {
     return Code(runtime,name,extract_ir(),params,engine::MathMode::Strict);
   }
 
+  V flag(SNode *s,V t) { return create_cmp_ne(read(s,t),i(0)); }
+  V bit(V on,int value=1) { return create_select(on,i(value),i(0)); }
+  void mark(SNode *s,V t,int reason) { write(s,t,create_or(read(s,t),i(reason))); }
+  V activity(V lane,SNodeOpType op) {
+    auto ptr=create_global_ptr(a.work,{lane,i(0)});
+    ptr->is_cell_access=true;
+    return insert(Stmt::make_typed<SNodeOpStmt>(op,a.work,ptr));
+  }
+  void select_lane(V lane,V enabled) {
+    auto condition=create_if(enabled);
+    for (bool on:{true,false}) {
+      auto branch=get_if_guard(condition,on);
+      activity(lane,on ? SNodeOpType::activate : SNodeOpType::deactivate);
+    }
+  }
   Code compact() {
     auto cursor=create_ndarray_arg_load({0},PrimitiveType::i32,1,0);
     loop(i(0),arg(1),[&](V j) {
@@ -165,14 +190,21 @@ struct Writer : IRBuilder {
       auto word=[&](int k){return create_global_load(create_external_ptr(input,{at(n,5,k)}));};
       auto index=[&](int k){return create_cast(word(k),PrimitiveType::i32);};
       V id=word(0),lane=index(1),base=index(2);
+      if (a.selective()) select_lane(lane,create_cmp_ne(id,get_uint64(0)));
       write(a.id,lane,id); write(a.base,lane,base); write(a.pin,lane,index(3));
       loop(i(0),index(4),[&](V j) {
         auto t=plus(base,j);
+        if (a.selective()) {
+          write(a.pending,t,i(admitted)); write(a.reduce,t,i(1)); write(a.proof,t,i(0));
+        }
         for (int axis=0;axis<3;++axis) {
           // Distinct ordinal and lane inputs. The unrelated singleton
           // remains at its own centre.
           auto seed=plus(plus(mul(lane,i(7+axis)),mul(j,i(3+axis))),i(axis));
-          write(a.x[axis],t,f(minus(create_mod(seed,i(31)),i(15))));
+          auto initial=f(minus(create_mod(seed,i(31)),i(15)));
+          auto uniform=get_float32(axis ? 0 : 2);
+          write(a.x[axis],t,create_select(create_cmp_eq(arg(3),i(4)),uniform,
+                 create_select(create_cmp_eq(arg(3),i(1)),get_float32(0),initial)));
           for (auto v:{a.trial,a.target,a.carry,a.mean,a.change})
             write(v[axis],t,get_float32(0));
         }
@@ -184,22 +216,51 @@ struct Writer : IRBuilder {
       auto word=create_global_load(create_external_ptr(input,{j}));
       auto key=create_cast(create_shr(word,get_uint64(32)),PrimitiveType::i32);
       auto value=create_bit_cast(create_cast(word,PrimitiveType::u32),PrimitiveType::f32);
-      write(a.mass,key,value);
-      write(a.writes,key,plus(read(a.writes,key),i(1)));
+      // A replacement can leave the total unchanged but move its contributors.
+      if (a.selective()) write(a.dirty,key,i(1));
+      when(create_cmp_ge(value,get_float32(0)),[&] {
+        write(a.mass,key,value);
+        write(a.writes,key,plus(read(a.writes,key),i(1)));
+      });
     });
-    return build("compose_edit",{Param::array(PrimitiveType::u64),integer(),integer()});
+    // Controlled input: set a starting X before initialization or supply
+    // one organizer history impulse. Never derive an edit from readback.
+    loop(i(0),arg(4),[&](V n) {
+      auto word=[&](int j){return create_global_load(create_external_ptr(input,{at(n,3,j)}));};
+      auto lane=create_cast(word(0),PrimitiveType::i32);
+      auto t=create_cast(word(1),PrimitiveType::i32);
+      auto x=create_bit_cast(create_cast(word(2),PrimitiveType::u32),PrimitiveType::f32);
+      when(create_cmp_eq(arg(3),i(2)),[&]{write(a.x[0],t,x);});
+      when(create_cmp_eq(arg(3),i(3)),[&] {
+        write(a.change[0],t,x);
+        if (a.selective()) {
+          mark(a.pending,t,history);
+          activity(lane,SNodeOpType::activate);
+        }
+      });
+    });
+    return build("compose_edit",{Param::array(PrimitiveType::u64),integer(),integer(),integer(),integer()});
   }
   Code finish() {
     loop(i(0),arg(0),[&](V k) {
-      auto w=read(a.mass,k);
-      for (int axis=0;axis<3;++axis) {
-        auto sum=read(a.moment[axis],k);
-        write(a.centre[axis],k,create_div(sum,create_select(create_cmp_eq(w,get_float32(0)),
-                                                           get_float32(1),w)));
-        write(a.moment[axis],k,get_float32(0));
+      if (a.selective()) {
+        write(a.changed,k,i(0));
+        write(a.finished,k,read(a.dirty,k));
       }
-      write(a.visits,k,read(a.hits,k));
-      write(a.hits,k,i(0));
+      when(a.selective() ? flag(a.dirty,k) : i(1),[&] {
+        auto w=read(a.mass,k);
+        for (int axis=0;axis<3;++axis) {
+          auto sum=read(a.moment[axis],k);
+          auto next=create_div(sum,create_select(create_cmp_eq(w,get_float32(0)),get_float32(1),w));
+          if (a.selective())
+            when(create_cmp_ne(next,read(a.centre[axis],k)),[&]{write(a.changed,k,i(1));});
+          write(a.centre[axis],k,next);
+          write(a.moment[axis],k,get_float32(0));
+        }
+        write(a.visits,k,read(a.hits,k));
+        write(a.hits,k,i(0));
+        if (a.selective()) write(a.dirty,k,i(0));
+      });
     });
     return build("compose_finish",{integer()});
   }
@@ -226,6 +287,22 @@ struct Writer : IRBuilder {
       put(plus(base,at(k,6,4)),f(read(a.visits,k)));
       put(plus(base,at(k,6,5)),f(read(a.writes,k)));
     });
+    if (a.selective()) {
+      auto end=plus(plus(arg(2),mul(i(18),arg(3))),mul(i(6),arg(4)));
+      loop(i(0),arg(2),[&](V j) {
+        put(plus(end,j),f(bit(activity(j,SNodeOpType::is_active))));
+      });
+      auto offset=plus(end,arg(2));
+      loop(i(0),arg(3),[&](V j) {
+        put(plus(offset,at(j,2,0)),f(read(a.pending,j)));
+        put(plus(offset,at(j,2,1)),f(read(a.proof,j)));
+      });
+      auto flags=plus(offset,mul(i(2),arg(3)));
+      loop(i(0),arg(4),[&](V j) {
+        put(plus(flags,at(j,2,0)),f(read(a.finished,j)));
+        put(plus(flags,at(j,2,1)),f(read(a.changed,j)));
+      });
+    }
     return build("compose_observe",{Param::array(PrimitiveType::f32),
           Param::array(PrimitiveType::u64),integer(),integer(),integer()});
   }
@@ -246,6 +323,7 @@ struct Plan {
   std::vector<Site> sites;
   std::vector<Run> runs;
   std::vector<int> local_edge;
+  int group_tests{},wake_tests{};
   int operands{},contributors{},means{},pieces{},patterns{},audit_pieces{},audit_patterns{};
 
   // Within a depth, bodies with identical leaf, role and field sequences
@@ -405,41 +483,53 @@ struct Walk : Writer {
     }
     {
       auto no=get_if_guard(branch,false);
-      auto sum=std::array{accumulator(),accumulator(),accumulator()};
-      auto divisor=get_float32(run.divisor);
-      when(sample,[&] {
-        auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
-        auto slot=plus(i(4*int(recipe.edges.size())),position);
-        auto raw=create_bit_cast(divisor,PrimitiveType::u32);
-        create_global_store(create_external_ptr(buf,{slot}),create_cast(raw,PrimitiveType::u64));
-      });
-      edges(run,n,sample,false,[&](const Schema &node,int role,int field,V row,V logical) {
-        auto exact=read(node.weight,row),w=f(exact);
-        record(sample,node,row,logical,exact,false);
-        for (int axis=0;axis<3;++axis) {
-          auto x=read(a.x[axis],t);
-          auto delta=role==self ? read(a.change[axis],t) :
-                     minus(role==local ? read(a.mean[axis],parent) : read(a.centre[axis],i(field)),x);
-          create_local_store(sum[axis],plus(create_local_load(sum[axis]),mul(w,delta)));
-        }
-      });
-      for (int axis=0;axis<3;++axis) {
-        auto carry=run.bodies.front()
-            ? minus(read(a.trial[axis],parent),read(a.x[axis],parent)) : get_float32(0);
-        auto correction=create_div(create_local_load(sum[axis]),divisor);
-        auto raw=plus(read(a.x[axis],t),plus(correction,carry));
-        write(a.carry[axis],t,carry);
-        write(a.target[axis],t,raw);
-        write(a.trial[axis],t,field::detail::publish_retained_float(*this,raw));
-      }
+      evaluate(run,n,position,t,parent,sample);
     }
+    contribute(run,n,t,sample);
+  }
+  void evaluate(const Run &run,V n,V position,V t,V parent,V sample) {
+    auto sum=std::array{accumulator(),accumulator(),accumulator()};
+    auto divisor=get_float32(run.divisor);
+    when(sample,[&] {
+      auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
+      auto slot=plus(i(4*int(recipe.edges.size())),position);
+      auto raw=create_bit_cast(divisor,PrimitiveType::u32);
+      create_global_store(create_external_ptr(buf,{slot}),create_cast(raw,PrimitiveType::u64));
+    });
+    edges(run,n,sample,false,[&](const Schema &node,int role,int field,V row,V logical) {
+      auto exact=read(node.weight,row),w=f(exact);
+      record(sample,node,row,logical,exact,false);
+      for (int axis=0;axis<3;++axis) {
+        auto x=read(a.x[axis],t);
+        auto delta=role==self ? read(a.change[axis],t) :
+                   minus(role==local ? read(a.mean[axis],parent) : read(a.centre[axis],i(field)),x);
+        create_local_store(sum[axis],plus(create_local_load(sum[axis]),mul(w,delta)));
+      }
+    });
+    for (int axis=0;axis<3;++axis) {
+      auto carry=run.bodies.front()
+          ? minus(read(a.trial[axis],parent),read(a.x[axis],parent)) : get_float32(0);
+      auto correction=create_div(create_local_load(sum[axis]),divisor);
+      auto raw=plus(read(a.x[axis],t),plus(correction,carry));
+      write(a.carry[axis],t,carry);
+      write(a.target[axis],t,raw);
+      write(a.trial[axis],t,field::detail::publish_retained_float(*this,raw));
+    }
+  }
+  template<class F> void affected(int field,F emit) {
+    if (a.selective()) when(flag(a.dirty,i(field)),emit);
+    else emit();
+  }
+  void contribute(const Run &run,V n,V t,V sample) {
     edges(run,n,sample,true,[&](const Schema &node,int,int field,V row,V logical) {
-      auto exact=read(node.weight,row),w=f(exact),key=i(field);
-      record(sample,node,row,logical,exact,true);
-      when(arg(4),[&]{create_atomic_add(create_global_ptr(a.hits,{key}),i(1));});
-      auto &sum=moments.at(field);
-      for (int axis=0;axis<3;++axis)
-        create_local_store(sum[axis],plus(create_local_load(sum[axis]),mul(w,read(a.trial[axis],t))));
+      affected(field,[&] {
+        auto exact=read(node.weight,row),w=f(exact),key=i(field);
+        record(sample,node,row,logical,exact,true);
+        when(arg(4),[&]{create_atomic_add(create_global_ptr(a.hits,{key}),i(1));});
+        auto &sum=moments.at(field);
+        for (int axis=0;axis<3;++axis)
+          create_local_store(sum[axis],plus(create_local_load(sum[axis]),mul(w,read(a.trial[axis],t))));
+      });
     });
   }
 
@@ -492,12 +582,23 @@ struct Walk : Writer {
     auto mean=[&](int n) {
       return plus(anchor[n],create_div(create_local_load(sums[n]),total));
     };
+    V changed=i(0);
     for (int axis=0;axis<3;++axis) {
-      write(a.mean[axis],t,mean(axis));
+      auto next=mean(axis);
+      if (a.selective())
+        changed=create_logical_or(changed,create_cmp_ne(next,read(a.mean[axis],t)));
+      write(a.mean[axis],t,next);
       when(create_cmp_eq(init,i(0)),[&] {
-        write(a.change[axis],t,minus(mean(axis+6),mean(axis+3)));
+        auto delta=minus(mean(axis+6),mean(axis+3));
+        if (a.selective()) when(create_cmp_ne(delta,read(a.change[axis],t)),[&] {
+          mark(a.pending,t,history);
+        });
+        write(a.change[axis],t,delta);
       });
     }
+    if (a.selective()) when(changed,[&] {
+      loop(i(0),i(p.width),[&](V j){mark(a.pending,plus(base,plus(first,j)),neighbour_mean);});
+    });
   }
 
   // Each compact member owns a disjoint audit row. Record the very
@@ -507,22 +608,24 @@ struct Walk : Writer {
     for (auto &entry:moments) {
       int field=entry.first;
       auto &sum=entry.second;
-      Vec xyz;
-      for (int axis=0;axis<3;++axis) {
-        xyz[axis]=create_local_load(sum[axis]);
-        create_atomic_add(create_global_ptr(a.moment[axis],{i(field)}),xyz[axis]);
-      }
-      when(create_cmp_eq(arg(4),i(2)),[&] {
-        auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
-        auto pair=at(minus(k,arg(2)),int(moments.size()),rank);
-        auto start=at(pair,pair_words,4*int(recipe.edges.size())+recipe.size());
-        auto ptr=[&](int col){return create_external_ptr(buf,{plus(start,i(col))});};
-        auto count=ptr(0);
-        create_global_store(count,plus(create_global_load(count),get_uint64(1)));
-        create_global_store(ptr(1),plus(get_uint64(Count(field)<<32),create_cast(lane,PrimitiveType::u64)));
-        for (int axis=0;axis<3;++axis)
-          create_global_store(ptr(2+axis),create_cast(create_bit_cast(xyz[axis],PrimitiveType::u32),
-                                                     PrimitiveType::u64));
+      affected(field,[&] {
+        Vec xyz;
+        for (int axis=0;axis<3;++axis) {
+          xyz[axis]=create_local_load(sum[axis]);
+          create_atomic_add(create_global_ptr(a.moment[axis],{i(field)}),xyz[axis]);
+        }
+        when(create_cmp_eq(arg(4),i(2)),[&] {
+          auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
+          auto pair=at(minus(k,arg(2)),int(moments.size()),rank);
+          auto start=at(pair,pair_words,4*int(recipe.edges.size())+recipe.size());
+          auto ptr=[&](int col){return create_external_ptr(buf,{plus(start,i(col))});};
+          auto count=ptr(0);
+          create_global_store(count,plus(create_global_load(count),get_uint64(1)));
+          create_global_store(ptr(1),plus(get_uint64(Count(field)<<32),create_cast(lane,PrimitiveType::u64)));
+          for (int axis=0;axis<3;++axis)
+            create_global_store(ptr(2+axis),create_cast(create_bit_cast(xyz[axis],PrimitiveType::u32),
+                                                       PrimitiveType::u64));
+        });
       });
       ++rank;
     }
@@ -543,6 +646,7 @@ struct Walk : Writer {
       for (int axis=0;axis<3;++axis) write(a.x[axis],t,read(a.trial[axis],t));
     });
   }
+#include "delta_walk.inc"
   Code compile(int pin) {
     loop(arg(2),arg(3),[&](V k) {
       auto branch=create_if(create_cmp_lt(arg(1),i(2)));
@@ -554,7 +658,8 @@ struct Walk : Writer {
         auto no=get_if_guard(branch,false);
         // Only the checked advances sample constituent reads.
         auto sample=create_logical_and(create_cmp_eq(arg(1),i(trace_mode)),create_cmp_eq(k,arg(2)));
-        advance(k,read(a.members,k),sample);
+        if (a.selective()) selective(k,read(a.members,k));
+        else advance(k,read(a.members,k),sample);
       }
     });
     return build("compose_walk_"+std::to_string(pin),
@@ -567,11 +672,11 @@ struct Definition {
   Recipe recipe;
   Code walk;
   const CompiledKernelData *data{};
-  int handle{-1};
+  int handle{-1},group_tests{},wake_tests{};
   Count launches{};
   std::unique_ptr<Schema> schema;
   std::vector<int> children;
-  // One exact contribution per credited field per copy, for edits only.
+  // One exact credit per destination. The generator also uses the keys.
   std::vector<std::pair<int,Count>> credits;
   // The detached oracle tracks an expected (tree, row) per operand.
   // It is never supplied to a walk. The native trace writes one copy.
@@ -670,7 +775,7 @@ struct Definition {
   }
 
   void trace(engine::Runtime &r,int first,int end,bool init,
-             const std::vector<std::unique_ptr<Definition>> &defs) {
+             const std::vector<std::unique_ptr<Definition>> &defs,bool gather=false) {
     auto words=trace_size()+pair_words*credits.size()*(end-first);
     require(words<=INT_MAX,"pair audit indexing");
     audit.assign(trace_size(),UINT64_MAX);
@@ -678,10 +783,10 @@ struct Definition {
     Ndarray buffer(&r.program(),PrimitiveType::u64,{int(audit.size())});
     auto bytes=audit.size()*sizeof(Count);
     engine::upload(buffer,audit.data(),bytes);
-    call(r,buffer,init ? 2 : trace_mode,first,end,2);
+    call(r,buffer,gather ? gather_mode : init ? 2 : trace_mode,first,end,2);
     r.synchronize();
     engine::readback(buffer,audit.data(),bytes);
-    if (init) return;
+    if (init || gather) return;
     std::vector<Count> actual(expected.size());
     for (std::size_t k=0;k<actual.size();++k) {
       auto &e=recipe.edges[k];
@@ -781,13 +886,14 @@ struct StudyOwner {
   Input catalog;
   Count serial{Count(1)<<40};
   int active{},bodies{};
+  const Count initial_compiles=events().compile;
   static constexpr int helpers=4;
 
   StudyOwner(engine::Runtime &r,Arena &a,int lanes,int budget,int fields)
       :r(r),program(&r.program()),a(a),meter(r),capacity(lanes),budget(budget),
        field_budget(fields),directory(r,program->compile_config().llvm_snode_tree_capacity),
        edits(program,PrimitiveType::u64,{std::max(5*lanes,fields)}),
-       poses(program,PrimitiveType::f32,{lanes+18*budget+6*fields}),
+       poses(program,PrimitiveType::f32,{a.selective() ? 2*lanes+20*budget+8*fields : lanes+18*budget+6*fields}),
        tags(program,PrimitiveType::u64,{lanes}),slots(lanes),vacant{{0,budget}} {
     directory.count.clear();
     directory.start.resize(1);
@@ -821,7 +927,7 @@ struct StudyOwner {
     require(&r.program()==program && int(defs.size())+1==program->get_snode_tree_size() &&
             c.status==OwnershipCountStatus::Present &&
             c.pending_objects+c.loaded_objects==helpers+defs.size() &&
-            events().compile==helpers+defs.size(),"Program or compiler inventory");
+            events().compile==initial_compiles+helpers+defs.size(),"Program or compiler inventory");
     std::set<int> handles;
     for (auto &p:defs) {
       auto &d=*p;
@@ -906,6 +1012,8 @@ struct StudyOwner {
     double build=milliseconds([&] {
       d->walk=Walk(r,a,*d->schema,plan,d->credits).compile(n);
       d->data=Access::code(d->walk);
+      d->wake_tests=plan.wake_tests;
+      d->group_tests=plan.group_tests;
     });
     auto compiled=events();
     std::ostringstream encoded;
@@ -941,11 +1049,14 @@ struct StudyOwner {
     return true;
   }
 
-  void mutate(const std::vector<Count> &batch,bool packets=false) {
+  int seed_mode{};
+  void mutate(const std::vector<Count> &batch,bool packets=false,int fixture=0) {
     engine::upload(edits,batch.data(),batch.size()*sizeof(Count));
     auto ctx=edit.make_context();
     ctx.set_arg_ndarray({0},edits);
-    ctx.set_arg_int({1},packets ? 0 : batch.size()/5);
+    ctx.set_arg_int({1},packets || fixture ? 0 : batch.size()/5);
+    ctx.set_arg_int({3},fixture ? fixture : seed_mode);
+    ctx.set_arg_int({4},fixture ? batch.size()/3 : 0);
     ctx.set_arg_int({2},packets ? batch.size() : 0);
     edit.launch(ctx);
     r.synchronize();
@@ -966,8 +1077,10 @@ struct StudyOwner {
   // once if and only if the credited total changed.
   int publish_masses() {
     std::vector<Count> batch;
-    for (auto [field,old]:touched) if (masses[field]!=old)
-      batch.push_back((Count(field)<<32)|bits(float(masses[field])));
+    for (auto [field,old]:touched) {
+      if (masses[field]!=old) batch.push_back((Count(field)<<32)|bits(float(masses[field])));
+      else if (a.selective()) batch.push_back((Count(field)<<32)|bits(-1.f));
+    }
     if (!batch.empty()) mutate(batch,true);
     return int(batch.size());
   }
@@ -1041,7 +1154,8 @@ struct StudyOwner {
   Frame capture() {
     Frame frame;
     frame.ids.resize(capacity);
-    frame.data.resize(capacity+18*budget+6*keys.size());
+    frame.data.resize(capacity+18*budget+6*keys.size()+
+                      (a.selective() ? capacity+2*budget+2*keys.size() : 0));
     auto ctx=observe.make_context();
     ctx.set_arg_ndarray({0},poses);
     ctx.set_arg_ndarray({1},tags);
@@ -1124,6 +1238,18 @@ struct StudyOwner {
       return cancellations;
     }
   };
+  // Optional activity suffix in diagnostic frames, never read by a walk.
+  const float *activity(const Frame &frame) const {
+    return frame.data.data()+capacity+18*budget+6*keys.size();
+  }
+  int pending(const Frame &frame,int t) const { return int(activity(frame)[capacity+2*t]); }
+  int proof(const Frame &frame,int t) const { return int(activity(frame)[capacity+2*t+1]); }
+  bool finished(const Frame &frame,int k) const {
+    return !a.selective() || activity(frame)[capacity+2*budget+2*k]!=0;
+  }
+  bool changed(const Frame &frame,int k) const {
+    return activity(frame)[capacity+2*budget+2*k+1]!=0;
+  }
   struct Counts { Count vectors{},singles{},cancelled_axes{}; };
   Counts verify(const Frame &old,const Frame &now,bool init,bool pairs) const {
     Counts checked;
@@ -1168,7 +1294,8 @@ struct StudyOwner {
           } else {
             float carry=j ? cell(now,h.base+p.parent)[axis]-parent[axis] : 0;
             float raw=x[axis]+(sum[axis]/float(divisor)+carry);
-            if (y[9+axis]!=carry || y[6+axis]!=raw || y[axis]!=coherence::publish(raw))
+            bool ran=!a.selective() || (activity(old)[lane] && (proof(now,h.base+j)&1));
+            if ((ran && (y[9+axis]!=carry || y[6+axis]!=raw)) || y[axis]!=coherence::publish(raw))
               throw std::runtime_error("target mismatch entry "+std::to_string(h.id)+
                                        " row "+std::to_string(j)+" axis "+std::to_string(axis));
           }
@@ -1191,9 +1318,11 @@ struct StudyOwner {
         require(local_sums.size()==def.credits.size(),"publication width");
         auto index=def.trace_size()+pair_words*local_sums.size()*(member-directory.start[h.pin]);
         for (auto &[field,total]:local_sums) {
-          checked.cancelled_axes+=total.check(&def.audit.at(index),lane,field);
-          ++checked.vectors;
-          checked.singles+=total.visits==1;
+          if (finished(now,field)) {
+            checked.cancelled_axes+=total.check(&def.audit.at(index),lane,field);
+            ++checked.vectors;
+            checked.singles+=total.visits==1;
+          } else require(def.audit.at(index)==0,"published clean field");
           index+=pair_words;
         }
       }
@@ -1201,7 +1330,7 @@ struct StudyOwner {
     for (int k=0;k<int(keys.size());++k) {
       auto &t=totals[k];
       auto q=packet(now,k);
-      require(t.mass==masses[k] && q[3]==float(t.mass) && q[4]==t.visits,
+      require(t.mass==masses[k] && q[3]==float(t.mass) && (!finished(now,k) || q[4]==t.visits),
               "source count or mass mismatch");
       require(q[3]==packet(old,k)[3] && q[5]==packet(old,k)[5],"mass edit during tick");
       for (int axis=0;axis<3;++axis) {
@@ -1436,4 +1565,5 @@ int study(engine::Runtime &r,int argc,char **argv) {
   return 0;
 }
 
+#include "delta_study.inc"
 } // namespace composition
