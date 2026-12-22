@@ -1,8 +1,12 @@
 # Phase 4 · Visiting field participants
 
+> Historical [#599 implementation](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9bd16cec29834079522d86d732989995ea7a387a/engine/tests/snode_comparison/reuse.cpp).
+> The [next comparison](NATIVE.md) drops the source ordering requirement
+> and replaces both chains with native pointer branches.
+
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7951788382)
 on [#598](MIXED.md) at `af103aaa598b658604957d98a97b591574734be5`.
-The [native test](reuse.cpp) removes both dense routing tables. **Live order
+The [native test](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9bd16cec29834079522d86d732989995ea7a387a/engine/tests/snode_comparison/reuse.cpp) removes both dense routing tables. **Live order
 still needs storage.** The candidate puts one successor per distinct
 participant sequence on the occurrence itself. The owner also retains the
 order of its claims for mutation and diagnostics. Production is unchanged.
