@@ -249,6 +249,7 @@ Trace run(const std::string &label,const Input &input,int threads,const std::vec
 int main(int argc,char **argv) try {
   using namespace comparison;
 #ifdef HCP_COST
+  if (argc>3 && std::string(argv[2])=="traversal") return cost::traversal(argc,argv);
   if (argc>3) return cost::run(argc,argv);
 #endif
   require(argc==2 || argc==3,"supply CPU workers and optional case");
