@@ -277,7 +277,8 @@ int traversal(int argc,char **argv) {
   } restore;
   default_compile_config.print_kernel_llvm_ir_optimized=scheduling && !cuda;
   engine::InstanceSettings settings;
-  settings.read_environment=false;
+  // The live study accepts the fork's two LLVM capacity settings.
+  settings.read_environment=compose;
   settings.cpu_threads=workers;
   settings.cuda=cuda;
   engine::Runtime runtime(settings);

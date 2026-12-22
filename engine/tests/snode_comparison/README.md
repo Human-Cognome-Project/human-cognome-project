@@ -145,4 +145,6 @@ compiler state, traversal lists and pools. The [live comparison](LIVE.md) adds b
 to two definitions advancing together on CPU and CUDA.
 [Live composition](COMPOSITION.md) uses the explicit cost target to
 add new definitions during an active study and trace their first use.
+[Linked compositions](LINKED.md) trace inherited responses to their
+original SNode trees and test the two startup capacity settings.
 Occupancy and production retirement remain open.
