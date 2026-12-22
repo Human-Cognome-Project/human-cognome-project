@@ -1,7 +1,10 @@
 # Phase 4 · Reusing constituent trees in live compositions
 
+This is the #604 baseline. [Compiled accesses](COMPILED.md) describes
+the current driver and its smaller per-definition ID requirement.
+
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7957764223) ·
-[#603 control](COMPOSITION.md) · [native code](composition.inc) ·
+[#603 control](COMPOSITION.md) · [native code at #604](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad85b83f1caea6d35ce9ad6c6bd166297eb7ffba/engine/tests/snode_comparison/composition.inc) ·
 [trace](linked-trace.txt) · [builds](linked-builds.csv) · [stages](linked-stages.csv)
 
 **The 65-child parent reads 320 of its 452 responses from earlier

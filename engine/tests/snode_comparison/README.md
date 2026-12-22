@@ -147,4 +147,6 @@ to two definitions advancing together on CPU and CUDA.
 add new definitions during an active study and trace their first use.
 [Linked compositions](LINKED.md) trace inherited responses to their
 original SNode trees and test the two startup capacity settings.
+[Compiled accesses](COMPILED.md) resolve those reads at definition
+arrival and measure the code, storage and tick costs of sharing patterns.
 Occupancy and production retirement remain open.

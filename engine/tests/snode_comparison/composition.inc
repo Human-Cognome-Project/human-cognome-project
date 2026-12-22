@@ -4,6 +4,7 @@ namespace composition {
 using Access=engine::testing::CompiledKernelAccess;
 using Keys=std::map<std::string,int>;
 constexpr int self=0,local=1,source=2,context=3;
+constexpr int trace_mode=4;
 struct Edge { int role,field; Count weight; };
 struct Part {
   int parent,start,width,begin,end;
@@ -74,37 +75,24 @@ Recipe lower(Input in,Keys &keys,int budget) {
 }
 
 SNode *number(SNode &n) { return place(n,PrimitiveType::i32); }
-// One binding per exposed position, in #603 breadth-first pose order.
-// Each points into the immediate constituent's original tree. first/last
-// and from/to select only this layer's extra operands and contributors.
-struct BindingRow {
-  int tree,row,first,last,from,to;
+// Host-only positions of this definition's insertions, for generating
+// later compositions. No binding or rank column enters an SNode tree.
+struct Binding {
+  int child,row,first,last;
 };
-struct Insertion { int rank; Edge value; };
 struct Patch {
-  std::vector<BindingRow> bindings;
-  std::vector<Insertion> additions;
-  std::vector<int> sources;
+  std::vector<Edge> additions;
+  int sources{};
 };
 struct Schema {
   int id{};
-  SNode *parent,*start,*begin,*end;
-  SNode *tree,*row,*first,*last,*from,*to;
-  SNode *rank,*role,*field,*weight,*edge;
+  SNode *role,*field,*weight;
   Schema(SNode &root,const Patch &patch) {
-    auto &p=root.dense(Axis(0),int(patch.bindings.size()));
-    parent=number(p); start=number(p);
-    begin=number(p); end=number(p);
-    tree=number(p); row=number(p); first=number(p); last=number(p);
-    from=number(p); to=number(p);
     auto &e=root.dense(Axis(0),int(patch.additions.size()));
-    rank=number(e); role=number(e); field=number(e); weight=place(e,PrimitiveType::u64);
-    auto &c=root.dense(Axis(0),int(patch.sources.size()));
-    edge=number(c);
+    role=number(e); field=number(e); weight=place(e,PrimitiveType::u64);
   }
-  static constexpr int nodes=19; // root, three dense nodes and 15 leaves
+  static constexpr int nodes=5;
 };
-using Dependencies=std::map<int,const Schema *,std::greater<int>>;
 
 // Independent total budgets. An address names one live occupation.
 // Only that occurrence's actual number of bodies is claimed.
@@ -226,34 +214,70 @@ struct Writer : IRBuilder {
   }
 };
 
-struct Walk : Writer {
-  Schema &s;
-  const Dependencies &dependencies;
-  Walk(engine::Runtime &r,Arena &a,Schema &s,const Dependencies &deps)
-      :Writer(r,a),s(s),dependencies(deps) {}
-  // The same program installs its immutable rows and reads them back
-  // on the first two launches. This branch stays outside ordinary work.
-  void transfer(V j,int parts,int edges,int sources) {
-    auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
-    auto row=[&](int base,std::initializer_list<SNode *> columns) {
-      int k=0;
-      for (auto v:columns) {
-        auto ptr=create_external_ptr(buf,{plus(i(base),at(j,int(columns.size()),k++))});
-        auto branch=create_if(create_cmp_eq(arg(1),i(0)));
-        {
-          auto yes=get_if_guard(branch,true);
-          write(v,j,create_cast(create_global_load(ptr),v->dt));
-        }
-        {
-          auto no=get_if_guard(branch,false);
-          create_global_store(ptr,create_cast(read(v,j),PrimitiveType::u64));
-        }
+// The following schedule only exists while emitting a walk. A site
+// names a particular tree's leaves, never a runtime choice of owners.
+struct Site {
+  const Schema *tree;
+  int row;
+};
+struct Run {
+  std::vector<int> bodies;
+};
+struct Plan {
+  const Recipe &recipe;
+  std::vector<Site> sites;
+  std::vector<Run> runs;
+  std::vector<int> local_edge;
+  int operands{},contributors{},means{},pieces{};
+
+  // Within a depth, bodies with identical leaf, role and field sequences
+  // can share arithmetic. Keep the response order of each
+  // body and the original child order of each local mean.
+  void schedule() {
+    std::vector<int> depth(recipe.size());
+    std::map<std::vector<int>,std::vector<int>> groups;
+    for (int j=0;j<recipe.size();++j) {
+      auto &p=recipe.parts[j];
+      if (j) depth[j]=depth[p.parent]+1;
+      std::vector<int> key{depth[j],p.width};
+      int link=-1;
+      for (int k=p.begin;k<p.end;++k) {
+        key.push_back(sites[k].tree->id);
+        key.push_back(recipe.edges[k].role);
+        key.push_back(recipe.edges[k].field);
+        if (recipe.edges[k].role==local) link=k;
       }
-    };
-    when(create_cmp_lt(j,i(parts)),[&]{row(0,{s.parent,s.start,s.begin,s.end,
-        s.tree,s.row,s.first,s.last,s.from,s.to});});
-    when(create_cmp_lt(j,i(edges)),[&]{row(10*parts,{s.rank,s.role,s.field,s.weight});});
-    when(create_cmp_lt(j,i(sources)),[&]{row(10*parts+4*edges,{s.edge});});
+      require(!j || (link>=0 && recipe.edges[link].weight==p.mass),"parent share");
+      local_edge.push_back(link);
+      groups[key].push_back(j);
+    }
+    for (auto &entry:groups) runs.push_back({std::move(entry.second)});
+  }
+  explicit Plan(const Recipe &r):recipe(r) {}
+};
+
+struct Walk : Writer {
+  const Schema &s;
+  Plan &plan;
+  const Recipe &recipe;
+  Walk(engine::Runtime &r,Arena &a,const Schema &s,Plan &p)
+      :Writer(r,a),s(s),plan(p),recipe(p.recipe) {}
+
+  void transfer(V j) {
+    auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
+    int k=0;
+    for (auto v:{s.role,s.field,s.weight}) {
+      auto ptr=create_external_ptr(buf,{at(j,3,k++)});
+      auto branch=create_if(create_cmp_eq(arg(1),i(0)));
+      {
+        auto yes=get_if_guard(branch,true);
+        write(v,j,create_cast(create_global_load(ptr),v->dt));
+      }
+      {
+        auto no=get_if_guard(branch,false);
+        create_global_store(ptr,create_cast(read(v,j),PrimitiveType::u64));
+      }
+    }
   }
 
   auto accumulator() {
@@ -261,201 +285,191 @@ struct Walk : Writer {
     create_local_store(v,get_float32(0));
     return v;
   }
-  // SNode operands in Taichi IR name a fixed leaf. Emit one case per
-  // distinct reachable tree, in reverse installation order. Every link
-  // goes to an older tree, so a descent visits any case at most once.
-  auto variable(V value) {
-    auto slot=create_local_var(PrimitiveType::i32);
-    create_local_store(slot,value);
-    return slot;
+  // Encode offsets as literal affine runs of the loop induction
+  // variable. Irregular ordinals use a select between arithmetic
+  // expressions. No data read or owner test supplies an address.
+  template<class F> V offset(const Run &run,V n,F value) {
+    auto x=[&](int k){return value(run.bodies[k]);};
+    V result=nullptr;
+    int count=int(run.bodies.size());
+    for (int k=0;k<count;) {
+      int stride=k+1<count ? x(k+1)-x(k) : 0;
+      int end=k+1;
+      while (end<count && x(end)-x(end-1)==stride) ++end;
+      auto part=stride ? plus(i(x(k)),mul(minus(n,i(k)),i(stride))) : i(x(k));
+      if (k) ++plan.pieces;
+      result=k ? create_select(create_cmp_ge(n,i(k)),part,result) : part;
+      k=end;
+    }
+    return result;
   }
-  template<class F> void descend(V j,F visit) {
-    auto tree=variable(i(s.id)),position=variable(j);
-    for (auto &entry:dependencies) {
-      auto schema=entry.second;
-      when(create_cmp_eq(create_local_load(tree),i(schema->id)),[&] {
-        auto pos=create_local_load(position);
-        create_local_store(tree,read(schema->tree,pos));
-        create_local_store(position,read(schema->row,pos));
-        visit(*schema,pos,tree);
-      });
+
+  // Coalesce consecutive rows of the same role from one fixed leaf.
+  // A separate pass emits just contributors after publishing the target.
+  template<class F> void edges(const Run &run,V n,bool contributing,F emit) {
+    auto &p=recipe.parts[run.bodies.front()];
+    auto logical=offset(run,n,[&](int j){return recipe.parts[j].begin;});
+    for (int k=p.begin;k<p.end;) {
+      int role=recipe.edges[k].role,field=recipe.edges[k].field;
+      if (contributing && role!=source) { ++k; continue; }
+      auto &site=plan.sites[k];
+      auto contiguous=[&](int d) {
+        for (int j:run.bodies) {
+          int pos=recipe.parts[j].begin+d;
+          if (plan.sites[pos].row!=plan.sites[pos-1].row+1) return false;
+        }
+        return true;
+      };
+      int end=k+1;
+      while (end<p.end && recipe.edges[end].role==role && recipe.edges[end].field==field &&
+             plan.sites[end].tree==site.tree && contiguous(end-p.begin)) ++end;
+      auto row=offset(run,n,[&](int j){return plan.sites[recipe.parts[j].begin+(k-p.begin)].row;});
+      auto one=[&](V d) {
+        emit(*site.tree,role,field,plus(row,d),plus(logical,plus(i(k-p.begin),d)));
+      };
+      if (end==k+1) one(i(0));
+      else loop(i(0),i(end-k),one);
+      ++(contributing ? plan.contributors : plan.operands);
+      k=end;
     }
   }
 
-  // Remove this layer's insertion ranks on the way down. The root
-  // owns all its own responses. No expanded operand map is uploaded.
-  std::array<V,3> operand(V j,V k,V sample) {
-    auto index=variable(minus(k,read(s.begin,j)));
-    auto role=variable(i(-1)),field=variable(i(-1));
-    auto weight=accumulator();
-    descend(j,[&](const Schema &node,V pos,auto tree) {
-      auto take=[&](V at) {
-        create_local_store(role,read(node.role,at));
-        create_local_store(field,read(node.field,at));
-        create_local_store(weight,f(read(node.weight,at)));
-        create_local_store(tree,i(-1));
-        when(sample,[&] {
-          auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
-          auto token=plus(get_uint64(Count(node.id)<<32),create_cast(at,PrimitiveType::u64));
-          create_global_store(create_external_ptr(buf,{k}),token);
-        });
-      };
-      auto requested=create_local_load(index);
-      auto branch=create_if(create_cmp_eq(pos,i(0)));
-      {
-        auto root=get_if_guard(branch,true);
-        take(requested);
-      }
-      {
-        auto nested=get_if_guard(branch,false);
-        loop(read(node.first,pos),read(node.last,pos),[&](V n) {
-          auto rank=read(node.rank,n);
-          when(create_cmp_lt(rank,requested),[&] {
-            create_local_store(index,minus(create_local_load(index),i(1)));
-          });
-          when(create_cmp_eq(rank,requested),[&]{take(n);});
-        });
-      }
+  // Audit the physical address and the actual uint64 load. A second
+  // token plane records the source-only reads, leaving holes elsewhere.
+  void record(V sample,const Schema &node,V row,V logical,V weight,bool contributing) {
+    when(sample,[&] {
+      auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
+      auto token=plus(get_uint64(Count(node.id)<<32),create_cast(row,PrimitiveType::u64));
+      int col=contributing ? 2 : 0;
+      create_global_store(create_external_ptr(buf,{at(logical,4,col)}),token);
+      create_global_store(create_external_ptr(buf,{at(logical,4,col+1)}),weight);
     });
-    return {create_local_load(role),create_local_load(field),create_local_load(weight)};
   }
 
-  void contribute(V base,V j) {
-    auto t=plus(base,j);
-    descend(j,[&](const Schema &node,V pos,auto) {
-      loop(read(node.from,pos),read(node.to,pos),[&](V n) {
-        auto edge=read(node.edge,n);
-        auto key=read(node.field,edge),w=f(read(node.weight,edge));
-        when(arg(4),[&]{create_atomic_add(create_global_ptr(a.hits,{key}),i(1));});
-        create_atomic_add(create_global_ptr(a.weight,{key}),w);
+  void body(const Run &run,V n,V base,V init,V sample) {
+    auto t=plus(base,offset(run,n,[](int j){return j;}));
+    auto parent=plus(base,offset(run,n,[&](int j){return recipe.parts[j].parent;}));
+    auto branch=create_if(init);
+    {
+      auto yes=get_if_guard(branch,true);
+      for (int axis=0;axis<3;++axis) write(a.trial[axis],t,read(a.x[axis],t));
+    }
+    {
+      auto no=get_if_guard(branch,false);
+      auto sum=std::array{accumulator(),accumulator(),accumulator()};
+      auto divisor=accumulator();
+      edges(run,n,false,[&](const Schema &node,int role,int field,V row,V logical) {
+        auto exact=read(node.weight,row),w=f(exact);
+        record(sample,node,row,logical,exact,false);
+        create_local_store(divisor,plus(create_local_load(divisor),w));
         for (int axis=0;axis<3;++axis) {
-          auto value=read(a.trial[axis],t);
-          create_atomic_add(create_global_ptr(a.moment[axis],{key}),mul(w,value));
+          auto x=read(a.x[axis],t);
+          auto delta=role==self ? read(a.change[axis],t) :
+                     minus(role==local ? read(a.mean[axis],parent) : read(a.centre[axis],i(field)),x);
+          create_local_store(sum[axis],plus(create_local_load(sum[axis]),mul(w,delta)));
         }
       });
-    });
-  }
-
-  void motion(V base,V j,V sample) {
-    auto t=plus(base,j),parent=plus(base,read(s.parent,j));
-    auto sum=std::array{accumulator(),accumulator(),accumulator()};
-    auto divisor=accumulator();
-    loop(read(s.begin,j),read(s.end,j),[&](V k) {
-      auto edge=operand(j,k,sample);
-      auto role=edge[0],field=edge[1],weight=edge[2];
-      create_local_store(divisor,plus(create_local_load(divisor),weight));
       for (int axis=0;axis<3;++axis) {
-        auto x=read(a.x[axis],t);
-        auto relative=accumulator();
-        when(create_cmp_eq(role,i(self)),[&] {
-          create_local_store(relative,read(a.change[axis],t));
-        });
-        when(create_cmp_eq(role,i(local)),[&] {
-          create_local_store(relative,minus(read(a.mean[axis],parent),x));
-        });
-        when(create_cmp_ge(role,i(source)),[&] {
-          create_local_store(relative,minus(read(a.centre[axis],field),x));
-        });
-        create_local_store(sum[axis],plus(create_local_load(sum[axis]),
-                                         mul(weight,create_local_load(relative))));
+        auto carry=run.bodies.front()
+            ? minus(read(a.trial[axis],parent),read(a.x[axis],parent)) : get_float32(0);
+        auto correction=create_div(create_local_load(sum[axis]),create_local_load(divisor));
+        auto raw=plus(read(a.x[axis],t),plus(correction,carry));
+        write(a.carry[axis],t,carry);
+        write(a.target[axis],t,raw);
+        write(a.trial[axis],t,field::detail::publish_retained_float(*this,raw));
       }
-    });
-    for (int axis=0;axis<3;++axis) {
-      auto d=minus(read(a.trial[axis],parent),read(a.x[axis],parent));
-      auto carry=create_select(create_cmp_eq(j,i(0)),get_float32(0),d);
-      auto correction=create_div(create_local_load(sum[axis]),create_local_load(divisor));
-      auto raw=plus(read(a.x[axis],t),plus(correction,carry));
-      write(a.carry[axis],t,carry);
-      write(a.target[axis],t,raw);
-      write(a.trial[axis],t,field::detail::publish_retained_float(*this,raw));
     }
-  }
-  // The first operand of a fully exposed definition is its whole
-  // definition share. Use that original weight for local means too.
-  V mass(V j) {
-    auto result=accumulator();
-    descend(j,[&](const Schema &node,V pos,auto) {
-      when(create_cmp_eq(pos,i(0)),[&] {
-        create_local_store(result,f(read(node.weight,i(0))));
-      });
+    edges(run,n,true,[&](const Schema &node,int,int field,V row,V logical) {
+      auto exact=read(node.weight,row),w=f(exact),key=i(field);
+      record(sample,node,row,logical,exact,true);
+      when(arg(4),[&]{create_atomic_add(create_global_ptr(a.hits,{key}),i(1));});
+      create_atomic_add(create_global_ptr(a.weight,{key}),w);
+      for (int axis=0;axis<3;++axis)
+        create_atomic_add(create_global_ptr(a.moment[axis],{key}),mul(w,read(a.trial[axis],t)));
     });
-    return create_local_load(result);
   }
 
-  // Consecutive breadth-first offsets delimit the ordinal run. The
-  // last position is always a leaf. Share one descent per child across
-  // XYZ and both relative means before publishing any new pose.
-  void local_packet(V base,V j,V init) {
-    auto first=read(s.start,j),end=read(s.start,plus(j,i(1)));
-    when(create_cmp_lt(first,end),[&] {
-      auto t=plus(base,j),total=mass(j);
-      auto coordinates=[&](V child) {
-        std::array<V,9> values;
-        for (int axis=0;axis<3;++axis) {
-          auto at=plus(base,child);
-          auto trial=read(a.trial[axis],at);
-          values[axis]=trial;
-          values[axis+3]=minus(read(a.x[axis],at),read(a.x[axis],t));
-          values[axis+6]=minus(trial,read(a.trial[axis],t));
-        }
-        return values;
-      };
-      auto anchor=coordinates(first);
-      std::array<AllocaStmt *,9> sums;
-      for (auto &sum:sums) sum=accumulator();
-      loop(first,end,[&](V child) {
-        auto w=mass(child);
+  // Each local link carries that child's entire mass in this exposure.
+  // The organizer owns those links in ordinal order. Other insertions
+  // can interrupt a contiguous run, so split it during generation.
+  void local_packet(const Run &run,V n,V base,V init) {
+    auto &p=recipe.parts[run.bodies.front()];
+    auto t=plus(base,offset(run,n,[](int j){return j;}));
+    auto first=offset(run,n,[&](int j){return recipe.parts[j].start;});
+    auto root=plan.sites[p.begin];
+    require(root.row==0 && recipe.edges[p.begin].weight==p.mass,"organizer root");
+    auto total=f(read(root.tree->weight,i(0)));
+    auto coordinates=[&](V child) {
+      std::array<V,9> values;
+      for (int axis=0;axis<3;++axis) {
+        auto at=plus(base,child);
+        auto trial=read(a.trial[axis],at);
+        values[axis]=trial;
+        values[axis+3]=minus(read(a.x[axis],at),read(a.x[axis],t));
+        values[axis+6]=minus(trial,read(a.trial[axis],t));
+      }
+      return values;
+    };
+    auto anchor=coordinates(first);
+    std::array<AllocaStmt *,9> sums;
+    for (auto &sum:sums) sum=accumulator();
+    auto link=[&](int k) {
+      auto site=plan.sites[plan.local_edge[p.start+k]];
+      for (int j:run.bodies) {
+        auto &other=plan.sites[plan.local_edge[recipe.parts[j].start+k]];
+        require(other.tree==root.tree && other.row==site.row,"child mass owner");
+      }
+      return site.row;
+    };
+    for (int k=0;k<p.width;) {
+      int start=link(k),end=k+1;
+      while (end<p.width && link(end)==start+end-k) ++end;
+      ++plan.means;
+      loop(i(k),i(end),[&](V index) {
+        auto child=plus(first,index);
+        auto w=f(read(root.tree->weight,plus(i(start-k),index)));
         auto values=coordinates(child);
         for (int n=0;n<9;++n)
           create_local_store(sums[n],plus(create_local_load(sums[n]),
                                           mul(w,minus(values[n],anchor[n]))));
       });
-      auto mean=[&](int n) {
-        return plus(anchor[n],create_div(create_local_load(sums[n]),total));
-      };
-      for (int axis=0;axis<3;++axis) {
-        write(a.mean[axis],t,mean(axis));
-        when(create_cmp_eq(init,i(0)),[&] {
-          write(a.change[axis],t,minus(mean(axis+6),mean(axis+3)));
-        });
-      }
-    });
+      k=end;
+    }
+    auto mean=[&](int n) {
+      return plus(anchor[n],create_div(create_local_load(sums[n]),total));
+    };
+    for (int axis=0;axis<3;++axis) {
+      write(a.mean[axis],t,mean(axis));
+      when(create_cmp_eq(init,i(0)),[&] {
+        write(a.change[axis],t,minus(mean(axis+6),mean(axis+3)));
+      });
+    }
   }
 
-  // One worker owns a complete occurrence. Every shared centre remains
-  // readable until all walks finish. Only source rows enter the reducer.
-  void advance(V base,int parts,V sample) {
+  void advance(V base,V sample) {
     auto init=create_cmp_eq(arg(1),i(2));
-    loop(i(0),i(parts),[&](V j) {
-      auto branch=create_if(init);
-      {
-        auto yes=get_if_guard(branch,true);
-        auto t=plus(base,j);
-        for (int axis=0;axis<3;++axis) write(a.trial[axis],t,read(a.x[axis],t));
-      }
-      {
-        auto no=get_if_guard(branch,false);
-        motion(base,j,sample);
-      }
-    });
-    if (parts>1) loop(i(0),i(parts-1),[&](V j){local_packet(base,j,init);});
-    loop(i(0),i(parts),[&](V j) {
-      contribute(base,j);
+    for (auto &run:plan.runs)
+      loop(i(0),i(int(run.bodies.size())),[&](V n){body(run,n,base,init,sample);});
+    for (auto &run:plan.runs) if (recipe.parts[run.bodies.front()].width)
+      loop(i(0),i(int(run.bodies.size())),[&](V n){local_packet(run,n,base,init);});
+    loop(i(0),i(recipe.size()),[&](V j) {
       auto t=plus(base,j);
       for (int axis=0;axis<3;++axis) write(a.x[axis],t,read(a.trial[axis],t));
     });
   }
-  Code compile(int pin,int parts,int edges,int sources) {
+  Code compile(int pin) {
     loop(arg(2),arg(3),[&](V k) {
       auto branch=create_if(create_cmp_lt(arg(1),i(2)));
       {
         auto yes=get_if_guard(branch,true);
-        transfer(k,parts,edges,sources);
+        transfer(k);
       }
       {
         auto no=get_if_guard(branch,false);
-        auto sample=create_logical_and(arg(4),create_cmp_eq(k,arg(2)));
-        advance(read(a.base,read(a.members,k)),parts,sample);
+        // Initialization counts sources but its buffer is edit staging.
+        // Only a checked advance binds a full operand trace at argument 0.
+        auto sample=create_logical_and(create_cmp_eq(arg(1),i(trace_mode)),create_cmp_eq(k,arg(2)));
+        advance(read(a.base,read(a.members,k)),sample);
       }
     });
     return build("compose_walk_"+std::to_string(pin),
@@ -476,12 +490,26 @@ struct Definition {
   // It is never supplied to a walk. The native trace writes one copy.
   std::vector<Count> expected;
 
+  std::vector<Binding> bindings;
+  std::vector<int> ranks;
+
+  // Resolve the insertion chain once, independently of the expected
+  // trace. The emitted kernel has neither a tree selector nor ranks.
+  Site resolve_site(const std::vector<std::unique_ptr<Definition>> &defs,int j,int rank) const {
+    auto &b=bindings[j];
+    auto begin=ranks.begin()+b.first,end=ranks.begin()+b.last;
+    auto it=std::lower_bound(begin,end,rank);
+    if (it!=end && *it==rank) return {schema.get(),int(it-ranks.begin())};
+    require(b.child>=0,"missing operand");
+    return defs[b.child]->resolve_site(defs,b.row,rank-int(it-begin));
+  }
+
   Patch difference(const std::vector<std::unique_ptr<Definition>> &defs,int id) {
     Patch patch;
     std::vector<int> branch(recipe.size()),next(children.size());
     for (int j=0;j<recipe.size();++j) {
       auto &p=recipe.parts[j];
-      BindingRow b{0,0,int(patch.additions.size()),0,int(patch.sources.size()),0};
+      Binding b{-1,0,int(ranks.size()),0};
       const Definition *inner=nullptr;
       int k=0,end=0;
       if (j) {
@@ -489,7 +517,7 @@ struct Definition {
         // ordinal has that constituent's original breadth-first order.
         int ordinal=branch[j]=p.parent ? branch[p.parent] : j-1;
         inner=defs.at(children.at(ordinal)).get();
-        b.tree=inner->schema->id;
+        b.child=children[ordinal];
         b.row=next[ordinal]++;
         auto &part=inner->recipe.parts.at(b.row);
         require(part.mass==p.mass && part.width==p.width,"wrong constituent binding");
@@ -507,13 +535,13 @@ struct Definition {
         }
         int slot=int(patch.additions.size());
         expected.push_back((Count(id)<<32)+slot);
-        if (edge.role==source) patch.sources.push_back(slot);
-        patch.additions.push_back({n-p.begin,edge});
+        if (edge.role==source) ++patch.sources;
+        ranks.push_back(n-p.begin);
+        patch.additions.push_back(edge);
       }
       require(k==end,"parent removed or reordered inherited responses");
       b.last=int(patch.additions.size());
-      b.to=int(patch.sources.size());
-      patch.bindings.push_back(b);
+      bindings.push_back(b);
     }
     for (int n=0;n<int(children.size());++n)
       require(next[n]==defs[children[n]]->recipe.size(),"missing constituent position");
@@ -554,13 +582,21 @@ struct Definition {
 
   void trace(engine::Runtime &r,int first,int end,
              const std::vector<std::unique_ptr<Definition>> &defs) {
-    std::vector<Count> actual(expected.size(),UINT64_MAX);
-    Ndarray buffer(&r.program(),PrimitiveType::u64,{int(actual.size())});
-    auto bytes=actual.size()*sizeof(Count);
-    engine::upload(buffer,actual.data(),bytes);
-    call(r,buffer,3,first,end,true);
+    std::vector<Count> audit(4*expected.size(),UINT64_MAX);
+    Ndarray buffer(&r.program(),PrimitiveType::u64,{int(audit.size())});
+    auto bytes=audit.size()*sizeof(Count);
+    engine::upload(buffer,audit.data(),bytes);
+    call(r,buffer,trace_mode,first,end,true);
     r.synchronize();
-    engine::readback(buffer,actual.data(),bytes);
+    engine::readback(buffer,audit.data(),bytes);
+    std::vector<Count> actual(expected.size());
+    for (std::size_t k=0;k<actual.size();++k) {
+      auto &e=recipe.edges[k];
+      actual[k]=audit[4*k];
+      require(audit[4*k+1]==e.weight &&
+              audit[4*k+2]==(e.role==source ? expected[k] : UINT64_MAX) &&
+              audit[4*k+3]==(e.role==source ? e.weight : UINT64_MAX),"wrong native share or contributor");
+    }
     require(actual==expected,"wrong native operand provenance");
     check_paths(actual,defs);
     if (!standalone.empty()) return;
@@ -571,6 +607,12 @@ struct Definition {
     for (auto &[tree,count]:reads) std::cout<<tree<<"/"<<count<<",";
     std::cout<<" tokens=";
     for (auto value:actual) std::cout<<(value>>32)<<"/"<<std::uint32_t(value)<<",";
+    std::cout<<"\nloads tree="<<schema->id<<" sources="<<recipe.sources<<" tokens=";
+    for (std::size_t k=0;k<actual.size();++k) {
+      auto value=audit[4*k+2];
+      if (value!=UINT64_MAX)
+        std::cout<<k<<"/"<<(value>>32)<<"/"<<std::uint32_t(value)<<"/"<<audit[4*k+3]<<",";
+    }
     std::cout<<std::endl;
   }
 
@@ -594,20 +636,13 @@ struct Definition {
   void install(engine::Runtime &r,const Patch &patch) {
     std::vector<Count> words;
     auto push=[&](int v){words.push_back(Count(v));};
-    for (int j=0;j<recipe.size();++j) {
-      auto &p=recipe.parts[j];
-      auto &b=patch.bindings[j];
-      push(p.parent); push(p.start); push(p.begin); push(p.end);
-      push(b.tree); push(b.row); push(b.first); push(b.last); push(b.from); push(b.to);
+    for (auto &e:patch.additions) {
+      push(e.role); push(e.field); words.push_back(e.weight);
     }
-    for (auto &op:patch.additions) {
-      push(op.rank); push(op.value.role); push(op.value.field); words.push_back(op.value.weight);
-    }
-    for (int edge:patch.sources) push(edge);
     Ndarray buffer(&r.program(),PrimitiveType::u64,{int(words.size())});
     auto bytes=words.size()*sizeof(Count);
     engine::upload(buffer,words.data(),bytes);
-    int n=std::max(recipe.size(),int(patch.additions.size()));
+    int n=int(patch.additions.size());
     call(r,buffer,0,0,n,false);
     r.synchronize();
     std::vector<Count> actual(words.size());
@@ -727,17 +762,12 @@ struct StudyOwner {
     d->children=children;
     auto &tree=d->tree;
     Patch patch;
-    Dependencies dependencies;
+    Plan plan(d->recipe);
+    std::set<int> dependencies;
     // No tree is retired within a study. Check the actual ID below.
     int id=program->get_snode_tree_size();
     double route=milliseconds([&] {
       patch=d->difference(defs,id);
-      auto add=[&](auto &&visit,int child) -> void {
-        auto &dep=*defs.at(child);
-        if (dependencies.emplace(dep.schema->id,dep.schema.get()).second)
-          for (int k:dep.children) visit(visit,k);
-      };
-      for (int k:children) add(add,k);
     });
     tree.program=program;
     auto prior=events();
@@ -749,16 +779,28 @@ struct StudyOwner {
     });
     require(tree.node->id()==id,"unexpected tree allocation order");
     d->schema->id=id;
-    dependencies.emplace(id,d->schema.get());
+    route+=milliseconds([&] {
+      for (int j=0;j<d->recipe.size();++j) {
+        auto &p=d->recipe.parts[j];
+        for (int k=p.begin;k<p.end;++k) {
+          auto site=d->resolve_site(defs,j,k-p.begin);
+          plan.sites.push_back(site);
+          dependencies.insert(site.tree->id);
+        }
+      }
+      plan.schedule();
+    });
     auto before=events();
     require(r.issued_snode_ids()==issued+Schema::nodes && before.layouts==prior.layouts+1 &&
             before.compile==prior.compile,"unexpected tree or compilation");
     double build=milliseconds([&] {
-      d->walk=Walk(r,a,*d->schema,dependencies).compile(
-          n,d->recipe.size(),int(patch.additions.size()),int(patch.sources.size()));
+      d->walk=Walk(r,a,*d->schema,plan).compile(n);
       d->data=Access::code(d->walk);
     });
     auto compiled=events();
+    std::ostringstream encoded;
+    require(d->data->dump(encoded)==CompiledKernelData::Err::kNoError && encoded.good(),
+            "compiled traversal size");
     bool loaded=d->data->get_handle().has_value();
     double install=milliseconds([&]{d->install(r,patch);});
     auto ready=events();
@@ -767,7 +809,10 @@ struct StudyOwner {
             "new definition build/registration");
     std::cout<<"define pin="<<n<<" children="<<children.size()<<" parts="<<d->recipe.size()
              <<" rows="<<d->recipe.edges.size()<<" sources="<<d->recipe.sources
-             <<" owned="<<patch.additions.size()<<" own_sources="<<patch.sources.size()
+             <<" owned="<<patch.additions.size()<<" own_sources="<<patch.sources
+             <<" runs="<<plan.runs.size()<<" motion_sites="<<plan.operands
+             <<" source_sites="<<plan.contributors<<" mean_runs="<<plan.means
+             <<" pieces="<<plan.pieces<<" code_bytes="<<encoded.tellp()
              <<" dependencies="<<dependencies.size()-1<<" route_ms="<<route<<" tree="<<tree.node->id()
              <<" bytes="<<tree.node->root()->cell_size_bytes<<" ids="<<r.issued_snode_ids()
              <<" handle="<<d->handle<<" lazy="<<(!loaded)<<" compile="<<ready.compile
