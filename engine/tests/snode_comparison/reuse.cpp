@@ -268,8 +268,8 @@ SNode *place(SNode &p,DataType t=PrimitiveType::f32) {
 Triple triple(SNode &p) { return {place(p),place(p),place(p)}; }
 constexpr int max_definitions=3;
 constexpr int max_fields=max_definitions+2; // unit, optional membership, parent pins
-// Each pointer child is the actual occurrence storage for one pin.
-// The disjoint ranges are only for diagnostic readback.
+// A pointer owns the mutable occurrence, including all constituent slots.
+// The partitioned layout is retained for the #601 cost comparison only.
 struct Cells {
   SNode &lanes,&bodies;
   int base,limit;
@@ -285,8 +285,6 @@ struct Cells {
        change(triple(lanes)),next(triple(lanes)),delta(triple(lanes)) {}
 };
 struct Layout {
-  // Maximum simultaneous copies of A, B and C in these studies.
-  static constexpr int a=8,b=3,c=4,slots=a+b+c;
   std::vector<Cells> cells;
   static std::vector<Cells> branches(SNode &r,int parts,const std::vector<int> &limits) {
     std::vector<Cells> out;
@@ -301,13 +299,25 @@ struct Layout {
   SNode &shared;
   SNode *touched,*wake,*mass,*weight;
   Triple centre,moment;
-  Layout(SNode &r,int parts,const std::vector<int> &limits={a,b,c})
-      :cells(branches(r,parts,limits)),shared(r.dense(Axis(0),int(limits.size())+2)),
+  SNode *kind{},*members{};
+  SNode *examined{},*visits{},*reads{};
+  Layout(SNode &r,int parts,const std::vector<int> &limits,int pins=0,bool measure=false)
+      :cells(branches(r,parts,limits)),shared(r.dense(Axis(0),(pins ? pins : int(limits.size()))+2)),
        touched(place(shared,PrimitiveType::i32)),wake(place(shared,PrimitiveType::i32)),
-       mass(place(shared)),weight(place(shared)),centre(triple(shared)),moment(triple(shared)) {}
+       mass(place(shared)),weight(place(shared)),centre(triple(shared)),moment(triple(shared)) {
+    if (!pins) return;
+    require(cells.size()==1,"expected one occurrence pool");
+    kind=place(cells.front().lanes,PrimitiveType::i32);
+    members=place(r.dense(Axis(0),limits.front()),PrimitiveType::i32);
+    if (measure) {
+      examined=place(shared,PrimitiveType::i32);
+      visits=place(shared,PrimitiveType::i32);
+      reads=place(shared,PrimitiveType::i32);
+    }
+  }
 };
 
-enum class Traversal { Direct,Adaptive,Single };
+enum class Traversal { Direct,Adaptive,Single,Members };
 
 struct Emit : IRBuilder {
   engine::Runtime &r;
@@ -323,12 +333,6 @@ struct Emit : IRBuilder {
   V real(V a) { return create_cast(a,PrimitiveType::f32); }
   V any(Vec a) { return either(nz(a[0]),either(nz(a[1]),nz(a[2]))); }
 
-  template<class F> void mutate(F operation) {
-    for (int n=0;n<max_definitions;++n) {
-      auto selected=get_if_guard(create_if(create_cmp_eq(arg(1),get_int32(n))),true);
-      operation(s.cells[n],arg(0));
-    }
-  }
   void touch(V group,V width,V common) {
     write(s.touched,{group},get_int32(2));
     auto shared=get_if_guard(create_if(width),true);
@@ -338,50 +342,57 @@ struct Emit : IRBuilder {
   }
   void admit() {
     touch(create_add(arg(1),arg(5)),arg(3),arg(5));
-    mutate([&](Cells &l,V i) {
-      write(l.id,{i},create_arg_load({2},PrimitiveType::u64,false,0));
-      bit(l.open,{i},create_cmp_ne(arg(3),get_int32(0)));
-      auto input=create_ndarray_arg_load({4},PrimitiveType::f32,1,0);
-      for (int a=0;a<3;++a) write(l.change[a],{i},get_float32(0));
-      auto loop=create_range_for(get_int32(0),create_add(arg(3),get_int32(1)),false,r.cpu_threads());
-      auto scope=get_loop_guard(loop);
-      auto j=get_loop_index(loop);
-      for (int a=0;a<3;++a) {
-        auto at=create_add(create_mul(j,get_int32(3)),get_int32(a));
-        write(l.x[a],{i,j},create_global_load(create_external_ptr(input,{at})));
-      }
-    });
+    auto &l=s.cells.front();
+    auto i=arg(0);
+    write(s.kind,{i},arg(1));
+    write(l.id,{i},create_arg_load({2},PrimitiveType::u64,false,0));
+    bit(l.open,{i},create_cmp_ne(arg(3),get_int32(0)));
+    auto input=create_ndarray_arg_load({4},PrimitiveType::f32,1,0);
+    for (int a=0;a<3;++a) write(l.change[a],{i},get_float32(0));
+    auto loop=create_range_for(get_int32(0),create_add(arg(3),get_int32(1)),false,r.cpu_threads());
+    auto scope=get_loop_guard(loop);
+    auto j=get_loop_index(loop);
+    for (int a=0;a<3;++a) {
+      auto at=create_add(create_mul(j,get_int32(3)),get_int32(a));
+      write(l.x[a],{i,j},create_global_load(create_external_ptr(input,{at})));
+    }
   }
   void retire() {
     touch(create_add(arg(1),arg(3)),arg(2),arg(3));
-    mutate([&](Cells &l,V i) {
-      auto ptr=create_global_ptr(&l.lanes,{i});
-      ptr->is_cell_access=true;
-      insert(Stmt::make_typed<SNodeOpStmt>(SNodeOpType::deactivate,&l.lanes,ptr));
-    });
+    auto &l=s.cells.front();
+    auto i=arg(0);
+    auto ptr=create_global_ptr(&l.lanes,{i});
+    ptr->is_cell_access=true;
+    insert(Stmt::make_typed<SNodeOpStmt>(SNodeOpType::deactivate,&l.lanes,ptr));
   }
   void expose() {
     touch(create_add(arg(1),arg(3)),arg(2),arg(3));
-    mutate([&](Cells &l,V i) {
-      auto show=arg(4);
-      write(l.open,{i},show);
-      for (int a=0;a<3;++a) write(l.change[a],{i},get_float32(0));
-      auto loop=create_range_for(get_int32(1),create_add(arg(2),get_int32(1)),false,r.cpu_threads());
-      auto scope=get_loop_guard(loop);
-      auto j=get_loop_index(loop);
-      for (int a=0;a<3;++a) {
-        auto p=read(l.x[a],{i,get_int32(0)}),x=read(l.x[a],{i,j});
-        auto offset=read(l.offset[a],{i,j});
-        write(l.offset[a],{i,j},create_select(show,offset,create_sub(x,p)));
-        write(l.x[a],{i,j},create_select(show,create_add(p,offset),x));
-      }
-    });
+    auto &l=s.cells.front();
+    auto i=arg(0);
+    auto show=arg(4);
+    write(l.open,{i},show);
+    for (int a=0;a<3;++a) write(l.change[a],{i},get_float32(0));
+    auto loop=create_range_for(get_int32(1),create_add(arg(2),get_int32(1)),false,r.cpu_threads());
+    auto scope=get_loop_guard(loop);
+    auto j=get_loop_index(loop);
+    for (int a=0;a<3;++a) {
+      auto p=read(l.x[a],{i,get_int32(0)}),x=read(l.x[a],{i,j});
+      auto offset=read(l.offset[a],{i,j});
+      write(l.offset[a],{i,j},create_select(show,offset,create_sub(x,p)));
+      write(l.x[a],{i,j},create_select(show,create_add(p,offset),x));
+    }
   }
 
   // A flat root pointer has a known coordinate domain. Test native
   // activity before any payload access, including in the observer.
   template<class F>
   void each(Cells &l,Traversal method,F body) {
+    if (method==Traversal::Members) {
+      auto loop=create_range_for(arg(9),arg(10),false,r.cpu_threads());
+      auto scope=get_loop_guard(loop);
+      body(read(s.members,{get_loop_index(loop)}));
+      return;
+    }
     if (method!=Traversal::Direct) {
       auto loop=create_struct_for(&l.lanes,false,r.cpu_threads(),method==Traversal::Single ? 1 : 0);
       auto scope=get_loop_guard(loop);
@@ -396,6 +407,23 @@ struct Emit : IRBuilder {
     auto present=insert(Stmt::make_typed<SNodeOpStmt>(SNodeOpType::is_active,&l.lanes,ptr));
     auto active=get_if_guard(create_if(present),true);
     body(i);
+  }
+
+  // Once per changed roster. Atomics assign disjoint destinations in
+  // each definition's interval. No occurrence payload is moved.
+  void compact() {
+    auto &l=s.cells.front();
+    auto cursor=create_ndarray_arg_load({0},PrimitiveType::i32,1,0);
+    auto loop=create_range_for(get_int32(0),arg(1),false,r.cpu_threads());
+    auto scope=get_loop_guard(loop);
+    auto i=get_loop_index(loop);
+    auto ptr=create_global_ptr(&l.lanes,{i});
+    ptr->is_cell_access=true;
+    auto present=insert(Stmt::make_typed<SNodeOpStmt>(SNodeOpType::is_active,&l.lanes,ptr));
+    auto active=get_if_guard(create_if(present),true);
+    auto pin=read(s.kind,{i});
+    auto at=create_atomic_add(create_external_ptr(cursor,{pin}),get_int32(1));
+    write(s.members,{at},i);
   }
 
   // One specialization per parent pin. Each repeated child is one
@@ -525,7 +553,13 @@ struct Emit : IRBuilder {
     auto count=[&](V at) {
       return create_atomic_add(create_external_ptr(trace,{at}),get_int32(1));
     };
+    auto count_work=[&](SNode *counter,V field) {
+      if (!counter) return;
+      auto enabled=get_if_guard(create_if(arg(4)),true);
+      create_atomic_add(create_global_ptr(counter,{field}),get_int32(1));
+    };
     auto parent=arg(2);
+    count_work(s.examined,parent);
     if (trace) {
       count(create_add(get_int32(max_fields*stride),parent));
       auto coordinate=create_add(i,get_int32(l.base));
@@ -535,6 +569,7 @@ struct Emit : IRBuilder {
     }
     auto packet=[&](V f,bool shared) {
       auto dirty=get_if_guard(create_if(either(arg(1),flag(s.touched,{f}))),true);
+      count_work(s.visits,f);
       auto base=create_mul(f,get_int32(stride));
       auto put=[&](V pos,V value) {
         create_global_store(create_external_ptr(trace,{create_add(base,pos)}),value);
@@ -554,6 +589,7 @@ struct Emit : IRBuilder {
         put(create_add(start,get_int32(1)),j);
         put(create_add(start,get_int32(2)),exact);
       }
+      count_work(s.reads,f);
       auto weight=real(exact);
       create_atomic_add(create_global_ptr(s.weight,{f}),weight);
       for (int a=0;a<3;++a) {
@@ -653,7 +689,40 @@ struct Emit : IRBuilder {
   static int stride(int parts) { return 8+14*(parts+1); }
 };
 
-struct Claim { Count entry,version; int lane,program,cell; bool open; };
+// Shared, edit-time membership. The host supplies only range sizes.
+// The native scan takes its pin from each active occurrence. A change
+// of exposure within the same occurrence preserves its membership.
+struct Directory {
+  Code compact;
+  std::vector<int> count,start;
+  Ndarray cursor;
+  int high{};
+  bool dirty{};
+  Directory(engine::Runtime &r,int pins)
+      :count(pins),start(pins+1),cursor(&r.program(),PrimitiveType::i32,{pins}) {}
+  void changed(int pin,int address,int delta) {
+    count.at(pin)+=delta;
+    high=std::max(high,address+1);
+    dirty=true;
+  }
+  void refresh(engine::Runtime &r) {
+    if (!dirty) return;
+    int pins=int(count.size());
+    for (int n=0;n<pins;++n) start[n+1]=start[n]+count[n];
+    engine::upload(cursor,start.data(),pins*sizeof(int));
+    auto ctx=compact.make_context();
+    ctx.set_arg_ndarray({0},cursor);
+    ctx.set_arg_int({1},high);
+    compact.launch(ctx);
+    r.synchronize();
+    std::vector<int> ends(pins);
+    engine::readback(cursor,ends.data(),pins*sizeof(int));
+    require(std::equal(ends.begin(),ends.end(),start.begin()+1),"membership count mismatch");
+    dirty=false;
+  }
+};
+
+struct Claim { Count entry,version; int lane,program; bool open; };
 
 struct Owner {
   engine::Runtime &runtime;
@@ -661,6 +730,7 @@ struct Owner {
   int capacity,parts;
   bool dump;
   Code admit,release,expose,finish,reader;
+  Directory directory;
   std::vector<Claim> claims;
   std::vector<int> trace; // diagnostics only
   int visits(int f) const { return trace.at(f*Emit::trace_size(capacity,parts)); }
@@ -673,9 +743,9 @@ struct Owner {
   int iterations(int n) const {
     return trace.at(max_fields*Emit::trace_size(capacity,parts)+common()+n);
   }
-  int coordinate(Claim h) const { return layout.cells.at(h.program).base+h.cell; }
+  int coordinate(Claim h) const { return h.lane; }
   int worker(Claim h) const {
-    return trace.at(trace.size()-Layout::slots+coordinate(h))-1;
+    return trace.at(trace.size()-capacity+coordinate(h))-1;
   }
   Count serial{};
   int builds{};
@@ -683,7 +753,7 @@ struct Owner {
   struct Definition : Binding {
     Code walk;
     const CompiledKernelData *data;
-    int handle{-1},live{};
+    int handle{-1};
     int scale{1};
     std::array<int,3> origin{};
   };
@@ -713,12 +783,14 @@ struct Owner {
   }
 
   Owner(engine::Runtime &r,Layout &l,int capacity,int parts,bool dump)
-      :runtime(r),layout(l),capacity(capacity),parts(parts),dump(dump) {
+      :runtime(r),layout(l),capacity(capacity),parts(parts),dump(dump),directory(r,max_definitions) {
     claims.reserve(capacity);
-    trace.resize(max_fields*(1+Emit::trace_size(capacity,parts))+Layout::slots);
+    trace.resize(max_fields*(1+Emit::trace_size(capacity,parts))+capacity);
     definitions.reserve(max_definitions);
     auto integer=Param::scalar(PrimitiveType::i32);
-    Emit a(r,l),b(r,l),c(r,l),d(r,l),f(r,l);
+    Emit a(r,l),b(r,l),c(r,l),d(r,l),f(r,l),index(r,l);
+    index.compact();
+    directory.compact=compile(index,"reuse_compact",{Param::array(PrimitiveType::i32),integer});
     a.admit();
     admit=compile(a,"reuse_init",{integer,integer,Param::scalar(PrimitiveType::u64),integer,
                                   Param::array(PrimitiveType::f32),integer});
@@ -745,11 +817,11 @@ struct Owner {
     int n=int(definitions.size());
     if (n==max_definitions) return -1;
     Emit ir(runtime,layout);
-    ir.walk(layout.cells[n],pin.width,pin.member.has_value(),capacity,parts);
+    ir.walk(layout.cells.front(),pin.width,pin.member.has_value(),capacity,parts,Traversal::Members);
     auto integer=Param::scalar(PrimitiveType::i32);
     auto name="reuse_walk_"+std::string(1,char('A'+n));
     auto k=compile(ir,name,{integer,integer,integer,integer,Param::array(PrimitiveType::i32),
-                            integer,integer,integer,integer});
+                            integer,integer,integer,integer,integer,integer});
     auto *data=Access::code(k);
     definitions.push_back({pin,std::move(k),data});
     return n;
@@ -792,9 +864,8 @@ struct Owner {
     int n=program(*pin);
     if (n<0) return false;
     auto &def=definitions[n];
-    if (def.live==layout.cells[n].limit) return false;
     auto ctx=admit.make_context();
-    ctx.set_arg_int({0},def.live);
+    ctx.set_arg_int({0},lane);
     ctx.set_arg_int({1},n);
     ctx.set_arg_uint({2},use.entry);
     ctx.set_arg_int({3},def.width);
@@ -802,37 +873,38 @@ struct Owner {
     ctx.set_arg_int({5},common());
     admit.launch(ctx);
     runtime.synchronize();
-    claims.push_back({use.entry,++serial,lane,n,def.live++,def.width!=0});
+    directory.changed(n,lane,1);
+    claims.push_back({use.entry,++serial,lane,n,def.width!=0});
     return true;
   }
   bool current(Claim ticket) const {
     for (auto &h:claims) if (h.lane==ticket.lane)
-      return h.entry==ticket.entry && h.version==ticket.version && h.program==ticket.program && h.cell==ticket.cell;
+      return h.entry==ticket.entry && h.version==ticket.version && h.program==ticket.program;
     return false;
   }
   bool edit(Claim h,bool open) {
     if (!current(h) || !definitions[h.program].width) return false;
     auto it=std::find_if(claims.begin(),claims.end(),[&](Claim c){return c.lane==h.lane;});
     if (it->open==open) return false;
-    launch(expose,{h.cell,h.program,definitions[h.program].width,common(),open});
+    launch(expose,{h.lane,h.program,definitions[h.program].width,common(),open});
     it->open=open;
     return true;
   }
   void pop() {
     auto h=claims.back();
     auto &def=definitions.at(h.program);
-    require(h.cell==def.live-1,"release outside definition tail");
-    launch(release,{h.cell,h.program,def.width,common()});
-    --def.live;
+    launch(release,{h.lane,h.program,def.width,common()});
+    directory.changed(h.program,h.lane,-1);
     claims.pop_back();
   }
   void step(bool all,bool initialize) {
+    directory.refresh(runtime);
     std::fill(trace.begin(),trace.end(),0);
     std::unique_ptr<Ndarray> diagnostic;
     for (int phase:{0,1,2}) {
       for (int n=0;n<int(definitions.size());++n) {
         auto &def=definitions[n];
-        if (!def.live) continue;
+        if (!directory.count[n]) continue;
         require(Access::code(def.walk)==def.data && def.scale>0,"traversal identity or scale");
         auto ctx=def.walk.make_context();
         ctx.set_arg_int({0},initialize);
@@ -843,6 +915,8 @@ struct Owner {
         else diagnostic=bind(ctx,4,PrimitiveType::i32,trace);
         ctx.set_arg_int({5},def.scale);
         for (int a=0;a<3;++a) ctx.set_arg_int({6+a},def.origin[a]);
+        ctx.set_arg_int({9},directory.start[n]);
+        ctx.set_arg_int({10},directory.start[n+1]);
         def.walk.launch(ctx);
         runtime.synchronize();
         auto &registration=def.data->get_handle();
@@ -854,12 +928,12 @@ struct Owner {
     }
     if (diagnostic) engine::readback(*diagnostic,trace.data(),trace.size()*sizeof(int));
     for (int n=0;n<int(definitions.size());++n)
-      require(iterations(n)==definitions[n].live,"native traversal population");
+      require(iterations(n)==directory.count[n],"native traversal population");
   }
 
   State observe() {
-    std::vector<Count> tags(Layout::slots);
-    std::vector<float> out(4*max_fields+Emit::stride(parts)*Layout::slots);
+    std::vector<Count> tags(capacity);
+    std::vector<float> out(4*max_fields+Emit::stride(parts)*capacity);
     auto ctx=reader.make_context();
     auto output=bind(ctx,0,PrimitiveType::f32,out);
     auto entries=bind(ctx,1,PrimitiveType::u64,tags);
@@ -1034,7 +1108,7 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
   tree.program=&runtime.program();
   constexpr int capacity=12,parts=2;
   auto root=std::make_unique<SNode>(0,SNodeType::root);
-  Layout l(*root,parts);
+  Layout l(*root,parts,{capacity},max_definitions);
   tree.node=tree.program->add_snode_tree(std::move(root),false);
   Owner owner(runtime,l,capacity,parts,dump);
   engine::SNodeTreeOwner::Drain drain(tree);
@@ -1045,15 +1119,17 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
   std::cout<<"bytes owner="<<sizeof(Owner)<<" layout="<<sizeof(Layout)
            <<" cells="<<l.cells.capacity()*sizeof(Cells)<<" definition="<<sizeof(Owner::Definition)<<" claim="<<sizeof(Claim)
            <<" claims_capacity="<<owner.claims.capacity()
-           <<" diagnostic_buffers="<<Layout::slots*sizeof(Count)+(4*max_fields+Layout::slots*Emit::stride(parts))*sizeof(float)
+           <<" diagnostic_buffers="<<capacity*sizeof(Count)+(4*max_fields+capacity*Emit::stride(parts))*sizeof(float)
            <<" trace="<<owner.trace.size()*sizeof(int)<<" code="<<sizeof(Code)<<std::endl;
   auto report=[&](const char *stage) {
     std::cout<<"reuse "<<stage<<" live="<<owner.claims.size()
              <<" builds="<<owner.builds<<" compiled="<<owner.compiled()
              <<" snodes="<<runtime.issued_snode_ids()<<" lanes=";
     for (auto h:owner.claims) std::cout<<h.lane<<",";
-    for (auto &def:owner.definitions)
-      std::cout<<" width="<<def.width<<" live="<<def.live<<" handle="<<def.handle;
+    for (int n=0;n<int(owner.definitions.size());++n) {
+      auto &def=owner.definitions[n];
+      std::cout<<" width="<<def.width<<" live="<<owner.directory.count[n]<<" handle="<<def.handle;
+    }
     if (!owner.claims.empty()) {
       for (int f=0;f<owner.common()+int(owner.definitions.size());++f) {
         std::cout<<" packet="<<f<<" visits="<<owner.visits(f)<<" reads="<<owner.sources(f)<<" path=";
@@ -1075,7 +1151,7 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
     }
     std::cout<<" lists="<<sample.chunks<<" requested="<<sample.requested<<std::endl;
     require(runtime.issued_snode_ids()==ids && owner.compiled()==Count(owner.builds) &&
-            owner.builds==5+int(owner.definitions.size()),"new kernel or layout");
+            owner.builds==6+int(owner.definitions.size()),"new kernel or layout");
   };
   report("common");
   std::vector<Replay> tests;
@@ -1386,7 +1462,7 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
 #ifdef HCP_COST
   measure_copy(static_cast<const Binding &>(a),"binding");
 #endif
-  require(a.data!=b.data && owner.builds==(member ? 8 : 7),"definition builds");
+  require(a.data!=b.data && owner.builds==(member ? 9 : 8),"definition builds");
   std::cout<<"final A="<<a.handle<<" B="<<b.handle<<std::endl;
   require(a.handle>=0 && b.handle>=0 && a.handle!=b.handle,"launch identity");
   return tests;
