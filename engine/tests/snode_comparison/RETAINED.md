@@ -1,9 +1,12 @@
 # Phase 4 · Retained field moments
 
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7965245817) · [#608 comparison](DELTAS.md) ·
-[Field storage and finish](composition.inc) · [Native walk](delta_walk.inc) ·
-[Checker](delta_study.inc) · [Work](retain-work.csv) · [Traces](retain-trace.txt) ·
+[Field storage and finish](https://github.com/Human-Cognome-Project/human-cognome-project/blob/d11b0cae661564c37d6819d604154cb612d3f74d/engine/tests/snode_comparison/composition.inc) · [Native walk](https://github.com/Human-Cognome-Project/human-cognome-project/blob/d11b0cae661564c37d6819d604154cb612d3f74d/engine/tests/snode_comparison/delta_walk.inc) ·
+[Checker](https://github.com/Human-Cognome-Project/human-cognome-project/blob/d11b0cae661564c37d6819d604154cb612d3f74d/engine/tests/snode_comparison/delta_study.inc) · [Work](retain-work.csv) · [Traces](retain-trace.txt) ·
 [Drift](retain-drift.csv) · [Setup](retain-costs.csv) · [Windows](retain-times.csv)
+
+See the [edit-boundary follow-up](EDITS.md) for the retirement
+failure, selective reconstruction and the exact F ledger.
 
 **One motion entry, 15 source reads and nine publications** replaced
 the million-body impulse's 3,156,962 reads and 89,122 publications
@@ -187,7 +190,7 @@ process and test snapshot memory.
   exactly the same five evaluations, 22 terms, two reductions,
   15 source rows and nine nonzero publications. All nine moment
   updates match the reference with zero observed error on this tick.
-  F gains 8 at mass 1,637,700. The next tick evaluates 1,000,179
+  F gains 8 at mass 1,637,696. The next tick evaluates 1,000,179
   bodies on both inputs, with one unrelated D asleep.
 * **Unrelated sleepers.** Increasing D from 1 to 10,230 copies
   leaves the small pulse at one motion entry, ten receiver entries,
@@ -244,10 +247,11 @@ moment error is in weighted position units.
 The largest absolute moment error in the study was 1.55266 at
 CUDA `large` / `pin6_two`. The largest cross-run difference across
 all shapes was 5.55813 × 10⁻⁵ at CUDA `repeat` / `after_timing`.
-Like #608 the logs use six significant digits. In particular the
-translated F moment increases from 3,275,400 to 3,275,408 while
-both values print as 3.2754e+06. The native reference compares the
-actual words before printing.
+The original logs use six significant digits. The [exact replay](EDITS.md)
+corrects the mass and endpoints previously inferred from that output.
+At mass 1,637,696 the translated F moment increases from 3,275,392
+to 3,275,400. Both print as 3.2754e+06. The historical CSV preserves
+the original display precision.
 
 ## Cost
 

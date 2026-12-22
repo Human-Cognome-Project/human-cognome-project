@@ -46,7 +46,7 @@
             for (int axis=0;axis<3;++axis) write(a.trial[axis],t,read(a.x[axis],t));
           });
         });
-        if (a.retained()) when(create_logical_and(init,flag(a.reduce,t)),[&]{accumulate(run,n,t);});
+        if (a.retained() && !a.rebuild()) when(create_logical_and(init,flag(a.reduce,t)),[&]{accumulate(run,n,t);});
         auto carry=child ? different(a.trial,a.x,parent) : i(0);
         auto needed=create_logical_or(flag(a.pending,t),carry);
         when(create_logical_and(create_cmp_eq(init,i(0)),needed),[&] {
@@ -101,12 +101,34 @@
     select_lane(lane,create_local_load(next));
   }
 
-  // All motion launches precede the first gather. Even a disabled lane
-  // must contribute to dirty fields. No incremental moment is retained.
+  // The shared add has already rounded by the time finish sees it.
+  // Recover its rounding error from the actual atomic predecessor,
+  // independently on each axis. This extra work is edit-only.
+  void replace_moments() {
+    for (auto &credit:moments) when(flag(a.dirty,i(credit.first)),[&] {
+      int field=credit.first;
+      when(arg(4),[&]{create_atomic_add(create_global_ptr(a.init_vectors,{i(field)}),i(1));});
+      for (int axis=0;axis<3;++axis) {
+        auto term=create_local_load(credit.second[axis]);
+        auto old=create_atomic_add(create_global_ptr(a.moment[axis],{i(field)}),term);
+        auto sum=plus(old,term);
+        auto b=minus(sum,old);
+        auto error=plus(minus(old,minus(sum,b)),minus(term,b));
+        when(create_cmp_ne(error,get_float32(0)),[&] {
+          create_atomic_add(create_global_ptr(a.edit_error[axis],{i(field)}),error);
+        });
+      }
+    });
+  }
+  // #608 gathers after motion. The edit-only variant enters only
+  // definitions with a dirty source, independently of activity.
   void gather(V k,V lane,V base) {
     std::set<int> keys;
     for (auto &credit:credits) keys.insert(credit.first);
-    when(any(a.dirty,keys),[&] {
+    when(a.rebuild() ? i(1) : any(a.dirty,keys),[&] {
+      if (a.rebuild()) when(arg(4),[&] {
+        write(a.participants,lane,plus(read(a.participants,lane),i(1)));
+      });
       for (auto &credit:credits)
         moments.emplace(credit.first,std::array{accumulator(),accumulator(),accumulator()});
       for (auto &run:plan.runs) {
@@ -119,7 +141,8 @@
           });
         });
       }
-      publish(k,lane);
+      if (a.rebuild()) replace_moments();
+      else publish(k,lane);
     });
   }
   void wake(V lane,V base) {
@@ -159,14 +182,14 @@
         create_local_store(member,read(a.queue,offset_in_page(k,bank(pin,i(0)))));
       });
       auto index=create_local_load(member);
-      auto remove=create_cmp_eq(arg(1),i(remove_mode));
+      auto remove=a.rebuild() ? i(0) : create_cmp_eq(arg(1),i(remove_mode));
       auto slot=create_local_var(PrimitiveType::i32);
       create_local_store(slot,index);
       when(create_cmp_eq(remove,i(0)),[&]{create_local_store(slot,read(a.members,index));});
       auto lane=create_local_load(slot);
       auto base=read(a.base,lane);
       auto edit=create_if(remove);
-      {
+      if (!a.rebuild()) {
         auto retiring=get_if_guard(edit,true);
         for (auto &run:plan.runs) loop(i(0),i(int(run.bodies.size())),[&](V n) {
           auto t=plus(base,offset(run,n,[](int j){return j;}));

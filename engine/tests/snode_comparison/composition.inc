@@ -111,6 +111,10 @@ constexpr int remove_mode=7;
 struct Arena {
   // Motion consumes the current page. Finish releases that page, then
   // changed-field wakes append to the page already seeded by motion.
+  bool loss_probe{};
+  Triple edit_error{};
+  SNode *participants{};
+  bool rebuild() const { return participants!=nullptr; }
   int slots{},fields{};
   SNode *init_vectors{},*queue{},*length{},*page{},*rank{},*entered{},*receivers{};
   Triple total{},residual{};
@@ -120,7 +124,7 @@ struct Arena {
   SNode *id,*pin,*base,*members;
   Triple x,trial,carry,target,mean,change,centre,moment;
   SNode *hits,*writes,*mass,*visits;
-  Arena(SNode &root,int slots,int bodies,int fields,bool deltas=false,bool retain=false):slots(slots),fields(fields) {
+  Arena(SNode &root,int slots,int bodies,int fields,bool deltas=false,bool retain=false,bool rebuild=false):slots(slots),fields(fields) {
     auto &a=root.dense(Axis(0),slots);
     id=place(a,PrimitiveType::u64);
     pin=number(a); base=number(a); members=number(a);
@@ -134,6 +138,10 @@ struct Arena {
       queue=number(root.dense(Axis(0),2*slots));
       length=number(root.dense(Axis(0),2*fields));
       page=number(f); init_vectors=number(f);
+      if (rebuild) {
+        edit_error=triple(f);
+        participants=number(a);
+      }
       rank=number(a);
       entered=number(a);
       receivers=number(a);
@@ -293,11 +301,18 @@ struct Writer : IRBuilder {
             // TwoSum of the previous high word and the net change.
             // Retain the low word even if publication held. On last
             // exit there is no residual claim on a future occupant.
-            auto x=read(a.total[axis],k);
+            V x=read(a.total[axis],k),low=read(a.residual[axis],k);
+            if (a.rebuild()) {
+              // On edits use only the fresh reduction, including its
+              // own low word. On ticks retain the compensated history.
+              x=create_select(arg(1),get_float32(0),x);
+              low=create_select(arg(1),read(a.edit_error[axis],k),low);
+              when(arg(1),[&]{write(a.edit_error[axis],k,get_float32(0));});
+            }
             auto hi=plus(x,sum);
             auto b=minus(hi,x);
             auto err=plus(minus(x,minus(hi,b)),minus(sum,b));
-            auto lo=plus(read(a.residual[axis],k),err);
+            auto lo=plus(low,err);
             auto next=plus(hi,lo);
             auto z=minus(next,hi);
             auto rest=plus(minus(hi,minus(next,z)),minus(lo,z));
@@ -325,6 +340,7 @@ struct Writer : IRBuilder {
         write(a.hits,k,i(0));
       }
     });
+    if (a.rebuild()) return build("compose_finish",{integer(),integer()});
     return build("compose_finish",{integer()});
   }
 
@@ -374,6 +390,15 @@ struct Writer : IRBuilder {
           put(plus(deposits,j),f(read(a.init_vectors,j)));
         });
         auto rows=plus(deposits,arg(4));
+        auto tail=plus(rows,mul(i(2),arg(2)));
+        if (a.rebuild()) loop(i(0),arg(2),[&](V j) {
+          put(plus(tail,j),f(read(a.participants,j)));
+        });
+        if (a.loss_probe) {
+          auto end=a.rebuild() ? plus(tail,arg(2)) : tail;
+          put(end,read(a.moment[0],i(0)));
+          put(plus(end,i(1)),a.rebuild() ? read(a.edit_error[0],i(0)) : get_float32(0));
+        }
         loop(i(0),arg(2),[&](V j) {
           put(plus(rows,at(j,2,0)),f(read(a.entered,j)));
           put(plus(rows,at(j,2,1)),f(read(a.receivers,j)));
@@ -626,7 +651,7 @@ struct Walk : Writer {
         when(arg(4),[&]{create_atomic_add(create_global_ptr(a.hits,{key}),i(1));});
         auto &sum=moments.at(field);
         for (int axis=0;axis<3;++axis)
-          create_local_store(sum[axis],plus(create_local_load(sum[axis]),mul(w,read(a.trial[axis],t))));
+          create_local_store(sum[axis],plus(create_local_load(sum[axis]),mul(w,read(a.rebuild() ? a.x[axis] : a.trial[axis],t))));
       });
     });
   }
@@ -774,6 +799,11 @@ struct Walk : Writer {
       when(create_cmp_eq(arg(1),i(wake_mode)),[&] {
         create_local_store(limit,create_select(any(a.changed,keys),end,arg(2)));
       });
+      if (a.rebuild()) when(create_cmp_eq(arg(1),i(gather_mode)),[&] {
+        std::set<int> sources;
+        for (auto &credit:credits) sources.insert(credit.first);
+        create_local_store(limit,create_select(any(a.dirty,sources),end,arg(2)));
+      });
       end=create_local_load(limit);
     }
     loop(arg(2),end,[&](V k) {
@@ -786,7 +816,19 @@ struct Walk : Writer {
         auto no=get_if_guard(branch,false);
         // Only the checked advances sample constituent reads.
         auto sample=create_logical_and(create_cmp_eq(arg(1),i(trace_mode)),create_cmp_eq(k,arg(2)));
-        if (a.retained()) retained(k,i(pin));
+        if (a.rebuild()) {
+          auto branch=create_if(create_cmp_eq(arg(1),i(gather_mode)));
+          {
+            auto yes=get_if_guard(branch,true);
+            auto lane=read(a.members,k);
+            gather(k,lane,read(a.base,lane));
+          }
+          moments.clear();
+          {
+            auto other=get_if_guard(branch,false);
+            retained(k,i(pin));
+          }
+        } else if (a.retained()) retained(k,i(pin));
         else if (a.selective()) selective(k,read(a.members,k));
         else advance(k,read(a.members,k),sample);
       }
@@ -1022,7 +1064,7 @@ struct StudyOwner {
       :r(r),program(&r.program()),a(a),meter(r),capacity(lanes),budget(budget),
        field_budget(fields),directory(r,program->compile_config().llvm_snode_tree_capacity),
        edits(program,PrimitiveType::u64,{std::max(5*lanes,fields)}),
-       poses(program,PrimitiveType::f32,{a.retained() ? 4*lanes+20*budget+15*fields :
+       poses(program,PrimitiveType::f32,{a.retained() ? (4+a.rebuild())*lanes+20*budget+15*fields+2*a.loss_probe :
              a.selective() ? 2*lanes+20*budget+8*fields : lanes+18*budget+6*fields}),
        tags(program,PrimitiveType::u64,{lanes}),slots(lanes),vacant{{0,budget}} {
     directory.count.clear();
@@ -1250,7 +1292,7 @@ struct StudyOwner {
     auto &old=slots[h.address];
     if (!h.id || old.pin!=h.pin || old.id!=h.id) return false;
     int length=defs[h.pin]->recipe.size(),base=old.base;
-    if (a.retained()) {
+    if (a.retained() && !a.rebuild()) {
       // The accepted outgoing pose must still be addressable here.
       defs[h.pin]->call(r,edits,remove_mode,h.address,h.address+1,false);
       r.synchronize();
@@ -1292,7 +1334,7 @@ struct StudyOwner {
     frame.ids.resize(capacity);
     frame.data.resize(capacity+18*budget+6*keys.size()+
                       (a.selective() ? capacity+2*budget+2*keys.size() : 0)+
-                      (a.retained() ? 2*capacity+7*keys.size() : 0));
+                      (a.retained() ? (2+a.rebuild())*capacity+7*keys.size()+2*a.loss_probe : 0));
     auto ctx=observe.make_context();
     ctx.set_arg_ndarray({0},poses);
     ctx.set_arg_ndarray({1},tags);
@@ -1393,6 +1435,12 @@ struct StudyOwner {
   bool changed(const Frame &frame,int k) const {
     return activity(frame)[capacity+2*budget+2*k+1]!=0;
   }
+  Count initial_vectors(const Frame &old,const Frame &now) const {
+    int end=int(keys.size());
+    Count count=0;
+    for (int k=0;k<end;++k) count+=Count(moment(now,end)[k]-moment(old,end)[k]);
+    return count;
+  }
   struct Counts {
     Count vectors{},singles{},cancelled_axes{},held_moments{},net_zero{};
     double moment_error{},centre_error{};
@@ -1419,7 +1467,8 @@ struct StudyOwner {
           if (e.role==source) {
             auto &t=totals[e.field];
             if (a.retained()) {
-              bool moved=init ? previous.ids.empty() || previous.ids[lane]!=h.id : !std::equal(x,x+3,y);
+              bool moved=init ? (a.rebuild() ? touched.count(e.field)!=0 :
+                                   previous.ids.empty() || previous.ids[lane]!=h.id) : !std::equal(x,x+3,y);
               if (moved) ++t.moved;
               if (pairs) {
                 XYZ delta{};
@@ -1506,6 +1555,9 @@ struct StudyOwner {
         double bound=(t.visits+4)*std::numeric_limits<float>::epsilon()*t.largest[axis];
         if (a.retained()) {
           auto m=moment(now,k),before=moment(old,k);
+          if (init && a.rebuild() && !touched.count(k))
+            require(bits(before[axis])==bits(m[axis]) && bits(before[axis+3])==bits(m[axis+3]),
+                    "unrelated moment changed");
           double exact=double(m[axis])+m[axis+3];
           moment_changed|=before[axis]!=m[axis] || before[axis+3]!=m[axis+3];
           double error=std::abs(exact-t.sum[axis]);
@@ -1514,10 +1566,6 @@ struct StudyOwner {
           require(t.mass ? q[axis]==m[axis]/q[3] : !m[axis] && !m[axis+3] && !q[axis],"moment publication");
           require(error<=double(t.mass)*0.0005*(1+std::abs(expected)),"retained moment drift");
         } else require(std::abs(q[axis]-expected)<=bound,"shared centre mismatch");
-      }
-      if (a.retained() && init) {
-        int end=int(keys.size());
-        checked.vectors+=Count(moment(now,end)[k]-moment(old,end)[k]);
       }
       if (a.retained() && !init) {
         checked.held_moments+=moment_changed && !changed(now,k);
@@ -1528,6 +1576,7 @@ struct StudyOwner {
       auto d=cell(now,slots[6].base);
       require(d[0]==-4 && d[1]==3 && d[2]==10,"unrelated control moved");
     }
+    if (a.retained() && init) checked.vectors=initial_vectors(old,now);
     return checked;
   }
 
