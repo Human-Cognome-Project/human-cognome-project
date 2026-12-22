@@ -29,6 +29,7 @@ struct DeltaStudy : StudyOwner {
     std::cout<<"add pin="<<pin<<" copies="<<count<<" ms="<<ms<<" up="<<events().up-start.up<<'\n';
   }
   struct Work {
+    Count participants{},credit_tests{},replaced{};
     Count entries{},receivers{},key_tests{},enqueued{},context_only{};
     Count lanes{},body_tests{},evaluated{},responses{},locals{},links{},sources{},vectors{},
           finished{},wakes{},next{},field_tests{},source_tests{},sleeping_sources{},local_tests{},wake_tests{},group_tests{},wake_rows{};
@@ -43,15 +44,64 @@ struct DeltaStudy : StudyOwner {
       else defs[n]->call(r,StudyOwner::edits,phase,first,end,audit);
     }
   }
-  void run(bool init,bool audit) {
+  struct Cost { double ms{}; Count launches{},sync{}; };
+  Cost roster,formation,publish,wake,removal,admission,snapshot;
+  template<class F> Cost measure(F f) {
+    auto start=events();
+    double ms=milliseconds(f);
+    auto end=events();
+    return {ms,end.launch-start.launch,end.sync-start.sync};
+  }
+  static void include(Cost &total,Cost part) {
+    total.ms+=part.ms;
+    total.launches+=part.launches;
+    total.sync+=part.sync;
+  }
+  bool add(int pin,int copies) {
+    bool ok=false;
+    auto cost=measure([&]{ok=StudyOwner::add(pin,copies);});
+    if (ok) include(admission,cost);
+    return ok;
+  }
+  bool retire(Ticket ticket) {
+    bool ok=false;
+    auto cost=measure([&]{ok=StudyOwner::retire(ticket);});
+    if (ok) include(removal,cost);
+    return ok;
+  }
+  Frame observed() {
+    Frame frame;
+    include(snapshot,measure([&]{frame=capture();}));
+    return frame;
+  }
+  void retire_to(int left) {
+    removal=measure([&] {
+      for (int j=active-1;j>=left;--j)
+        require(StudyOwner::retire({slots[j].id,j,slots[j].pin}),"retirement");
+    });
+  }
+  void run(bool init,bool audit,Frame *before_finish=nullptr) {
     if (!a.selective()) { tick(init,audit,audit && !init); return; }
-    pass(init ? 2 : 3,audit,a.retained() && audit && !init);
+    if (init && a.rebuild()) {
+      roster=measure([&]{pass(2,audit); r.synchronize();});
+      formation=measure([&]{pass(gather_mode,audit); r.synchronize();});
+    } else if (init && a.retained()) {
+      // #609 combines initial deposits with local initialization.
+      roster=measure([&]{pass(2,audit); r.synchronize();});
+    } else pass(init ? 2 : 3,audit,a.retained() && audit);
     if (!a.retained()) pass(gather_mode,audit,audit && !init);
+    if (before_finish) *before_finish=observed();
     auto ctx=finish.make_context();
     ctx.set_arg_int({0},keys.size());
-    finish.launch(ctx);
-    pass(wake_mode,a.retained() && audit);
-    r.synchronize();
+    if (a.rebuild()) ctx.set_arg_int({1},init);
+    if (init && a.retained()) {
+      publish=measure([&]{finish.launch(ctx); r.synchronize();});
+      wake=measure([&]{pass(wake_mode,audit); r.synchronize();});
+    } else {
+      finish.launch(ctx);
+      pass(wake_mode,a.retained() && audit);
+      r.synchronize();
+    }
   }
   // Reconstruct each warrant from observations, independently of the
   // compiled groups and packet flags. Audit output is never a work input.
@@ -110,7 +160,8 @@ struct DeltaStudy : StudyOwner {
             field|=different[e.field];
           }
           if (e.role==source) credited|=different[e.field];
-          if (e.role==source && (a.retained() ? (init ? fresh : moved(t)) : dirty[e.field])) {
+          bool contributes=init ? (a.rebuild() ? dirty[e.field] : fresh) : moved(t);
+          if (e.role==source && (a.retained() ? contributes : dirty[e.field])) {
             ++w.sources;
             if (!eval && !init) ++w.sleeping_sources;
           }
@@ -149,7 +200,28 @@ struct DeltaStudy : StudyOwner {
           w.receivers+=receiver;
           w.enqueued+=next;
           if (receiver) w.wake_tests+=def.wake_tests;
-          if (init || selected) w.field_tests+=def.credits.size();
+          if (a.rebuild() && init) {
+            bool match=false;
+            for (auto &credit:def.credits) if (dirty[credit.first]) {
+              match=true;
+              ++w.replaced;
+            }
+            require(entries(now,capacity)[lane]-entries(old,capacity)[lane]==int(match),"rebuild participant");
+            if (match) {
+              ++w.participants;
+              w.group_tests+=def.group_tests;
+              w.field_tests+=def.credits.size();
+              for (auto &p:d.parts) {
+                bool any=false;
+                int sources=0;
+                for (int k=p.begin;k<p.end;++k) if (d.edges[k].role==source) {
+                  any|=dirty[d.edges[k].field];
+                  ++sources;
+                }
+                if (any) w.source_tests+=sources;
+              }
+            }
+          } else if (init || selected) w.field_tests+=def.credits.size();
           continue;
         }
         // Counts before the per-source dirty filter, including repeated
@@ -172,8 +244,11 @@ struct DeltaStudy : StudyOwner {
     }
     if (a.retained()) {
       for (std::size_t n=0;n<defs.size();++n)
-        if (directory.count[n]) w.key_tests+=defs[n]->receiver_keys;
-      w.source_tests=w.sources;
+        if (directory.count[n]) {
+          w.key_tests+=defs[n]->receiver_keys;
+          if (a.rebuild() && init) w.credit_tests+=defs[n]->credits.size();
+        }
+      if (!a.rebuild() || !init) w.source_tests=w.sources;
     }
     return w;
   }
@@ -239,17 +314,40 @@ struct DeltaStudy : StudyOwner {
     double mass_ms=milliseconds([&]{publish_masses();});
     double compact_ms=milliseconds([&]{directory.refresh(r);});
     auto end=events();
+    snapshot={};
     std::cout<<"edit "<<label<<" touched="<<touched.size()<<" scan="<<directory.high
              <<" mass_ms="<<mass_ms<<" compact_ms="<<compact_ms<<" up="<<end.up-start.up
-             <<" down="<<end.down-start.down<<" launches="<<end.launch-start.launch<<'\n';
+             <<" down="<<end.down-start.down<<" launches="<<end.launch-start.launch<<" sync="<<end.sync-start.sync<<'\n';
+  }
+  void trim_report(const Frame &now);
+  void boundary(const std::string &label,const Work &w,const Frame &now) {
+    if (!a.retained()) return;
+    auto vectors=initial_vectors(old,now);
+    if (a.rebuild()) require(w.replaced==vectors && w.finished==touched.size(),"rebuild width");
+    std::cout<<"boundary "<<label<<" live="<<active<<" bodies="<<bodies<<" fields="<<keys.size()
+             <<" touched="<<touched.size()<<" rebuilt="<<(a.rebuild() ? w.finished : 0)
+             <<" roster="<<w.entries<<" credits="<<w.credit_tests<<" participants="<<w.participants
+             <<" groups="<<w.group_tests<<" tested="<<w.source_tests<<" reads="<<w.sources
+             <<" vectors="<<vectors<<" receivers="<<w.receivers;
+    auto cost=[](const char *name,Cost c) {
+      std::cout<<" "<<name<<"_ms="<<c.ms<<" "<<name<<"_launch="<<c.launches<<" "<<name<<"_sync="<<c.sync;
+    };
+    cost("add",admission); cost("snapshot",snapshot);
+    cost("remove",removal); cost("roster",roster); cost("form",formation);
+    cost("finish",publish); cost("wake",wake);
+    std::cout<<std::endl;
+    removal=admission={};
   }
   int previous_fields{};
   void checked(Replay &replay,const std::string &label,bool init=false) {
-    old=capture();
+    old=observed();
     double init_ms=0;
     if (init) init_ms=milliseconds([&]{run(true,true);});
     else require(attempt(true,bodies)==Advanced,"advance refused");
-    auto now=capture();
+    auto now=observed();
+    auto w=inspect(now,init);
+    if (init) boundary(label,w,now);
+    if (label=="trim" && a.retained()) trim_report(now);
     auto counts=verify(old,now,init,!init);
     if (init) for (int k=0;k<int(keys.size());++k) {
       auto it=touched.find(k);
@@ -261,9 +359,15 @@ struct DeltaStudy : StudyOwner {
       require(packet(now,k)[5]==prior+int(updated),"wrong mass publication on edit");
     }
     previous_fields=int(keys.size());
-    auto w=inspect(now,init);
     if (a.retained()) w.vectors=counts.vectors;
     if (!init && !a.retained()) require(counts.vectors==w.vectors,"publication count");
+    if (a.retained() && label=="pulse" && bodies==1000180) {
+      auto prior=moment(old,1),after=moment(now,1);
+      double first=double(prior[0])+prior[3],last=double(after[0])+after[3];
+      require(masses[1]==1637696 && packet(now,1)[3]==1637696 &&
+              first==(seed_mode==4 ? 3275392 : 0) && last==first+8,"exact F ledger");
+      std::cout<<"exact F mass="<<Count(masses[1])<<" before="<<Count(first)<<" after="<<Count(last)<<std::endl;
+    }
     if (a.retained() && label=="pulse") {
       bool opposed=packet(now,1)[0]==packet(old,1)[0];
       require(w.sources==(opposed ? 30 : 15) && w.vectors==(opposed ? 18 : 9) &&
@@ -316,9 +420,10 @@ struct DeltaStudy : StudyOwner {
 
 struct Supply { int count,group; std::vector<int> parts; };
 
+void trim(DeltaStudy &s,Replay &replay,int first);
 void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::vector<Supply> &input) {
   s.control_isolated=false;
-  bool active=shape=="active" || shape=="watch";
+  bool active=shape=="active" || shape=="watch" || shape=="trim";
   s.seed_mode=active ? 0 : shape=="translated" ? 4 : input.empty() && shape!="opposed" && shape!="carry" ? 4 : 1;
   s.tool(s.catalog,1);
   s.tool(s.catalog,1);
@@ -381,6 +486,7 @@ void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::
     stage("full");
     if (active) {
       s.checked(replay,"after_timing");
+      if (shape=="trim") trim(s,replay,lane);
       return;
     }
   } else {
@@ -492,14 +598,18 @@ void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::
     }
   }
 }
+#include "edit_study.inc"
 int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
-  require(argc==9,"delta shape lanes budget fields");
+  require(argc==9 || argc==10,"delta shape lanes budget fields [diagnostic]");
   int lanes=std::stoi(argv[6]),budget=std::stoi(argv[7]),fields=std::stoi(argv[8]);
   require(lanes>=11 && lanes<=budget && budget<INT_MAX/32 && fields>=10 &&
-          fields<INT_MAX/32 && 4LL*lanes+20LL*budget+15LL*fields<=INT_MAX,"delta size");
+          fields<INT_MAX/32 && 5LL*lanes+20LL*budget+15LL*fields+2<=INT_MAX,"delta size");
   std::string shape=argv[5];
+  bool probe=shape=="batch" || shape=="split" || shape=="direct";
+  bool diagnostic=argc==10;
+  require(!diagnostic || (probe && std::string(argv[9])=="diagnostic"),"unexpected diagnostic");
   std::vector<Supply> inputs;
-  if (shape=="translated" || shape=="active" || shape=="watch" || shape=="zero" || shape=="sparse") {
+  if (shape=="translated" || shape=="trim" || shape=="active" || shape=="watch" || shape=="zero" || shape=="sparse") {
     int count,group,width;
     while (std::cin>>count) {
       require(bool(std::cin>>group>>width) && width>0 && width<budget && count>0 &&
@@ -509,26 +619,35 @@ int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
       inputs.push_back(std::move(supply));
     }
     require(!inputs.empty() || shape=="sparse","missing study");
-  } else require(shape=="pulse" || shape=="carry" || shape=="expiry" || shape=="opposed" || shape=="cycle" || shape=="context","unknown study");
+  } else require(probe || shape=="pulse" || shape=="carry" || shape=="expiry" || shape=="opposed" || shape=="cycle" || shape=="context","unknown study");
   Replay replay;
   profiling=true;
   for (bool selective:{false,true}) {
+    if (probe && !selective) continue;
     engine::Runtime r(settings);
     require(r.on_cuda()==cuda && r.cpu_threads()==settings.cpu_threads,"backend mismatch");
     engine::SNodeTreeOwner tree;
     tree.program=&r.program();
     auto root=std::make_unique<SNode>(0,SNodeType::root);
-    bool retained=selective && std::string(argv[4])=="retain";
-    Arena arena(*root,lanes,budget,fields,selective,retained);
+    bool rebuild=selective && std::string(argv[4])=="rebuild";
+    bool retained=rebuild || (selective && std::string(argv[4])=="retain");
+    Arena arena(*root,lanes,budget,fields,selective,retained,rebuild);
+    arena.loss_probe=probe;
     double setup=milliseconds([&] {
       tree.node=tree.program->add_snode_tree(std::move(root),false);
       r.synchronize();
     });
     std::cout<<"delta selective="<<selective<<" cuda="<<r.on_cuda()<<" workers="<<r.cpu_threads()
-             <<" retained="<<retained<<" arena="<<tree.node->root()->cell_size_bytes<<" lanes="<<lanes
+             <<" retained="<<retained<<" rebuild="<<rebuild<<" arena="<<tree.node->root()->cell_size_bytes<<" lanes="<<lanes
              <<" budget="<<budget<<" fields="<<fields<<" setup_ms="<<setup<<std::endl;
     DeltaStudy owner(r,arena,lanes,budget,fields);
     engine::SNodeTreeOwner::Drain drain(tree);
+    if (probe) {
+      require(retained && (!rebuild || !diagnostic),"diagnostics require old arithmetic");
+      require(retained && lanes==2048 && budget==2048,"D fixture capacity");
+      survivor(owner,shape,diagnostic);
+      return 0;
+    }
     delta_run(owner,replay,shape,inputs);
   }
   require(replay.step==replay.expected.size(),"unpaired steps");

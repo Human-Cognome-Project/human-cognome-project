@@ -158,4 +158,6 @@ ancestors, late sources and next-tick receivers. It measures the
 remaining scans and compares the same inputs fully loaded.
 [Retained field moments](RETAINED.md) tests weighted displacement
 updates and native pending lists against that comparison.
+[Membership edits](EDITS.md) reproduces drift on retirement and
+rebuilds only the affected field moments from current participants.
 Occupancy and production retirement remain open.
