@@ -1,6 +1,7 @@
 // A bounded Warm v3 family with a residual part, repeated exposed units
 // and shared definition and membership fields. No assembled projection in execution.
 #include "comparison.h"
+#include "coherence.h"
 #include "letter_projection_fixture.h"
 #include "engine/snode_tree_owner.h"
 #include "engine/transfer.h"
@@ -10,6 +11,8 @@
 #include "taichi/codegen/compiled_kernel_data.h"
 #include <algorithm>
 #include <fstream>
+#include <set>
+#include <cmath>
 #include <iostream>
 
 namespace engine::testing {
@@ -264,29 +267,40 @@ SNode *place(SNode &p,DataType t=PrimitiveType::f32) {
 Triple triple(SNode &p) { return {place(p),place(p),place(p)}; }
 constexpr int max_definitions=3;
 constexpr int max_fields=max_definitions+2; // unit, optional membership, parent pins
-struct Layout {
-  SNode &lanes,&bodies,&shared;
-  SNode *id,*open,*width,*first,*peer,*unitNext,*group,*touched,*pending,*evaluated,*wake,*mass;
-  Triple x,trial,offset,carry,target,local,change,next,delta,centre;
-  Layout(SNode &r,int capacity,int parts)
-      :lanes(r.pointer(Axis(0),capacity)),bodies(lanes.dense(Axis(1),parts+1)),
-       shared(r.dense(Axis(0),max_fields)),
+// Each pointer child is the actual occurrence storage for one pin.
+// The disjoint ranges are only for diagnostic readback.
+struct Cells {
+  SNode &lanes,&bodies;
+  int base,limit;
+  SNode *id,*open,*pending,*evaluated;
+  Triple x,trial,offset,carry,target,local,change,next,delta;
+  Cells(SNode &r,int start,int count,int parts)
+      :lanes(r.pointer(Axis(0),count)),bodies(lanes.dense(Axis(1),parts+1)),
+       base(start),limit(count),
        id(place(lanes,PrimitiveType::u64)),open(place(lanes,PrimitiveType::i32)),
-       width(place(lanes,PrimitiveType::i32)),first(place(shared,PrimitiveType::i32)),
-       peer(place(lanes,PrimitiveType::i32)),unitNext(place(lanes,PrimitiveType::i32)),
-       group(place(lanes,PrimitiveType::i32)),
-       touched(place(shared,PrimitiveType::i32)),
        pending(place(bodies,PrimitiveType::i32)),evaluated(place(bodies,PrimitiveType::i32)),
-       wake(place(shared,PrimitiveType::i32)),mass(place(shared)),
        x(triple(bodies)),trial(triple(bodies)),offset(triple(bodies)),
        carry(triple(bodies)),target(triple(bodies)),local(triple(lanes)),
-       change(triple(lanes)),next(triple(lanes)),delta(triple(lanes)),centre(triple(shared)) {}
+       change(triple(lanes)),next(triple(lanes)),delta(triple(lanes)) {}
+};
+struct Layout {
+  // Maximum simultaneous copies of A, B and C in these studies.
+  static constexpr int a=8,b=3,c=4,slots=a+b+c;
+  std::array<Cells,max_definitions> cells;
+  SNode &shared;
+  SNode *touched,*wake,*mass,*weight;
+  Triple centre,moment;
+  Layout(SNode &r,int parts)
+      :cells{Cells(r,0,a,parts),Cells(r,a,b,parts),Cells(r,a+b,c,parts)},
+       shared(r.dense(Axis(0),max_fields)),
+       touched(place(shared,PrimitiveType::i32)),wake(place(shared,PrimitiveType::i32)),
+       mass(place(shared)),weight(place(shared)),centre(triple(shared)),moment(triple(shared)) {}
 };
 
 struct Emit : IRBuilder {
   engine::Runtime &r;
-  Layout &l;
-  Emit(engine::Runtime &r,Layout &l):r(r),l(l) {}
+  Layout &s;
+  Emit(engine::Runtime &r,Layout &s):r(r),s(s) {}
   V arg(int i) { return create_arg_load({i},PrimitiveType::i32,false,0); }
   V read(SNode *v,const Ix &ix) { return create_global_load(create_global_ptr(v,ix)); }
   void write(SNode *v,const Ix &ix,V t) { create_global_store(create_global_ptr(v,ix),t); }
@@ -297,103 +311,87 @@ struct Emit : IRBuilder {
   V real(V a) { return create_cast(a,PrimitiveType::f32); }
   V any(Vec a) { return either(nz(a[0]),either(nz(a[1]),nz(a[2]))); }
 
-  // A link is coordinate+1. Zero terminates the list. A definition's
-  // ordered sources double as its walk. F shares the unit chain.
-  V encode(V lane) { return create_add(lane,get_int32(1)); }
-  V lane(V link) { return create_sub(link,get_int32(1)); }
-  void link(SNode *next,V field,V prev,V value) {
-    auto branch=create_if(create_cmp_eq(prev,get_int32(0)));
-    {
-      auto head=get_if_guard(branch,true);
-      write(l.first,{field},value);
+  template<class F> void mutate(F operation) {
+    for (int n=0;n<max_definitions;++n) {
+      auto selected=get_if_guard(create_if(create_cmp_eq(arg(1),get_int32(n))),true);
+      operation(s.cells[n],arg(0));
     }
-    auto tail=get_if_guard(branch,false);
-    write(next,{lane(prev)},value);
   }
   void touch(V group,V width,V common) {
-    write(l.touched,{group},get_int32(2));
+    write(s.touched,{group},get_int32(2));
     auto shared=get_if_guard(create_if(width),true);
-    write(l.touched,{get_int32(0)},get_int32(2));
+    write(s.touched,{get_int32(0)},get_int32(2));
     auto member=get_if_guard(create_if(create_cmp_eq(common,get_int32(2))),true);
-    write(l.touched,{get_int32(1)},get_int32(2));
+    write(s.touched,{get_int32(1)},get_int32(2));
   }
   void admit() {
-    auto i=arg(0);
-    write(l.group,{i},arg(7));
-    touch(arg(7),arg(3),arg(6));
-    link(l.peer,arg(7),arg(1),encode(i));
-    write(l.peer,{i},get_int32(0));
-    {
-      auto shared=get_if_guard(create_if(arg(3)),true);
-      link(l.unitNext,get_int32(0),arg(5),encode(i));
-      write(l.unitNext,{i},get_int32(0));
-    }
-    write(l.id,{i},create_arg_load({2},PrimitiveType::u64,false,0));
-    write(l.width,{i},arg(3));
-    bit(l.open,{i},create_cmp_ne(arg(3),get_int32(0)));
-    auto input=create_ndarray_arg_load({4},PrimitiveType::f32,1,0);
-    for (int a=0;a<3;++a) write(l.change[a],{i},get_float32(0));
-    auto loop=create_range_for(get_int32(0),create_add(arg(3),get_int32(1)),false,r.cpu_threads());
-    auto scope=get_loop_guard(loop);
-    auto j=get_loop_index(loop);
-    for (int a=0;a<3;++a) {
-      auto at=create_add(create_mul(j,get_int32(3)),get_int32(a));
-      write(l.x[a],{i,j},create_global_load(create_external_ptr(input,{at})));
-    }
+    touch(create_add(arg(1),arg(5)),arg(3),arg(5));
+    mutate([&](Cells &l,V i) {
+      write(l.id,{i},create_arg_load({2},PrimitiveType::u64,false,0));
+      bit(l.open,{i},create_cmp_ne(arg(3),get_int32(0)));
+      auto input=create_ndarray_arg_load({4},PrimitiveType::f32,1,0);
+      for (int a=0;a<3;++a) write(l.change[a],{i},get_float32(0));
+      auto loop=create_range_for(get_int32(0),create_add(arg(3),get_int32(1)),false,r.cpu_threads());
+      auto scope=get_loop_guard(loop);
+      auto j=get_loop_index(loop);
+      for (int a=0;a<3;++a) {
+        auto at=create_add(create_mul(j,get_int32(3)),get_int32(a));
+        write(l.x[a],{i,j},create_global_load(create_external_ptr(input,{at})));
+      }
+    });
   }
   void retire() {
-    auto group=read(l.group,{arg(0)}),width=read(l.width,{arg(0)});
-    touch(group,width,arg(3));
-    link(l.peer,group,arg(1),get_int32(0));
-    {
-      auto shared=get_if_guard(create_if(width),true);
-      link(l.unitNext,get_int32(0),arg(2),get_int32(0));
-    }
-    auto ptr=create_global_ptr(&l.lanes,{arg(0)});
-    ptr->is_cell_access=true;
-    insert(Stmt::make_typed<SNodeOpStmt>(SNodeOpType::deactivate,&l.lanes,ptr));
+    touch(create_add(arg(1),arg(3)),arg(2),arg(3));
+    mutate([&](Cells &l,V i) {
+      auto ptr=create_global_ptr(&l.lanes,{i});
+      ptr->is_cell_access=true;
+      insert(Stmt::make_typed<SNodeOpStmt>(SNodeOpType::deactivate,&l.lanes,ptr));
+    });
   }
   void expose() {
-    auto i=arg(0),show=arg(1);
-    auto group=read(l.group,{i});
-    touch(group,read(l.width,{i}),arg(6));
-    // Continuing fields keep survivors first, edited sources last.
-    auto reinsert=[&](SNode *next,V f,V previous,V tail) {
-      auto move=get_if_guard(create_if(create_cmp_ne(tail,encode(i))),true);
-      link(next,f,previous,read(next,{i}));
-      link(next,f,tail,encode(i));
-      write(next,{i},get_int32(0));
-    };
-    reinsert(l.peer,group,arg(2),arg(3));
-    reinsert(l.unitNext,get_int32(0),arg(4),arg(5));
-    write(l.open,{i},show);
-    for (int a=0;a<3;++a) write(l.change[a],{i},get_float32(0));
-    auto loop=create_range_for(get_int32(1),create_add(read(l.width,{i}),get_int32(1)),false,r.cpu_threads());
-    auto scope=get_loop_guard(loop);
-    auto j=get_loop_index(loop);
-    for (int a=0;a<3;++a) {
-      auto p=read(l.x[a],{i,get_int32(0)}),x=read(l.x[a],{i,j});
-      auto offset=read(l.offset[a],{i,j});
-      write(l.offset[a],{i,j},create_select(show,offset,create_sub(x,p)));
-      write(l.x[a],{i,j},create_select(show,create_add(p,offset),x));
-    }
+    touch(create_add(arg(1),arg(3)),arg(2),arg(3));
+    mutate([&](Cells &l,V i) {
+      auto show=arg(4);
+      write(l.open,{i},show);
+      for (int a=0;a<3;++a) write(l.change[a],{i},get_float32(0));
+      auto loop=create_range_for(get_int32(1),create_add(arg(2),get_int32(1)),false,r.cpu_threads());
+      auto scope=get_loop_guard(loop);
+      auto j=get_loop_index(loop);
+      for (int a=0;a<3;++a) {
+        auto p=read(l.x[a],{i,get_int32(0)}),x=read(l.x[a],{i,j});
+        auto offset=read(l.offset[a],{i,j});
+        write(l.offset[a],{i,j},create_select(show,offset,create_sub(x,p)));
+        write(l.x[a],{i,j},create_select(show,create_add(p,offset),x));
+      }
+    });
   }
 
   // One specialization per parent pin. Each repeated child is one
   // unit. The undisclosed final unit stays with its parent.
-  void walk(int width,bool member) {
+  void walk(Cells &l,int width,bool member,int capacity,int parts) {
+    // A tiny CPU branch otherwise fits in one task. Give the scheduler
+    // one task per coordinate. CUDA already distributes a block's lanes.
+    auto loop=create_struct_for(&l.lanes,false,r.cpu_threads(),r.on_cuda() ? 0 : 1);
+    auto scope=get_loop_guard(loop);
+    auto i=get_loop_index(loop,0);
+    auto phase=[&](int n){return create_if(create_cmp_eq(arg(3),get_int32(n)));};
+    {
+      auto advance=get_if_guard(phase(0),true);
+      motion(l,i,width,member);
+    }
+    {
+      auto gather=get_if_guard(phase(1),true);
+      contribute(l,i,width,member,capacity,parts);
+    }
+    auto commit=get_if_guard(phase(2),true);
+    publish(l,i,width,member);
+  }
+
+  // Frame args describe the map from local positions to common units.
+  V common_position(V x,int a) { return create_add(real(arg(6+a)),create_mul(real(arg(5)),x)); }
+  void motion(Cells &l,V i,int width,bool member) {
     auto initialize=arg(0),all=arg(1);
     auto parent=arg(2);
-    auto cursor=create_local_var(PrimitiveType::i32);
-    create_local_store(cursor,read(l.first,{parent}));
-    auto scope=get_loop_guard(create_while_true());
-    auto entry=create_local_load(cursor);
-    {
-      auto done=get_if_guard(create_if(create_cmp_eq(entry,get_int32(0))),true);
-      create_break();
-    }
-    auto i=lane(entry);
-    create_local_store(cursor,read(l.peer,{i}));
     V moved=get_int32(0);
     auto open=flag(l.open,{i});
     auto w=get_float32(width),mass=get_float32(width+1);
@@ -408,9 +406,13 @@ struct Emit : IRBuilder {
         write(l.trial[a],ix,x);
         write(l.carry[a],ix,carry[a]);
         auto selected=get_if_guard(create_if(evaluate),true);
-        auto unit=width ? create_sub(read(l.centre[a],{get_int32(0)}),x) : nullptr;
-        auto group=create_sub(read(l.centre[a],{parent}),x);
-        auto membership=[&]{ return create_sub(read(l.centre[a],{get_int32(1)}),x); };
+        auto displacement=[&](V f) {
+          auto d=create_sub(read(s.centre[a],{f}),common_position(x,a));
+          return create_div(d,real(arg(5)));
+        };
+        auto unit=width ? displacement(get_int32(0)) : nullptr;
+        auto group=displacement(parent);
+        auto membership=[&]{ return displacement(get_int32(1)); };
         V correction;
         if (!width) correction=group;
         else if (j) {
@@ -439,7 +441,7 @@ struct Emit : IRBuilder {
         changed=either(changed,create_cmp_ne(read(l.trial[a],ix),read(l.x[a],ix)));
       auto dirty=[&](V f,V condition) {
         auto mark=get_if_guard(create_if(condition),true);
-        write(l.touched,{f},get_int32(1));
+        create_atomic_or(create_global_ptr(s.touched,{f}),get_int32(1));
       };
       dirty(parent,changed);
       if (width) {
@@ -482,101 +484,79 @@ struct Emit : IRBuilder {
     }
   }
 
-  // Diagnostic output only. Two counts, then entry coordinates and
-  // (coordinate, body slot, exact weight) triples in actual load order.
+  // Diagnostics reserve independent slots for each visit and XYZ load.
+  // Also count every native gather iteration before testing dirty flags.
   static int trace_size(int capacity,int parts) { return 2+capacity+3*capacity*(parts+1); }
 
-  void reduce(int capacity,int parts) {
-    auto trace=create_ndarray_arg_load({3},PrimitiveType::i32,1,0);
+  void contribute(Cells &l,V i,int width,bool member,int capacity,int parts) {
+    auto trace=create_ndarray_arg_load({4},PrimitiveType::i32,1,0);
+    int stride=trace_size(capacity,parts);
+    auto count=[&](V at) {
+      return create_atomic_add(create_external_ptr(trace,{at}),get_int32(1));
+    };
+    auto parent=arg(2);
+    count(create_add(get_int32(max_fields*stride),parent));
+    auto coordinate=create_add(i,get_int32(l.base));
+    auto worker=insert(Stmt::make_typed<InternalFuncStmt>("linear_thread_idx",Ix{}));
+    auto tag=create_add(get_int32(max_fields*(stride+1)),coordinate);
+    create_global_store(create_external_ptr(trace,{tag}),create_add(worker,get_int32(1)));
+    auto packet=[&](V f,bool shared) {
+      auto dirty=get_if_guard(create_if(either(arg(1),flag(s.touched,{f}))),true);
+      auto base=create_mul(f,get_int32(stride));
+      auto put=[&](V pos,V value) {
+        create_global_store(create_external_ptr(trace,{create_add(base,pos)}),value);
+      };
+      put(create_add(count(base),get_int32(2)),coordinate);
+      auto open=flag(l.open,{i});
+      auto from=create_select(open,get_int32(shared),get_int32(0));
+      auto n=create_select(open,get_int32(width+1),get_int32(1));
+      auto exact=create_select(open,get_int32(1),get_int32(shared ? width : width+1));
+      auto slots=create_range_for(from,n,false,1);
+      auto part=get_loop_guard(slots);
+      auto j=get_loop_index(slots);
+      auto index=count(create_add(base,get_int32(1)));
+      auto start=create_add(get_int32(2+capacity),create_mul(index,get_int32(3)));
+      put(start,coordinate);
+      put(create_add(start,get_int32(1)),j);
+      put(create_add(start,get_int32(2)),exact);
+      auto weight=real(exact);
+      create_atomic_add(create_global_ptr(s.weight,{f}),weight);
+      for (int a=0;a<3;++a) {
+        auto x=common_position(read(l.trial[a],{i,j}),a);
+        create_atomic_add(create_global_ptr(s.moment[a],{f}),create_mul(weight,x));
+      }
+    };
+    packet(parent,false);
+    if (width) packet(get_int32(0),true);
+    if (member) packet(get_int32(1),true);
+  }
+
+  // Launch after all definitions have contributed. Empty scratch is
+  // restored here, before any occurrence consumes the completed packet.
+  void finish() {
     auto fields=create_range_for(get_int32(0),arg(1),false,r.cpu_threads());
     auto scope=get_loop_guard(fields);
     auto f=get_loop_index(fields);
-    auto shared=create_cmp_lt(f,arg(2));
-    auto put=[&](V pos,V value) {
-      auto at=create_add(create_mul(f,get_int32(trace_size(capacity,parts))),pos);
-      create_global_store(create_external_ptr(trace,{at}),value);
-    };
-    put(get_int32(0),get_int32(0));
-    put(get_int32(1),get_int32(0));
-    auto reason=read(l.touched,{f});
-    write(l.wake,{f},get_int32(0));
+    auto reason=read(s.touched,{f});
+    write(s.wake,{f},get_int32(0));
     auto calculate=get_if_guard(create_if(either(arg(0),reason)),true);
-    auto counter=[&](V value) {
-      auto v=create_local_var(PrimitiveType::i32);
-      create_local_store(v,value);
-      return v;
-    };
-    auto visits=counter(get_int32(0)),sources=counter(get_int32(0));
-    auto cursor=counter(read(l.first,{create_select(shared,get_int32(0),f)}));
-    std::array<AllocaStmt *,3> anchor,sum;
-    auto zero=[&] {
-      auto v=create_local_var(PrimitiveType::f32);
-      create_local_store(v,get_float32(0));
-      return v;
-    };
-    auto mass=zero();
-    for (int a=0;a<3;++a) {
-      anchor[a]=zero();
-      sum[a]=zero();
-    }
-    {
-      auto chain=get_loop_guard(create_while_true());
-      auto entry=create_local_load(cursor);
-      {
-        auto done=get_if_guard(create_if(create_cmp_eq(entry,get_int32(0))),true);
-        create_break();
-      }
-      auto i=lane(entry);
-      auto seen=create_local_load(visits);
-      put(create_add(seen,get_int32(2)),i);
-      create_local_store(visits,encode(seen));
-      create_local_store(cursor,create_select(shared,read(l.unitNext,{i}),read(l.peer,{i})));
-      auto open=flag(l.open,{i});
-      auto width=read(l.width,{i});
-      auto n=create_select(open,create_add(width,get_int32(1)),get_int32(1));
-      auto from=create_select(create_logical_and(open,shared),get_int32(1),get_int32(0));
-      auto parts=create_range_for(from,n,false,1);
-      auto part=get_loop_guard(parts);
-      auto j=get_loop_index(parts);
-      auto folded=create_select(shared,width,create_add(width,get_int32(1)));
-      auto exact=create_select(open,get_int32(1),folded);
-      auto s=create_local_load(sources);
-      auto start=create_add(get_int32(2+capacity),create_mul(s,get_int32(3)));
-      put(start,i);
-      put(create_add(start,get_int32(1)),j);
-      put(create_add(start,get_int32(2)),exact);
-      create_local_store(sources,encode(s));
-      auto weight=real(exact);
-      auto first=create_cmp_eq(create_local_load(mass),get_float32(0));
-      create_local_store(mass,create_add(create_local_load(mass),weight));
-      for (int a=0;a<3;++a) {
-        auto x=read(l.trial[a],{i,j});
-        auto base=create_select(first,x,create_local_load(anchor[a]));
-        create_local_store(anchor[a],base);
-        auto diff=create_sub(x,base);
-        create_local_store(sum[a],create_add(create_local_load(sum[a]),create_mul(weight,diff)));
-      }
-    }
-    put(get_int32(0),create_local_load(visits));
-    put(get_int32(1),create_local_load(sources));
-    auto total=create_local_load(mass);
-    V changed=either(create_cmp_eq(reason,get_int32(2)),create_cmp_ne(read(l.mass,{f}),total));
-    write(l.touched,{f},get_int32(0));
-    write(l.mass,{f},total);
+    auto total=read(s.weight,{f});
+    V changed=either(create_cmp_eq(reason,get_int32(2)),create_cmp_ne(read(s.mass,{f}),total));
+    write(s.touched,{f},get_int32(0));
+    write(s.mass,{f},total);
+    write(s.weight,{f},get_float32(0));
     auto live=get_if_guard(create_if(nz(total)),true);
     for (int a=0;a<3;++a) {
-      auto next=create_add(create_local_load(anchor[a]),create_div(create_local_load(sum[a]),total));
-      changed=either(changed,create_cmp_ne(next,read(l.centre[a],{f})));
-      write(l.centre[a],{f},next);
+      auto next=create_div(read(s.moment[a],{f}),total);
+      write(s.moment[a],{f},get_float32(0));
+      changed=either(changed,create_cmp_ne(next,read(s.centre[a],{f})));
+      write(s.centre[a],{f},next);
     }
-    bit(l.wake,{f},changed);
+    bit(s.wake,{f},changed);
   }
 
-  void publish() {
+  void publish(Cells &l,V i,int width,bool member) {
     auto edit=arg(0);
-    auto loop=create_struct_for(&l.lanes,false,r.cpu_threads());
-    auto scope=get_loop_guard(loop);
-    auto i=get_loop_index(loop,0);
     auto open=flag(l.open,{i});
     V local=get_int32(0),self=get_int32(0);
     for (int a=0;a<3;++a) {
@@ -586,17 +566,18 @@ struct Emit : IRBuilder {
       write(l.local[a],{i},next);
       write(l.change[a],{i},d);
     }
-    auto n=create_select(open,create_add(read(l.width,{i}),get_int32(1)),get_int32(1));
+    auto n=create_select(open,get_int32(width+1),get_int32(1));
     auto parts=create_range_for(get_int32(0),n,false,1);
     auto part=get_loop_guard(parts);
     auto j=get_loop_index(parts);
     auto root=create_cmp_eq(j,get_int32(0));
-    V wake=either(create_logical_and(edit,flag(l.pending,{i,j})),flag(l.wake,{read(l.group,{i})}));
-    V common=either(flag(l.wake,{get_int32(0)}),
-        create_logical_and(arg(1),flag(l.wake,{get_int32(1)})));
-    common=create_logical_and(common,flag(l.width,{i}));
-    wake=either(wake,create_logical_and(either(create_cmp_ne(j,get_int32(0)),
-                create_cmp_eq(open,get_int32(0))),common));
+    V wake=either(create_logical_and(edit,flag(l.pending,{i,j})),flag(s.wake,{arg(2)}));
+    if (width) {
+      V common=flag(s.wake,{get_int32(0)});
+      if (member) common=either(common,flag(s.wake,{get_int32(1)}));
+      wake=either(wake,create_logical_and(either(create_cmp_ne(j,get_int32(0)),
+                  create_cmp_eq(open,get_int32(0))),common));
+    }
     wake=either(wake,create_logical_and(open,either(local,create_logical_and(root,self))));
     for (int a=0;a<3;++a) {
       auto next=read(l.trial[a],{i,j});
@@ -607,65 +588,48 @@ struct Emit : IRBuilder {
   }
 
   // Coordinate-addressed diagnostics. No traversal order input.
-  void observe(int capacity,int parts) {
+  void observe(int parts) {
     auto out=create_ndarray_arg_load({0},PrimitiveType::f32,1,0);
     auto tags=create_ndarray_arg_load({1},PrimitiveType::u64,1,0);
     auto put=[&](V at,V v){ create_global_store(create_external_ptr(out,{at}),v); };
-    // Negative control. Enumerate A in physical order using presence
-    // and its pin only, with no successor or host roster reads. Stop
-    // at the first missing fact (ordered coordinates), before arithmetic.
-    {
-      auto n=create_local_var(PrimitiveType::i32);
-      create_local_store(n,get_int32(0));
-      auto loop=create_range_for(get_int32(0),arg(2),false,1,0,true);
-      auto scope=get_loop_guard(loop);
-      auto i=get_loop_index(loop);
-      auto ptr=create_global_ptr(&l.lanes,{i});
-      ptr->is_cell_access=true;
-      auto present=insert(Stmt::make_typed<SNodeOpStmt>(SNodeOpType::is_active,&l.lanes,ptr));
-      auto active=get_if_guard(create_if(present),true);
-      auto eligible=get_if_guard(create_if(create_cmp_eq(read(l.group,{i}),arg(3))),true);
-      auto at=create_local_load(n);
-      put(create_add(get_int32(4*max_fields+capacity*stride(parts)),at),real(encode(i)));
-      create_local_store(n,encode(at));
-    }
     for (int f=0;f<max_fields;++f) {
-      for (int a=0;a<3;++a) put(get_int32(4*f+a),read(l.centre[a],{get_int32(f)}));
-      put(get_int32(4*f+3),read(l.mass,{get_int32(f)}));
+      for (int a=0;a<3;++a) put(get_int32(4*f+a),read(s.centre[a],{get_int32(f)}));
+      put(get_int32(4*f+3),read(s.mass,{get_int32(f)}));
     }
-    auto loop=create_struct_for(&l.lanes,false,r.cpu_threads());
-    auto scope=get_loop_guard(loop);
-    auto i=get_loop_index(loop,0);
-    create_global_store(create_external_ptr(tags,{i}),read(l.id,{i}));
-    auto base=create_mul(i,get_int32(stride(parts)));
-    int offset=4*max_fields;
-    auto emit=[&](V v){ put(create_add(base,get_int32(offset++)),v); };
-    emit(real(i));
-    emit(real(read(l.open,{i})));
-    emit(real(read(l.width,{i})));
-    emit(real(read(l.group,{i})));
-    for (auto v:l.local) emit(read(v,{i}));
-    for (auto v:l.change) emit(read(v,{i}));
-    for (int j=0;j<=parts;++j) {
-      Ix ix{i,get_int32(j)};
-      for (auto &t:{l.x,l.carry,l.target,l.offset}) for (auto v:t) emit(read(v,ix));
-      emit(real(read(l.evaluated,ix)));
-      emit(real(read(l.pending,ix)));
+    for (auto &l:s.cells) {
+      auto loop=create_struct_for(&l.lanes,false,r.cpu_threads());
+      auto scope=get_loop_guard(loop);
+      auto i=get_loop_index(loop,0);
+      auto coordinate=create_add(i,get_int32(l.base));
+      create_global_store(create_external_ptr(tags,{coordinate}),read(l.id,{i}));
+      auto base=create_mul(coordinate,get_int32(stride(parts)));
+      int offset=4*max_fields;
+      auto emit=[&](V v){ put(create_add(base,get_int32(offset++)),v); };
+      emit(real(coordinate));
+      emit(real(read(l.open,{i})));
+      for (auto v:l.local) emit(read(v,{i}));
+      for (auto v:l.change) emit(read(v,{i}));
+      for (int j=0;j<=parts;++j) {
+        Ix ix{i,get_int32(j)};
+        for (auto &t:{l.x,l.carry,l.target,l.offset}) for (auto v:t) emit(read(v,ix));
+        emit(real(read(l.evaluated,ix)));
+        emit(real(read(l.pending,ix)));
+      }
+      require(offset==4*max_fields+stride(parts),"reader stride");
     }
-    require(offset==4*max_fields+stride(parts),"reader stride");
   }
-  static int stride(int parts) { return 10+14*(parts+1); }
+  static int stride(int parts) { return 8+14*(parts+1); }
 };
 
-struct Claim { Count entry,version; int lane,program; };
+struct Claim { Count entry,version; int lane,program,cell; bool open; };
 
 struct Owner {
   engine::Runtime &runtime;
   Layout &layout;
   int capacity,parts;
   bool dump;
-  Code admit,release,expose,gather,publish,reader;
-  std::vector<Claim> ordered;
+  Code admit,release,expose,finish,reader;
+  std::vector<Claim> claims;
   std::vector<int> trace; // diagnostics only
   int visits(int f) const { return trace.at(f*Emit::trace_size(capacity,parts)); }
   int sources(int f) const { return trace.at(f*Emit::trace_size(capacity,parts)+1); }
@@ -674,13 +638,22 @@ struct Owner {
     require(visits(f)>=0 && visits(f)<=capacity,"entry count");
     return {start,start+visits(f)};
   }
-  Count serial{},probes{};
+  int iterations(int n) const {
+    return trace.at(max_fields*Emit::trace_size(capacity,parts)+common()+n);
+  }
+  int coordinate(Claim h) const { return layout.cells.at(h.program).base+h.cell; }
+  int worker(Claim h) const {
+    return trace.at(trace.size()-Layout::slots+coordinate(h))-1;
+  }
+  Count serial{};
   int builds{};
   using Access=engine::testing::CompiledKernelAccess;
   struct Definition : Binding {
     Code walk;
     const CompiledKernelData *data;
     int handle{-1},live{};
+    int scale{1};
+    std::array<int,3> origin{};
   };
 
   std::vector<Definition> definitions;
@@ -709,25 +682,23 @@ struct Owner {
 
   Owner(engine::Runtime &r,Layout &l,int capacity,int parts,bool dump)
       :runtime(r),layout(l),capacity(capacity),parts(parts),dump(dump) {
-    ordered.reserve(capacity);
-    trace.resize(max_fields*Emit::trace_size(capacity,parts));
+    claims.reserve(capacity);
+    trace.resize(max_fields*(1+Emit::trace_size(capacity,parts))+Layout::slots);
     definitions.reserve(max_definitions);
     auto integer=Param::scalar(PrimitiveType::i32);
-    Emit a(r,l),b(r,l),c(r,l),d(r,l),e(r,l),f(r,l);
+    Emit a(r,l),b(r,l),c(r,l),d(r,l),f(r,l);
     a.admit();
     admit=compile(a,"reuse_init",{integer,integer,Param::scalar(PrimitiveType::u64),integer,
-                                  Param::array(PrimitiveType::f32),integer,integer,integer});
+                                  Param::array(PrimitiveType::f32),integer});
     b.retire();
     release=compile(b,"reuse_release",std::vector<Param>(4,integer));
     c.expose();
-    expose=compile(c,"reuse_expose",std::vector<Param>(7,integer));
-    d.reduce(capacity,parts);
-    gather=compile(d,"reuse_shared",{integer,integer,integer,Param::array(PrimitiveType::i32)});
-    e.publish();
-    publish=compile(e,"reuse_publish",{integer,integer});
-    f.observe(capacity,parts);
+    expose=compile(c,"reuse_expose",std::vector<Param>(5,integer));
+    d.finish();
+    finish=compile(d,"reuse_finish",{integer,integer});
+    f.observe(parts);
     reader=compile(f,"reuse_diagnostic",{Param::array(PrimitiveType::f32),
-                                         Param::array(PrimitiveType::u64),integer,integer});
+                                         Param::array(PrimitiveType::u64)});
   }
 
   int program(const Binding &pin) {
@@ -742,10 +713,11 @@ struct Owner {
     int n=int(definitions.size());
     if (n==max_definitions) return -1;
     Emit ir(runtime,layout);
-    ir.walk(pin.width,pin.member.has_value());
+    ir.walk(layout.cells[n],pin.width,pin.member.has_value(),capacity,parts);
     auto integer=Param::scalar(PrimitiveType::i32);
     auto name="reuse_walk_"+std::string(1,char('A'+n));
-    auto k=compile(ir,name,{integer,integer,integer});
+    auto k=compile(ir,name,{integer,integer,integer,integer,Param::array(PrimitiveType::i32),
+                            integer,integer,integer,integer});
     auto *data=Access::code(k);
     definitions.push_back({pin,std::move(k),data});
     return n;
@@ -778,109 +750,93 @@ struct Owner {
     return {};
   }
 
-  // Find the predecessor only on mutation. The host claim sequence
-  // retains live order for edits and independent diagnostic checks.
-  int before(int program,int end) {
-    for (int j=end-1;j>=0;--j) {
-      ++probes;
-      auto h=ordered[j];
-      if (program<0 ? definitions[h.program].width!=0 : h.program==program)
-        return h.lane+1;
-    }
-    return 0;
-  }
-
   bool add(const Input &in,int rank,int lane) {
-    if (lane<0 || lane>=capacity || rank!=int(ordered.size())) return false;
+    if (lane<0 || lane>=capacity || rank!=int(claims.size())) return false;
     auto &use=in.bundle.selections.at(rank);
-    // Append and tail removal keep declared contribution order. A
-    // non-monotone insertion would need a rank edit, outside this witness.
-    for (auto h:ordered) if (lane==h.lane || use.entry<=h.entry) return false;
+    for (auto h:claims) if (lane==h.lane || use.entry==h.entry) return false;
     std::vector<float> pose;
     auto pin=bind_cover(in,rank,parts,pose);
     if (!pin) return false;
     int n=program(*pin);
     if (n<0) return false;
     auto &def=definitions[n];
+    if (def.live==layout.cells[n].limit) return false;
     auto ctx=admit.make_context();
-    ctx.set_arg_int({0},lane);
-    ctx.set_arg_int({1},before(n,rank));
+    ctx.set_arg_int({0},def.live);
+    ctx.set_arg_int({1},n);
     ctx.set_arg_uint({2},use.entry);
     ctx.set_arg_int({3},def.width);
     auto seed=bind(ctx,4,PrimitiveType::f32,pose);
-    ctx.set_arg_int({5},before(-1,rank));
-    ctx.set_arg_int({6},common());
-    ctx.set_arg_int({7},common()+n);
+    ctx.set_arg_int({5},common());
     admit.launch(ctx);
     runtime.synchronize();
-    ++def.live;
-    ordered.push_back({use.entry,++serial,lane,n});
+    claims.push_back({use.entry,++serial,lane,n,def.live++,def.width!=0});
     return true;
   }
   bool current(Claim ticket) const {
-    for (auto &h:ordered) if (h.lane==ticket.lane)
-      return h.entry==ticket.entry && h.version==ticket.version && h.program==ticket.program;
+    for (auto &h:claims) if (h.lane==ticket.lane)
+      return h.entry==ticket.entry && h.version==ticket.version && h.program==ticket.program && h.cell==ticket.cell;
     return false;
   }
   bool edit(Claim h,bool open) {
     if (!current(h) || !definitions[h.program].width) return false;
-    auto it=std::find_if(ordered.begin(),ordered.end(),[&](Claim c){return c.lane==h.lane;});
-    int rank=it-ordered.begin(),end=ordered.size();
-    launch(expose,{h.lane,open,before(h.program,rank),before(h.program,end),
-                   before(-1,rank),before(-1,end),common()});
-    std::rotate(it,it+1,ordered.end());
+    auto it=std::find_if(claims.begin(),claims.end(),[&](Claim c){return c.lane==h.lane;});
+    if (it->open==open) return false;
+    launch(expose,{h.cell,h.program,definitions[h.program].width,common(),open});
+    it->open=open;
     return true;
   }
   void pop() {
-    auto h=ordered.back();
-    int rank=int(ordered.size())-1;
-    launch(release,{h.lane,before(h.program,rank),before(-1,rank),common()});
-    --definitions.at(ordered.back().program).live;
-    ordered.pop_back();
+    auto h=claims.back();
+    auto &def=definitions.at(h.program);
+    require(h.cell==def.live-1,"release outside definition tail");
+    launch(release,{h.cell,h.program,def.width,common()});
+    --def.live;
+    claims.pop_back();
   }
   void step(bool all,bool initialize) {
-    int visits=0;
-    for (int n=0;n<int(definitions.size());++n) {
-      auto &def=definitions[n];
-      if (!def.live) continue;
-      require(Access::code(def.walk)==def.data,"traversal identity");
-      launch(def.walk,{initialize,all,common()+n});
-      visits+=def.live;
-      auto &registration=def.data->get_handle();
-      require(registration.has_value(),"unregistered traversal");
-      if (def.handle<0) def.handle=registration->get_launch_id();
-      require(def.handle==registration->get_launch_id(),"changed launch handle");
+    std::fill(trace.begin(),trace.end(),0);
+    std::unique_ptr<Ndarray> diagnostic;
+    for (int phase:{0,1,2}) {
+      for (int n=0;n<int(definitions.size());++n) {
+        auto &def=definitions[n];
+        if (!def.live) continue;
+        require(Access::code(def.walk)==def.data && def.scale>0,"traversal identity or scale");
+        auto ctx=def.walk.make_context();
+        ctx.set_arg_int({0},initialize);
+        ctx.set_arg_int({1},all);
+        ctx.set_arg_int({2},common()+n);
+        ctx.set_arg_int({3},phase);
+        if (diagnostic) ctx.set_arg_ndarray({4},*diagnostic);
+        else diagnostic=bind(ctx,4,PrimitiveType::i32,trace);
+        ctx.set_arg_int({5},def.scale);
+        for (int a=0;a<3;++a) ctx.set_arg_int({6+a},def.origin[a]);
+        def.walk.launch(ctx);
+        runtime.synchronize();
+        auto &registration=def.data->get_handle();
+        require(registration.has_value(),"unregistered traversal");
+        if (def.handle<0) def.handle=registration->get_launch_id();
+        require(def.handle==registration->get_launch_id(),"changed launch handle");
+      }
+      if (phase==1) launch(finish,{all,common()+int(definitions.size())});
     }
-    require(visits==int(ordered.size()),"traversal population");
-    auto ctx=gather.make_context();
-    ctx.set_arg_int({0},all);
-    ctx.set_arg_int({1},common()+int(definitions.size()));
-    ctx.set_arg_int({2},common());
-    auto diagnostic=bind(ctx,3,PrimitiveType::i32,trace);
-    gather.launch(ctx);
-    runtime.synchronize();
     if (diagnostic) engine::readback(*diagnostic,trace.data(),trace.size()*sizeof(int));
-    launch(publish,{initialize,common()==2});
+    for (int n=0;n<int(definitions.size());++n)
+      require(iterations(n)==definitions[n].live,"native traversal population");
   }
 
-  State observe(std::vector<int> *bare=nullptr) {
-    std::vector<Count> tags(capacity);
-    std::vector<float> out(4*max_fields+Emit::stride(parts)*capacity);
-    auto start=out.size();
-    if (bare) out.resize(start+capacity);
+  State observe() {
+    std::vector<Count> tags(Layout::slots);
+    std::vector<float> out(4*max_fields+Emit::stride(parts)*Layout::slots);
     auto ctx=reader.make_context();
     auto output=bind(ctx,0,PrimitiveType::f32,out);
     auto entries=bind(ctx,1,PrimitiveType::u64,tags);
-    ctx.set_arg_int({2},bare ? capacity : 0);
-    ctx.set_arg_int({3},common());
     reader.launch(ctx);
     runtime.synchronize();
     if (output) {
       engine::readback(*output,out.data(),out.size()*sizeof(float));
       engine::readback(*entries,tags.data(),tags.size()*sizeof(Count));
     }
-    if (bare) for (auto i=start;i<out.size() && out[i];++i)
-      bare->push_back(int(out[i])-1);
     State state;
     std::size_t k=0;
     auto xyz=[&]{return XYZ{out.at(k++),out.at(k++),out.at(k++)};};
@@ -903,17 +859,18 @@ struct Owner {
     if (first.member) packet(membership(first.member->object));
     for (auto &def:definitions) packet(identity(K::SiblingDefinition,warm::key(def.parent.object)));
     // Host claims locate diagnostic rows only.
-    for (auto h:ordered) {
-      k=4*max_fields+Emit::stride(parts)*h.lane;
+    for (auto h:claims) {
+      require(worker(h)>=0,"missed active coordinate");
+      k=4*max_fields+Emit::stride(parts)*coordinate(h);
       auto &def=definitions.at(h.program);
       auto key=warm::key(def.parent.object);
       auto group=identity(K::SiblingDefinition,key);
       int lane=int(out.at(k++));
-      require(lane==h.lane && tags.at(lane)==h.entry,"native rank or entry mismatch");
+      require(lane==coordinate(h) && tags.at(lane)==h.entry,"native coordinate or entry mismatch");
       tags[lane]=0;
       bool open=out.at(k++);
-      int width=int(out.at(k++));
-      require(width==def.width && int(out.at(k++))==common()+h.program,"native binding");
+      int width=def.width;
+      require(open==h.open,"native exposure");
       Id root{h.entry,{}};
       auto local=identity(K::ParentValue,key,{},name(root));
       auto centre=xyz(),change=xyz();
@@ -944,7 +901,10 @@ struct Owner {
           if (!self) {
             p.sources[id]+=w;
             p.ordered.emplace_back(id,ordinal,w);
-            for (int a=0;a<3;++a) d[a]=p.xyz[a]-x[a];
+            for (int a=0;a<3;++a) {
+              d[a]=label==local ? p.xyz[a]-x[a] :
+                  (p.xyz[a]-(def.origin[a]+def.scale*x[a]))/def.scale;
+            }
           }
           b.rows.push_back({label,w,mass,d,self});
           b.divisor+=float(w);
@@ -966,18 +926,23 @@ struct Owner {
       }
       const auto &point=state.fields.at(labels[f]);
       require(sources(f)==int(point.ordered.size()),"wrong number of source reads");
-      std::vector<int> entries;
+      std::set<int> entries;
+      using Load=std::array<int,3>;
+      std::multiset<Load> expected,actual;
       int at=f*Emit::trace_size(capacity,parts)+2+capacity;
       for (const auto &[id,ordinal,weight]:point.ordered) {
-        auto pos=std::find_if(ordered.begin(),ordered.end(),[entry=id.entry](Claim h){return h.entry==entry;});
-        require(pos!=ordered.end(),"unclaimed source");
-        if (entries.empty() || entries.back()!=pos->lane) entries.push_back(pos->lane);
+        auto pos=std::find_if(claims.begin(),claims.end(),[entry=id.entry](Claim h){return h.entry==entry;});
+        require(pos!=claims.end(),"unclaimed source");
+        entries.insert(coordinate(*pos));
         int slot=id.path.empty() ? 0 : int(id.path.front())+1;
-        require(trace.at(at)==pos->lane && trace.at(at+1)==slot &&
-                Count(trace.at(at+2))==weight,"native source order or share");
+        expected.insert(Load{coordinate(*pos),slot,int(weight)});
+        actual.insert(Load{trace.at(at),trace.at(at+1),trace.at(at+2)});
         at+=3;
       }
-      require(coordinates(f)==entries,"extra or missing entry visit");
+      auto seen=coordinates(f);
+      require(actual==expected,"native source or share");
+      require(std::is_permutation(seen.begin(),seen.end(),entries.begin(),entries.end()),
+              "extra or missing entry visit");
     }
     return state;
   }
@@ -1012,7 +977,7 @@ void starting_control(const State &s,const Owner &owner) {
   auto parent=[&](const Binding &pin,int rank,float mass,float x,float local) {
     auto key=warm::key(pin.parent.object);
     check(identity(K::SiblingDefinition,key),mass,x);
-    check(identity(K::ParentValue,key,{},name({owner.ordered[rank].entry,{}})),mass-1,local);
+    check(identity(K::ParentValue,key,{},name({owner.claims[rank].entry,{}})),mass-1,local);
   };
   require(s.fields.size()==5,"initial field count");
   check(identity(K::SiblingDefinition,warm::key(a.unit.object)),3,7.f/3);
@@ -1037,37 +1002,42 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
   tree.program=&runtime.program();
   constexpr int capacity=12,parts=2;
   auto root=std::make_unique<SNode>(0,SNodeType::root);
-  Layout l(*root,capacity,parts);
+  Layout l(*root,parts);
   tree.node=tree.program->add_snode_tree(std::move(root),false);
   Owner owner(runtime,l,capacity,parts,dump);
   engine::SNodeTreeOwner::Drain drain(tree);
   auto ids=runtime.issued_snode_ids();
-  prepared_test::Metrics metrics(runtime,{tree.node->root(),&l.lanes,&l.bodies,&l.shared});
+  std::vector<SNode *> nodes{tree.node->root(),&l.shared};
+  for (auto &cells:l.cells) nodes.insert(nodes.end(),{&cells.lanes,&cells.bodies});
+  prepared_test::Metrics metrics(runtime,nodes);
   std::cout<<"bytes owner="<<sizeof(Owner)<<" layout="<<sizeof(Layout)
            <<" definition="<<sizeof(Owner::Definition)<<" claim="<<sizeof(Claim)
-           <<" claims_capacity="<<owner.ordered.capacity()
-           <<" diagnostic_buffers="<<capacity*sizeof(Count)+(4*max_fields+capacity*Emit::stride(parts))*sizeof(float)
+           <<" claims_capacity="<<owner.claims.capacity()
+           <<" diagnostic_buffers="<<Layout::slots*sizeof(Count)+(4*max_fields+Layout::slots*Emit::stride(parts))*sizeof(float)
            <<" trace="<<owner.trace.size()*sizeof(int)<<" code="<<sizeof(Code)<<std::endl;
-  Count previous_probes=0;
   auto report=[&](const char *stage) {
-    std::cout<<"reuse "<<stage<<" live="<<owner.ordered.size()
+    std::cout<<"reuse "<<stage<<" live="<<owner.claims.size()
              <<" builds="<<owner.builds<<" compiled="<<owner.compiled()
              <<" snodes="<<runtime.issued_snode_ids()<<" lanes=";
-    for (auto h:owner.ordered) std::cout<<h.lane<<",";
+    for (auto h:owner.claims) std::cout<<h.lane<<",";
     for (auto &def:owner.definitions)
       std::cout<<" width="<<def.width<<" live="<<def.live<<" handle="<<def.handle;
-    if (!owner.ordered.empty()) {
+    if (!owner.claims.empty()) {
       for (int f=0;f<owner.common()+int(owner.definitions.size());++f) {
         std::cout<<" packet="<<f<<" visits="<<owner.visits(f)<<" reads="<<owner.sources(f)<<" path=";
         for (int i:owner.coordinates(f)) std::cout<<i<<",";
       }
     }
-    std::cout<<" predecessor_probes="<<owner.probes-previous_probes;
-    previous_probes=owner.probes;
+    if (!owner.claims.empty()) {
+      for (int n=0;n<int(owner.definitions.size());++n)
+        std::cout<<" branch"<<n<<"="<<owner.iterations(n);
+      std::cout<<" coordinate/worker=";
+      for (auto h:owner.claims) std::cout<<owner.coordinate(h)<<"/"<<owner.worker(h)<<",";
+    }
     auto sample=metrics.sample();
     std::cout<<" lists="<<sample.chunks<<" requested="<<sample.requested<<std::endl;
     require(runtime.issued_snode_ids()==ids && owner.compiled()==Count(owner.builds) &&
-            owner.builds==6+int(owner.definitions.size()),"new kernel or layout");
+            owner.builds==5+int(owner.definitions.size()),"new kernel or layout");
   };
   report("common");
   std::vector<Replay> tests;
@@ -1077,13 +1047,13 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
     int lane=index%3 ? std::array<int,4>{3,5,8,10}.at(index/3) : int((index/3*5+1)%capacity);
     require(owner.add(in,rank,lane),"admission");
   };
-  auto clear=[&] { while (!owner.ordered.empty()) owner.pop(); };
+  auto clear=[&] { while (!owner.claims.empty()) owner.pop(); };
   auto exercise=[&](Study study,bool all,bool asleep=false) {
     Trace trace;
     auto &in=study.input;
     std::size_t poses=0;
     for (int i=0;i<int(in.bundle.selections.size());++i) {
-      auto previous=owner.ordered;
+      auto previous=owner.claims;
       activate(in,i);
       for (auto h:previous) require(owner.current(h),"growth lost claim");
       poses+=std::max<std::size_t>(1,in.bundle.selections[i].parts.size());
@@ -1091,9 +1061,10 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
       if ((n&(n-1))==0 || n==int(in.bundle.selections.size())) {
         owner.step(all,true);
         auto initial=owner.observe();
+        coherence::centres(initial);
         require(initial.bodies.size()==poses,"population");
         for (auto &[id,b]:initial.bodies) require(b.xyz==in.pose.at(id),"admission changed a pose");
-        if (n==2 && !member && !asleep && owner.ordered[0].program!=owner.ordered[1].program)
+        if (n==2 && !member && !asleep && owner.claims[0].program!=owner.claims[1].program)
           starting_control(initial,owner);
         report("admit");
         if (n==int(in.bundle.selections.size())) trace.push_back(std::move(initial));
@@ -1104,22 +1075,20 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
       float moment=0;
       for (auto &[id,ordinal,w]:f.ordered) moment+=float(w)*in.pose.at(id)[0];
       require(f.mass==10 && moment==50 && f.xyz[0]==5,"mixed membership control");
-      require(owner.coordinates(1)==std::vector<int>{1,6,11,4,9,2} && owner.sources(1)==10,
+      require(owner.visits(1)==6 && owner.sources(1)==10,
               "unrelated lane visited by F");
-      std::cout<<"F extra="<<owner.ordered.size()-6<<" visits="<<owner.visits(1)
+      std::cout<<"F extra="<<owner.claims.size()-6<<" visits="<<owner.visits(1)
                <<" reads="<<owner.sources(1)<<" mass=10 moment=50 x=5"<<std::endl;
     }
     if (in.bundle.selections.size()==7) {
-      require(owner.coordinates(0)==std::vector<int>{1,6,11,4,9,2,7} &&
-              owner.coordinates(1)==std::vector<int>{1,11,9,7} &&
-              owner.coordinates(2)==std::vector<int>{6,4,2} &&
+      require(owner.visits(0)==7 && owner.visits(1)==4 && owner.visits(2)==3 &&
               owner.sources(0)==11 && owner.sources(1)==12 && owner.sources(2)==6,
               "initial participant visits");
     }
-    auto h=owner.ordered.back();
+    auto h=owner.claims.back();
     bool interior=study.actions.size()>2 && study.actions[2].entry!=h.entry;
-    if (interior) h=owner.ordered.front();
-    auto previous=owner.ordered;
+    if (interior) h=owner.claims.front();
+    auto previous=owner.claims;
     for (auto &action:study.actions) {
       if (!action.tick) {
         require(action.entry==h.entry && owner.edit(h,!action.paths.empty()),"edit claim");
@@ -1127,12 +1096,18 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
       }
       owner.step(all,!action.tick);
       trace.push_back(owner.observe());
+      coherence::centres(trace.back());
+      if (action.tick) coherence::tick(trace[trace.size()-2],trace.back(),all,true);
+      if (trace.size()==2 && study.actions.size()>2) {
+        require(!owner.edit(h,true),"accepted redundant exposure");
+        check_preserved(trace.back(),owner.observe());
+      }
       if (asleep && trace.size()==3) {
         require(owner.sources(0)==5 && owner.visits(2)==(all ? 1 : 0),
                 "dirty unit omitted a sleeper or clean B was polled");
       }
       if (member && in.bundle.selections.size()>6) {
-        auto extra=owner.common()+owner.ordered[1].program;
+        auto extra=owner.common()+owner.claims[1].program;
         require(owner.visits(extra)==(all ? int(in.bundle.selections.size())-6 : 0),
                 "unexpected unrelated packet work");
         auto &root=listed(in.bundle,{in.bundle.selections[1].entry,{}});
@@ -1144,7 +1119,7 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
       report(action.label.c_str());
     }
     if (asleep) {
-      Id b{owner.ordered[1].entry,{}},unit{b.entry,{0}};
+      Id b{owner.claims[1].entry,{}},unit{b.entry,{0}};
       require(!trace[2].bodies.at(unit).pending && !trace[2].bodies.at(b).pending &&
               trace[2].bodies.at(unit).evaluated==all,"B sleep");
       require(trace[3].bodies.at(unit).pending && !trace[3].bodies.at(b).pending &&
@@ -1166,9 +1141,9 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
         auto reduced=owner.observe();
         survivors(trace.back(),reduced,h.entry);
         report("retire");
-        activate(in,int(owner.ordered.size()));
-        require(!owner.edit(h,false) && owner.ordered.back().lane==h.lane &&
-                owner.ordered.back().entry==h.entry,"accepted stale handle after reuse");
+        activate(in,int(owner.claims.size()));
+        require(!owner.edit(h,false) && owner.claims.back().lane==h.lane &&
+                owner.claims.back().entry==h.entry,"accepted stale handle after reuse");
         for (auto other:previous) if (other.entry!=h.entry)
           require(owner.current(other),"retirement lost another claim");
         owner.step(all,true);
@@ -1176,7 +1151,9 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
         survivors(reduced,reused,h.entry);
         require(reused.bodies.at(child).xyz==in.pose.at(child),"stale child after reuse");
         owner.step(all,false);
-        require(owner.observe().bodies.count(child),"reuse tick");
+        auto advanced=owner.observe();
+        coherence::centres(advanced);
+        coherence::tick(reused,advanced,all,true);
         report("reuse");
       }
     }
@@ -1198,11 +1175,11 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
       activate(in,0);
       owner.step(canonical.all,true);
       auto before=owner.observe();
-      auto claim=owner.ordered.front();
+      auto claim=owner.claims.front();
       auto refuse=[&](Input bad) {
         warm::validate(bad.bundle);
         auto serial=owner.serial;
-        require(!owner.add(bad,1,6) && owner.serial==serial && owner.ordered.size()==1 &&
+        require(!owner.add(bad,1,6) && owner.serial==serial && owner.claims.size()==1 &&
                 owner.current(claim),"changed roster on refusal");
         check_preserved(before,owner.observe());
       };
@@ -1220,10 +1197,74 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
       Trace actual{owner.observe()};
       owner.step(canonical.all,false);
       actual.push_back(owner.observe());
-      compare({canonical.trace[0],canonical.trace[1]},actual,1,true);
+      for (int i:{0,1}) coherence::inventory(canonical.trace[i],actual[i]);
+      coherence::tick(actual[0],actual[1],canonical.all,true);
       std::cout<<"canonical match permutation="<<mode<<" all="<<canonical.all<<std::endl;
       clear();
     }
+  };
+  // Fold A to put its two unit shares on one point opposite B's one.
+  // First change the whole frame. Then encode A and B in different
+  // local frames and let the same native walks combine them.
+  auto frames=[&](bool all) {
+    const XYZ translation{8,-6,10};
+    auto example=[&](bool translated,bool local,bool changed) {
+      auto input=mixed(2).input;
+      for (int n:{0,1}) {
+        auto &d=owner.definitions[n];
+        if (local) {
+          d.origin=n ? std::array<int,3>{-4,4,0} : std::array<int,3>{8,-6,10};
+          d.scale=n ? 4 : 2;
+        }
+        for (auto &id:input.bundle.selections[n].parts) {
+          auto &x=input.pose.at(id);
+          if (changed && n && !id.path.empty()) x[0]+=3;
+          for (int a=0;a<3;++a) {
+            if (translated) x[a]=translation[a]+2*x[a];
+            x[a]=(x[a]-d.origin[a])/d.scale;
+          }
+        }
+        activate(input,n);
+      }
+      require(owner.edit(owner.claims.front(),false),"frame fold");
+      owner.step(all,true);
+      auto before=owner.observe();
+      owner.step(all,false);
+      auto after=owner.observe();
+      coherence::motion(before,after,all,true);
+      clear();
+      for (auto &d:owner.definitions) {
+        d.origin={};
+        d.scale=1;
+      }
+      return before;
+    };
+    auto base=example(false,false,false);
+    auto shifted=example(true,false,false);
+    auto mixed_units=example(false,true,false);
+    auto changed=example(false,true,true);
+    coherence::inventory(base,shifted);
+    coherence::inventory(base,mixed_units);
+    auto unit=identity(warm::FieldKind::SiblingDefinition,warm::key(owner.definitions[0].unit.object));
+    auto &point=base.fields.at(unit);
+    require(point.mass==3 && point.xyz[0]==2 && changed.fields.at(unit).xyz[0]==3,
+            "changed geometry lost");
+    for (int a=0;a<3;++a) {
+      auto c=point.xyz[a];
+      require(std::abs(shifted.fields.at(unit).xyz[a]-(translation[a]+2*c))<2e-6f &&
+              mixed_units.fields.at(unit).xyz[a]==c,"common centre");
+      for (auto &[id,w]:point.sources) {
+        auto displacement=[&,id=id,w=w](const State &state) {
+          auto &row=state.bodies.at(id).rows.front();
+          require(row.field==unit && row.numerator==w,"frame unit share");
+          return row.offset[a];
+        };
+        float d=c-base.bodies.at(id).xyz[a];
+        require(std::abs(displacement(shifted)/2-d)<2e-6f &&
+                displacement(mixed_units)*(w==2 ? 2 : 4)==d,"scaled displacement");
+      }
+    }
+    std::cout<<"frames unit mass=3 base=2 transformed=12 mixed=2 changed=3"<<std::endl;
   };
   for (bool all:{false,true}) {
     exercise(mixed(member ? 6 : 7,member),all);
@@ -1232,26 +1273,26 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
       for (int extra:{2,4}) exercise(unrelated(extra),all);
       continue;
     }
+    frames(all);
     auto interior=mixed(7);
     for (auto &action:interior.actions)
       if (!action.tick) action.entry=interior.input.bundle.selections.front().entry;
     exercise(interior,all);
-    // Same pins, coordinates, exposure, IDs and XYZ. The edited entry
-    // now follows the survivors, even without any intervening motion.
+    // Reopening without motion may change the FP32 reduction order.
     for (int i=0;i<7;++i) activate(interior.input,i);
     owner.step(all,true);
-    std::vector<int> before,after;
-    auto initial=owner.observe(&before);
-    auto first=owner.ordered.front();
+    auto initial=owner.observe();
+    auto first=owner.claims.front();
     for (bool open:{false,true}) {
       require(owner.edit(first,open),"interior edit");
       owner.step(all,true);
     }
-    auto reopened=owner.observe(&after);
-    require(before==std::vector<int>{1,7,9,11} && before==after &&
-            owner.coordinates(1)==std::vector<int>{11,9,7,1} &&
-            owner.coordinates(0)==std::vector<int>{6,11,4,9,2,7,1},
-            "coordinate-only order control");
+    auto reopened=owner.observe();
+    auto group=identity(warm::FieldKind::SiblingDefinition,warm::key(owner.definitions[0].parent.object));
+    for (auto state:{&initial,&reopened})
+      require(std::abs(state->fields.at(group).xyz[0]-160./12)<1e-6,"interior centre");
+    require(!owner.edit(first,true),"reopened twice");
+    check_preserved(reopened,owner.observe());
     for (auto &[id,b]:initial.bodies)
       require(reopened.bodies.at(id).xyz==b.xyz,"changed no-motion pose");
     report("interior");
@@ -1268,7 +1309,7 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
     auto advance=[&](const Input &input) {
       State prior;
       for (int n:{1,2,4,8}) {
-        auto before=owner.ordered;
+        auto before=owner.claims;
         for (int i=int(before.size());i<n;++i) activate(input,i);
         owner.step(all,true);
         auto expanded=owner.observe();
@@ -1277,6 +1318,9 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
         owner.step(all,false);
         auto moved=owner.observe();
         require(moved.bodies.size()==expanded.bodies.size(),"live growth");
+        coherence::centres(expanded);
+        coherence::centres(moved);
+        coherence::tick(expanded,moved,all,true);
         prior=std::move(moved);
         report("advance");
       }
@@ -1293,7 +1337,7 @@ std::vector<Replay> run(int workers,bool dump,bool member) {
 #ifdef HCP_COST
   measure_copy(static_cast<const Binding &>(a),"binding");
 #endif
-  require(a.data!=b.data && owner.builds==(member ? 9 : 8),"definition builds");
+  require(a.data!=b.data && owner.builds==(member ? 8 : 7),"definition builds");
   std::cout<<"final A="<<a.handle<<" B="<<b.handle<<std::endl;
   require(a.handle>=0 && b.handle>=0 && a.handle!=b.handle,"launch identity");
   return tests;
@@ -1322,11 +1366,14 @@ static void paired(int workers,bool dump,bool member) {
 #endif
     auto &actual=test.trace;
     for (std::size_t i=0;i<expected.size();++i) {
+      coherence::inventory(expected[i],actual[i]);
+      if (!i) for (auto &[id,b]:expected[i].bodies)
+        require(b.xyz==actual[i].bodies.at(id).xyz,name(id)+" initial pose");
+      coherence::centres(expected[i]);
       if (i && test.study.actions.at(i-1).tick)
-        compare({expected[i-1],expected[i]},{actual[i-1],actual[i]},1,true);
-      else check_preserved(expected[i],actual[i]);
+        coherence::tick(expected[i-1],expected[i],test.all,false);
     }
-    std::cout<<"matched "<<expected.size()<<" frames, all="<<test.all<<"\n";
+    std::cout<<"coherent "<<expected.size()<<" frames, all="<<test.all<<"\n";
   }
 }
 
