@@ -143,4 +143,6 @@ compiler state, traversal lists and pools. The [live comparison](LIVE.md) adds b
 [Phase 4](COST.md) measures bounded CPU and CUDA cases separately.
 [Mixed traversals](MIXED.md) extend [the first reuse study](REUSE.md)
 to two definitions advancing together on CPU and CUDA.
+[Live composition](COMPOSITION.md) uses the explicit cost target to
+add new definitions during an active study and trace their first use.
 Occupancy and production retirement remain open.

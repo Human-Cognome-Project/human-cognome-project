@@ -12,11 +12,7 @@ using namespace taichi::lang;
 using namespace comparison;
 namespace {
 using Clock=std::chrono::steady_clock;
-struct Counters {
-  Count launch{},sync{},up{},down{},layouts{},compile{};
-  double compile_us{};
-};
-Counters calls;
+cost::Events calls;
 Clock::time_point start;
 std::set<SNodeTree *> trees;
 double elapsed(Clock::time_point t) {
@@ -56,7 +52,12 @@ void real_launch(Program *p,const CompiledKernelData &d,LaunchContextBuilder &c)
 void wrap_launch(Program *p,const CompiledKernelData &d,LaunchContextBuilder &c)
     __asm__("__wrap__ZN6taichi4lang7Program13launch_kernelERKNS0_18CompiledKernelDataERNS0_20LaunchContextBuilderE");
 void wrap_launch(Program *p,const CompiledKernelData &d,LaunchContextBuilder &c) {
-  real_launch(p,d,c); ++calls.launch;
+  bool lazy=!d.get_handle();
+  real_launch(p,d,c);
+  ++calls.launch;
+  calls.registrations+=lazy && d.get_handle().has_value();
+  calls.program=p;
+  calls.code=&d;
 }
 const CompiledKernelData & real_compile(Program *p,const CompileConfig &c,const DeviceCapabilityConfig &caps,const Kernel &k)
     __asm__("__real__ZN6taichi4lang7Program14compile_kernelERKNS0_13CompileConfigERKNS0_22DeviceCapabilityConfigERKNS0_6KernelE");
@@ -138,6 +139,7 @@ void wrap_sized(void *p,std::size_t n) {
 }
 
 namespace comparison::cost {
+Events events() { return calls; }
 void allocations(bool begin,const char *label) {
   if (!audit) return;
   tracking=false;

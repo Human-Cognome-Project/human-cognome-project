@@ -1,6 +1,9 @@
 // A bounded Warm v3 family with a residual part, repeated exposed units
 // and shared definition and membership fields. No assembled projection in execution.
 #include "comparison.h"
+#ifdef HCP_COST
+#include "bindings.h"
+#endif
 #include "coherence.h"
 #include "letter_projection_fixture.h"
 #include "engine/snode_tree_owner.h"

@@ -6,6 +6,13 @@ namespace engine { class Runtime; }
 namespace comparison::cost {
 #ifdef HCP_COST
 inline bool cuda{},direct{},profiling{},packed{},audit{};
+struct Events {
+  std::uint64_t launch{},sync{},up{},down{},layouts{},compile{};
+  double compile_us{};
+  std::uint64_t registrations{};
+  const void *program{},*code{};
+};
+Events events();
 void mark(const char *phase);
 void sample(engine::Runtime &runtime,const char *phase);
 void allocations(bool begin,const char *label);
