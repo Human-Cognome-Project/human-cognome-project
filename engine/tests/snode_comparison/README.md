@@ -149,4 +149,6 @@ add new definitions during an active study and trace their first use.
 original SNode trees and test the two startup capacity settings.
 [Compiled accesses](COMPILED.md) resolve those reads at definition
 arrival and measure the code, storage and tick costs of sharing patterns.
+[Fixed totals and persistent mass](INVARIANTS.md) moves response totals
+to compilation, checks membership edits and compresses repeated addresses.
 Occupancy and production retirement remain open.

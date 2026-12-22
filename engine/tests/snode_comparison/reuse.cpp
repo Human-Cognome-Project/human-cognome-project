@@ -3,6 +3,7 @@
 #include "comparison.h"
 #ifdef HCP_COST
 #include "bindings.h"
+#include <cstring>
 #endif
 #include "coherence.h"
 #include "letter_projection_fixture.h"

@@ -5,6 +5,14 @@ using Access=engine::testing::CompiledKernelAccess;
 using Keys=std::map<std::string,int>;
 constexpr int self=0,local=1,source=2,context=3;
 constexpr int trace_mode=4;
+// Each integer share is at most INT64_MAX. Even INT_MAX/18 rows
+// times INT_MAX/32 lanes fit in 117 bits. Round the total only once.
+using Wide=unsigned __int128;
+std::uint32_t bits(float x) {
+  std::uint32_t word;
+  std::memcpy(&word,&x,sizeof(word));
+  return word;
+}
 struct Edge { int role,field; Count weight; };
 struct Part {
   int parent,start,width,begin,end;
@@ -99,7 +107,7 @@ struct Schema {
 struct Arena {
   SNode *id,*pin,*base,*members;
   Triple x,trial,carry,target,mean,change,centre,moment;
-  SNode *hits,*weight,*mass,*visits;
+  SNode *hits,*writes,*mass,*visits;
   Arena(SNode &root,int slots,int bodies,int fields) {
     auto &a=root.dense(Axis(0),slots);
     id=place(a,PrimitiveType::u64);
@@ -109,7 +117,7 @@ struct Arena {
     target=triple(b); mean=triple(b); change=triple(b);
     auto &f=root.dense(Axis(0),fields);
     centre=triple(f); moment=triple(f);
-    weight=place(f); mass=place(f); visits=number(f); hits=number(f);
+    writes=number(f); mass=place(f); visits=number(f); hits=number(f);
   }
 };
 
@@ -169,13 +177,20 @@ struct Writer : IRBuilder {
         }
       });
     });
-    return build("compose_edit",{Param::array(PrimitiveType::u64),integer()});
+    // A separate edit-only launch reuses the staging array. One
+    // packed update per changed field, including the last exit.
+    loop(i(0),arg(2),[&](V j) {
+      auto word=create_global_load(create_external_ptr(input,{j}));
+      auto key=create_cast(create_shr(word,get_uint64(32)),PrimitiveType::i32);
+      auto value=create_bit_cast(create_cast(word,PrimitiveType::u32),PrimitiveType::f32);
+      write(a.mass,key,value);
+      write(a.writes,key,plus(read(a.writes,key),i(1)));
+    });
+    return build("compose_edit",{Param::array(PrimitiveType::u64),integer(),integer()});
   }
   Code finish() {
     loop(i(0),arg(0),[&](V k) {
-      auto w=read(a.weight,k);
-      write(a.mass,k,w);
-      write(a.weight,k,get_float32(0));
+      auto w=read(a.mass,k);
       for (int axis=0;axis<3;++axis) {
         auto sum=read(a.moment[axis],k);
         write(a.centre[axis],k,create_div(sum,create_select(create_cmp_eq(w,get_float32(0)),
@@ -205,9 +220,10 @@ struct Writer : IRBuilder {
     });
     loop(i(0),arg(4),[&](V k) {
       auto base=plus(arg(2),mul(i(18),arg(3)));
-      for (int axis=0;axis<3;++axis) put(plus(base,at(k,5,axis)),read(a.centre[axis],k));
-      put(plus(base,at(k,5,3)),read(a.mass,k));
-      put(plus(base,at(k,5,4)),f(read(a.visits,k)));
+      for (int axis=0;axis<3;++axis) put(plus(base,at(k,6,axis)),read(a.centre[axis],k));
+      put(plus(base,at(k,6,3)),read(a.mass,k));
+      put(plus(base,at(k,6,4)),f(read(a.visits,k)));
+      put(plus(base,at(k,6,5)),f(read(a.writes,k)));
     });
     return build("compose_observe",{Param::array(PrimitiveType::f32),
           Param::array(PrimitiveType::u64),integer(),integer(),integer()});
@@ -221,6 +237,7 @@ struct Site {
   int row;
 };
 struct Run {
+  float divisor;
   std::vector<int> bodies;
 };
 struct Plan {
@@ -228,20 +245,22 @@ struct Plan {
   std::vector<Site> sites;
   std::vector<Run> runs;
   std::vector<int> local_edge;
-  int operands{},contributors{},means{},pieces{};
+  int operands{},contributors{},means{},pieces{},patterns{},audit_pieces{},audit_patterns{};
 
   // Within a depth, bodies with identical leaf, role and field sequences
   // can share arithmetic. Keep the response order of each
   // body and the original child order of each local mean.
   void schedule() {
     std::vector<int> depth(recipe.size());
-    std::map<std::vector<int>,std::vector<int>> groups;
+    std::map<std::pair<std::vector<int>,Wide>,std::vector<int>> groups;
     for (int j=0;j<recipe.size();++j) {
       auto &p=recipe.parts[j];
       if (j) depth[j]=depth[p.parent]+1;
       std::vector<int> key{depth[j],p.width};
+      Wide total=0;
       int link=-1;
       for (int k=p.begin;k<p.end;++k) {
+        total+=recipe.edges[k].weight; // includes contextual and local responses
         key.push_back(sites[k].tree->id);
         key.push_back(recipe.edges[k].role);
         key.push_back(recipe.edges[k].field);
@@ -249,9 +268,11 @@ struct Plan {
       }
       require(!j || (link>=0 && recipe.edges[link].weight==p.mass),"parent share");
       local_edge.push_back(link);
-      groups[key].push_back(j);
+      require(total!=0,"empty response total");
+      groups[{std::move(key),total}].push_back(j);
     }
-    for (auto &entry:groups) runs.push_back({std::move(entry.second)});
+    for (auto &entry:groups)
+      runs.push_back({float(entry.first.second),std::move(entry.second)});
   }
   explicit Plan(const Recipe &r):recipe(r) {}
 };
@@ -285,19 +306,36 @@ struct Walk : Writer {
     create_local_store(v,get_float32(0));
     return v;
   }
-  // Encode offsets as literal affine runs of the loop induction
-  // variable. Irregular ordinals use a select between arithmetic
-  // expressions. No data read or owner test supplies an address.
-  template<class F> V offset(const Run &run,V n,F value) {
+  // A block of p positions has origin x0, inner stride s and a
+  // translation d between blocks. The first change of stride gives
+  // the candidate p. Check every position before emitting the formula.
+  template<class F> V offset(const Run &run,V n,F value,bool audit=false) {
     auto x=[&](int k){return value(run.bodies[k]);};
-    V result=nullptr;
     int count=int(run.bodies.size());
+    if (count==1) return i(x(0));
+    int step=x(1)-x(0),p=2;
+    while (p<count && x(p)-x(p-1)==step) ++p;
+    if (p==count) return step ? at(n,step,x(0)) : i(x(0));
+    if (p<=count/2) {
+      int block=x(p)-x(0);
+      bool regular=true;
+      for (int k=p;k<count && regular;++k)
+        regular=std::int64_t(x(0))+std::int64_t(block)*(k/p)+std::int64_t(step)*(k%p)==x(k);
+      if (regular) {
+        ++(audit ? plan.audit_patterns : plan.patterns);
+        auto result=i(x(0));
+        if (block) result=plus(result,mul(i(block),create_div(n,i(p))));
+        if (step) result=plus(result,mul(i(step),create_mod(n,i(p))));
+        return result;
+      }
+    }
+    V result=nullptr;
     for (int k=0;k<count;) {
       int stride=k+1<count ? x(k+1)-x(k) : 0;
       int end=k+1;
       while (end<count && x(end)-x(end-1)==stride) ++end;
       auto part=stride ? plus(i(x(k)),mul(minus(n,i(k)),i(stride))) : i(x(k));
-      if (k) ++plan.pieces;
+      if (k) ++(audit ? plan.audit_pieces : plan.pieces);
       result=k ? create_select(create_cmp_ge(n,i(k)),part,result) : part;
       k=end;
     }
@@ -306,9 +344,13 @@ struct Walk : Writer {
 
   // Coalesce consecutive rows of the same role from one fixed leaf.
   // A separate pass emits just contributors after publishing the target.
-  template<class F> void edges(const Run &run,V n,bool contributing,F emit) {
+  template<class F> void edges(const Run &run,V n,V sample,bool contributing,F emit) {
     auto &p=recipe.parts[run.bodies.front()];
-    auto logical=offset(run,n,[&](int j){return recipe.parts[j].begin;});
+    auto logical=create_local_var(PrimitiveType::i32);
+    create_local_store(logical,i(0));
+    when(sample,[&] {
+      create_local_store(logical,offset(run,n,[&](int j){return recipe.parts[j].begin;},true));
+    });
     for (int k=p.begin;k<p.end;) {
       int role=recipe.edges[k].role,field=recipe.edges[k].field;
       if (contributing && role!=source) { ++k; continue; }
@@ -325,7 +367,7 @@ struct Walk : Writer {
              plan.sites[end].tree==site.tree && contiguous(end-p.begin)) ++end;
       auto row=offset(run,n,[&](int j){return plan.sites[recipe.parts[j].begin+(k-p.begin)].row;});
       auto one=[&](V d) {
-        emit(*site.tree,role,field,plus(row,d),plus(logical,plus(i(k-p.begin),d)));
+        emit(*site.tree,role,field,plus(row,d),plus(create_local_load(logical),plus(i(k-p.begin),d)));
       };
       if (end==k+1) one(i(0));
       else loop(i(0),i(end-k),one);
@@ -347,7 +389,8 @@ struct Walk : Writer {
   }
 
   void body(const Run &run,V n,V base,V init,V sample) {
-    auto t=plus(base,offset(run,n,[](int j){return j;}));
+    auto position=offset(run,n,[](int j){return j;});
+    auto t=plus(base,position);
     auto parent=plus(base,offset(run,n,[&](int j){return recipe.parts[j].parent;}));
     auto branch=create_if(init);
     {
@@ -357,11 +400,16 @@ struct Walk : Writer {
     {
       auto no=get_if_guard(branch,false);
       auto sum=std::array{accumulator(),accumulator(),accumulator()};
-      auto divisor=accumulator();
-      edges(run,n,false,[&](const Schema &node,int role,int field,V row,V logical) {
+      auto divisor=get_float32(run.divisor);
+      when(sample,[&] {
+        auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
+        auto slot=plus(i(4*int(recipe.edges.size())),position);
+        auto raw=create_bit_cast(divisor,PrimitiveType::u32);
+        create_global_store(create_external_ptr(buf,{slot}),create_cast(raw,PrimitiveType::u64));
+      });
+      edges(run,n,sample,false,[&](const Schema &node,int role,int field,V row,V logical) {
         auto exact=read(node.weight,row),w=f(exact);
         record(sample,node,row,logical,exact,false);
-        create_local_store(divisor,plus(create_local_load(divisor),w));
         for (int axis=0;axis<3;++axis) {
           auto x=read(a.x[axis],t);
           auto delta=role==self ? read(a.change[axis],t) :
@@ -372,18 +420,17 @@ struct Walk : Writer {
       for (int axis=0;axis<3;++axis) {
         auto carry=run.bodies.front()
             ? minus(read(a.trial[axis],parent),read(a.x[axis],parent)) : get_float32(0);
-        auto correction=create_div(create_local_load(sum[axis]),create_local_load(divisor));
+        auto correction=create_div(create_local_load(sum[axis]),divisor);
         auto raw=plus(read(a.x[axis],t),plus(correction,carry));
         write(a.carry[axis],t,carry);
         write(a.target[axis],t,raw);
         write(a.trial[axis],t,field::detail::publish_retained_float(*this,raw));
       }
     }
-    edges(run,n,true,[&](const Schema &node,int,int field,V row,V logical) {
+    edges(run,n,sample,true,[&](const Schema &node,int,int field,V row,V logical) {
       auto exact=read(node.weight,row),w=f(exact),key=i(field);
       record(sample,node,row,logical,exact,true);
       when(arg(4),[&]{create_atomic_add(create_global_ptr(a.hits,{key}),i(1));});
-      create_atomic_add(create_global_ptr(a.weight,{key}),w);
       for (int axis=0;axis<3;++axis)
         create_atomic_add(create_global_ptr(a.moment[axis],{key}),mul(w,read(a.trial[axis],t)));
     });
@@ -486,6 +533,8 @@ struct Definition {
   Count launches{};
   std::unique_ptr<Schema> schema;
   std::vector<int> children;
+  // One exact contribution per credited field per copy, for edits only.
+  std::vector<std::pair<int,Count>> credits;
   // The detached oracle tracks an expected (tree, row) per operand.
   // It is never supplied to a walk. The native trace writes one copy.
   std::vector<Count> expected;
@@ -582,7 +631,7 @@ struct Definition {
 
   void trace(engine::Runtime &r,int first,int end,
              const std::vector<std::unique_ptr<Definition>> &defs) {
-    std::vector<Count> audit(4*expected.size(),UINT64_MAX);
+    std::vector<Count> audit(4*expected.size()+recipe.size(),UINT64_MAX);
     Ndarray buffer(&r.program(),PrimitiveType::u64,{int(audit.size())});
     auto bytes=audit.size()*sizeof(Count);
     engine::upload(buffer,audit.data(),bytes);
@@ -597,6 +646,15 @@ struct Definition {
               audit[4*k+2]==(e.role==source ? expected[k] : UINT64_MAX) &&
               audit[4*k+3]==(e.role==source ? e.weight : UINT64_MAX),"wrong native share or contributor");
     }
+    if (standalone.empty()) std::cout<<"divisors tree="<<schema->id<<" values=";
+    for (int j=0;j<recipe.size();++j) {
+      auto &p=recipe.parts[j];
+      Wide total=0;
+      for (int k=p.begin;k<p.end;++k) total+=recipe.edges[k].weight;
+      require(audit[4*expected.size()+j]==bits(float(total)),"wrong compiled divisor");
+      if (standalone.empty()) std::cout<<float(total)<<",";
+    }
+    if (standalone.empty()) std::cout<<'\n';
     require(actual==expected,"wrong native operand provenance");
     check_paths(actual,defs);
     if (!standalone.empty()) return;
@@ -674,6 +732,8 @@ struct StudyOwner {
   std::vector<Occupant> slots;
   std::map<int,int> vacant;
   Keys keys;
+  std::vector<Wide> masses;
+  std::map<int,Wide> touched;
   Input catalog;
   Count serial{Count(1)<<40};
   int active{},bodies{};
@@ -682,8 +742,8 @@ struct StudyOwner {
   StudyOwner(engine::Runtime &r,Arena &a,int lanes,int budget,int fields)
       :r(r),program(&r.program()),a(a),meter(r),capacity(lanes),budget(budget),
        field_budget(fields),directory(r,program->compile_config().llvm_snode_tree_capacity),
-       edits(program,PrimitiveType::u64,{5*lanes}),
-       poses(program,PrimitiveType::f32,{lanes+18*budget+5*fields}),
+       edits(program,PrimitiveType::u64,{std::max(5*lanes,fields)}),
+       poses(program,PrimitiveType::f32,{lanes+18*budget+6*fields}),
        tags(program,PrimitiveType::u64,{lanes}),slots(lanes),vacant{{0,budget}} {
     directory.count.clear();
     directory.start.resize(1);
@@ -789,6 +849,12 @@ struct StudyOwner {
         }
       }
       plan.schedule();
+      std::map<int,Wide> credit;
+      for (auto &e:d->recipe.edges) if (e.role==source) credit[e.field]+=e.weight;
+      for (auto [field,total]:credit) {
+        require(total<=d->recipe.parts.front().mass,"duplicate field credit");
+        d->credits.emplace_back(field,Count(total));
+      }
     });
     auto before=events();
     require(r.issued_snode_ids()==issued+Schema::nodes && before.layouts==prior.layouts+1 &&
@@ -812,7 +878,8 @@ struct StudyOwner {
              <<" owned="<<patch.additions.size()<<" own_sources="<<patch.sources
              <<" runs="<<plan.runs.size()<<" motion_sites="<<plan.operands
              <<" source_sites="<<plan.contributors<<" mean_runs="<<plan.means
-             <<" pieces="<<plan.pieces<<" code_bytes="<<encoded.tellp()
+             <<" credits="<<d->credits.size()<<" patterns="<<plan.patterns<<" pieces="<<plan.pieces
+             <<" audit_patterns="<<plan.audit_patterns<<" audit_pieces="<<plan.audit_pieces<<" code_bytes="<<encoded.tellp()
              <<" dependencies="<<dependencies.size()-1<<" route_ms="<<route<<" tree="<<tree.node->id()
              <<" bytes="<<tree.node->root()->cell_size_bytes<<" ids="<<r.issued_snode_ids()
              <<" handle="<<d->handle<<" lazy="<<(!loaded)<<" compile="<<ready.compile
@@ -823,19 +890,42 @@ struct StudyOwner {
     defs.push_back(std::move(d));
     catalog=std::move(next);
     keys=std::move(fields);
+    masses.resize(keys.size());
     directory.count.push_back(0);
     directory.start.push_back(0);
     identity();
     return true;
   }
 
-  void mutate(const std::vector<Count> &batch) {
+  void mutate(const std::vector<Count> &batch,bool packets=false) {
     engine::upload(edits,batch.data(),batch.size()*sizeof(Count));
     auto ctx=edit.make_context();
     ctx.set_arg_ndarray({0},edits);
-    ctx.set_arg_int({1},batch.size()/5);
+    ctx.set_arg_int({1},packets ? 0 : batch.size()/5);
+    ctx.set_arg_int({2},packets ? batch.size() : 0);
     edit.launch(ctx);
     r.synchronize();
+  }
+  void adjust(int pin,int copies) {
+    for (auto [field,credit]:defs[pin]->credits) {
+      auto &mass=masses[field];
+      touched.try_emplace(field,mass);
+      if (copies>0) mass+=Wide(credit)*copies;
+      else {
+        require(copies==-1 && mass>=credit,"unbalanced retirement");
+        mass-=credit;
+      }
+    }
+  }
+  // Coalesce all changes at this edit boundary, including replacements.
+  // Retain exact totals on the host. Publish the rounded FP32 value
+  // once if and only if the credited total changed.
+  int publish_masses() {
+    std::vector<Count> batch;
+    for (auto [field,old]:touched) if (masses[field]!=old)
+      batch.push_back((Count(field)<<32)|bits(float(masses[field])));
+    if (!batch.empty()) mutate(batch,true);
+    return int(batch.size());
   }
   bool add(int n,int count) {
     if (n<0 || n>=int(defs.size()) || count<=0 || count>capacity-active ||
@@ -856,6 +946,7 @@ struct StudyOwner {
     }
     require(!count,"vacant slot accounting");
     mutate(batch);
+    adjust(n,int(batch.size()/5));
     vacant.swap(plan);
     for (std::size_t k=0;k<batch.size();k+=5) {
       int lane=int(batch[k+1]);
@@ -872,6 +963,7 @@ struct StudyOwner {
     if (!h.id || old.pin!=h.pin || old.id!=h.id) return false;
     int length=defs[h.pin]->recipe.size(),base=old.base;
     mutate({0,Count(h.address),0,0,0});
+    adjust(h.pin,-1);
     directory.changed(h.pin,h.address,-1);
     --active;
     bodies-=length;
@@ -905,7 +997,7 @@ struct StudyOwner {
   Frame capture() {
     Frame frame;
     frame.ids.resize(capacity);
-    frame.data.resize(capacity+18*budget+5*keys.size());
+    frame.data.resize(capacity+18*budget+6*keys.size());
     auto ctx=observe.make_context();
     ctx.set_arg_ndarray({0},poses);
     ctx.set_arg_ndarray({1},tags);
@@ -932,7 +1024,7 @@ struct StudyOwner {
     return frame.data.data()+capacity+18*index;
   }
   const float *packet(const Frame &frame,int key) const {
-    return cell(frame,budget)+5*key;
+    return cell(frame,budget)+6*key;
   }
   void edited(const Frame &before,const Frame &after,int count) const {
     int added=0;
@@ -959,7 +1051,7 @@ struct StudyOwner {
   // recipe. Shared sums may arrive in any order. Per-body responses and
   // parent carry have a defined order.
   struct Total {
-    Count mass{};
+    Wide mass{};
     int visits{};
     std::array<double,3> sum{},largest{};
   };
@@ -972,7 +1064,7 @@ struct StudyOwner {
         auto x=cell(old,h.base+j),y=cell(now,h.base+j);
         auto parent=cell(old,h.base+p.parent);
         XYZ sum{};
-        float divisor=0;
+        Wide divisor=0;
         for (int k=p.begin;k<p.end;++k) {
           auto &e=d.edges[k];
           if (e.role==source) {
@@ -985,7 +1077,7 @@ struct StudyOwner {
             }
           }
           if (init) continue;
-          divisor+=float(e.weight);
+          divisor+=e.weight;
           for (int axis=0;axis<3;++axis) {
             float delta=e.role==self ? x[15+axis] :
                         (e.role==local ? parent[12+axis] : packet(old,e.field)[axis])-x[axis];
@@ -997,7 +1089,7 @@ struct StudyOwner {
             require(y[axis]==x[axis] && y[15+axis]==x[15+axis],"edit moved survivor");
           } else {
             float carry=j ? cell(now,h.base+p.parent)[axis]-parent[axis] : 0;
-            float raw=x[axis]+(sum[axis]/divisor+carry);
+            float raw=x[axis]+(sum[axis]/float(divisor)+carry);
             if (y[9+axis]!=carry || y[6+axis]!=raw || y[axis]!=coherence::publish(raw))
               throw std::runtime_error("target mismatch entry "+std::to_string(h.id)+
                                        " row "+std::to_string(j)+" axis "+std::to_string(axis));
@@ -1021,14 +1113,16 @@ struct StudyOwner {
     for (int k=0;k<int(keys.size());++k) {
       auto &t=totals[k];
       auto q=packet(now,k);
-      require(q[3]==float(t.mass) && q[4]==t.visits,"source count or mass mismatch");
+      require(t.mass==masses[k] && q[3]==float(t.mass) && q[4]==t.visits,
+              "source count or mass mismatch");
+      require(q[3]==packet(old,k)[3] && q[5]==packet(old,k)[5],"mass edit during tick");
       for (int axis=0;axis<3;++axis) {
         double expected=t.mass ? t.sum[axis]/t.mass : 0;
         double bound=(t.visits+4)*std::numeric_limits<float>::epsilon()*t.largest[axis];
         require(std::abs(q[axis]-expected)<=bound,"shared centre mismatch");
       }
     }
-    if (control_isolated) {
+    if (control_isolated && slots[6].id) {
       auto d=cell(now,slots[6].base);
       require(d[0]==-4 && d[1]==3 && d[2]==10,"unrelated control moved");
     }
@@ -1040,10 +1134,33 @@ struct StudyOwner {
     auto before=events();
     double edit_ms=milliseconds(edit_batch);
     auto applied=events();
+    int updates=0;
+    double mass_ms=milliseconds([&]{updates=publish_masses();});
+    auto published=events();
+    require(published.up-applied.up==sizeof(Count)*updates &&
+            published.launch-applied.launch==Count(updates!=0),"mass edit traffic");
     double index_ms=milliseconds([&]{directory.refresh(r);});
     auto indexed=events();
     auto prior=capture();
     edited(previous,prior,count);
+    int changed=0;
+    std::cout<<"mass "<<label<<" changes=";
+    for (int k=0;k<int(keys.size());++k) {
+      auto pos=touched.find(k);
+      bool update=pos!=touched.end() && pos->second!=masses[k];
+      auto q=packet(prior,k);
+      auto old=previous.data.size()>=std::size_t(capacity+18*budget+6*(k+1))
+          ? packet(previous,k) : nullptr;
+      require(q[3]==float(masses[k]) && q[5]==(old ? old[5] : 0)+int(update),
+              "missing or unnecessary field publication");
+      if (update) {
+        ++changed;
+        std::cout<<k<<"/"<<(old ? old[3] : 0)<<"/"<<q[3]<<",";
+      }
+    }
+    require(changed==updates,"wrong field edit count");
+    touched.clear();
+    std::cout<<'\n';
     previous={};
     double init_ms=milliseconds([&]{tick(true,true);});
     auto state=capture();
@@ -1053,6 +1170,7 @@ struct StudyOwner {
     auto first=packet(state,f);
     auto g=keys.at(membership(catalog.bundle.tools[1].ref.object));
     auto second=packet(state,g);
+    int d=defs[3]->credits.front().first;
     for (int j=0;j<2;++j) {
       tick(false,true);
       auto next=capture();
@@ -1061,6 +1179,8 @@ struct StudyOwner {
         std::cout<<"stage "<<label<<" live="<<active<<" bodies="<<bodies
                  <<" fields="<<keys.size()<<" F_visits="<<first[4]<<" F_mass="<<first[3]
                  <<" G_visits="<<second[4]<<" G_mass="<<second[3]
+                 <<" D_mass="<<packet(state,d)[3]<<" D_writes="<<packet(state,d)[5]
+                 <<" F_writes="<<first[5]<<" G_writes="<<second[5]
                  <<" F_x="<<first[0]<<" A_x="<<cell(state,slots[0].base)[0]
                  <<" next_A="<<cell(next,slots[0].base)[0];
         if (slots[7].pin==4 && defs[4]->recipe.parts[0].width>=3) {
@@ -1069,6 +1189,7 @@ struct StudyOwner {
                    <<" next0="<<cell(next,base+1)[0]<<" next2="<<cell(next,base+3)[0];
         }
       }
+      std::cout<<" F_next"<<j<<"="<<packet(next,f)[0];
       state=std::move(next);
     }
     int sources=0,rows=0,walks=0;
@@ -1077,6 +1198,8 @@ struct StudyOwner {
       rows+=directory.count[n]*int(defs[n]->recipe.edges.size());
       walks+=directory.count[n]>0;
     }
+    std::vector<float> writes;
+    for (int k=0;k<int(keys.size());++k) writes.push_back(packet(state,k)[5]);
     state={};
     auto sample=meter.sample();
     auto start=events();
@@ -1092,9 +1215,15 @@ struct StudyOwner {
             sample.requested==final.requested,"unexpected steady work");
     identity();
     previous=capture();
+    for (int k=0;k<int(keys.size());++k) {
+      auto q=packet(previous,k);
+      require(q[3]==float(masses[k]) && q[5]==writes[k],"mass edit during measured advances");
+    }
     std::cout<<" rows="<<rows<<" xyz="<<sources<<" edit_ms="<<edit_ms<<" index_ms="<<index_ms
-             <<" edit_up="<<applied.up-before.up<<" index_up="<<indexed.up-applied.up
-             <<" index_down="<<indexed.down-applied.down<<" init_ms="<<init_ms
+             <<" edit_up="<<applied.up-before.up<<" mass_ms="<<mass_ms
+             <<" mass_updates="<<updates<<" mass_up="<<published.up-applied.up
+             <<" index_up="<<indexed.up-published.up
+             <<" index_down="<<indexed.down-published.down<<" init_ms="<<init_ms
              <<" tick_ms="<<times[1]<<" launches="<<walks+1
              <<" lazy="<<end.registrations<<" compile="<<end.compile<<" trees="<<final.trees<<" ids="<<final.snodes
              <<" requested="<<final.requested<<" reserved="<<final.pool.reserved_bytes
@@ -1165,7 +1294,7 @@ int study(engine::Runtime &r,int argc,char **argv) {
   auto refuse=[&](int n,int count) {
     auto serial=owner.serial;
     auto before=events();
-    require(!owner.add(n,count) && owner.serial==serial &&
+    require(!owner.add(n,count) && owner.serial==serial && owner.touched.empty() &&
             events().launch==before.launch && !owner.directory.dirty,"partial admission");
     auto now=owner.capture();
     require(now.ids==owner.previous.ids && now.data==owner.previous.data,"changed on refusal");
@@ -1191,6 +1320,20 @@ int study(engine::Runtime &r,int argc,char **argv) {
   });
   std::cout<<"full refusal lane="<<lane<<" body="<<old.base<<" ids="<<old.id<<"/"
            <<replacement.id<<"/"<<owner.slots[lane].id<<" stale=refused"<<std::endl;
+  // D is the sole contributor to its definition field in these controls.
+  if (owner.control_isolated) {
+    auto prior=owner.slots[6];
+    int field=owner.defs[3]->credits.front().first;
+    owner.stage("empty",0,[&] {
+      require(owner.retire({prior.id,6,3}),"last exit");
+    });
+    auto centre=owner.packet(owner.previous,field);
+    require(owner.masses[field]==0 && !centre[0] && !centre[1] && !centre[2],"empty field");
+    owner.stage("return",1,[&] {
+      require(owner.add(3,1) && owner.slots[6].id!=prior.id,"first reentry");
+    });
+    require(owner.masses[field]==5,"missing field after return");
+  }
   return 0;
 }
 
