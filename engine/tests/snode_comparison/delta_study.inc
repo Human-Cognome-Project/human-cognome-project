@@ -29,6 +29,7 @@ struct DeltaStudy : StudyOwner {
     std::cout<<"add pin="<<pin<<" copies="<<count<<" ms="<<ms<<" up="<<events().up-start.up<<'\n';
   }
   struct Work {
+    Count entries{},receivers{},key_tests{},enqueued{},context_only{};
     Count lanes{},body_tests{},evaluated{},responses{},locals{},links{},sources{},vectors{},
           finished{},wakes{},next{},field_tests{},source_tests{},sleeping_sources{},local_tests{},wake_tests{},group_tests{},wake_rows{};
   };
@@ -38,18 +39,18 @@ struct DeltaStudy : StudyOwner {
     for (int n=0;n<int(defs.size());++n) if (directory.count[n]) {
       auto first=directory.start[n],end=directory.start[n+1];
       if (pairs)
-        defs[n]->trace(r,first,end,false,defs,true);
+        defs[n]->trace(r,first,end,phase==2,defs,!a.retained(),a.retained());
       else defs[n]->call(r,StudyOwner::edits,phase,first,end,audit);
     }
   }
   void run(bool init,bool audit) {
     if (!a.selective()) { tick(init,audit,audit && !init); return; }
-    pass(init ? 2 : 3,audit);
-    pass(gather_mode,audit,audit && !init);
+    pass(init ? 2 : 3,audit,a.retained() && audit && !init);
+    if (!a.retained()) pass(gather_mode,audit,audit && !init);
     auto ctx=finish.make_context();
     ctx.set_arg_int({0},keys.size());
     finish.launch(ctx);
-    pass(wake_mode);
+    pass(wake_mode,a.retained() && audit);
     r.synchronize();
   }
   // Reconstruct each warrant from observations, independently of the
@@ -62,13 +63,19 @@ struct DeltaStudy : StudyOwner {
       return !std::equal(x,x+3,y);
     };
     auto moved=[&](int t){return differs(cell(old,t),cell(now,t));};
-    if (!init) for (auto &h:slots) if (h.id) {
+    if (!init && !a.retained()) for (auto &h:slots) if (h.id) {
       auto &d=defs[h.pin]->recipe;
       for (int j=0;j<d.size();++j) if (moved(h.base+j)) {
         auto &p=d.parts[j];
         for (int k=p.begin;k<p.end;++k)
           if (d.edges[k].role==source) dirty[d.edges[k].field]=true;
       }
+    }
+    if (a.retained()) for (auto &def:defs) {
+      if (def->audit.empty()) continue;
+      auto offset=def->trace_size();
+      for (auto i=offset;i<def->audit.size();i+=pair_words)
+        if (def->audit[i]) dirty.at(def->audit[i+1]>>32)=true;
     }
     for (int k=0;k<int(keys.size());++k) {
       different[k]=differs(packet(old,k),packet(now,k));
@@ -81,7 +88,7 @@ struct DeltaStudy : StudyOwner {
       auto &def=*defs[h.pin];
       auto &d=def.recipe;
       bool selected=!a.selective() || activity(old)[lane];
-      bool needed=false,next=false;
+      bool needed=false,next=false,receiver=false;
       w.lanes+=selected;
       w.body_tests+=selected*d.size();
       for (int j=0;j<d.size();++j) {
@@ -96,18 +103,21 @@ struct DeltaStudy : StudyOwner {
         auto x=cell(old,t),y=cell(now,t);
         bool mean=j && differs(cell(old,h.base+p.parent)+12,cell(now,h.base+p.parent)+12);
         bool self_changed=differs(x+15,y+15);
-        bool field=false;
+        bool field=false,credited=false;
         for (int k=p.begin;k<p.end;++k) {
           auto &e=d.edges[k];
           if (e.role==source || e.role==context) {
             field|=different[e.field];
           }
-          if (e.role==source && dirty[e.field]) {
+          if (e.role==source) credited|=different[e.field];
+          if (e.role==source && (a.retained() ? (init ? fresh : moved(t)) : dirty[e.field])) {
             ++w.sources;
             if (!eval && !init) ++w.sleeping_sources;
           }
         }
         if (a.selective()) {
+          receiver|=field;
+          w.context_only+=field && !credited;
           int ran=selected ? proof(now,t) : 0;
           require(ran==int(eval)+2*int(reduce),"wrong evaluation or reduction");
           int expected=init ? prior : moved(t)*displaced+carry*incoming+self_changed*history;
@@ -131,6 +141,17 @@ struct DeltaStudy : StudyOwner {
       }
       if (a.selective()) {
         require(needed==bool(activity(old)[lane]) && next==bool(activity(now)[lane]),"work bit");
+        if (a.retained()) {
+          auto row=entries(now,lane),prior=entries(old,lane);
+          require(row[0]-prior[0]==int(init || selected) && row[1]-prior[1]==int(receiver),
+                  "native activity range");
+          w.entries+=init || selected;
+          w.receivers+=receiver;
+          w.enqueued+=next;
+          if (receiver) w.wake_tests+=def.wake_tests;
+          if (init || selected) w.field_tests+=def.credits.size();
+          continue;
+        }
         // Counts before the per-source dirty filter, including repeated
         // rows, and definition-level gather tests before filtering.
         w.field_tests+=def.credits.size();
@@ -149,6 +170,11 @@ struct DeltaStudy : StudyOwner {
       } else w.source_tests+=d.sources;
       for (auto &credit:def.credits) w.vectors+=dirty[credit.first];
     }
+    if (a.retained()) {
+      for (std::size_t n=0;n<defs.size();++n)
+        if (directory.count[n]) w.key_tests+=defs[n]->receiver_keys;
+      w.source_tests=w.sources;
+    }
     return w;
   }
   // No observer, transfers, diagnostic counters or recompilation in a
@@ -160,7 +186,7 @@ struct DeltaStudy : StudyOwner {
       values.push_back(milliseconds([&]{for (int j=0;j<length;++j) run(init,false);})/length);
     auto after=events();
     int occupied=std::count_if(directory.count.begin(),directory.count.end(),[](int n){return n>0;});
-    int launches=1+occupied*(a.selective() ? 3 : 1),sync=1;
+    int launches=1+occupied*(a.retained() ? 2 : a.selective() ? 3 : 1),sync=1;
     require(after.launch-before.launch==Count(windows*length*launches) &&
             after.sync-before.sync==Count(windows*length*sync) &&
             after.compile==before.compile && after.registrations==before.registrations &&
@@ -201,7 +227,12 @@ struct DeltaStudy : StudyOwner {
     auto &h=slots.at(lane);
     auto &d=defs[h.pin]->recipe;
     require(h.id && (!impulse || d.parts.at(ordinal).width),"fixture row");
-    mutate({Count(lane),Count(h.base+ordinal),bits(x)},false,impulse ? 3 : 2);
+    Count ticket=Count(lane);
+    if (a.retained() && impulse) {
+      require(!directory.dirty,"impulse during membership edit");
+      ticket|=Count(directory.start[h.pin])<<32;
+    }
+    mutate({ticket,Count(h.base+ordinal),bits(x)},false,impulse ? 3 : 2);
   }
   void apply(const std::string &label) {
     auto start=events();
@@ -231,7 +262,16 @@ struct DeltaStudy : StudyOwner {
     }
     previous_fields=int(keys.size());
     auto w=inspect(now,init);
-    if (!init) require(counts.vectors==w.vectors,"publication count");
+    if (a.retained()) w.vectors=counts.vectors;
+    if (!init && !a.retained()) require(counts.vectors==w.vectors,"publication count");
+    if (a.retained() && label=="pulse") {
+      bool opposed=packet(now,1)[0]==packet(old,1)[0];
+      require(w.sources==(opposed ? 30 : 15) && w.vectors==(opposed ? 18 : 9) &&
+              w.finished==9 && w.evaluated==(opposed ? 10 : 5),"impulse work");
+      if (opposed) require(counts.net_zero==9 && !w.receivers,"opposing net");
+    }
+    if (a.retained() && label=="propagate" && bodies==1000180)
+      require(w.evaluated==1000179,"missing propagation");
     if (a.selective() && label=="sleep")
       require(!w.evaluated && !w.locals && !w.sources && !w.vectors && !w.finished && !w.next,"not quiet");
     std::vector<float> state;
@@ -257,6 +297,14 @@ struct DeltaStudy : StudyOwner {
              <<" F_changed="<<(a.selective() && changed(now,1))
              <<" F_visits="<<(finished(now,1) ? packet(now,1)[4] : 0)
              <<" F_mass="<<packet(now,1)[3]<<" F_x="<<packet(now,1)[0];
+    if (a.retained()) {
+      auto m=moment(now,1);
+      std::cout<<" motion_entries="<<w.entries<<" receiver_entries="<<w.receivers
+               <<" key_tests="<<w.key_tests<<" queued="<<w.enqueued<<" contextual="<<w.context_only
+               <<" held_moments="<<counts.held_moments<<" net_zero="<<counts.net_zero
+               <<" moment_error="<<counts.moment_error<<" centre_error="<<counts.centre_error
+               <<" F_high="<<m[0]<<" F_low="<<m[3];
+    }
     replay.check(a.selective(),std::move(state));
     std::cout<<std::endl;
     for (auto &d:defs) std::vector<Count>().swap(d->audit);
@@ -271,7 +319,7 @@ struct Supply { int count,group; std::vector<int> parts; };
 void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::vector<Supply> &input) {
   s.control_isolated=false;
   bool active=shape=="active" || shape=="watch";
-  s.seed_mode=active ? 0 : input.empty() && shape!="opposed" && shape!="carry" ? 4 : 1;
+  s.seed_mode=active ? 0 : shape=="translated" ? 4 : input.empty() && shape!="opposed" && shape!="carry" ? 4 : 1;
   s.tool(s.catalog,1);
   s.tool(s.catalog,1);
   require(s.define({},2,{0}) && s.define({},3,{0,1}) && s.define({},1,{1})
@@ -361,6 +409,44 @@ void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::
     s.checked(replay,"sleep");
     return;
   }
+  if (shape=="cycle") {
+    // Repeated small changes, forced reversals and free motion.
+    for (int n=0;n<288;++n) {
+      if (n<256) {
+        float amplitude=n<128 ? 5*0x1p-21f : 5.f;
+        s.input(lane,1,(n/8)%2 ? -amplitude : amplitude,true);
+      }
+      if (n==0 || n==128) s.pause_and_retry();
+      s.checked(replay,"cycle"+std::to_string(n+1));
+      if (s.a.retained() && !n) {
+        auto m=s.moment(s.previous,1);
+        require(!s.changed(s.previous,1) && m[0]==84 && m[3]==0x1p-18f,"lost sub-ulp change");
+      }
+      if (n>=128 && n<256 && n%32==31) {
+        int where=s.capacity-4;
+        auto h=s.slots[where];
+        require(s.retire({h.id,where,h.pin}) && s.add(4,1),"cycle replacement");
+        s.apply("swap");
+        s.checked(replay,"swap"+std::to_string(n+1),true);
+      }
+    }
+    return;
+  }
+  if (shape=="context") {
+    auto h=s.slots[0];
+    require(s.retire({h.id,0,h.pin}) && s.add(0,1),"context replacement");
+    s.input(0,0,6,false);
+    s.apply("replace");
+    s.checked(replay,"replace",true);
+    // E receives F contextually. Only A and F changed.
+    if (s.a.retained())
+      require(s.pending(s.previous,s.slots[7].base)==shared &&
+              !s.pending(s.previous,s.slots[6].base),"context receiver");
+    s.show(7,0);
+    s.checked(replay,"context");
+    s.show(7,0);
+    return;
+  }
   s.input(lane,1,5,true);
   if (shape=="opposed") s.input(lane-1,1,-5,true);
   if (shape=="sparse") {
@@ -409,10 +495,11 @@ void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::
 int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
   require(argc==9,"delta shape lanes budget fields");
   int lanes=std::stoi(argv[6]),budget=std::stoi(argv[7]),fields=std::stoi(argv[8]);
-  require(lanes>=11 && lanes<=budget && budget<INT_MAX/32 && fields>=10 && fields<INT_MAX/32,"delta size");
+  require(lanes>=11 && lanes<=budget && budget<INT_MAX/32 && fields>=10 &&
+          fields<INT_MAX/32 && 4LL*lanes+20LL*budget+15LL*fields<=INT_MAX,"delta size");
   std::string shape=argv[5];
   std::vector<Supply> inputs;
-  if (shape=="active" || shape=="watch" || shape=="zero" || shape=="sparse") {
+  if (shape=="translated" || shape=="active" || shape=="watch" || shape=="zero" || shape=="sparse") {
     int count,group,width;
     while (std::cin>>count) {
       require(bool(std::cin>>group>>width) && width>0 && width<budget && count>0 &&
@@ -422,7 +509,7 @@ int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
       inputs.push_back(std::move(supply));
     }
     require(!inputs.empty() || shape=="sparse","missing study");
-  } else require(shape=="pulse" || shape=="carry" || shape=="expiry" || shape=="opposed","unknown study");
+  } else require(shape=="pulse" || shape=="carry" || shape=="expiry" || shape=="opposed" || shape=="cycle" || shape=="context","unknown study");
   Replay replay;
   profiling=true;
   for (bool selective:{false,true}) {
@@ -431,13 +518,14 @@ int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
     engine::SNodeTreeOwner tree;
     tree.program=&r.program();
     auto root=std::make_unique<SNode>(0,SNodeType::root);
-    Arena arena(*root,lanes,budget,fields,selective);
+    bool retained=selective && std::string(argv[4])=="retain";
+    Arena arena(*root,lanes,budget,fields,selective,retained);
     double setup=milliseconds([&] {
       tree.node=tree.program->add_snode_tree(std::move(root),false);
       r.synchronize();
     });
     std::cout<<"delta selective="<<selective<<" cuda="<<r.on_cuda()<<" workers="<<r.cpu_threads()
-             <<" arena="<<tree.node->root()->cell_size_bytes<<" lanes="<<lanes
+             <<" retained="<<retained<<" arena="<<tree.node->root()->cell_size_bytes<<" lanes="<<lanes
              <<" budget="<<budget<<" fields="<<fields<<" setup_ms="<<setup<<std::endl;
     DeltaStudy owner(r,arena,lanes,budget,fields);
     engine::SNodeTreeOwner::Drain drain(tree);

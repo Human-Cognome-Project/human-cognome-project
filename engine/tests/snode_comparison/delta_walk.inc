@@ -26,7 +26,7 @@
     // Many source ordinals can move together. Flag the destination
     // globally only once per contributing occurrence.
     std::map<int,AllocaStmt *> changed;
-    for (auto &credit:credits) {
+    if (!a.retained()) for (auto &credit:credits) {
       auto v=create_local_var(PrimitiveType::i32);
       create_local_store(v,i(0));
       changed.emplace(credit.first,v);
@@ -46,6 +46,7 @@
             for (int axis=0;axis<3;++axis) write(a.trial[axis],t,read(a.x[axis],t));
           });
         });
+        if (a.retained()) when(create_logical_and(init,flag(a.reduce,t)),[&]{accumulate(run,n,t);});
         auto carry=child ? different(a.trial,a.x,parent) : i(0);
         auto needed=create_logical_or(flag(a.pending,t),carry);
         when(create_logical_and(create_cmp_eq(init,i(0)),needed),[&] {
@@ -56,7 +57,8 @@
           when(moved,[&] {
             if (recipe.parts[run.bodies.front()].width) write(a.reduce,t,i(1));
             if (child) write(a.reduce,parent,i(1));
-            for (int field:fields) create_local_store(changed.at(field),i(1));
+            if (a.retained()) accumulate(run,n,t);
+            else for (int field:fields) create_local_store(changed.at(field),i(1));
           });
         });
       });
@@ -131,6 +133,55 @@
           mark(a.pending,t,shared);
         });
       });
+    }
+  }
+  // Transfer, remove, initialize, motion and wake share the same
+  // compiled handle. Directory offsets are stable between edits.
+  void retained(V k,V pin) {
+    auto waking=create_cmp_eq(arg(1),i(wake_mode));
+    auto branch=create_if(waking);
+    {
+      auto yes=get_if_guard(branch,true);
+      auto lane=read(a.members,k);
+      when(arg(4),[&]{write(a.receivers,lane,plus(read(a.receivers,lane),i(1)));});
+      when(create_cmp_eq(activity(lane,SNodeOpType::is_active),i(0)),[&]{
+        enqueue(pin,arg(2),k,i(0));
+      });
+      wake(lane,read(a.base,lane));
+    }
+    {
+      auto no=get_if_guard(branch,false);
+      for (auto &credit:credits)
+        moments.emplace(credit.first,std::array{accumulator(),accumulator(),accumulator()});
+      auto member=create_local_var(PrimitiveType::i32);
+      create_local_store(member,k);
+      when(create_cmp_eq(arg(1),i(3)),[&]{
+        create_local_store(member,read(a.queue,offset_in_page(k,bank(pin,i(0)))));
+      });
+      auto index=create_local_load(member);
+      auto remove=create_cmp_eq(arg(1),i(remove_mode));
+      auto slot=create_local_var(PrimitiveType::i32);
+      create_local_store(slot,index);
+      when(create_cmp_eq(remove,i(0)),[&]{create_local_store(slot,read(a.members,index));});
+      auto lane=create_local_load(slot);
+      auto base=read(a.base,lane);
+      auto edit=create_if(remove);
+      {
+        auto retiring=get_if_guard(edit,true);
+        for (auto &run:plan.runs) loop(i(0),i(int(run.bodies.size())),[&](V n) {
+          auto t=plus(base,offset(run,n,[](int j){return j;}));
+          when(create_cmp_eq(flag(a.reduce,t),i(0)),[&]{accumulate(run,n,t);});
+        });
+      }
+      {
+        auto advancing=get_if_guard(edit,false);
+        when(arg(4),[&]{write(a.entered,lane,plus(read(a.entered,lane),i(1)));});
+        when(activity(lane,SNodeOpType::is_active),[&]{
+          motion(lane,base);
+          when(activity(lane,SNodeOpType::is_active),[&]{enqueue(pin,arg(2),index,i(1));});
+        });
+      }
+      publish(index,lane);
     }
   }
   void selective(V k,V lane) {
