@@ -1,7 +1,10 @@
 # Phase 4 · Compiling the structural addresses
 
+This page records the #605 baseline. See [invariant work](INVARIANTS.md)
+for compile-time divisors, edit-time field mass and periodic addresses.
+
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7958730692) ·
-[#604 control](LINKED.md) · [Experiment](composition.inc) ·
+[#604 control](LINKED.md) · [Experiment at #605](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c75794d919f888de47e1c56d0be2ebbcc5d44b7d/engine/tests/snode_comparison/composition.inc) ·
 [Builds](compiled-builds.csv) · [Stages](compiled-stages.csv) ·
 [Source loads](compiled-sources.txt)
 
