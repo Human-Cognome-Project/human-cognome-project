@@ -2,7 +2,10 @@
 
 [Handoff](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7928968918)
 on [#597](REUSE.md) at `1064ccc83ec2ba6b4d191367fdaafecebda99c09`.
-This [native comparison](reuse.cpp) uses one owner per pin family. The
+These measurements describe [#598](https://github.com/Human-Cognome-Project/human-cognome-project/commit/af103aaa598b658604957d98a97b591574734be5).
+For the current gather see [visiting field participants](VISITS.md).
+
+This [native comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/af103aaa598b658604957d98a97b591574734be5/engine/tests/snode_comparison/reuse.cpp) uses one owner per pin family. The
 prepared owner remains in production. Phase 5 is on hold.
 
 ## Admission
