@@ -156,4 +156,6 @@ weighted XYZ publication per occurrence and participating field.
 [Selective composition](DELTAS.md) follows changes through sleeping
 ancestors, late sources and next-tick receivers. It measures the
 remaining scans and compares the same inputs fully loaded.
+[Retained field moments](RETAINED.md) tests weighted displacement
+updates and native pending lists against that comparison.
 Occupancy and production retirement remain open.

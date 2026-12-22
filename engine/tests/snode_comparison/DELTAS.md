@@ -2,10 +2,12 @@
 
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7962655050) ·
 [CUDA watch](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7962573358) ·
-[#607 baseline](MOMENTS.md) · [Walk](delta_walk.inc) ·
-[Comparison](delta_study.inc) · [Work](delta-work.csv) ·
+[#607 baseline](MOMENTS.md) · [Walk](https://github.com/Human-Cognome-Project/human-cognome-project/blob/33a1eadeeaeb68c0222ef0a0caac9411e4c2b221/engine/tests/snode_comparison/delta_walk.inc) ·
+[Comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/33a1eadeeaeb68c0222ef0a0caac9411e4c2b221/engine/tests/snode_comparison/delta_study.inc) · [Work](delta-work.csv) ·
 [Traces](delta-trace.txt) · [Timing windows](delta-times.csv) ·
 [Costs](delta-costs.csv)
+
+See the [retained-moment comparison](RETAINED.md) for the follow-up.
 
 **The number of bodies evaluated does not predict the cost of the
 following gather.** In the large quiet study a single local history
@@ -16,7 +18,7 @@ evaluation. The isolated D remained asleep.
 ## Which change warrants which operation?
 
 The `delta` test creates separate Programs in sequence. The first
-uses the fully loaded [#607 walk](composition.inc) with its original
+uses the fully loaded [#607 walk](https://github.com/Human-Cognome-Project/human-cognome-project/blob/33a1eadeeaeb68c0222ef0a0caac9411e4c2b221/engine/tests/snode_comparison/composition.inc) with its original
 one-pass body updates and local sums. The second uses the same Warm
 binding and compiled operand arithmetic with three phases in **one
 compiled walk per definition**. Edits still compact the actual live
