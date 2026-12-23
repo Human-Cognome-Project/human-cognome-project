@@ -267,7 +267,9 @@ int traversal(int argc,char **argv) {
   bool many=mode=="mixed" || mode=="mixed-list";
   bool million=mode=="million" || mode=="million-list" || mode=="million-batched";
   bool listed=mode=="wide-list" || mode=="mixed-list" || mode=="million-list";
-  bool compose=mode=="compose" || mode=="delta" || mode=="retain" || mode=="rebuild" || mode=="correct";
+  bool delta=mode=="delta" || mode=="retain" || mode=="rebuild" || mode=="correct" ||
+             mode=="product" || mode=="difference" || mode=="products" || mode=="ordered";
+  bool compose=mode=="compose" || delta;
   require(compose || argc==5,"unexpected arguments");
   bool pool=mode.rfind("pool",0)==0;
   require(compose || pool || scheduling || many || million || mode=="wide" || listed,"traversal mode");
@@ -281,7 +283,7 @@ int traversal(int argc,char **argv) {
   settings.read_environment=compose;
   settings.cpu_threads=workers;
   settings.cuda=cuda;
-  if (mode=="delta" || mode=="retain" || mode=="rebuild" || mode=="correct") return composition::compare_deltas(settings,argc,argv);
+  if (delta) return composition::compare_deltas(settings,argc,argv);
   engine::Runtime runtime(settings);
   require(runtime.on_cuda()==cuda && runtime.cpu_threads()==workers,"backend mismatch");
   if (compose) return composition::study(runtime,argc,argv);

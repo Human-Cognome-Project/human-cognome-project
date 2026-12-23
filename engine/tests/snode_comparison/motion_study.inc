@@ -78,6 +78,10 @@ void release_checks(DeltaStudy &s,Replay &replay) {
   auto original=s.slots;
   auto free=s.vacant;
   for (int j:{0,3,6,8}) batch.push_back({original[j].id,j,original[j].pin});
+  auto submitted=batch;
+  std::swap(submitted[0],submitted[3]);
+  std::swap(submitted[1],submitted[2]);
+  std::swap(submitted[2],submitted[3]);
   auto refuse=[&](std::vector<Ticket> bad) {
     auto before=s.capture();
     auto counts=s.directory.count;
@@ -96,8 +100,8 @@ void release_checks(DeltaStudy &s,Replay &replay) {
   };
   if (s.a.selective()) require(s.pending(s.previous,s.slots[0].base),"need pending work");
   refuse({});
-  auto bad=batch;
-  bad.push_back(batch.front());
+  auto bad=submitted;
+  bad.push_back(submitted.front());
   refuse(bad);
   bad=batch;
   ++bad.back().id;
@@ -105,7 +109,7 @@ void release_checks(DeltaStudy &s,Replay &replay) {
   bad=batch;
   ++bad.back().pin;
   refuse(bad);
-  require(s.release_batch(batch),"valid retry");
+  require(s.release_batch(submitted),"valid retry");
   s.apply("release");
   s.checked(replay,"release",true);
   require(s.active==7 && !s.packet(s.previous,5)[3],"D last exit");

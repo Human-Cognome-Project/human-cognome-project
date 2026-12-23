@@ -112,6 +112,8 @@ struct Arena {
   // Motion consumes the current page. Finish releases that page, then
   // changed-field wakes append to the page already seeded by motion.
   bool loss_probe{},corrected{};
+  enum class Probe { none,product,difference,products };
+  Probe probe=Probe::none;
   Triple edit_error{};
   SNode *participants{};
   bool rebuild() const { return participants!=nullptr; }
@@ -629,6 +631,16 @@ struct Walk : Writer {
     if (a.selective()) when(flag(a.dirty,i(field)),emit);
     else emit();
   }
+  // Diagnostic for single-row, weight-five sources only. FastTwoSum
+  // on 4*d + d recovers the part missing from fl(5*d).
+  V remainder5(V d,V term) {
+    return minus(d,minus(term,mul(get_float32(4),d)));
+  }
+  void add_error(int field,int axis,V error) {
+    when(create_cmp_ne(error,get_float32(0)),[&] {
+      create_atomic_add(create_global_ptr(a.edit_error[axis],{i(field)}),error);
+    });
+  }
   void accumulate(const Run &run,V n,V t) {
     // A retiring slot is still live. A fresh slot has no previous share.
     auto remove=create_cmp_eq(arg(1),i(remove_mode));
@@ -642,8 +654,22 @@ struct Walk : Writer {
       auto w=f(read(node.weight,row));
       when(arg(4),[&]{create_atomic_add(create_global_ptr(a.hits,{i(field)}),i(1));});
       auto &sum=moments.at(field);
-      for (int axis=0;axis<3;++axis)
-        create_local_store(sum[axis],plus(create_local_load(sum[axis]),mul(w,movement[axis])));
+      for (int axis=0;axis<3;++axis) {
+        auto term=mul(w,movement[axis]);
+        create_local_store(sum[axis],plus(create_local_load(sum[axis]),term));
+        if (a.probe!=Arena::Probe::none) {
+          auto error=remainder5(movement[axis],term);
+          if (a.probe==Arena::Probe::difference) {
+            // TwoSum(y,-x) separates subtraction loss from product loss.
+            auto y=read(a.trial[axis],t);
+            auto neg=minus(get_float32(0),read(a.x[axis],t));
+            auto b=minus(movement[axis],y);
+            auto rest=plus(minus(y,minus(movement[axis],b)),minus(neg,b));
+            error=plus(error,mul(w,rest));
+          }
+          add_error(field,axis,error);
+        }
+      }
     });
   }
   void contribute(const Run &run,V n,V t,V sample) {
@@ -653,8 +679,12 @@ struct Walk : Writer {
         record(sample,node,row,logical,exact,true);
         when(arg(4),[&]{create_atomic_add(create_global_ptr(a.hits,{key}),i(1));});
         auto &sum=moments.at(field);
-        for (int axis=0;axis<3;++axis)
-          create_local_store(sum[axis],plus(create_local_load(sum[axis]),mul(w,read(a.rebuild() ? a.x[axis] : a.trial[axis],t))));
+        for (int axis=0;axis<3;++axis) {
+          auto x=read(a.rebuild() ? a.x[axis] : a.trial[axis],t);
+          auto term=mul(w,x);
+          create_local_store(sum[axis],plus(create_local_load(sum[axis]),term));
+          if (a.probe==Arena::Probe::products) add_error(field,axis,remainder5(x,term));
+        }
       });
     });
   }
