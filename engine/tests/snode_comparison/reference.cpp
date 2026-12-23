@@ -1,0 +1,147 @@
+#include "comparison.h"
+#include "prepared_letter_profile.h"
+#include "snapshot.h"
+#include "assembly/prepared_study_owner.h"
+#include "engine/snode_tree_owner.h"
+#include "engine/transfer.h"
+#include "field/activity.h"
+#include "field/cascade_source.h"
+#include "field/tick_execution.h"
+
+namespace field::testing {
+// Observe the actual committed native selection and the just-consumed list.
+// position publication clears the status row but leaves the evaluated IDs.
+struct TickExecutionAccess {
+  static engine::CompiledKernel reader(engine::Runtime &r, Harness &h) {
+    using namespace taichi::lang;
+    IRBuilder b;
+    auto out = b.create_ndarray_arg_load({0}, PrimitiveType::i32, 1, 0);
+    auto loop = b.create_range_for(b.get_int32(0), b.get_int32(h.particle_capacity()), false, r.cpu_threads());
+    {
+      auto scope = b.get_loop_guard(loop);
+      auto p = b.get_loop_index(loop);
+      auto active = h.activity_->particle_activity.active(b,p);
+      b.create_global_store(b.create_external_ptr(out,{p}),b.create_cast(active,PrimitiveType::i32));
+    }
+    return engine::CompiledKernel(r,"observe_pending",b.extract_ir(),{engine::Param::array(PrimitiveType::i32)});
+  }
+  static std::vector<bool> evaluated(Harness &h, std::size_t n) {
+    std::vector<int> work(2*h.particle_capacity());
+    engine::readback(*h.tick_execution_->position_work_,work.data(),work.size()*sizeof(int));
+    std::vector<bool> seen(h.particle_capacity());
+    for (std::size_t i=0;i<n;++i) {
+      int id = work.at(seen.size()+i);
+      comparison::require(!seen.at(id),"duplicate evaluation");
+      seen[id] = true;
+    }
+    return seen;
+  }
+};
+}
+
+namespace comparison {
+Trace reference(const Input &input, const Schedule &schedule) {
+  using namespace taichi::lang;
+  using Access = field::testing::TickExecutionAccess;
+  auto owner = input.bundle.owner;
+  auto source = std::make_shared<const assembly::ActiveAssembly>(
+      assembly::ActiveAssembly::assemble(input.bundle,owner,false));
+  auto request = viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
+      field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+  auto &bindings = request.bindings;
+  auto &restart = request.restart.emplace();
+  for (const auto &body : bindings.bodies) {
+    const auto &id = body.occurrence.source;
+    const auto &x = input.pose.at(id);
+    restart.positions.push_back({id,body.definition,bindings.layout.at(body.node).units,{x[0],x[1],x[2]}});
+  }
+  engine::InstanceSettings settings;
+  settings.read_environment = false;
+  settings.cpu_threads = schedule.threads;
+  engine::Runtime runtime(settings);
+  require(!runtime.on_cuda() && runtime.cpu_threads()==schedule.threads,"reference CPU");
+  // The main-branch session API has no tick mode switch. Use its prepared
+  // owner directly with the same single declared space and owned XYZ.
+  engine::SNodeTreeOwner layout;
+  layout.program = &runtime.program();
+  auto root = std::make_unique<SNode>(0,SNodeType::root);
+  require(bindings.layout.size()==1 && bindings.layout.front().units==1,"single unit space");
+  bindings.layout.front().node.layout = root.get();
+  root->insert_children(SNodeType::place).dt = PrimitiveType::i32;
+  layout.node = layout.program->add_snode_tree(std::move(root),false);
+  auto &cap = request.capacity;
+  field::Harness h(runtime,field::PreparedCapacity(cap.limits(),cap.profile(),cap.hierarchy_mode(),cap.motion(),true),request.path);
+  h.set_tick_mode(schedule.all ? field::TickMode::AllLoaded : field::TickMode::Selective);
+  auto built = assembly::detail::PreparedStudyOwner::prepare(h,source,warm::new_uuid(),bindings,
+      request.resources,request.plan_work,request.metadata_work);
+  require(bool(built.owner),"reference plan "+std::to_string(int(built.status)));
+  auto &run = *built.owner;
+  auto handle = run.handle();
+  auto opened = run.bootstrap(owner,handle,request.placement_work,request.placement_cells,
+                              request.hierarchy_work,&restart);
+  require(opened.status==field::UpdateStatus::Ok,"bootstrap "+std::to_string(int(opened.status)));
+  auto reader = Access::reader(runtime,h);
+  Ndarray mask(&runtime.program(),PrimitiveType::i32,{h.particle_capacity()});
+  std::map<Id,engine::RecordHandle> claims;
+  std::map<std::string,engine::RecordHandle> field_claims;
+  Trace result;
+  for (std::size_t step=0;step<=schedule.advance.size();++step) {
+    if (step) {
+      field::Parameters64 params{};
+      params.dt = schedule.advance[step-1] ? 1 : 0;
+      auto tick = run.tick(owner,handle,params);
+      require(tick.status==field::TickStatus::Ok && tick.completed_ticks==step,"reference tick");
+    }
+    auto state = viewport::observe(run,owner,handle,{},viewport::ResponseRequest{1000000});
+    auto &trace = state.response_trace;
+    require(trace.at("status")=="ok" && state.tick==step,"reference observation");
+    auto ctx = reader.make_context();
+    ctx.set_arg_ndarray({0},mask);
+    reader.launch(ctx);
+    runtime.synchronize();
+    std::vector<int> pending(h.particle_capacity());
+    engine::readback(mask,pending.data(),pending.size()*sizeof(int));
+    const auto seen = Access::evaluated(h,step ? h.demand().particles_evaluated : 0);
+    auto &out = result.emplace_back();
+    auto view = run.associations(owner,handle);
+    auto rows = view.read();
+    std::map<int,Id> bodies;
+    std::map<std::string,Id> paths;
+    for (std::size_t i=0;i<rows.bodies.size();++i) {
+      const auto body = rows.body(i);
+      const auto &id = body.source.occurrence;
+      auto slot = body.claim.record;
+      require(field::detail::same_handle(claims.emplace(id,body.claim).first->second,body.claim),"body reuse");
+      bodies.emplace(slot,id);
+      paths.emplace(assembly::occurrence_text({handle.study,id},3),id);
+      auto &item = out.bodies[id];
+      for (int a=0;a<3;++a) item.xyz[a]=state.report.particle_value(a*h.particle_capacity()+slot);
+      item.pending = pending.at(slot);
+      item.evaluated = seen.at(slot);
+    }
+    std::map<int,std::string> fields, packets;
+    for (auto &node : state.comparisons) {
+      auto slot = node.field.record;
+      auto &g = state.report.prepared.groups.at(slot);
+      auto key = g.organizer.empty() ? g.value : "members/"+name(paths.at(g.organizer));
+      require(field::detail::same_handle(field_claims.emplace(key,node.field).first->second,node.field),"field reuse");
+      fields.emplace(slot,key);
+      auto &point = out.fields[key];
+      for (int a=0;a<3;++a) point.xyz[a]=state.report.group_value(a*h.field_capacity()+slot);
+      point.mass = state.report.group_value(3*h.field_capacity()+slot);
+      for (auto &p : trace.at("packets"))
+        if (p.at("comparison")==std::to_string(node.comparison)) packets.emplace(p.at("slot").get<int>(),key);
+    }
+    for (const auto &edge : state.report.prepared.participation)
+      out.fields.at(fields.at(edge.group)).sources[bodies.at(edge.slot)] += edge.exact_count;
+    for (auto &row : trace.at("rows")) {
+      auto &body = out.bodies.at(bodies.at(row.at("body").at("record").get<int>()));
+      body.rows.push_back({packets.at(row.at("parent").get<int>()),
+          std::stoull(row.at("numerator").get<std::string>()),
+          std::stoull(row.at("denominator").get<std::string>()),
+          row.at("delta").get<XYZ>(), row.at("kind")=="preferred_point"});
+    }
+  }
+  return result;
+}
+}  // namespace comparison
