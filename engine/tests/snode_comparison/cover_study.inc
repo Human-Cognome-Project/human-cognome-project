@@ -7,10 +7,59 @@ int free_slot(std::set<int> &used,int capacity) {
 Id above(Id id) { require(!id.path.empty(),"root has no parent"); id.path.pop_back(); return id; }
 using Claims=std::map<Id,Count>;
 #include "cover_fragments.inc"
+// Key each variable list by the address of its range header. Reuse
+// surviving intervals before filling holes. The address survives a
+// reorder, but never implies that the old contents are still current.
+struct RowBank {
+  struct Range { int offset,length; };
+  std::map<int,Range> lists;
+  void want(int header,int length) {
+    if (length) lists.emplace(header,Range{-1,length});
+  }
+  bool place(const RowBank *old,int capacity) {
+    std::map<int,int> occupied;
+    if (old) for (auto &[h,r]:lists) {
+      auto it=old->lists.find(h);
+      if (it!=old->lists.end() && it->second.length>=r.length) {
+        r.offset=it->second.offset;
+        occupied.emplace(r.offset,r.length);
+      }
+    }
+    int cursor=0;
+    std::map<int,int> gaps;
+    for (auto [start,n]:occupied) {
+      if (cursor<start) gaps.emplace(cursor,start-cursor);
+      cursor=start+n;
+    }
+    if (cursor<capacity) gaps.emplace(cursor,capacity-cursor);
+    for (auto &[h,r]:lists) if (r.offset<0) {
+      auto it=gaps.begin();
+      while (it!=gaps.end() && it->second<r.length) ++it;
+      if (it==gaps.end()) {
+        // Fragmentation alone must never refuse a fitting edit.
+        cursor=0;
+        for (auto &item:lists) {
+          item.second.offset=cursor;
+          cursor+=item.second.length;
+        }
+        if (cursor>capacity) throw Full{};
+        return false;
+      }
+      r.offset=it->first;
+      if (it->second>r.length) gaps.emplace(r.offset+r.length,it->second-r.length);
+      gaps.erase(it);
+    }
+    return true;
+  }
+};
+
 struct Plan {
+  RowBank bank;
   Input input;
   Fragments parts;
-  int reprojected{};
+  HostWork work;
+  Index index;
+  std::map<int,Count> occupants;
   Shape shape;
   std::map<Count,Ticket> lanes;
   std::map<Id,int> cell;
@@ -20,9 +69,19 @@ struct Plan {
   std::vector<int> words;
   Count generation;
   int affected{};
-  explicit Plan(Input in,const Plan *old):
-      input(std::move(in)),shape(frontier ? combine(input,parts,old ? &old->parts : nullptr,reprojected)
+  Index catalog(const Plan *old) {
+    Index result;
+    work.catalog=milliseconds([&]{
+      result=std::make_shared<Catalog>(input,old ? old->index.get() : nullptr);
+    });
+    return result;
+  }
+  explicit Plan(Input in,const Plan *old,bool selection=false,bool optimize=sharedHost):
+      input(std::move(in)),
+      index(optimize ? (selection ? old->index : catalog(old)) : nullptr),
+      shape(frontier ? combine(input,parts,old ? &old->parts : nullptr,index.get(),work)
                                            : Shape(input)),words(rows),generation(old ? old->generation+1 : 1) {
+    auto begin=Timer::now();
     for (int t=0;t<N;++t) words[bodies+BW*t+Parent]=N;
     std::set<int> used;
     for (auto e:shape.entries) if (old && old->lanes.count(e)) {
@@ -32,12 +91,21 @@ struct Plan {
     for (auto e:shape.entries) if (!lanes.count(e))
       lanes.emplace(e,Ticket{generation,free_slot(used,slots),-1});
     std::map<Count,std::set<Id>> paths;
-    for (auto &row:input.bundle.structural_occurrences) paths[row.id.entry].insert(row.id);
+    if (!index) for (auto &row:input.bundle.structural_occurrences) paths[row.id.entry].insert(row.id);
     for (auto &[e,handle]:lanes) {
-      if (paths.at(e).size()>width) throw Full{};
       int address=width*handle.address;
-      for (auto &id:paths.at(e)) cell.emplace(id,address++);
+      if (index) {
+        occupants.emplace(handle.address,e);
+        auto &records=index->records.at(e);
+        if (records.size()>width) throw Full{};
+        for (auto &row:records) cell.emplace(row.id,address++);
+      } else {
+        if (paths.at(e).size()>width) throw Full{};
+        for (auto &id:paths.at(e)) cell.emplace(id,address++);
+      }
     }
+    work.index=std::chrono::duration<double,std::milli>(Timer::now()-begin).count();
+    begin=Timer::now();
     used.clear();
     std::map<std::string,const comparison::Field *> before;
     for (auto &f:shape.fields) if (old && old->ranks.count(f.key)) {
@@ -91,9 +159,11 @@ struct Plan {
       // terminal parcel to its finest old representative. Saved edges
       // take precedence on the device, even when their value is zero.
       if (old && old->lanes.count(id.entry) && !old->claims.count(id) &&
-          (id.path.empty() || shape.masses.count(id))) {
+          (id.path.empty() || shape.masses.count(id)) &&
+          (!index || parts.at(id.entry)!=old->parts.at(id.entry))) {
         std::map<Id,Count> donors;
         auto visit=[&](auto &&walk,Id part,const warm::Tool &tool)->void {
+          ++work.donors;
           if (tool.parents.empty()) {
             while (!old->claims.count(part)) {
               require(!part.path.empty(),"missing donor");
@@ -127,6 +197,7 @@ struct Plan {
           r.contextual ? composition::context : composition::source);
       words[b+End]=cursor();
     }
+    work.ledger=std::chrono::duration<double,std::milli>(Timer::now()-begin).count();
   }
   int ancestor(Id id) const {
     while (!id.path.empty()) {
@@ -139,12 +210,26 @@ struct Plan {
   // and headers, leaving stale tails inaccessible behind their new ends.
   std::vector<int> patch(const Plan *old,int numPins) {
     auto flat=std::move(words);
-    words=old ? old->words : std::vector<int>(limit);
+    if (!old) words.resize(limit);
+    else if (!index) words=old->words;
+    // For a shared host, compare each distinct destination once.
+    // Publish the log to the one mirror after successful dispatch.
+    const auto &prior=index && old ? old->words : words;
+    int cursor=0;
+    auto reserve=[&](int header,int fixed,int count) {
+      work.payload+=count;
+      if (!compact) return fixed;
+      if (stableRows) return count ? bank.lists.at(header).offset : 0;
+      cursor+=count;
+      if (cursor>totals-rows) throw Full{};
+      return cursor-count;
+    };
     std::vector<int> edits,geometry,changed,wakes;
     auto put=[&](int index,int value) {
-      if (words.at(index)!=value) {
+      ++work.written;
+      if (prior.at(index)!=value) {
         edits.insert(edits.end(),{index,value});
-        words[index]=value;
+        if (!this->index || !old) words[index]=value;
       }
     };
     // The fixture fits an exact 24-bit diagnostic integer. Keep these
@@ -168,9 +253,23 @@ struct Plan {
     std::map<Count,std::vector<Row>> sends;
     for (auto &f:shape.fields) {
       auto k=ranks.at(f.key);
+      if (stableRows) bank.want(fields+FW*k+First,int(f.sources.size()+f.contextual.size()));
+      for (auto &[id,o,w]:f.sources) sends[id.entry].push_back({cell.at(id),int(w),k});
+    }
+    if (stableRows) {
+      for (auto &[e,h]:lanes) bank.want(starts+h.address,int(sends[e].size()));
+      for (auto &[id,t]:cell) {
+        int h=bodies+BW*t;
+        bank.want(h+Begin,flat[h+End]-flat[h+Begin]);
+        bank.want(h+DonorBegin,flat[h+DonorEnd]-flat[h+DonorBegin]);
+      }
+      if (!bank.place(old ? &old->bank : nullptr,totals-rows)) std::cout<<"repacked\n";
+    }
+    for (auto &f:shape.fields) {
+      auto k=ranks.at(f.key);
       auto header=fields+FW*k;
       put(header+Owner,flat[header+Owner]);
-      auto offset=fieldBase+k*(slots+16);
+      auto offset=reserve(header+First,fieldBase+k*(slots+16),int(f.sources.size()+f.contextual.size()));
       int end=copy(header+First,offset,slots+16);
       for (auto &id:f.contextual) {
         require(end<offset+slots+16,"context budget");
@@ -178,7 +277,6 @@ struct Plan {
       }
       put(receivers+k,end);
       if (flat[header+Replace]) changed.push_back(k);
-      for (auto &[id,o,w]:f.sources) sends[id.entry].push_back({cell.at(id),int(w),k});
     }
     int participant=0;
     for (int pin=1;pin<=numPins;++pin) {
@@ -190,8 +288,9 @@ struct Plan {
           geometry.push_back(lane);
           put(2*lane+1,flat[2*lane+1]);
         }
-        int offset=sendBase+lane*sendMax;
         auto &v=sends[e];
+        int offset=reserve(starts+lane,sendBase+lane*sendMax,int(v.size()));
+        if (compact) put(starts+lane,offset);
         require(v.size()<=sendMax,"source row budget");
         for (std::size_t j=0;j<v.size();++j) {
           auto row=v[j];
@@ -211,10 +310,10 @@ struct Plan {
         for (int d:{SeedX,SeedY,SeedZ}) put(h+d,flat[h+d]);
       if (!old || !old->parts.count(id.entry) || parts.at(id.entry)!=old->parts.at(id.entry)) {
         for (int d:{Live,Parent}) put(h+d,flat[h+d]);
-        copy(h+DonorBegin,N*readMax+t*width,width);
+        copy(h+DonorBegin,reserve(h+DonorBegin,N*readMax+t*width,flat[h+DonorEnd]-flat[h+DonorBegin]),width);
       }
       if (!flat[h+Live]) continue;
-      copy(h+Begin,t*readMax,readMax);
+      copy(h+Begin,reserve(h+Begin,t*readMax,flat[h+End]-flat[h+Begin]),readMax);
       int divisor=0;
       for (auto &r:shape.reads.at(id)) divisor+=int(r.weight);
       require(divisor>0,"response total");
@@ -230,7 +329,8 @@ struct Plan {
     // unlisted cells in a shorter replacement must also be inactive.
     for (auto &[e,h]:lanes) if (h.id==generation) {
       int present=0;
-      for (auto &row:input.bundle.structural_occurrences) present+=row.id.entry==e;
+      if (index) present=int(index->records.at(e).size());
+      else for (auto &row:input.bundle.structural_occurrences) present+=row.id.entry==e;
       for (int j=present;j<width;++j) {
         auto base=bodies+BW*(h.address*width+j);
         put(base+Live,0);
@@ -245,7 +345,7 @@ struct Plan {
     result.insert(result.end(),changed.begin(),changed.end());
     result.insert(result.end(),wakes.begin(),wakes.end());
     result.insert(result.end(),edits.begin(),edits.end());
-    std::cout<<"patch reprojected="<<reprojected<<" geometry="<<geometry.size()
+    std::cout<<"patch reprojected="<<work.projected<<" geometry="<<geometry.size()
              <<" replaced="<<changed.size()<<" changed_words="<<edits.size()/2
              <<" wake_rows="<<wakes.size()<<" participants="<<participant<<" sends=";
     std::size_t total=0;
@@ -301,15 +401,52 @@ struct Session {
     if (!direct && !send) engine::readback(*buffer,data.data(),bytes);
   }
   bool current(Ticket h) const {
+    if (plan->index) {
+      auto it=plan->occupants.find(h.address);
+      if (it==plan->occupants.end()) return false;
+      auto &t=plan->lanes.at(it->second);
+      return t.id==h.id && t.pin==h.pin;
+    }
     for (auto &[e,t]:plan->lanes)
       if (h.address==t.address && h.id==t.id && h.pin==t.pin) return true;
     return false;
   }
-  void edit(Input in) {
+  // Detached allocation replay, independent of runtime and trace storage.
+  // Reconstruct a fresh dense roster, then retain it across a selection.
+  void heap_probe(const Input &proposed) const {
+    auto bind=[&](Plan &p,const Plan *previous) {
+      for (auto &[e,h]:p.lanes) {
+        h.pin=plan->lanes.at(e).pin;
+        p.words[h.address*2]=h.pin;
+        p.words[h.address*2+1]=!previous;
+      }
+      return p.patch(previous,int(pins.size()));
+    };
+    // Edited poses reside on the device. This detached sizing pass only
+    // needs a seed for each current path, never an observation.
+    Input seed=plan->input;
+    for (auto &[id,mass]:plan->shape.masses) seed.pose.try_emplace(id,XYZ{});
+    audit=true;
+    for (bool pair:{false,true}) {
+      auto label=pair ? "coexist" : "standing";
+      allocations(true,label);
+      auto prior=std::make_unique<Plan>(seed,nullptr);
+      bind(*prior,nullptr);
+      if (pair) {
+        auto next=std::make_unique<Plan>(proposed,prior.get(),true);
+        auto delta=bind(*next,prior.get());
+        allocations(false,label);
+      } else allocations(false,label);
+    }
+    audit=false;
+  }
+  double publish_ms{};
+  void edit(Input in,bool selection=false) {
     std::unique_ptr<Plan> next;
-    auto host=milliseconds([&] {
-      warm::validate(in.bundle);
-      next=std::make_unique<Plan>(std::move(in),plan.get());
+    auto validation=milliseconds([&]{warm::validate(in.bundle);});
+    if (selection && std::getenv("HCP_HOST_HEAP")) heap_probe(in);
+    auto host=validation+milliseconds([&] {
+      next=std::make_unique<Plan>(std::move(in),plan.get(),selection);
     });
     auto &b=next->input.bundle;
     auto initial=pins.size();
@@ -319,10 +456,17 @@ struct Session {
       for (auto &[entry,t]:next->lanes) {
         auto e=entry;
         int count=0;
-        auto root=std::find_if(b.structural_occurrences.begin(),b.structural_occurrences.end(),
-            [&](auto &row){return row.id.entry==e && row.id.path.empty();});
-        for (auto &row:b.structural_occurrences) count+=row.id.entry==e;
-        auto tool=std::find_if(b.tools.begin(),b.tools.end(),[&](auto &v){return v.ref.object==root->definition;});
+        const warm::Tool *tool;
+        if (next->index) {
+          count=int(next->index->records.at(e).size());
+          tool=next->shape.branches.at({e,{}});
+        } else {
+          auto root=std::find_if(b.structural_occurrences.begin(),b.structural_occurrences.end(),
+              [&](auto &row){return row.id.entry==e && row.id.path.empty();});
+          for (auto &row:b.structural_occurrences) count+=row.id.entry==e;
+          next->work.tested+=int(b.structural_occurrences.size());
+          tool=&*std::find_if(b.tools.begin(),b.tools.end(),[&](auto &v){return v.ref.object==root->definition;});
+        }
         int h=0;
         while (h<int(pins.size()) && !(pins[h].pin==tool->ref)) ++h;
         if (h==int(pins.size())) {
@@ -343,16 +487,38 @@ struct Session {
     require(events().compile-calls.compile==pins.size()-initial,"walk compile count");
     if (frontier) {
       std::vector<int> delta;
+      auto flat=next->words.capacity()*sizeof(int);
       auto patch_ms=milliseconds([&]{delta=next->patch(plan.get(),int(pins.size()));});
+      if (verifyPatch) {
+        Plan replay(next->input,plan.get(),false,false);
+        for (auto &[e,h]:replay.lanes) {
+          h.pin=next->lanes.at(e).pin;
+          replay.words[h.address*2]=h.pin;
+          replay.words[h.address*2+1]=h.id==replay.generation;
+        }
+        require(delta==replay.patch(plan.get(),int(pins.size())),"control packet mismatch");
+        std::cout<<"verified donors="<<replay.work.donors<<" retained="<<next->work.donors<<'\n';
+      }
+      auto &w=next->work;
+      std::cout<<"host validation="<<validation<<" projection="<<w.projection<<" merge="<<w.merge
+               <<" catalog="<<w.catalog<<" index="<<w.index<<" ledger="<<w.ledger<<" row_tests="<<w.tested
+               <<" donors="<<w.donors<<" destinations="<<w.written<<" payload="<<w.payload
+               <<" flat_capacity="<<flat<<" packet_capacity="<<delta.capacity()*sizeof(int)<<'\n';
       std::cout<<"transfer bytes="<<delta.size()*sizeof(int)<<" patch_ms="<<patch_ms<<'\n';
       transport(install,delta,true,int(delta.size()));
       launch(gather,{1,int(tick+next->generation)});
+      if (next->index && plan) {
+        next->words=std::move(plan->words);
+        for (auto j=delta.size()-2*delta.front();j<delta.size();j+=2)
+          next->words.at(delta[j])=delta[j+1];
+      }
     } else {
       transport(install,next->words,true,int(next->words.size()));
       launch(gather,{0,0});
       launch(commit,{});
     }
-    plan=std::move(next);
+    auto release=milliseconds([&]{plan=std::move(next);});
+    std::cout<<"retired_ms="<<release<<'\n';
     std::cout<<"binding host_ms="<<host<<" pin_ms="<<compile<<" paths="<<plan->cell.size()
              <<" fields="<<plan->ranks.size()<<" affected="<<plan->affected
              <<" bytes="<<plan->words.size()*4<<" pins="<<pins.size()<<'\n';
@@ -365,7 +531,7 @@ struct Session {
         launch(d.walk,{all,start,d.live,stamp});
         start+=d.live;
       }
-      launch(gather,{0,stamp});
+      publish_ms=milliseconds([&]{launch(gather,{0,stamp});});
     } else {
       for (auto &d:pins) launch(d.walk,{all});
       launch(gather,{1,all});
@@ -378,7 +544,7 @@ struct Session {
   }
   std::vector<float> read(bool check) {
     int n=check ? int(plan->words.size()) : 0;
-    std::vector<float> data(check ? diagnostic+F*3+n : ordinary);
+    std::vector<float> data(check ? diagnostic+F*3+n+queueAudit : ordinary);
     transport(check ? inspect : observe,data,false,n);
     return data;
   }
@@ -389,6 +555,7 @@ struct Session {
     for (auto &[e,h]:plan->lanes) {
       if (v.at(ordinary+14*h.address*width+13)==tick+plan->generation) visited.insert(e);
     }
+    int impulses=0;
     int paths=0,responses=0,rows_read=0,vectors=0,local=0,scatter=0,commit_rows=0;
     for (auto &[id,t]:plan->cell) paths+=visited.count(id.entry);
     for (auto &[id,b]:s.bodies) {
@@ -406,11 +573,23 @@ struct Session {
         if (old.bodies.at(id).xyz!=s.bodies.at(id).xyz) senders.insert(id.entry);
       }
       if (f.organizer) {
-        if (p.dirty) local+=int(p.ordered.size());
+        if (p.dirty) {
+          local+=int(p.ordered.size());
+          for (auto state:{&old,&s}) {
+            bool active=false;
+            for (auto &r:state->bodies.at(*f.organizer).rows)
+              active|=r.self && r.field==f.key && r.offset!=XYZ{};
+            if (active) { ++impulses; break; }
+          }
+        }
       } else vectors+=int(senders.size());
       if (p.xyz!=old.fields.at(f.key).xyz)
         scatter+=int(f.sources.size()+f.contextual.size()+f.organizer.has_value());
     }
+    std::set<Count> scheduled;
+    for (auto &[id,b]:s.bodies) if (b.pending) scheduled.insert(id.entry);
+    std::cout<<"wake attempts="<<scatter+commit_rows+impulses<<" queued="<<scheduled.size()
+             <<" history="<<impulses<<'\n';
     std::cout<<"visited lanes="<<visited.size()<<" paths="<<paths<<" responses="<<responses
              <<" sources="<<rows_read<<" vectors="<<vectors<<" local="<<local
              <<" scatter="<<scatter<<" commits="<<commit_rows<<'\n';
@@ -457,6 +636,21 @@ struct Session {
         b.rows.push_back({key,row.weight,shape.masses.at(id),delta,row.self,row.contextual});
         b.divisor+=row.weight;
       }
+    }
+    if (check && frontier) {
+      std::set<std::pair<int,int>> expected;
+      for (auto &[id,b]:s.bodies) if (b.pending) {
+        auto &h=plan->lanes.at(id.entry);
+        expected.emplace(h.pin,h.address);
+      }
+      int base=diagnostic+3*F+limit;
+      for (int p=0;p<pinLimit;++p) {
+        int length=int(v.at(base+p));
+        require(length>=0 && length<=slots,"queue bound");
+        for (int j=0;j<length;++j)
+          require(expected.erase({p+1,int(v.at(base+pinLimit+p*slots+j))}),"duplicate or stale work");
+      }
+      require(expected.empty(),"missing work");
     }
     coherence::centres(s);
     return s;
@@ -622,6 +816,17 @@ Paths parse(std::istringstream &line) {
   return paths;
 }
 
+bool unchanged(const Plan &plan,const Action &action) {
+  auto it=plan.parts.find(action.entry);
+  if (it==plan.parts.end()) return false;
+  auto &use=it->second->own.bundle.selections.front();
+  if (action.paths.empty()) return use.exposure==warm::Exposure::Aggregate;
+  if (use.exposure!=warm::Exposure::Parts || action.paths.size()!=use.parts.size()) return false;
+  for (std::size_t j=0;j<use.parts.size();++j)
+    if (action.paths[j]!=use.parts[j].path) return false;
+  return true;
+}
+
 void select(Input &in,Count entry,const Paths &paths) {
   for (auto &use:in.bundle.selections) if (use.entry==entry) {
     use.exposure=paths.empty() ? warm::Exposure::Aggregate : warm::Exposure::Parts;
@@ -634,7 +839,7 @@ void select(Input &in,Count entry,const Paths &paths) {
 
 // The second acquired recipe supplies a new root definition. These
 // transient occurrences leave before saving the original recipe.
-void admit(Input &in,const Input &late,Count e) {
+void admit(Input &in,const Input &late,Count e,bool related=false) {
   auto &b=in.bundle;
   require(e>=17 && b.owner==late.bundle.owner,"late entry");
   auto &t=late.bundle.tools.at(0);
@@ -642,7 +847,12 @@ void admit(Input &in,const Input &late,Count e) {
     b.tools.push_back(t);
     b.geometry.push_back(late.bundle.geometry.at(0));
   }
-  b.structural_occurrences.push_back({{e,{}},t.ref.object,0});
+  auto key=t.ref.object;
+  if (related) {
+    // Same leaf domain as 11, part of the existing membership group.
+    for (auto &row:b.structural_occurrences) if (row.id.entry==11) key=row.definition;
+  }
+  b.structural_occurrences.push_back({{e,{}},key,0});
   b.selections.push_back({e,warm::Exposure::Aggregate,{}});
   in.pose[{e,{}}]={float(e),1,0};
 }
@@ -650,6 +860,21 @@ bool retire(Session &live,Input &in,std::vector<Ticket> tickets) {
   if (!composition::validate_releases(tickets,slots,true,[&](Ticket t){return live.current(t);}))
     return false;
   auto &b=in.bundle;
+  if (live.plan->index) {
+    std::set<Count> gone;
+    for (auto h:tickets) {
+      auto e=live.plan->occupants.at(h.address);
+      require(e>=17,"retire transient");
+      gone.insert(e);
+      in.pose.erase({e,{}});
+    }
+    auto prune=[&](auto &v,auto entry){
+      v.erase(std::remove_if(v.begin(),v.end(),[&](auto &row){return gone.count(entry(row));}),v.end());
+    };
+    prune(b.selections,[](auto &row){return row.entry;});
+    prune(b.structural_occurrences,[](auto &row){return row.id.entry;});
+    return true;
+  }
   for (auto h:tickets) {
     Count e=0;
     for (auto &[id,t]:live.plan->lanes) if (t.address==h.address) e=id;
@@ -793,19 +1018,33 @@ int drive(int argc,char **argv) {
       Action action;
       action.label=op;
       action.tick=advance;
-      if (advance) measure_phase("tick",[&]{live.advance();});
+      if (advance) {
+        measure_phase("tick",[&]{live.advance();});
+        if (frontier) std::cout<<"publish_ms="<<live.publish_ms<<'\n';
+      }
       else {
-        auto candidate=live.plan->input;
-        if (op=="select" || op=="invalid") {
+        bool selection=op=="select" || op=="invalid";
+        if (selection) {
           require(bool(line>>action.entry),"entry");
           action.paths=parse(line);
-          select(candidate,action.entry,action.paths);
           if (op=="invalid") action.expected=Outcome::Incomplete;
+        }
+        bool same=sharedHost && !verifyPatch && op=="select" && unchanged(*live.plan,action);
+        Input candidate;
+        auto copy=milliseconds([&]{if (!same) candidate=live.plan->input;});
+        std::cout<<"copy_ms="<<copy<<'\n';
+        if (same) {
+          // Advance just the request stamp so the last tick's witnesses
+          // cannot masquerade as new evaluations. Leave pending work live.
+          ++live.plan->generation;
+          std::cout<<"unchanged\n";
+        } else if (selection) {
+          select(candidate,action.entry,action.paths);
         } else {
           require(!control,"roster outside paired control");
-          if (op=="add" || op=="budget") {
+          if (op=="add" || op=="related" || op=="mix" || op=="budget") {
             if (!late) measure_phase("late",[&]{late=acquire_live(true,late_lease);});
-            for (Count e;line>>e;) admit(candidate,*late,e);
+            for (Count e;line>>e;) admit(candidate,*late,e,op=="related" || (op=="mix" && e%2));
           } else if (op=="drop" || op=="stale" || op=="duplicate") {
             std::vector<Ticket> batch;
             if (op=="stale") {
@@ -819,12 +1058,14 @@ int drive(int argc,char **argv) {
             }
             else for (Count e;line>>e;) batch.push_back(live.plan->lanes.at(e));
             require(!batch.empty(),"empty retirement");
-            refused=!retire(live,candidate,batch);
-            if (!refused) released=batch.back();
+            auto lastTicket=batch.back();
+            auto removal=milliseconds([&]{refused=!retire(live,candidate,std::move(batch));});
+            std::cout<<"retire_ms="<<removal<<'\n';
+            if (!refused) released=lastTicket;
           } else throw std::runtime_error("unknown command");
         }
         try {
-          if (!refused) measure_phase("edit",[&]{live.edit(std::move(candidate));});
+          if (!refused && !same) measure_phase("edit",[&]{live.edit(std::move(candidate),selection);});
         } catch (const warm::Error &) {
           require(op=="invalid","unexpected Warm refusal");
           refused=true;

@@ -170,4 +170,6 @@ sorting a mutable ticket batch.
 reusable walks and continues from the candidate's own V5 checkpoint.
 [Exposure costs](FRONTIER.md) separates compiled structure, live cover
 edits and pending motion with retained shared moments.
+[Publication study](PUBLICATION.md) measures shared host state, variable row
+ranges and the barrier between field completion and pose commit.
 Occupancy and production retirement remain open.

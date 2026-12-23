@@ -3,7 +3,10 @@
 namespace cover {
 constexpr int width=8,F=32,pinLimit=4;
 int slots=6,N=slots*width;
-bool frontier=false;
+bool frontier=false,sharedHost=false,compact=false,parallelFinish=false,verifyPatch=false;
+int starts,queueAudit;
+bool stableRows=false;
+
 constexpr int readMax=16,sendMax=64;
 enum BodyWord { Live,Parent,Ancestor,Begin,End,Wake,SeedX,SeedY,SeedZ,DonorBegin,DonorEnd,BW };
 enum FieldWord { Owner,First,Last,Replace,FW };
@@ -15,6 +18,16 @@ void configure() {
   auto setting=std::getenv("HCP_COVER_SLOTS");
   slots=setting ? std::stoi(setting) : 6;
   frontier=std::getenv("HCP_FRONTIER")!=nullptr;
+  if (auto option=std::getenv("HCP_PUBLICATION")) {
+    std::string mode=option;
+    parallelFinish=mode=="parallel";
+    stableRows=parallelFinish || mode=="stable";
+    compact=stableRows || mode=="compact";
+    sharedHost=compact || mode=="shared";
+    require(frontier && sharedHost,"expected frontier with shared, compact, stable or parallel");
+  }
+  verifyPatch=std::getenv("HCP_VERIFY_PATCH")!=nullptr;
+  require(!verifyPatch || (sharedHost && !compact),"patch replay needs shared mode");
   require(slots>=6 && slots<=128,"comparison capacity");
   N=slots*width;
   bodies=2*slots;
@@ -24,11 +37,14 @@ void configure() {
   diagnostic=ordinary+14*N+F;
   sendBase=N*(readMax+width);
   fieldBase=sendBase+slots*sendMax;
-  totals=rows+fieldBase+F*(slots+16);
+  // A single bounded row bank replaces the per-record worst cases.
+  totals=rows+(compact ? 384+8*slots : fieldBase+F*(slots+16));
   receivers=totals+N;
   ends=receivers+F;
   members=ends+slots;
-  limit=frontier ? members+slots : rows+3*(512+8*(slots-6));
+  starts=members+slots;
+  queueAudit=frontier ? pinLimit*(slots+1) : 0;
+  limit=frontier ? starts+(compact ? slots : 0) : rows+3*(512+8*(slots-6));
 }
 struct Cells:composition::Arena {
   SNode *book,*valid;
@@ -297,6 +313,15 @@ struct EmitCover:composition::Writer {
       loop(i(0),arg(1),[&](V j) {
         put(plus(i(diagnostic+3*F),j),f(word(j)));
       });
+      if (frontier) {
+        int offset=diagnostic+3*F+limit;
+        loop(i(0),i(pinLimit),[&](V j){
+          put(plus(i(offset),j),f(read(c.length,plus(j,i(1)))));
+        });
+        loop(i(0),i(slots*pinLimit),[&](V j){
+          put(plus(i(offset+pinLimit),j),f(read(c.queue,j)));
+        });
+      }
     }
     std::vector<Param> params{Param::array(PrimitiveType::f32)};
     if (audit) params.push_back(integer());

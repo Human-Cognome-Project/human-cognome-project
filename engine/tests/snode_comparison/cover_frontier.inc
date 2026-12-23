@@ -13,19 +13,26 @@ struct Frontier:EmitCover {
     auto old=create_atomic_or(create_global_ptr(a.dirty,{k}),i(1));
     when(create_cmp_eq(old,i(0)),[&]{push(c.changedKeys,0,k);});
   }
-  // A single publisher coalesces invitations. Disjoint occurrence walks
-  // can run in parallel. No producer races the consumption of its page.
+  // Patch invitations run on a single lane. During parallel finish
+  // several fields and several bodies can all invite the same lane.
+  bool competing{};
   void invite(V lane) {
-    when(create_cmp_eq(read(a.members,lane),i(0)),[&]{
+    auto prior=competing ? create_atomic_or(create_global_ptr(a.members,{lane}),i(1))
+                         : read(a.members,lane);
+    when(create_cmp_eq(prior,i(0)),[&]{
       auto pin=read(a.pin,lane);
-      auto n=read(c.length,pin);
+      auto n=competing ? create_atomic_add(create_global_ptr(c.length,{pin}),i(1))
+                       : read(c.length,pin);
       write(c.queue,plus(mul(minus(pin,i(1)),i(slots)),n),lane);
-      write(c.length,pin,plus(n,i(1)));
-      write(a.members,lane,i(1));
+      if (!competing) {
+        write(c.length,pin,plus(n,i(1)));
+        write(a.members,lane,i(1));
+      }
     });
   }
   void wake(V t) {
-    write(a.pending,t,i(1));
+    if (competing) create_atomic_or(create_global_ptr(a.pending,{t}),i(1));
+    else write(a.pending,t,i(1));
     invite(create_shr(t,i(3)));
   }
   Code patch() {
@@ -79,7 +86,7 @@ struct Frontier:EmitCover {
     Acc sum{fresh_sum(),fresh_sum(),fresh_sum()};
     auto touched=create_local_var(PrimitiveType::i32);
     create_local_store(touched,i(0));
-    each(at(lane,sendMax,sendBase),word(lane,ends),[&](V t,V w,V tag){
+    each(cover::compact ? word(lane,starts) : at(lane,sendMax,sendBase),word(lane,ends),[&](V t,V w,V tag){
       auto last=create_cmp_ge(tag,i(F));
       auto k=create_select(last,minus(tag,i(F)),tag);
       V any=i(0);
@@ -139,7 +146,8 @@ struct Frontier:EmitCover {
             create_local_store(owner,i(-1));
             if (leaf) {
               for (int j=0;j<=int(tool.member_of.size());++j) {
-                auto k=create_and(word(at(t,readMax,rows+j)),i(1023));
+                auto row=cover::compact ? word(body(t,Begin),rows+j) : word(at(t,readMax,rows+j));
+                auto k=create_and(row,i(1023));
                 for (int d=0;d<3;++d)
                   add(sum[d],mul(get_float32(float(*tool.mass)),minus(read(a.centre[d],k),read(a.x[d],t))));
               }
@@ -253,7 +261,8 @@ struct Frontier:EmitCover {
     });
   }
   Code finish_pending() {
-    loop(i(0),i(1),[&](V) {
+    competing=parallelFinish;
+    auto publish=[&] {
       loop(i(0),read(c.counts,i(0)),[&](V j) {
         auto k=read(c.changedKeys,j);
         finish_point(k,packet(k,Owner),packet(k,First),packet(k,Last),arg(0));
@@ -267,7 +276,11 @@ struct Frontier:EmitCover {
         wake(t);
       });
       for (int j:{0,1}) write(c.counts,i(j),i(0));
-    });
+    };
+    // Top-level range tasks are ordered within one compiled launch.
+    // The last task clears counts only after both ranges have drained.
+    if (parallelFinish) publish();
+    else loop(i(0),i(1),[&](V){publish();});
     return build("frontier_finish",{integer(),integer()});
   }
 };
