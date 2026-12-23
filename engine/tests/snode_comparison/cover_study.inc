@@ -55,6 +55,17 @@ struct RowBank {
 
 struct Plan {
   RowBank bank;
+  std::map<int,int> gaps;
+  int usedRows{};
+  using Group=std::map<Count,const comparison::Field *>;
+  std::map<std::string,Group> suppliers;
+  std::map<int,std::string> names;
+  void link(Count e,const Fragment &fragment,bool add) {
+    for (auto &f:fragment.shape.fields) {
+      if (add) suppliers[f.key][e]=&f;
+      else if (auto &g=suppliers.at(f.key);g.erase(e) && g.empty()) suppliers.erase(f.key);
+    }
+  }
   Input input;
   Fragments parts;
   HostWork work;
@@ -80,9 +91,9 @@ struct Plan {
       input(std::move(in)),
       index(optimize ? (selection ? old->index : catalog(old)) : nullptr),
       shape(frontier ? combine(input,parts,old ? &old->parts : nullptr,index.get(),work)
-                                           : Shape(input)),words(rows),generation(old ? old->generation+1 : 1) {
+                                           : Shape(input)),words(localEdit ? limit : rows),generation(old ? old->generation+1 : 1) {
     auto begin=Timer::now();
-    for (int t=0;t<N;++t) words[bodies+BW*t+Parent]=N;
+    if (!localEdit) for (int t=0;t<N;++t) words[bodies+BW*t+Parent]=N;
     std::set<int> used;
     for (auto e:shape.entries) if (old && old->lanes.count(e)) {
       lanes.emplace(e,old->lanes.at(e));
@@ -106,6 +117,11 @@ struct Plan {
     }
     work.index=std::chrono::duration<double,std::milli>(Timer::now()-begin).count();
     begin=Timer::now();
+    if (localEdit) {
+      require(input.bundle.focal_fields.empty(),"local exchange needs unrestricted fields");
+      for (auto &[e,f]:parts) link(e,*f,true);
+      return;
+    }
     used.clear();
     std::map<std::string,const comparison::Field *> before;
     for (auto &f:shape.fields) if (old && old->ranks.count(f.key)) {
@@ -125,7 +141,8 @@ struct Plan {
     auto append=[&](int index,Count weight,Count tag) {
       require(weight<=INT_MAX && tag<=INT_MAX,"bounded fixture encoding");
       words.insert(words.end(),{index,int(weight),int(tag)});
-      if (int(words.size())>limit) throw Full{};
+      // Only the dense path uploads these triplets as-is.
+      if (!frontier && int(words.size())>limit) throw Full{};
     };
     for (auto &f:shape.fields) {
       if (!ranks.count(f.key)) {
@@ -209,6 +226,7 @@ struct Plan {
   // Lay out non-overlapping row ranges. Compare only the active records
   // and headers, leaving stale tails inaccessible behind their new ends.
   std::vector<int> patch(const Plan *old,int numPins) {
+    work.scratch=int(words.size())-rows;
     auto flat=std::move(words);
     if (!old) words.resize(limit);
     else if (!index) words=old->words;
@@ -219,7 +237,12 @@ struct Plan {
     auto reserve=[&](int header,int fixed,int count) {
       work.payload+=count;
       if (!compact) return fixed;
-      if (stableRows) return count ? bank.lists.at(header).offset : 0;
+      if (stableRows) {
+        if (!count) return 0;
+        auto r=bank.lists.at(header);
+        require(count==r.length && r.offset>=0 && r.offset+count<=totals-rows,"allocated range");
+        return r.offset;
+      }
       cursor+=count;
       if (cursor>totals-rows) throw Full{};
       return cursor-count;
@@ -270,9 +293,10 @@ struct Plan {
       auto header=fields+FW*k;
       put(header+Owner,flat[header+Owner]);
       auto offset=reserve(header+First,fieldBase+k*(slots+16),int(f.sources.size()+f.contextual.size()));
-      int end=copy(header+First,offset,slots+16);
+      int capacity=compact ? int(f.sources.size()+f.contextual.size()) : slots+16;
+      int end=copy(header+First,offset,capacity);
       for (auto &id:f.contextual) {
-        require(end<offset+slots+16,"context budget");
+        require(end<offset+capacity,"context budget");
         put(rows+end++,cell.at(id));
       }
       put(receivers+k,end);
@@ -291,7 +315,7 @@ struct Plan {
         auto &v=sends[e];
         int offset=reserve(starts+lane,sendBase+lane*sendMax,int(v.size()));
         if (compact) put(starts+lane,offset);
-        require(v.size()<=sendMax,"source row budget");
+        require(compact || v.size()<=sendMax,"source row budget");
         for (std::size_t j=0;j<v.size();++j) {
           auto row=v[j];
           if (j+1==v.size() || v[j+1][2]!=row[2]) row[2]+=F;
@@ -310,10 +334,10 @@ struct Plan {
         for (int d:{SeedX,SeedY,SeedZ}) put(h+d,flat[h+d]);
       if (!old || !old->parts.count(id.entry) || parts.at(id.entry)!=old->parts.at(id.entry)) {
         for (int d:{Live,Parent}) put(h+d,flat[h+d]);
-        copy(h+DonorBegin,reserve(h+DonorBegin,N*readMax+t*width,flat[h+DonorEnd]-flat[h+DonorBegin]),width);
+        copy(h+DonorBegin,reserve(h+DonorBegin,N*readMax+t*width,flat[h+DonorEnd]-flat[h+DonorBegin]),compact ? flat[h+DonorEnd]-flat[h+DonorBegin] : width);
       }
       if (!flat[h+Live]) continue;
-      copy(h+Begin,reserve(h+Begin,t*readMax,flat[h+End]-flat[h+Begin]),readMax);
+      copy(h+Begin,reserve(h+Begin,t*readMax,flat[h+End]-flat[h+Begin]),compact ? flat[h+End]-flat[h+Begin] : readMax);
       int divisor=0;
       for (auto &r:shape.reads.at(id)) divisor+=int(r.weight);
       require(divisor>0,"response total");
@@ -356,11 +380,13 @@ struct Plan {
 
 };
 
+#include "cover_local.inc"
+
 struct Definition {
   warm::ToolRef pin;
   int count;
   Code walk;
-  int live{};
+  int live{},proposed{};
 };
 struct Session {
   engine::Runtime &r;
@@ -440,6 +466,42 @@ struct Session {
     }
     audit=false;
   }
+  void publish(Local &edit) {
+    edit.prepare(int(pins.size()));
+    transport(install,edit.packet,true,int(edit.packet.size()));
+    launch(gather,{1,int(tick+edit.generation)});
+    if (!edit.selecting() && plan) edit.p.words=std::move(plan->words);
+    edit.commit();
+  }
+  void local_heap(const Action &action) const {
+    Input seed=plan->input;
+    for (auto &[id,m]:plan->shape.masses) seed.pose.try_emplace(id,XYZ{});
+    audit=true;
+    for (bool pair:{false,true}) {
+      auto label=pair ? "coexist" : "standing";
+      allocations(true,label);
+      auto state=std::make_unique<Plan>(seed,nullptr);
+      for (auto &[e,h]:state->lanes) h.pin=plan->lanes.at(e).pin;
+      {
+        Local admission(*state,nullptr);
+        admission.prepare(int(pins.size()));
+        admission.commit();
+      }
+      if (pair) {
+        Local proposal(*state,state.get());
+        proposal.project(action);
+        proposal.prepare(int(pins.size()));
+        allocations(false,label);
+      } else allocations(false,label);
+    }
+    audit=false;
+  }
+  void expose(const Action &action) {
+    if (std::getenv("HCP_HOST_HEAP") && action.label=="select") local_heap(action);
+    Local edit(*plan,plan.get());
+    edit.project(action);
+    publish(edit);
+  }
   double publish_ms{};
   void edit(Input in,bool selection=false) {
     std::unique_ptr<Plan> next;
@@ -452,7 +514,9 @@ struct Session {
     auto initial=pins.size();
     auto calls=events();
     auto compile=milliseconds([&]{
-      for (auto &p:pins) p.live=0;
+      // Stage counts until admission succeeds. An exhausted bank
+      // cannot change the dispatch bounds of the current roster.
+      for (auto &p:pins) p.proposed=0;
       for (auto &[entry,t]:next->lanes) {
         auto e=entry;
         int count=0;
@@ -477,7 +541,7 @@ struct Session {
           pins.push_back({tool->ref,count,frontier ? Frontier(r,c).walk(h+1,parents,*tool)
                                                  : EmitCover(r,c).walk(h+1,count)});
         }
-        ++pins[h].live;
+        ++pins[h].proposed;
         require(count==pins[h].count,"different declaration domain");
         t.pin=h+1;
         next->words[t.address*2]=t.pin;
@@ -485,7 +549,10 @@ struct Session {
       }
     });
     require(events().compile-calls.compile==pins.size()-initial,"walk compile count");
-    if (frontier) {
+    if (localEdit) {
+      Local edit(*next,plan.get());
+      publish(edit);
+    } else if (frontier) {
       std::vector<int> delta;
       auto flat=next->words.capacity()*sizeof(int);
       auto patch_ms=milliseconds([&]{delta=next->patch(plan.get(),int(pins.size()));});
@@ -503,7 +570,8 @@ struct Session {
       std::cout<<"host validation="<<validation<<" projection="<<w.projection<<" merge="<<w.merge
                <<" catalog="<<w.catalog<<" index="<<w.index<<" ledger="<<w.ledger<<" row_tests="<<w.tested
                <<" donors="<<w.donors<<" destinations="<<w.written<<" payload="<<w.payload
-               <<" flat_capacity="<<flat<<" packet_capacity="<<delta.capacity()*sizeof(int)<<'\n';
+               <<" scratch_words="<<w.scratch<<" bank="<<totals-rows
+             <<" flat_capacity="<<flat<<" packet_capacity="<<delta.capacity()*sizeof(int)<<'\n';
       std::cout<<"transfer bytes="<<delta.size()*sizeof(int)<<" patch_ms="<<patch_ms<<'\n';
       transport(install,delta,true,int(delta.size()));
       launch(gather,{1,int(tick+next->generation)});
@@ -517,6 +585,7 @@ struct Session {
       launch(gather,{0,0});
       launch(commit,{});
     }
+    for (auto &p:pins) p.live=p.proposed;
     auto release=milliseconds([&]{plan=std::move(next);});
     std::cout<<"retired_ms="<<release<<'\n';
     std::cout<<"binding host_ms="<<host<<" pin_ms="<<compile<<" paths="<<plan->cell.size()
@@ -602,7 +671,28 @@ struct Session {
     s.bodies_claimed=plan->claims;
     s.fields_claimed=plan->packets;
     auto &shape=plan->shape;
-    if (check && frontier) verify_fragments(shape);
+    if (check && frontier) {
+      if (localEdit) warm::validate(plan->input.bundle);
+      verify_fragments(shape,plan->ranks);
+      if (localEdit) {
+        std::vector<int> expected(N),used(totals-rows);
+        int occupied=0;
+        for (auto &[key,r]:plan->bank.lists) for (int j=0;j<r.length;++j) {
+          require(!used.at(r.offset+j)++,"overlapping lists");
+          ++occupied;
+        }
+        require(occupied==plan->usedRows,"row count");
+        for (auto [pos,n]:plan->gaps) for (int j=0;j<n;++j)
+          require(!used.at(pos+j)++,"overlapping free intervals");
+        require(std::count(used.begin(),used.end(),0)==0,"lost capacity");
+        for (auto &[id,claim]:plan->claims) {
+          auto t=plan->cell.at(id);
+          expected[t]=Local::descriptor(plan->bank.lists.at(Local::response(t)),shape.reads.at(id));
+        }
+        for (int t=0;t<N;++t)
+          require(int(composition::bits(v.at(ordinary+14*t+12)))==expected[t],"stale response header");
+      }
+    }
     auto witness=[&](int j){return frontier ? v.at(j)==tick+plan->generation : v.at(j)!=0;};
     if (check) for (int j=0;j<int(plan->words.size());++j)
       require(v.at(diagnostic+3*F+j)==float(plan->words[j]),"native binding mismatch");
@@ -619,7 +709,7 @@ struct Session {
       int j=ordinary+14*t;
       if (check) {
         if (v.at(j+11)) s.saved.emplace(id,xyz(j+6));
-        require(v.at(j+12)==shape.masses.count(id),"native participation");
+        if (!localEdit) require(v.at(j+12)==shape.masses.count(id),"native participation");
       }
       if (!shape.masses.count(id)) continue;
       auto &b=s.bodies[id];
@@ -630,7 +720,7 @@ struct Session {
       b.evaluated=witness(j+9);
       b.pending=v.at(j+10);
       for (auto row:shape.reads.at(id)) {
-        auto &key=shape.fields.at(row.field).key;
+        auto &key=localEdit ? plan->names.at(int(row.field)) : shape.fields.at(row.field).key;
         XYZ delta=xyz(diagnostic+3*plan->ranks.at(key));
         if (!row.self) for (int d=0;d<3;++d) delta[d]=s.fields.at(key).xyz[d]-b.xyz[d];
         b.rows.push_back({key,row.weight,shape.masses.at(id),delta,row.self,row.contextual});
@@ -757,7 +847,7 @@ void check_edit(const State &old,const State &s) {
       require(s.bodies_claimed.at(id)==old.bodies_claimed.at(id) &&
               (!old.bodies.at(id).pending || b.pending),"claim or pending lost");
     } else require(b.pending,"new receiver asleep");
-    if (id.entry<17) require(b.xyz==origin(origin,id),name(id)+" edit origin");
+    if (id.entry<17 || std::getenv("HCP_NESTED_START")) require(b.xyz==origin(origin,id),name(id)+" edit origin");
     for (auto &row:b.rows) if (row.self) {
       XYZ expected{};
       if (old.fields.count(row.field) && old.fields.at(row.field).ordered==s.fields.at(row.field).ordered)
@@ -930,6 +1020,21 @@ int drive(int argc,char **argv) {
   measure_phase("acquire",[&]{pin=acquire_live(false,lease);});
   if (restore) measure_phase("restore",[&]{start=restore_live(pin,path);});
   else start=pin;
+  // Native admission fixture. The extra nested entries are part of the
+  // initial recipe, never a late leaf admission or a V5 publication.
+  bool nested=std::getenv("HCP_NESTED_START")!=nullptr;
+  if (nested) {
+    require(!restore && !control && slots>=7,"nested start");
+    for (int j=4;j<slots;++j) {
+      Count e=13+j;
+      for (auto row:pin.bundle.structural_occurrences) if (row.id.entry==7) {
+        row.id.entry=e;
+        start.bundle.structural_occurrences.push_back(row);
+      }
+      start.bundle.selections.push_back({e,warm::Exposure::Aggregate,{}});
+      start.pose[{e,{}}]={float(e),0,0};
+    }
+  }
   Study study;
   study.input=start;
   Trace trace;
@@ -1023,7 +1128,7 @@ int drive(int argc,char **argv) {
         if (frontier) std::cout<<"publish_ms="<<live.publish_ms<<'\n';
       }
       else {
-        bool selection=op=="select" || op=="invalid";
+        bool selection=op=="select" || op=="invalid" || op=="exhaust";
         if (selection) {
           require(bool(line>>action.entry),"entry");
           action.paths=parse(line);
@@ -1031,7 +1136,7 @@ int drive(int argc,char **argv) {
         }
         bool same=sharedHost && !verifyPatch && op=="select" && unchanged(*live.plan,action);
         Input candidate;
-        auto copy=milliseconds([&]{if (!same) candidate=live.plan->input;});
+        auto copy=milliseconds([&]{if (!same && !(localEdit && selection)) candidate=live.plan->input;});
         std::cout<<"copy_ms="<<copy<<'\n';
         if (same) {
           // Advance just the request stamp so the last tick's witnesses
@@ -1039,7 +1144,7 @@ int drive(int argc,char **argv) {
           ++live.plan->generation;
           std::cout<<"unchanged\n";
         } else if (selection) {
-          select(candidate,action.entry,action.paths);
+          if (!localEdit) select(candidate,action.entry,action.paths);
         } else {
           require(!control,"roster outside paired control");
           if (op=="add" || op=="related" || op=="mix" || op=="budget") {
@@ -1065,7 +1170,10 @@ int drive(int argc,char **argv) {
           } else throw std::runtime_error("unknown command");
         }
         try {
-          if (!refused && !same) measure_phase("edit",[&]{live.edit(std::move(candidate),selection);});
+          if (!refused && !same) measure_phase("edit",[&]{
+            if (localEdit && selection) live.expose(action);
+            else live.edit(std::move(candidate),selection);
+          });
         } catch (const warm::Error &) {
           require(op=="invalid","unexpected Warm refusal");
           refused=true;
@@ -1073,10 +1181,11 @@ int drive(int argc,char **argv) {
           require(op=="invalid","unexpected incomplete cover");
           refused=true;
         } catch (const Full &) {
-          require(op=="budget","unexpected capacity refusal");
+          require(op=="budget" || op=="exhaust","unexpected capacity refusal");
+          std::cout<<"capacity refused\n";
           refused=true;
         }
-        require(refused==(op=="invalid" || op=="stale" || op=="duplicate" || op=="budget"),"edit outcome");
+        require(refused==(op=="invalid" || op=="stale" || op=="duplicate" || op=="budget" || op=="exhaust"),"edit outcome");
       }
       if (!advance)
         std::cout<<"request_ms="<<std::chrono::duration<double,std::milli>(Timer::now()-begin).count()
@@ -1085,8 +1194,8 @@ int drive(int argc,char **argv) {
       snapshot(advance,refused,false);
     }
     snapshot(false,false,true);
-    require(live.plan->lanes.size()==pin.bundle.selections.size(),"remove transient entries before save");
-    if (!restore) measure_phase("save",[&]{save_live(live.plan->input,pin.bundle,previous,path);});
+    require(live.plan->lanes.size()==start.bundle.selections.size(),"remove transient entries before save");
+    if (!restore && !nested) measure_phase("save",[&]{save_live(live.plan->input,pin.bundle,previous,path);});
     std::cout<<"completed tick="<<live.tick<<" pins="<<live.pins.size()
              <<" cell="<<tree.node->root()->cell_size_bytes<<std::endl;
     sample(r,"end");

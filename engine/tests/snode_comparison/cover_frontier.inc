@@ -38,16 +38,32 @@ struct Frontier:EmitCover {
   Code patch() {
     auto data=create_ndarray_arg_load({0},PrimitiveType::i32,1,0);
     auto load=[&](V j){return create_global_load(create_external_ptr(data,{j}));};
-    auto changed=plus(i(5),load(i(1))),notices=plus(changed,load(i(2)));
-    auto start=plus(notices,load(i(3)));
+    int base=localEdit ? 6 : 5;
+    auto changed=plus(i(base),load(i(1))),notices=plus(changed,load(i(2)));
+    auto headers=plus(notices,load(i(3)));
+    auto start=localEdit ? minus(arg(1),mul(load(i(0)),i(2))) : headers;
     loop(i(0),load(i(0)),[&](V j) {
       auto at=plus(start,mul(i(2),j));
       write(c.book,load(at),load(plus(at,i(1))));
     });
-    loop(i(5),changed,[&](V j){
-      auto lane=load(j);
+    loop(i(base),changed,[&](V j){
+      auto pos=load(j);
+      auto lane=localEdit ? load(pos) : pos;
       when(word(mul(lane,i(2)),1),[&]{write(a.members,lane,i(0));});
-      install_lane(lane);
+      if (localEdit) {
+        // The patch carries temporary geometry just for declared paths
+        // in this lane. Header pairs follow all geometry installs.
+        auto count=load(plus(pos,i(1)));
+        install_geometry(lane,count,[&](V t,int d)->V {
+          if (d==Wake) return i(0);
+          int off=d==Live ? 0 : d==Parent ? 1 : d-SeedX+2;
+          return load(plus(plus(pos,i(2+off)),mul(minus(t,mul(lane,i(width))),i(7))));
+        });
+      } else install_lane(lane);
+    });
+    if (localEdit) loop(i(0),load(i(5)),[&](V j){
+      auto pos=plus(headers,mul(j,i(2)));
+      write(a.reduce,load(pos),load(plus(pos,i(1))));
     });
     loop(i(0),i(1),[&](V) {
       // Only a roster removal can leave a queued address invalid.
@@ -64,7 +80,7 @@ struct Frontier:EmitCover {
           });
         });
       });
-      loop(notices,start,[&](V j){wake(load(j));});
+      loop(notices,headers,[&](V j){wake(load(j));});
       loop(changed,notices,[&](V j) {
         auto k=load(j);
         for (auto v:a.change) write(v,k,get_float32(0));
@@ -144,14 +160,16 @@ struct Frontier:EmitCover {
             Acc sum{fresh_sum(),fresh_sum(),fresh_sum()};
             auto owner=create_local_var(PrimitiveType::i32);
             create_local_store(owner,i(-1));
+            V descriptor=localEdit ? read(a.reduce,t) : nullptr;
+            auto first=localEdit ? create_and(descriptor,i(rowMask)) : body(t,Begin);
             if (leaf) {
               for (int j=0;j<=int(tool.member_of.size());++j) {
-                auto row=cover::compact ? word(body(t,Begin),rows+j) : word(at(t,readMax,rows+j));
+                auto row=cover::compact ? word(first,rows+j) : word(at(t,readMax,rows+j));
                 auto k=create_and(row,i(1023));
                 for (int d=0;d<3;++d)
                   add(sum[d],mul(get_float32(float(*tool.mass)),minus(read(a.centre[d],k),read(a.x[d],t))));
               }
-            } else each(body(t,Begin),body(t,End),[&](V k,V w,V role) {
+            } else each(first,localEdit ? create_and(create_shr(descriptor,i(rowBits)),i(rowMask)) : body(t,End),[&](V k,V w,V role) {
               auto self=create_cmp_eq(role,i(composition::self));
               when(self,[&]{create_local_store(owner,k);});
               for (int d=0;d<3;++d) {
@@ -160,7 +178,7 @@ struct Frontier:EmitCover {
                 add(sum[d],mul(w,dx));
               }
             });
-            V divisor=leaf ? get_float32(float(*tool.mass*(1+tool.member_of.size()))) : f(word(t,totals));
+            V divisor=leaf ? get_float32(float(*tool.mass*(1+tool.member_of.size()))) : f(localEdit ? create_shr(descriptor,i(2*rowBits)) : word(t,totals));
             V moved=i(0),sent=i(0);
             for (int d=0;d<3;++d) {
               auto x=read(a.x[d],t);

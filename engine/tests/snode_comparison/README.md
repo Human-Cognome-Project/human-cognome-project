@@ -172,4 +172,6 @@ reusable walks and continues from the candidate's own V5 checkpoint.
 edits and pending motion with retained shared moments.
 [Publication study](PUBLICATION.md) measures shared host state, variable row
 ranges and the barrier between field completion and pose commit.
+[Local exposure edits](LOCAL.md) checks packed capacity, removes the body
+header table and measures affected relationships.
 Occupancy and production retirement remain open.
