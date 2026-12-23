@@ -178,4 +178,6 @@ header table and measures affected relationships.
 temporary donor data and reopening at the live row limit.
 [Individual contributions and crowded edits](PRESSURE.md) checks larger
 weights and measures when unchanged relationships need to move.
+[Wide responses and admission](WIDTH.md) reconciles movement against installed
+rows and retries a late definition in a fresh wide receiver through V5.
 Occupancy and production retirement remain open.

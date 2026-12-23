@@ -40,7 +40,7 @@ run_case() {
   grep -q "^completed tick=$1 pins=3 " "$log"
   test ! -e "$out/$side-$name.v5"
 }
-weights=(1 20 21 511 512 255 256 42 43 129 40000)
+weights=(1 20 21 511 512 255 256 42 43 129 40000 524287 524288 524289)
 for side in stable local; do
   export HCP_PUBLICATION=$side
   for name in "${weights[@]}"; do
@@ -49,6 +49,7 @@ for side in stable local; do
     case $name in
       255) before=892; after=1062 ;;
       256) before=897; after=1067 ;;
+      524287|524288|524289) before=$((name-82000)); after=$name ;;
       511|512) before=$((name-80)); after=$name ;;
       *) before=$((21*name)); after=$((25*name)) ;;
     esac
@@ -56,7 +57,7 @@ for side in stable local; do
       /^response9=/ {if ($2 != (++n==1 ? a : b)) bad=1}
       END {exit (bad || n!=19)}' "$log"
     case $name in
-      256|43|129|40000) grep -qx 'weight_column=1728' "$log" ;;
+      256|43|129|40000|524287|524288|524289) grep -qx 'weight_column=1728' "$log" ;;
       *) grep -qx 'weight_column=0' "$log" ;;
     esac
     if [[ $side == local && $name == 129 ]]; then

@@ -13,7 +13,8 @@ dir=$(dirname "$0")
 test "$(sha256sum < "$commands" | cut -d' ' -f1)" = 103945fc8f676d0ab5d3c5ebf2b3b8aea33be75c07726d1a2c63588487288887
 mkdir "$out"
 export HCP_PRESSURE=1 HCP_FRONTIER=1 HCP_PUBLICATION=local HCP_NESTED_START=1
-unset HCP_HOST_HEAP HCP_WIDE_ROWS HCP_RESPONSE_CASE HCP_VERIFY_PATCH
+unset HCP_HOST_HEAP HCP_WIDE_ROWS HCP_VERIFY_PATCH
+export HCP_RANGE_AUDIT=1
 cat "$cases/common.in" "$cases/direct.in" > "$out/setup"
 {
   cat "$out/setup"
@@ -38,6 +39,7 @@ for name in cycles 10.in 12.in; do
     if [[ $policy == base ]]; then export HCP_FIRST_FIT=1; else unset HCP_FIRST_FIT; fi
     f=$out/$policy-$name.log
     "$binary" "$workers" exchange "$mode" selective save "$out/unused.v5" full < "$out/$name" > "$f"
+    awk -v skip="$skip" -v expected="${expected%%,*}" -f "$dir/reconcile.awk" "$f"
     awk -v skip="$skip" -f "$dir/range-summary.awk" "$f" > "$f.csv"
     awk -v skip="$skip" -v expected="$expected" '
       /^request select / {n++}
