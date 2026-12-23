@@ -50,12 +50,13 @@ struct Shape {
   // when a different occurrence is the only opener of their field.
   struct Empty {};
   Shape(const Input &in,Empty):input(in) {}
-  explicit Shape(const Input &in,std::set<std::string> *opened=nullptr) : input(in) {
+  explicit Shape(const Input &in,std::set<std::string> *opened=nullptr,
+                 const decltype(warm::Bundle::tools) *shared=nullptr) : input(in) {
     const auto &b=in.bundle;
     require(b.recipe_version==3 && b.contacts.size()==in.spans.size(),"comparison profile");
     using Key=warm::ObjectKey;
     std::map<Key,const warm::Tool *> pins;
-    for (const auto &t:b.tools) pins.emplace(t.ref.object,&t);
+    for (const auto &t:shared ? *shared : b.tools) pins.emplace(t.ref.object,&t);
     auto resolve = [&](const warm::ToolRef &ref) {
       auto t=pins.at(ref.object);
       require(t->ref==ref,"stale pin");
