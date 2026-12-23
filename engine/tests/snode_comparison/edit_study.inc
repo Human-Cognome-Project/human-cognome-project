@@ -106,12 +106,33 @@ void DeltaStudy::trim_report(const Frame &now) {
 
 void trim(DeltaStudy &s,Replay &replay,int first) {
   require(first==13 && s.active==10240 && s.directory.count.at(6)==9800,"mixed trim input");
-  auto id=s.slots[first].id;
-  s.removal=s.measure([&] {
+  auto original=s.slots;
+  auto start=original[first+1].base;
+  auto width=9799*s.defs[6]->recipe.size();
+  auto spaces=s.vacant;
+  require(spaces.emplace(start,width).second,"trim extent");
+  auto before=events();
+  if (s.a.corrected) {
+    std::vector<Ticket> tickets;
+    for (int j=first+9799;j>first;--j) tickets.push_back({s.slots[j].id,j,6});
+    require(s.release_batch(tickets),"mixed batch");
+  } else s.removal=s.measure([&] {
     for (int j=first+9799;j>first;--j)
       require(s.StudyOwner::retire({s.slots[j].id,j,6}),"mixed retirement");
   });
-  require(s.directory.count[6]==1 && s.slots[first].id==id,"mixed survivor");
+  auto after=events();
+  require(s.active==441 && s.directory.count[6]==1 && s.vacant==spaces &&
+          s.bodies==1000180-width && after.up-before.up==9799*5*sizeof(Count) &&
+          after.down==before.down && s.removal.launches==(s.a.corrected ? 1 : 9799) &&
+          s.removal.sync==s.removal.launches,"mixed retirement totals");
+  for (int j=0;j<s.capacity;++j) {
+    auto h=s.slots[j];
+    bool removed=j>first && j<=first+9799;
+    require(removed ? !h.id : h.id==original[j].id && h.pin==original[j].pin &&
+            h.base==original[j].base,"mixed survivor");
+  }
+  std::cout<<"space start="<<start<<" length="<<width<<" free="<<s.budget-s.bodies
+           <<" up="<<after.up-before.up<<" down="<<after.down-before.down<<std::endl;
   s.apply("trim");
   s.checked(replay,"trim",true);
 }

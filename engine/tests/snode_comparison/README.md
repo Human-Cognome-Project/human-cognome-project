@@ -160,4 +160,6 @@ remaining scans and compares the same inputs fully loaded.
 updates and native pending lists against that comparison.
 [Membership edits](EDITS.md) reproduces drift on retirement and
 rebuilds only the affected field moments from current participants.
+[Ordinary motion and batched release](MOTION.md) tests fixed-membership
+cancellation, real propagation and one dispatch for 9,799 retirements.
 Occupancy and production retirement remain open.
