@@ -256,6 +256,7 @@ void measure(engine::Runtime &r,Layout &l,Meter &meter,SNode &root,bool listed,b
 #include "surface.inc"
 #include "composition.inc"
 #include "cover_native.inc"
+#include "cover_frontier.inc"
 #include "cover_study.inc"
 } // namespace
 
