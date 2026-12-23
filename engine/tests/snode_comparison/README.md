@@ -162,4 +162,8 @@ updates and native pending lists against that comparison.
 rebuilds only the affected field moments from current participants.
 [Ordinary motion and batched release](MOTION.md) tests fixed-membership
 cancellation, real propagation and one dispatch for 9,799 retirements.
+[Overlapping fields](RELATIONS.md) checks relative responses under
+translation and isolates rounding in motion and edit products.
+[Release validation](RELEASES.md) compares the capacity bitmap with
+sorting a mutable ticket batch.
 Occupancy and production retirement remain open.

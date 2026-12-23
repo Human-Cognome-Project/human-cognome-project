@@ -20,7 +20,10 @@ struct Replay {
   }
 };
 
+#include "release_validation.inc"
+
 struct DeltaStudy : StudyOwner {
+  bool ordered{};
   using StudyOwner::StudyOwner;
   Frame old;
   void add_copies(int pin,int count) {
@@ -71,16 +74,13 @@ struct DeltaStudy : StudyOwner {
   }
   // Validate the complete request before changing either owner. A valid
   // batch fits the existing edit array (five u64 words per arena slot).
-  bool release_batch(const std::vector<Ticket> &tickets) {
+  // The ordered experiment may reorder the supplied ticket vector.
+  bool release_batch(std::vector<Ticket> &tickets) {
     require(!a.retained() || a.rebuild(),"release requires edit reconstruction");
     if (tickets.empty() || tickets.size()>std::size_t(active)) return false;
     bool valid=true;
     auto validation=measure([&] {
-      std::vector<bool> seen(capacity);
-      for (auto h:tickets) {
-        if (!current(h) || seen[h.address]) { valid=false; break; }
-        seen[h.address]=true;
-      }
+      valid=validate_releases(tickets,capacity,ordered,[&](Ticket h){return current(h);});
     });
     if (!valid) return false;
     std::vector<Count> batch;
@@ -646,12 +646,20 @@ void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::
 }
 #include "edit_study.inc"
 #include "motion_study.inc"
+#include "relation_study.inc"
+#include "release_study.inc"
 int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
   require(argc==9 || argc==10,"delta shape lanes budget fields [diagnostic]");
   int lanes=std::stoi(argv[6]),budget=std::stoi(argv[7]),fields=std::stoi(argv[8]);
   require(lanes>=11 && lanes<=budget && budget<INT_MAX/32 && fields>=10 &&
           fields<INT_MAX/32 && 5LL*lanes+20LL*budget+15LL*fields+2<=INT_MAX,"delta size");
   std::string shape=argv[5];
+  bool relations=shape=="relations";
+  std::string mode=argv[4];
+  bool product=mode=="difference" || mode=="product" || mode=="products";
+  bool ordered=mode=="ordered";
+  bool releases=shape=="releases";
+  require(!product || relations,"product probe needs weight-five relations");
   bool balanced=shape=="grouped" || shape=="reversed" || shape=="interleaved";
   bool probe=balanced || shape=="batch" || shape=="split" || shape=="direct";
   bool diagnostic=argc==10;
@@ -667,21 +675,24 @@ int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
       inputs.push_back(std::move(supply));
     }
     require(!inputs.empty() || shape=="sparse","missing study");
-  } else require(probe || shape=="release" || shape=="pulse" || shape=="carry" || shape=="expiry" || shape=="opposed" || shape=="cycle" || shape=="context","unknown study");
+  } else require(releases || relations || probe || shape=="release" || shape=="pulse" || shape=="carry" || shape=="expiry" || shape=="opposed" || shape=="cycle" || shape=="context","unknown study");
   Replay replay;
   profiling=true;
   for (bool selective:{false,true}) {
-    if (probe && !selective) continue;
+    if ((probe || releases || relations) && !selective) continue;
     engine::Runtime r(settings);
     require(r.on_cuda()==cuda && r.cpu_threads()==settings.cpu_threads,"backend mismatch");
     engine::SNodeTreeOwner tree;
     tree.program=&r.program();
     auto root=std::make_unique<SNode>(0,SNodeType::root);
-    bool corrected=selective && std::string(argv[4])=="correct";
-    bool rebuild=corrected || (selective && std::string(argv[4])=="rebuild");
-    bool retained=rebuild || (selective && std::string(argv[4])=="retain");
+    bool corrected=selective && (ordered || product || mode=="correct");
+    bool rebuild=corrected || (selective && mode=="rebuild");
+    bool retained=rebuild || (selective && mode=="retain");
     Arena arena(*root,lanes,budget,fields,selective,retained,rebuild);
-    arena.loss_probe=probe;
+    arena.loss_probe=probe || relations;
+    if (mode=="difference") arena.probe=Arena::Probe::difference;
+    if (mode=="products") arena.probe=Arena::Probe::products;
+    if (mode=="product") arena.probe=Arena::Probe::product;
     arena.corrected=corrected;
     double setup=milliseconds([&] {
       tree.node=tree.program->add_snode_tree(std::move(root),false);
@@ -692,6 +703,17 @@ int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
              <<" budget="<<budget<<" fields="<<fields<<" setup_ms="<<setup<<std::endl;
     DeltaStudy owner(r,arena,lanes,budget,fields);
     engine::SNodeTreeOwner::Drain drain(tree);
+    owner.ordered=ordered;
+    if (releases) {
+      require(corrected,"release comparison mode");
+      study_releases(owner);
+      return 0;
+    }
+    if (relations) {
+      require(corrected && !diagnostic,"relations mode");
+      study_relations(owner);
+      return 0;
+    }
     if (probe) {
       require(retained && (!rebuild || !diagnostic),"diagnostics require old arithmetic");
       require(retained && lanes==2048 && budget==2048,"D fixture capacity");
