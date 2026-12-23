@@ -249,6 +249,7 @@ Trace run(const std::string &label,const Input &input,int threads,const std::vec
 int main(int argc,char **argv) try {
   using namespace comparison;
 #ifdef HCP_COST
+  if (argc>2 && std::string(argv[2])=="exchange") return cost::exchange(argc,argv);
   if (argc>3 && std::string(argv[2])=="traversal") return cost::traversal(argc,argv);
   if (argc>3) return cost::run(argc,argv);
 #endif

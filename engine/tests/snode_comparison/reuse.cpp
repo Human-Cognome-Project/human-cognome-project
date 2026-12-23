@@ -3,6 +3,15 @@
 #include "comparison.h"
 #ifdef HCP_COST
 #include "bindings.h"
+#include <iomanip>
+#include <memory>
+#include <sstream>
+namespace comparison::cost {
+void seed_live();
+Input acquire_live(bool late,std::shared_ptr<void> &guard);
+Input restore_live(const Input &,const std::string &);
+void save_live(const Input &,const warm::Bundle &,const State &,const std::string &);
+}
 #include <cstring>
 #endif
 #include "coherence.h"
