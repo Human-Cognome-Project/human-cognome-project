@@ -5,7 +5,10 @@ constexpr int width=8,F=32,pinLimit=4;
 int slots=6,N=slots*width;
 bool frontier=false,sharedHost=false,compact=false,parallelFinish=false,verifyPatch=false;
 int starts,queueAudit;
-bool stableRows=false;
+bool stableRows=false,localEdit=false;
+// Live response interval and divisor share the existing participation
+// word. Both endpoints address the bounded bank (at most 1408 rows).
+constexpr int rowBits=11,rowMask=(1<<rowBits)-1;
 
 constexpr int readMax=16,sendMax=64;
 enum BodyWord { Live,Parent,Ancestor,Begin,End,Wake,SeedX,SeedY,SeedZ,DonorBegin,DonorEnd,BW };
@@ -21,17 +24,18 @@ void configure() {
   if (auto option=std::getenv("HCP_PUBLICATION")) {
     std::string mode=option;
     parallelFinish=mode=="parallel";
-    stableRows=parallelFinish || mode=="stable";
+    localEdit=mode=="local";
+    stableRows=parallelFinish || mode=="stable" || localEdit;
     compact=stableRows || mode=="compact";
     sharedHost=compact || mode=="shared";
-    require(frontier && sharedHost,"expected frontier with shared, compact, stable or parallel");
+    require(frontier && sharedHost,"expected frontier with shared, compact, stable, parallel or local");
   }
   verifyPatch=std::getenv("HCP_VERIFY_PATCH")!=nullptr;
   require(!verifyPatch || (sharedHost && !compact),"patch replay needs shared mode");
   require(slots>=6 && slots<=128,"comparison capacity");
   N=slots*width;
   bodies=2*slots;
-  fields=bodies+BW*N;
+  fields=bodies+(localEdit ? 0 : BW*N);
   rows=fields+FW*F;
   ordinary=4*F+3*N;
   diagnostic=ordinary+14*N+F;
@@ -39,7 +43,7 @@ void configure() {
   fieldBase=sendBase+slots*sendMax;
   // A single bounded row bank replaces the per-record worst cases.
   totals=rows+(compact ? 384+8*slots : fieldBase+F*(slots+16));
-  receivers=totals+N;
+  receivers=totals+(localEdit ? 0 : N);
   ends=receivers+F;
   members=ends+slots;
   starts=members+slots;
@@ -96,7 +100,10 @@ struct EmitCover:composition::Writer {
   }
 
   void install_lane(V lane) {
-    auto first=mul(lane,i(width)),end=plus(first,i(width));
+    install_geometry(lane,i(width),[&](V t,int d){return body(t,d);});
+  }
+  template<class Load> void install_geometry(V lane,V count,Load get) {
+    auto first=mul(lane,i(width)),end=plus(first,count);
     write(a.pin,lane,word(mul(lane,i(2))));
     auto fresh=word(mul(lane,i(2)),1);
     loop(first,end,[&](V t) {
@@ -104,18 +111,18 @@ struct EmitCover:composition::Writer {
       // A surviving donor never changes pose in this kernel.
       Acc sum{fresh_sum(),fresh_sum(),fresh_sum()};
       auto mass=fresh_sum();
-      each(body(t,DonorBegin),body(t,DonorEnd),[&](V j,V w,V) {
+      each(get(t,DonorBegin),get(t,DonorEnd),[&](V j,V w,V) {
         add(mass,w);
         for (int d=0;d<3;++d) add(sum[d],mul(w,read(a.x[d],j)));
       });
       auto old=both(create_cmp_eq(fresh,i(0)),flag(a.reduce,t));
-      auto live=body(t,Live);
-      auto p=body(t,Parent);
+      auto live=get(t,Live);
+      auto p=get(t,Parent);
       auto saved=both(create_cmp_eq(fresh,i(0)),flag(c.valid,t));
       auto closing=both(old,create_cmp_eq(live,i(0)));
       for (int d=0;d<3;++d) {
         auto base=read(a.mean[d],p);
-        auto seed=create_bit_cast(body(t,SeedX+d),PrimitiveType::f32);
+        auto seed=create_bit_cast(get(t,SeedX+d),PrimitiveType::f32);
         auto restored=plus(base,read(c.offset[d],t));
         auto returning=create_div(create_local_load(sum[d]),create_max(get_float32(1),create_local_load(mass)));
         auto donor=create_select(nonzero(create_local_load(mass)),returning,base);
@@ -130,7 +137,7 @@ struct EmitCover:composition::Writer {
       }
       write(c.valid,t,bit(both(create_cmp_ne(t,first),
             both(create_cmp_eq(live,i(0)),either(saved,closing)))));
-      write(a.pending,t,bit(both(live,either(body(t,Wake),both(old,flag(a.pending,t))))));
+      write(a.pending,t,bit(both(live,either(get(t,Wake),both(old,flag(a.pending,t))))));
       write(a.reduce,t,live);
       write(a.proof,t,i(0));
     });
@@ -301,8 +308,10 @@ struct EmitCover:composition::Writer {
         int n=ordinary;
         for (auto v:{a.target,a.carry,c.offset}) for (auto leaf:v)
           put(at(t,14,n++),read(leaf,t));
-        for (auto v:{a.proof,a.pending,c.valid,a.reduce})
+        for (auto v:{a.proof,a.pending,c.valid})
           put(at(t,14,n++),f(read(v,t)));
+        auto state=read(a.reduce,t);
+        put(at(t,14,n++),localEdit ? create_bit_cast(state,PrimitiveType::f32) : f(state));
         put(at(t,14,n),f(frontier ? read(a.base,create_shr(t,i(3))) : body(t,Live)));
       }
     });

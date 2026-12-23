@@ -9,7 +9,10 @@ using Pinned=std::shared_ptr<const Tools>;
 struct Catalog {
   Pinned tools;
   std::map<Count,std::vector<warm::StructuralOccurrence>> records;
+  std::map<Count,std::size_t> selection;
   explicit Catalog(const Input &in,const Catalog *prior) {
+    if (localEdit) for (std::size_t j=0;j<in.bundle.selections.size();++j)
+      selection.emplace(in.bundle.selections[j].entry,j);
     tools=prior && prior->tools->size()==in.bundle.tools.size()
         ? prior->tools : std::make_shared<const Tools>(in.bundle.tools);
     for (auto &row:in.bundle.structural_occurrences) records[row.id.entry].push_back(row);
@@ -19,7 +22,7 @@ struct Catalog {
 };
 using Index=std::shared_ptr<const Catalog>;
 struct HostWork {
-  int donors{},projected{},tested{},written{},payload{};
+  int scratch{},donors{},projected{},tested{},written{},payload{};
   double projection{},merge{},catalog{},index{},ledger{};
 };
 
@@ -47,6 +50,8 @@ struct Fragment {
       if (row.id.entry==entry) b.structural_occurrences.push_back(row);
     return out;
   }
+  Fragment(Input slice,Pinned pin):
+      tools(std::move(pin)),own(std::move(slice)),shape(own,&open,tools.get()) {}
   Fragment(const Input &in,std::size_t j,const Catalog *index):
       tools(index ? index->tools : nullptr),own(slice(in,j,index)),shape(own,&open,tools.get()) {}
 };
@@ -105,11 +110,28 @@ Shape combine(const Input &in,Fragments &parts,const Fragments *old,const Catalo
 }
 
 // Diagnostic only. Rewalk all original pins without the fragment cache.
-void verify_fragments(const Shape &s) {
+void verify_fragments(const Shape &s,const std::map<std::string,int> &ranks) {
   Shape control(s.input);
   require(control.masses==s.masses && control.fields.size()==s.fields.size(),"fragment inventory");
+  if (localEdit) {
+    require(control.reads.size()==s.reads.size(),"response inventory");
+    for (auto &[id,v]:control.reads) {
+      for (auto &r:v) r.field=ranks.at(control.fields.at(r.field).key);
+      std::stable_sort(v.begin(),v.end(),[](auto a,auto b){return a.field<b.field;});
+      auto &rows=s.reads.at(id);
+      require(v.size()==rows.size(),"response count");
+      for (std::size_t j=0;j<v.size();++j) {
+        const auto &a=v[j],&b=rows[j];
+        require(a.field==b.field && a.weight==b.weight && a.self==b.self &&
+                a.contextual==b.contextual,"response membership");
+      }
+    }
+  }
   for (std::size_t j=0;j<s.fields.size();++j) {
-    const auto &x=control.fields[j],&y=s.fields[j];
+    const auto &x=control.fields[j];
+    auto found=std::find_if(s.fields.begin(),s.fields.end(),[&](auto &f){return f.key==x.key;});
+    require(found!=s.fields.end(),"missing fragment field");
+    const auto &y=*found;
     require(x.key==y.key && x.organizer==y.organizer && x.contextual==y.contextual &&
             x.sources==y.sources,"fragment shares "+x.key);
   }
