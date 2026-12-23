@@ -26,17 +26,16 @@ struct Local {
   const Fragment &part(Count e) const {return replacement && e==entry ? *replacement : *p.parts.at(e);}
   static int send(int lane) {return F+lane;}
   static int response(int t) {return F+slots+t;}
-  static constexpr int donors=-1;
-  static int pack(int t,int weight,int tag) {
-    require(t>=0 && t<1024 && weight>0 && weight<256 && tag>=0 && tag<64,"packed row");
-    return t+(weight<<10)+(tag<<18);
+  std::vector<int> placement;
+  int restored{};
+  static int pack(int t,Count weight,Count tag) {
+    require(t>=0 && t<1024 && weight>0 && weight<256 && tag<64,"packed row");
+    return t+(int(weight)<<10)+(int(tag)<<18);
   }
   static int descriptor(RowBank::Range range,const std::vector<Reading> &v) {
-    int total=0;
-    for (auto &r:v) total+=int(r.weight);
-    int end=range.offset+range.length;
-    require(end<=rowMask && total>0 && total<512 && int(v.size())==range.length,"response header");
-    return range.offset+(end<<rowBits)+(total<<(2*rowBits));
+    require(range.offset>=0 && range.offset+range.length<=rowMask &&
+            v.size()==std::size_t(range.length),"response header");
+    return range.offset+(response_total(v)<<rowBits);
   }
 
   Local(Plan &plan,const Plan *prior):p(plan),old(prior),generation(prior ? prior->generation+1 : 1) {
@@ -151,21 +150,22 @@ struct Local {
         notify(f,!prev);
       }
       auto &v=lists[k];
-      for (auto &[id,o,w]:f.sources) v.push_back(pack(p.cell.at(id),int(w),int(o)));
+      for (auto &[id,o,w]:f.sources) v.push_back(pack(p.cell.at(id),w,o));
       for (auto &id:f.contextual) v.push_back(p.cell.at(id));
       sources+=int(f.sources.size());
     }
   }
 
   void disclose(const Id &id,int t) {
-    auto &v=lists[donors];
+    auto &v=placement;
     int begin=int(v.size());
-    std::map<Id,int> credit;
+    std::map<Id,Count> credit;
     auto descend=[&](auto &&visit,Id path,const warm::Tool &tool)->void {
       ++walked;
       if (tool.parents.empty()) {
         while (!old->claims.count(path)) path=above(path);
-        credit[path]+=int(*tool.mass);
+        require(*tool.mass<=255-credit[path],"packed placement weight");
+        credit[path]+=*tool.mass;
       }
       for (auto &edge:tool.parents) {
         auto &tools=*p.index->tools;
@@ -179,13 +179,12 @@ struct Local {
     donor[t]={begin,int(v.size())};
   }
   void relationships() {
-    lists[donors].clear();
     for (auto e:lanes) {
       auto &s=part(e).shape;
       auto &out=lists[send(p.lanes.at(e).address)];
       for (auto &f:s.fields) if (ranks.count(f.key)) {
         for (auto &[id,o,w]:f.sources)
-          out.push_back(pack(p.cell.at(id),int(w),ranks.at(f.key)));
+          out.push_back(pack(p.cell.at(id),w,ranks.at(f.key)));
         if (!f.sources.empty()) out.back()+=F<<18;
       }
       for (auto &record:p.index->records.at(e)) {
@@ -193,7 +192,10 @@ struct Local {
         auto &id=record.id;
         int t=p.cell.at(id);
         bool live=s.masses.count(id);
-        if (selecting() && e==entry && !old->claims.count(id) && (id.path.empty() || live)) disclose(id,t);
+        if (selecting() && e==entry && !old->claims.count(id) && (id.path.empty() || live)) {
+          if (old->saved(t)) ++restored;
+          else disclose(id,t);
+        }
         if (!live) {
           if (selecting() && old->claims.count(id)) lists[response(t)].clear();
           continue;
@@ -220,8 +222,10 @@ struct Local {
           require(tool.parents.empty() && v.size()==1+tool.member_of.size(),"leaf pattern");
           for (auto &row:v) require(!row.self && !row.contextual && row.weight==*tool.mass,"leaf credit");
         }
-        for (auto &row:v) lists[response(t)].push_back(pack(int(row.field),int(row.weight),
+        for (auto &row:v) lists[response(t)].push_back(pack(int(row.field),row.weight,
             row.self ? composition::self : row.contextual ? composition::context : composition::source));
+        require(!v.empty() && v.size()<=rowMask,"response interval");
+        lists.at(response(t)).front()|=int(v.size())<<lengthShift;
       }
     }
   }
@@ -305,7 +309,6 @@ struct Local {
       require(int(v.size())==r.length,"list exceeds range");
       int end=r.offset;
       for (int value:v) put(rows+end++,value);
-      if (key==donors) continue;
       if (key<F) {
         int h=fields+FW*key;
         auto &name=names.at(key);
@@ -345,7 +348,7 @@ struct Local {
     int retire=old && old->lanes.size()>p.lanes.size() ? n : 0;
     packet={0,int(geometry.size()),int(changed.size()),int(notices.size()),retire,int(headers.size()/2)};
     packet.resize(6+geometry.size());
-    for (auto *v:{&changed,&notices,&headers}) packet.insert(packet.end(),v->begin(),v->end());
+    for (auto *v:{&changed,&notices,&headers,&placement}) packet.insert(packet.end(),v->begin(),v->end());
     int j=6;
     for (auto e:geometry) {
       auto addr=p.lanes.at(e).address;
@@ -361,9 +364,8 @@ struct Local {
         if (!selecting() && live) seed=p.input.pose.at(id);
         int first=0,last=0;
         if (donor.count(t)) {
-          auto start=bank.lists.at(donors).offset;
-          first=start+donor.at(t).first;
-          last=start+donor.at(t).second;
+          first=donor.at(t).first;
+          last=donor.at(t).second;
         }
         packet.insert(packet.end(),{int(live),id.path.empty() ? N : p.cell.at(above(id)),
             int(composition::bits(seed[0])),int(composition::bits(seed[1])),int(composition::bits(seed[2])),
@@ -378,6 +380,8 @@ struct Local {
     merge=milliseconds([&]{affected();});
     ledger=milliseconds([&]{relationships();});
     patch=milliseconds([&]{encode(pins);});
+    std::cout<<"placement bytes="<<placement.size()*sizeof(int)
+             <<" capacity="<<placement.capacity()*sizeof(int)<<" restored="<<restored<<'\n';
     std::cout<<"local copy="<<copy<<" validation="<<validation<<" projection="<<projection
              <<" merge="<<merge<<" ledger="<<ledger<<" patch="<<patch<<" keys="<<scanned
              <<" pieces="<<pieces<<" fields="<<updates.size()<<" closed="<<closed.size()
@@ -392,6 +396,8 @@ struct Local {
     auto &s=p.shape;
     if (selecting()) {
       auto &prior=*p.parts.at(entry);
+      for (auto &row:p.index->records.at(entry))
+        p.remember(p.cell.at(row.id),prior.shape.masses.count(row.id),replacement->shape.masses.count(row.id));
       p.link(entry,prior,false);
       p.link(entry,*replacement,true);
       p.input.bundle.selections.at(p.index->selection.at(entry))=replacement->own.bundle.selections.front();

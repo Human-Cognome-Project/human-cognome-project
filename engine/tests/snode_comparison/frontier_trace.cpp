@@ -31,7 +31,14 @@ struct Frame {
   std::map<std::string,Point> poses,centres;
   std::vector<std::string> ledger;
   double fresh{};
-  bool next(std::ifstream &in) {
+  bool next(std::ifstream &in,int scale=1) {
+    // Normalize only the exact integer ledger. Fresh centres below
+    // still use the actual masses from the current trace.
+    auto units=[&](const std::string &text) {
+      int w=std::stoi(text);
+      if (w<=0 || w%scale) throw std::runtime_error("nonintegral scaled share");
+      return std::to_string(w/scale);
+    };
     *this=Frame{};
     for (std::string line;std::getline(in,line);) {
       std::istringstream row(line);
@@ -50,17 +57,24 @@ struct Frame {
         evaluated+=std::stoi(work.substr(10));
         pending+=std::stoi(wake.substr(8));
         ledger.push_back(key+" "+claim);
-        while (row>>text) ledger.push_back(text.substr(0,text.find('@')));
+        while (row>>text) {
+          auto reading=text.substr(0,text.find('@'));
+          auto weight=reading.rfind(':')+1,slash=reading.find('/',weight);
+          if (!weight || slash==std::string::npos) throw std::runtime_error("response weight");
+          ledger.push_back(reading.substr(0,weight)+units(reading.substr(weight,slash-weight))+
+                           "/"+units(reading.substr(slash+1)));
+        }
       } else if (tag=="point") {
         std::string mass,where,part;
         row>>mass>>where;
         auto p=parse(where.substr(7));
         centres.emplace(key,p);
-        ledger.push_back(key+" "+mass);
+        ledger.push_back(key+" mass="+units(mass.substr(5)));
         Point sum{};
         double n=0;
         while (row>>part) {
-          ledger.push_back(part);
+          auto at=part.rfind('x')+1;
+          ledger.push_back(part.substr(0,at)+units(part.substr(at)));
           auto &x=poses.at(part.substr(0,part.find(':')));
           int w=std::stoi(part.substr(part.rfind('x')+1));
           n+=w;
@@ -83,13 +97,15 @@ double length(const Point &x,const Point &y) {
 }
 
 int main(int argc,char **argv) try {
-  if (argc!=3) throw std::runtime_error("control and candidate full logs required");
+  if (argc!=3 && argc!=4) throw std::runtime_error("control candidate [candidate mass scale]");
+  int scale=argc==4 ? std::stoi(argv[3]) : 1;
+  if (scale<1) throw std::runtime_error("positive mass scale required");
   std::ifstream control(argv[1]),candidate(argv[2]);
   int frames=0,first_centre=-1,first_pose=-1,at=-1,ev_a=0,ev_b=0,wake_a=0,wake_b=0,last=-1;
   double gap=0,vector=0,common=0,fresh_a=0,fresh_b=0;
   Frame a,b;
   while (a.next(control)) {
-    if (!b.next(candidate) || a.ledger!=b.ledger || a.poses.size()!=b.poses.size())
+    if (!b.next(candidate,scale) || a.ledger!=b.ledger || a.poses.size()!=b.poses.size())
       throw std::runtime_error("selection, claim, field, ordinal, weight or response role");
     if (a.tick>last && a.tick) {
       ev_a+=a.evaluated; ev_b+=b.evaluated;
