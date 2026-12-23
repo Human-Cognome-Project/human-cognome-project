@@ -4,14 +4,15 @@
 
 ### Phase 4 of SNode realignment
 
-Continue [Phase 4](snode-realignment-plan.md#4-measure-the-complete-replacement) from [#610 at `ffec76d2`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/ffec76d2cfe531542604cbab2c5c6f99dca177e2). While #610 is open, stack the native C++ test work on `codex/snode-edit-rebuild`. Follow the [coding-agent assignment on #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7969741493) for the fixtures and evidence. [Checked heads and integration boundaries](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7991641183)
+The [#612](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7992352042) and [#613](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7993349113) investigations have been reviewed. The latest comparison is [`1c3d41bf`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/1c3d41bfc97ab17cc24665f31fe6a92c76930a1b) on `codex/snode-relations-validation`. Carry forward [sorted retirement](https://github.com/Human-Cognome-Project/human-cognome-project/pull/613#issuecomment-7994013630) for mutable batches owned by the caller. Keep [numerical variation](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7994023976) under observation during ordinary studies. Exact agreement on position or tick count is unnecessary when the relationships develop coherently.
 
-1. Reproduce the fixed-membership drift on one and two CPU workers and actual CUDA. Apply the shared rounding correction to ordinary displacement sums. Verify that the isolated population stops waking after convergence and that genuine motion still propagates.
-2. Batch the 9,799 releases in the mixed retirement. Measure dispatches, synchronization and elapsed cost separately from the affected-field rebuild and ordinary ticks. Check refusal, retry and reuse.
-
-Return the experimental PR, revisions, commands, results and limits on [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476). **Phase 5 remains on hold.**
+The [Phase 4 plan](snode-realignment-plan.md#4-measure-the-complete-replacement) identifies the remaining combined study and resource comparison. Follow [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) for the next assignment. Production stays on the prepared path. **Phase 5 remains on hold.**
 
 ## Earlier assignments
+
+### Displacement, retirement and overlapping fields
+
+The [#610 follow-up](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7969741493) covered fixed-membership drift and batched release. The [#612 follow-up](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7992879662) tested the effect on overlapping fields and compared validation costs at different capacities.
 
 ### Initial Phase 4 comparison
 
