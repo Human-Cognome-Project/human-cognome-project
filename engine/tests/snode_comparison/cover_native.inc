@@ -6,19 +6,38 @@ int slots=6,N=slots*width;
 bool frontier=false,sharedHost=false,compact=false,parallelFinish=false,verifyPatch=false;
 int starts,queueAudit;
 bool stableRows=false,localEdit=false;
-// Participation holds first row and total. A nonempty response list
-// stores its length above the two role bits of its first row.
+// Narrow recipes keep the original 32-bit rows. Wide recipes also
+// have a parallel weight column, addressed by the same row number.
+bool wide=false;
+int weightsBase;
 constexpr int rowBits=11,rowMask=(1<<rowBits)-1,lengthShift=20;
+constexpr int lowBits=19,lowMask=(1<<lowBits)-1,exactMass=1<<24;
 static_assert(rowMask<=INT_MAX>>lengthShift && rowMask*255<=INT_MAX>>rowBits);
+int pack(int address,Count weight,Count tag) {
+  require(address>=0 && address<1024 && tag<64 &&
+          weight>0 && weight<=Count(wide ? exactMass : 255),"packed row");
+  return address+((wide ? 0 : int(weight))<<10)+(int(tag)<<18);
+}
+void add_mass(Count &sum,Count part) {
+  require(part && part<=exactMass-sum,"FP32 integer mass range");
+  sum+=part;
+}
+void field_mass(const comparison::Field &field) {
+  Count sum=0;
+  for (auto &[id,ordinal,w]:field.sources) add_mass(sum,w);
+}
 int response_total(const std::vector<Reading> &reads) {
   require(!reads.empty() && reads.size()<=rowMask,"response interval");
   Count total=0;
-  for (auto &r:reads) {
-    require(r.weight>0 && r.weight<=255,"individual response weight");
-    total+=r.weight;
-  }
-  // At most 2047 terms of at most 255. Exact in both i32 and FP32.
+  for (auto &r:reads) add_mass(total,r.weight);
   return int(total);
+}
+int donor_end(const std::vector<int> &data) {
+  return int(data.size()/(wide ? 2 : 1));
+}
+void append_donor(std::vector<int> &data,int address,Count weight) {
+  data.push_back(pack(address,weight,0));
+  if (wide) data.push_back(int(weight));
 }
 
 constexpr int readMax=16,sendMax=64;
@@ -102,9 +121,14 @@ struct EmitCover:composition::Writer {
   template<typename Function> void each(V first,V end,Function visit,ArgLoadStmt *packetData=nullptr,V base=nullptr) {
     loop(first,end,[&](V j){
       if (frontier) {
-        auto row=packetData ? create_global_load(create_external_ptr(packetData,{plus(base,j)}))
-                            : word(j,rows);
-        visit(create_and(row,i(1023)),f(create_and(create_shr(row,i(10)),i(255))),create_shr(row,i(18)));
+        auto load=[&](int column)->V {
+          if (!packetData) return word(j,column ? weightsBase : rows);
+          auto at=wide ? plus(mul(j,i(2)),i(column)) : j;
+          return create_global_load(create_external_ptr(packetData,{plus(base,at)}));
+        };
+        auto row=load(0);
+        auto weight=wide ? load(1) : create_and(create_shr(row,i(10)),i(255));
+        visit(create_and(row,i(1023)),f(weight),create_shr(row,i(18)));
       } else {
         auto row=at(j,3,rows);
         visit(word(row),f(word(row,1)),word(row,2));
@@ -334,7 +358,7 @@ struct EmitCover:composition::Writer {
       });
       loop(i(0),arg(1),[&](V j) {
         auto value=word(j);
-        put(plus(i(diagnostic+3*F),j),localEdit ? create_bit_cast(value,PrimitiveType::f32) : f(value));
+        put(plus(i(diagnostic+3*F),j),frontier ? create_bit_cast(value,PrimitiveType::f32) : f(value));
       });
       if (frontier) {
         int offset=diagnostic+3*F+limit;

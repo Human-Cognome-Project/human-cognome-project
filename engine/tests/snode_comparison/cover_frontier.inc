@@ -165,6 +165,7 @@ struct Frontier:EmitCover {
             create_local_store(owner,i(-1));
             V descriptor=localEdit ? read(a.reduce,t) : nullptr;
             auto first=localEdit ? create_and(descriptor,i(rowMask)) : body(t,Begin);
+            V head=localEdit && !leaf ? word(first,rows) : nullptr;
             if (leaf) {
               for (int j=0;j<=int(tool.member_of.size());++j) {
                 auto row=cover::compact ? word(first,rows+j) : word(at(t,readMax,rows+j));
@@ -172,7 +173,7 @@ struct Frontier:EmitCover {
                 for (int d=0;d<3;++d)
                   add(sum[d],mul(get_float32(float(*tool.mass)),minus(read(a.centre[d],k),read(a.x[d],t))));
               }
-            } else each(first,localEdit ? plus(first,create_shr(word(first,rows),i(lengthShift)))
+            } else each(first,localEdit ? plus(first,create_shr(head,i(lengthShift)))
                                         : body(t,End),[&](V k,V w,V role) {
               auto self=create_cmp_eq(localEdit ? create_and(role,i(3)) : role,i(composition::self));
               when(self,[&]{create_local_store(owner,k);});
@@ -182,7 +183,14 @@ struct Frontier:EmitCover {
                 add(sum[d],mul(w,dx));
               }
             });
-            V divisor=leaf ? get_float32(float(*tool.mass*(1+tool.member_of.size()))) : f(localEdit ? create_shr(descriptor,i(rowBits)) : word(t,totals));
+            V divisor;
+            if (leaf) divisor=get_float32(float(*tool.mass*(1+tool.member_of.size())));
+            else {
+              V total=localEdit ? create_shr(descriptor,i(rowBits)) : word(t,totals);
+              if (localEdit && wide)
+                total=plus(total,mul(create_and(create_shr(head,i(10)),i(255)),i(1<<lowBits)));
+              divisor=f(total);
+            }
             V moved=i(0),sent=i(0);
             for (int d=0;d<3;++d) {
               auto x=read(a.x[d],t);
