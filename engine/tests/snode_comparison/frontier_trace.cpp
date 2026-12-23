@@ -1,0 +1,127 @@
+// Standalone reader for paired snode_cost exchange full logs. No runtime
+// or private inputs. Keep clock and declaration checks separate from drift.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using Point=std::array<double,3>;
+Point parse(std::string text) {
+  std::replace(text.begin(),text.end(),',',' ');
+  std::istringstream in(text);
+  // Undo the nine-digit log rendering before differencing in double.
+  Point p;
+  for (double &x:p) {
+    float v;
+    if (!(in>>v) || !std::isfinite(v)) throw std::runtime_error("coordinate");
+    x=v;
+  }
+  return p;
+}
+struct Frame {
+  int tick{},evaluated{},pending{};
+  std::map<std::string,Point> poses,centres;
+  std::vector<std::string> ledger;
+  double fresh{};
+  bool next(std::ifstream &in) {
+    *this=Frame{};
+    for (std::string line;std::getline(in,line);) {
+      std::istringstream row(line);
+      std::string tag,key;
+      row>>tag>>key;
+      if (tag=="state") {
+        ledger.push_back(line);
+        tick=std::stoi(key.substr(5));
+      } else if (tag=="pose") {
+        std::string xyz;
+        row>>xyz;
+        poses.emplace(key,parse(xyz));
+      } else if (tag=="audit") {
+        std::string claim,work,wake,text;
+        row>>claim>>work>>wake;
+        evaluated+=std::stoi(work.substr(10));
+        pending+=std::stoi(wake.substr(8));
+        ledger.push_back(key+" "+claim);
+        while (row>>text) ledger.push_back(text.substr(0,text.find('@')));
+      } else if (tag=="point") {
+        std::string mass,where,part;
+        row>>mass>>where;
+        auto p=parse(where.substr(7));
+        centres.emplace(key,p);
+        ledger.push_back(key+" "+mass);
+        Point sum{};
+        double n=0;
+        while (row>>part) {
+          ledger.push_back(part);
+          auto &x=poses.at(part.substr(0,part.find(':')));
+          int w=std::stoi(part.substr(part.rfind('x')+1));
+          n+=w;
+          for (int d=0;d<3;++d) sum[d]+=x[d]*w;
+        }
+        if (!n || n!=std::stod(mass.substr(5))) throw std::runtime_error("mass");
+        for (int d=0;d<3;++d) fresh=std::max(fresh,std::abs(sum[d]/n-p[d]));
+      } else if (tag=="work") {
+        if (poses.empty() || centres.empty()) throw std::runtime_error("partial trace");
+        return true;
+      }
+    }
+    if (!ledger.empty()) throw std::runtime_error("incomplete final frame");
+    return false;
+  }
+};
+double length(const Point &x,const Point &y) {
+  return std::hypot(x[0]-y[0],x[1]-y[1],x[2]-y[2]);
+}
+}
+
+int main(int argc,char **argv) try {
+  if (argc!=3) throw std::runtime_error("control and candidate full logs required");
+  std::ifstream control(argv[1]),candidate(argv[2]);
+  int frames=0,first_centre=-1,first_pose=-1,at=-1,ev_a=0,ev_b=0,wake_a=0,wake_b=0,last=-1;
+  double gap=0,vector=0,common=0,fresh_a=0,fresh_b=0;
+  Frame a,b;
+  while (a.next(control)) {
+    if (!b.next(candidate) || a.ledger!=b.ledger || a.poses.size()!=b.poses.size())
+      throw std::runtime_error("selection, claim, field, ordinal, weight or response role");
+    if (a.tick>last && a.tick) {
+      ev_a+=a.evaluated; ev_b+=b.evaluated;
+      wake_a+=a.pending; wake_b+=b.pending;
+    }
+    last=a.tick;
+    ++frames;
+    fresh_a=std::max(fresh_a,a.fresh);
+    fresh_b=std::max(fresh_b,b.fresh);
+    if (a.centres!=b.centres && first_centre<0) first_centre=a.tick;
+    if (a.poses!=b.poses && first_pose<0) first_pose=a.tick;
+    for (int d=0;d<3;++d) {
+      double lo=0,hi=0,sum=0;
+      for (auto &[id,x]:a.poses) {
+        auto dx=b.poses.at(id)[d]-x[d];
+        sum+=dx;
+        lo=std::min(lo,dx);
+        hi=std::max(hi,dx);
+      }
+      // Entry 13 is the identical stationary reference on both sides.
+      common=std::max(common,std::abs(sum/a.poses.size()));
+      if (hi-lo>vector) { vector=hi-lo; at=a.tick; }
+    }
+    for (auto &[i,x]:a.poses) for (auto &[j,y]:a.poses) if (i<j)
+      gap=std::max(gap,std::abs(length(x,y)-length(b.poses.at(i),b.poses.at(j))));
+  }
+  if (!frames || b.next(candidate)) throw std::runtime_error("trace length");
+  std::cout<<std::setprecision(10)<<frames<<','<<last<<','<<first_centre<<','<<first_pose<<','
+           <<vector<<','<<at<<','<<gap<<','<<common<<','<<fresh_a<<','<<fresh_b<<','
+           <<ev_a<<','<<ev_b<<','<<wake_a<<','<<wake_b<<'\n';
+  return 0;
+} catch (const std::exception &error) {
+  std::cerr<<error.what()<<'\n';
+  return 1;
+}

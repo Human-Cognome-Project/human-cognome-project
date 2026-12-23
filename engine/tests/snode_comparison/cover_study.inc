@@ -6,8 +6,11 @@ int free_slot(std::set<int> &used,int capacity) {
 }
 Id above(Id id) { require(!id.path.empty(),"root has no parent"); id.path.pop_back(); return id; }
 using Claims=std::map<Id,Count>;
+#include "cover_fragments.inc"
 struct Plan {
   Input input;
+  Fragments parts;
+  int reprojected{};
   Shape shape;
   std::map<Count,Ticket> lanes;
   std::map<Id,int> cell;
@@ -18,7 +21,8 @@ struct Plan {
   Count generation;
   int affected{};
   explicit Plan(Input in,const Plan *old):
-      input(std::move(in)),shape(input),words(rows),generation(old ? old->generation+1 : 1) {
+      input(std::move(in)),shape(frontier ? combine(input,parts,old ? &old->parts : nullptr,reprojected)
+                                           : Shape(input)),words(rows),generation(old ? old->generation+1 : 1) {
     for (int t=0;t<N;++t) words[bodies+BW*t+Parent]=N;
     std::set<int> used;
     for (auto e:shape.entries) if (old && old->lanes.count(e)) {
@@ -113,7 +117,7 @@ struct Plan {
       bool continuing=old && old->claims.count(id);
       claims.emplace(id,continuing ? old->claims.at(id) : generation);
       words[b+Live]=1;
-      words[b+Wake]=!continuing || wake.count(id) || old->words.at(b+Ancestor)!=words[b+Ancestor];
+      words[b+Wake]=!continuing || wake.count(id) || old->ancestor(id)!=words[b+Ancestor];
       if (!old || !old->lanes.count(id.entry)) for (int d=0;d<3;++d)
         words[b+SeedX+d]=int(composition::bits(input.pose.at(id)[d]));
       auto &reads=shape.reads.at(id);
@@ -124,12 +128,139 @@ struct Plan {
       words[b+End]=cursor();
     }
   }
+  int ancestor(Id id) const {
+    while (!id.path.empty()) {
+      id=above(id);
+      if (claims.count(id)) return cell.at(id);
+    }
+    return N;
+  }
+  // Lay out non-overlapping row ranges. Compare only the active records
+  // and headers, leaving stale tails inaccessible behind their new ends.
+  std::vector<int> patch(const Plan *old,int numPins) {
+    auto flat=std::move(words);
+    words=old ? old->words : std::vector<int>(limit);
+    std::vector<int> edits,geometry,changed,wakes;
+    auto put=[&](int index,int value) {
+      if (words.at(index)!=value) {
+        edits.insert(edits.end(),{index,value});
+        words[index]=value;
+      }
+    };
+    // The fixture fits an exact 24-bit diagnostic integer. Keep these
+    // guards explicit. This is a transfer layout, not a model limit.
+    auto pack=[](int index,int weight,int tag) {
+      require(index>=0 && index<1024 && weight>0 && weight<256 && tag>=0 && tag<64,"row encoding");
+      return index+(weight<<10)+(tag<<18);
+    };
+    auto copy=[&](int header,int offset,int capacity) {
+      auto length=flat[header+1]-flat[header];
+      require(length>=0 && length<=capacity,"comparison row budget");
+      put(header,offset);
+      put(header+1,offset+length);
+      for (int j=0;j<length;++j) {
+        int r=rows+3*(flat[header]+j);
+        put(rows+offset+j,pack(flat.at(r),flat.at(r+1),flat.at(r+2)));
+      }
+      return offset+length;
+    };
+    using Row=std::array<int,3>;
+    std::map<Count,std::vector<Row>> sends;
+    for (auto &f:shape.fields) {
+      auto k=ranks.at(f.key);
+      auto header=fields+FW*k;
+      put(header+Owner,flat[header+Owner]);
+      auto offset=fieldBase+k*(slots+16);
+      int end=copy(header+First,offset,slots+16);
+      for (auto &id:f.contextual) {
+        require(end<offset+slots+16,"context budget");
+        put(rows+end++,cell.at(id));
+      }
+      put(receivers+k,end);
+      if (flat[header+Replace]) changed.push_back(k);
+      for (auto &[id,o,w]:f.sources) sends[id.entry].push_back({cell.at(id),int(w),k});
+    }
+    int participant=0;
+    for (int pin=1;pin<=numPins;++pin) {
+      for (auto &[e,h]:lanes) if (h.pin==pin) {
+        int lane=h.address;
+        put(members+participant++,lane);
+        put(2*lane,h.pin);
+        if (!old || !old->parts.count(e) || parts.at(e)!=old->parts.at(e)) {
+          geometry.push_back(lane);
+          put(2*lane+1,flat[2*lane+1]);
+        }
+        int offset=sendBase+lane*sendMax;
+        auto &v=sends[e];
+        require(v.size()<=sendMax,"source row budget");
+        for (std::size_t j=0;j<v.size();++j) {
+          auto row=v[j];
+          if (j+1==v.size() || v[j+1][2]!=row[2]) row[2]+=F;
+          put(rows+offset,pack(row[0],row[1],row[2]));
+          ++offset;
+        }
+        put(ends+lane,offset);
+      }
+    }
+    for (auto &[id,t]:cell) {
+      int h=bodies+BW*t;
+      if (flat[h+Wake]) wakes.push_back(t);
+      // Fresh seeds are read only once. Clearing them on a later
+      // edit would make the first disclosure scale with prior arrivals.
+      if (lanes.at(id.entry).id==generation)
+        for (int d:{SeedX,SeedY,SeedZ}) put(h+d,flat[h+d]);
+      if (!old || !old->parts.count(id.entry) || parts.at(id.entry)!=old->parts.at(id.entry)) {
+        for (int d:{Live,Parent}) put(h+d,flat[h+d]);
+        copy(h+DonorBegin,N*readMax+t*width,width);
+      }
+      if (!flat[h+Live]) continue;
+      copy(h+Begin,t*readMax,readMax);
+      int divisor=0;
+      for (auto &r:shape.reads.at(id)) divisor+=int(r.weight);
+      require(divisor>0,"response total");
+      if (parts.at(id.entry)->shape.branches.size()==1 &&
+          parts.at(id.entry)->own.bundle.structural_occurrences.size()==1) {
+        auto *tool=shape.branches.at(id);
+        require(tool->parents.empty() && shape.reads.at(id).size()==1+tool->member_of.size() &&
+                divisor==int(*tool->mass*(1+tool->member_of.size())),"leaf response pattern");
+        for (auto &r:shape.reads.at(id)) require(!r.self && !r.contextual && r.weight==*tool->mass,"leaf role");
+      } else put(totals+t,divisor);
+    }
+    // A retiring slot is unreachable until a fresh admission. Any
+    // unlisted cells in a shorter replacement must also be inactive.
+    for (auto &[e,h]:lanes) if (h.id==generation) {
+      int present=0;
+      for (auto &row:input.bundle.structural_occurrences) present+=row.id.entry==e;
+      for (int j=present;j<width;++j) {
+        auto base=bodies+BW*(h.address*width+j);
+        put(base+Live,0);
+        put(base+Parent,N);
+        put(base+DonorBegin,0);
+        put(base+DonorEnd,0);
+      }
+    }
+    std::vector<int> result{int(edits.size()/2),int(geometry.size()),int(changed.size()),int(wakes.size()),
+                            old && lanes.size()<old->lanes.size() ? participant : 0};
+    result.insert(result.end(),geometry.begin(),geometry.end());
+    result.insert(result.end(),changed.begin(),changed.end());
+    result.insert(result.end(),wakes.begin(),wakes.end());
+    result.insert(result.end(),edits.begin(),edits.end());
+    std::cout<<"patch reprojected="<<reprojected<<" geometry="<<geometry.size()
+             <<" replaced="<<changed.size()<<" changed_words="<<edits.size()/2
+             <<" wake_rows="<<wakes.size()<<" participants="<<participant<<" sends=";
+    std::size_t total=0;
+    for (auto &item:sends) total+=item.second.size();
+    std::cout<<total<<'\n';
+    return result;
+  }
+
 };
 
 struct Definition {
   warm::ToolRef pin;
   int count;
   Code walk;
+  int live{};
 };
 struct Session {
   engine::Runtime &r;
@@ -140,9 +271,11 @@ struct Session {
   Code install,gather,commit,observe,inspect;
   Count tick{};
   Session(engine::Runtime &r,Cells &c,bool all):r(r),c(c),all(all),
-    install(EmitCover(r,c).install()),gather(EmitCover(r,c).gather()),
-    commit(EmitCover(r,c).commit()),observe(EmitCover(r,c).observe(false)),
-    inspect(EmitCover(r,c).observe(true)) {}
+    install(frontier ? Frontier(r,c).patch() : EmitCover(r,c).install()),
+    gather(frontier ? Frontier(r,c).finish_pending() : EmitCover(r,c).gather()),
+    observe(EmitCover(r,c).observe(false)),inspect(EmitCover(r,c).observe(true)) {
+    if (!frontier) commit=EmitCover(r,c).commit();
+  }
   void launch(Code &code,std::initializer_list<int> args) {
     auto ctx=code.make_context();
     int index=0;
@@ -182,6 +315,7 @@ struct Session {
     auto initial=pins.size();
     auto calls=events();
     auto compile=milliseconds([&]{
+      for (auto &p:pins) p.live=0;
       for (auto &[entry,t]:next->lanes) {
         auto e=entry;
         int count=0;
@@ -191,7 +325,15 @@ struct Session {
         auto tool=std::find_if(b.tools.begin(),b.tools.end(),[&](auto &v){return v.ref.object==root->definition;});
         int h=0;
         while (h<int(pins.size()) && !(pins[h].pin==tool->ref)) ++h;
-        if (h==int(pins.size())) pins.push_back({tool->ref,count,EmitCover(r,c).walk(h+1,count)});
+        if (h==int(pins.size())) {
+          require(!frontier || h<pinLimit,"definition budget");
+          std::vector<int> parents;
+          if (frontier) for (auto &[id,t]:next->cell) if (id.entry==e)
+            parents.push_back(id.path.empty() ? -1 : next->cell.at(above(id))%width);
+          pins.push_back({tool->ref,count,frontier ? Frontier(r,c).walk(h+1,parents,*tool)
+                                                 : EmitCover(r,c).walk(h+1,count)});
+        }
+        ++pins[h].live;
         require(count==pins[h].count,"different declaration domain");
         t.pin=h+1;
         next->words[t.address*2]=t.pin;
@@ -199,9 +341,17 @@ struct Session {
       }
     });
     require(events().compile-calls.compile==pins.size()-initial,"walk compile count");
-    transport(install,next->words,true,int(next->words.size()));
-    launch(gather,{0,0});
-    launch(commit,{});
+    if (frontier) {
+      std::vector<int> delta;
+      auto patch_ms=milliseconds([&]{delta=next->patch(plan.get(),int(pins.size()));});
+      std::cout<<"transfer bytes="<<delta.size()*sizeof(int)<<" patch_ms="<<patch_ms<<'\n';
+      transport(install,delta,true,int(delta.size()));
+      launch(gather,{1,int(tick+next->generation)});
+    } else {
+      transport(install,next->words,true,int(next->words.size()));
+      launch(gather,{0,0});
+      launch(commit,{});
+    }
     plan=std::move(next);
     std::cout<<"binding host_ms="<<host<<" pin_ms="<<compile<<" paths="<<plan->cell.size()
              <<" fields="<<plan->ranks.size()<<" affected="<<plan->affected
@@ -209,9 +359,18 @@ struct Session {
   }
   void advance() {
     auto before=events();
-    for (auto &d:pins) launch(d.walk,{all});
-    launch(gather,{1,all});
-    launch(commit,{});
+    if (frontier) {
+      int start=0,stamp=int(tick+plan->generation+1);
+      for (auto &d:pins) if (d.live) {
+        launch(d.walk,{all,start,d.live,stamp});
+        start+=d.live;
+      }
+      launch(gather,{0,stamp});
+    } else {
+      for (auto &d:pins) launch(d.walk,{all});
+      launch(gather,{1,all});
+      launch(commit,{});
+    }
     auto after=events();
     require(after.compile==before.compile && after.up==before.up && after.down==before.down,
             "unexpected tick compile or transfer");
@@ -223,6 +382,39 @@ struct Session {
     transport(check ? inspect : observe,data,false,n);
     return data;
   }
+  // Expand actual visit stamps against the checked committed ledger.
+  // No instrumentation read is required to advance the next tick.
+  void report_work(const State &old,const State &s,const std::vector<float> &v) const {
+    std::set<Count> visited;
+    for (auto &[e,h]:plan->lanes) {
+      if (v.at(ordinary+14*h.address*width+13)==tick+plan->generation) visited.insert(e);
+    }
+    int paths=0,responses=0,rows_read=0,vectors=0,local=0,scatter=0,commit_rows=0;
+    for (auto &[id,t]:plan->cell) paths+=visited.count(id.entry);
+    for (auto &[id,b]:s.bodies) {
+      if (b.evaluated) {
+        require(visited.count(id.entry),"evaluation outside native list");
+        responses+=int(b.rows.size());
+        commit_rows+=b.carry!=XYZ{} || b.xyz!=old.bodies.at(id).xyz;
+      }
+    }
+    for (auto &f:plan->shape.fields) {
+      auto &p=s.fields.at(f.key);
+      std::set<Count> senders;
+      for (auto &[id,o,w]:p.ordered) {
+        rows_read+=visited.count(id.entry);
+        if (old.bodies.at(id).xyz!=s.bodies.at(id).xyz) senders.insert(id.entry);
+      }
+      if (f.organizer) {
+        if (p.dirty) local+=int(p.ordered.size());
+      } else vectors+=int(senders.size());
+      if (p.xyz!=old.fields.at(f.key).xyz)
+        scatter+=int(f.sources.size()+f.contextual.size()+f.organizer.has_value());
+    }
+    std::cout<<"visited lanes="<<visited.size()<<" paths="<<paths<<" responses="<<responses
+             <<" sources="<<rows_read<<" vectors="<<vectors<<" local="<<local
+             <<" scatter="<<scatter<<" commits="<<commit_rows<<'\n';
+  }
   State capture(const std::vector<float> &v,bool check) const {
     auto xyz=[&](int j){return XYZ{v.at(j),v.at(j+1),v.at(j+2)};};
     State s;
@@ -231,6 +423,8 @@ struct Session {
     s.bodies_claimed=plan->claims;
     s.fields_claimed=plan->packets;
     auto &shape=plan->shape;
+    if (check && frontier) verify_fragments(shape);
+    auto witness=[&](int j){return frontier ? v.at(j)==tick+plan->generation : v.at(j)!=0;};
     if (check) for (int j=0;j<int(plan->words.size());++j)
       require(v.at(diagnostic+3*F+j)==float(plan->words[j]),"native binding mismatch");
     for (auto &f:shape.fields) {
@@ -240,7 +434,7 @@ struct Session {
       p.mass=v.at(4*k+3);
       p.ordered=f.sources;
       for (auto &[id,o,w]:p.ordered) p.sources[id]+=w;
-      if (check) p.dirty=v.at(ordinary+14*N+k);
+      if (check) p.dirty=witness(ordinary+14*N+k);
     }
     for (auto &[id,t]:plan->cell) {
       int j=ordinary+14*t;
@@ -254,7 +448,7 @@ struct Session {
       if (!check) continue;
       b.target=xyz(j);
       b.carry=xyz(j+3);
-      b.evaluated=v.at(j+9);
+      b.evaluated=witness(j+9);
       b.pending=v.at(j+10);
       for (auto row:shape.reads.at(id)) {
         auto &key=shape.fields.at(row.field).key;
@@ -505,6 +699,8 @@ int drive(int argc,char **argv) {
           (thin || control || schedule=="full"),"exchange arguments");
   std::cout<<std::setprecision(9)<<"exchange "<<mode<<" workers="<<workers<<" "<<policy<<" "<<phase<<'\n';
   std::shared_ptr<void> lease,late_lease;
+  configure();
+  std::cout<<"frontier="<<frontier<<" slots="<<slots<<'\n';
   Input pin,start;
   measure_phase("acquire",[&]{pin=acquire_live(false,lease);});
   if (restore) measure_phase("restore",[&]{start=restore_live(pin,path);});
@@ -548,7 +744,10 @@ int drive(int argc,char **argv) {
       auto state=live.capture(diagnostics,true);
       if (!last.empty()) {
         if (refused || final) require(last==diagnostics,"refusal or observation wrote state");
-        else if (advance) check_tick(previous,state,all);
+        else if (advance) {
+          check_tick(previous,state,all);
+          if (frontier) live.report_work(previous,state,diagnostics);
+        }
         else check_edit(previous,state);
       } else if (!thin) {
         require(!state.tick && state.saved.empty() && state.bodies.size()==start.pose.size(),"fresh operating frame");

@@ -46,7 +46,11 @@ struct Shape {
     return int(at-entries.begin());
   }
 
-  explicit Shape(const Input &in) : input(in) {
+  // Optional single-occurrence probe. Preserve latent shares even
+  // when a different occurrence is the only opener of their field.
+  struct Empty {};
+  Shape(const Input &in,Empty):input(in) {}
+  explicit Shape(const Input &in,std::set<std::string> *opened=nullptr) : input(in) {
     const auto &b=in.bundle;
     require(b.recipe_version==3 && b.contacts.size()==in.spans.size(),"comparison profile");
     using Key=warm::ObjectKey;
@@ -88,6 +92,7 @@ struct Shape {
     using Role=std::pair<Kind,Key>;
     using Slice=std::tuple<Id,unsigned,int>;
     std::map<Role,std::map<Slice,Count>> active;
+    std::set<Role> declared;
     auto parcel = [&](Count mass,bool bind) {
       std::map<int,Id> cover;
       std::optional<Id> finest;
@@ -107,9 +112,12 @@ struct Shape {
         auto apply = [&](Kind kind,const Key &key,bool open,const Id &source,unsigned ordinal=0) {
           Role role{kind,key};
           if (!bind) {
-            if (open) active.try_emplace(role);
-          } else if (active.count(role) && credited.insert(role).second) {
-            active.at(role)[{source,ordinal,b.contacts.empty() ? 0 : level}]+=mass;
+            if (open) {
+              active.try_emplace(role);
+              if (opened) declared.insert(role);
+            }
+          } else if ((opened || active.count(role)) && credited.insert(role).second) {
+            active[role][{source,ordinal,b.contacts.empty() ? 0 : level}]+=mass;
           }
         };
         apply(Definition,t->ref.object,primary,owner);
@@ -193,6 +201,7 @@ struct Shape {
         using K=warm::FieldKind;
         f.key=identity(kind==Definition ? K::SiblingDefinition :
                        kind==Ordinal ? K::ParentValue : K::Membership,warm::key(role.second));
+        if (opened && declared.count(role)) opened->insert(f.key);
         if (kind==Membership) for (const auto &member:local) {
           const auto &id=member.first;
           if (!groups(groups,*branches.at(id)).count(role.second)) continue;

@@ -1,19 +1,53 @@
 // Included only in the explicit cost experiment. One book for the current
 // cover. Offsets and motion state never cross the edit boundary.
 namespace cover {
-constexpr int slots=6,width=8,N=slots*width,F=32;
+constexpr int width=8,F=32,pinLimit=4;
+int slots=6,N=slots*width;
+bool frontier=false;
+constexpr int readMax=16,sendMax=64;
 enum BodyWord { Live,Parent,Ancestor,Begin,End,Wake,SeedX,SeedY,SeedZ,DonorBegin,DonorEnd,BW };
 enum FieldWord { Owner,First,Last,Replace,FW };
-constexpr int bodies=2*slots,fields=bodies+BW*N,rows=fields+FW*F,limit=rows+3*512;
-constexpr int ordinary=4*F+3*N,diagnostic=ordinary+14*N+F;
+int bodies=2*slots,fields=bodies+BW*N,rows=fields+FW*F,limit=rows+3*512;
+int ordinary=4*F+3*N,diagnostic=ordinary+14*N+F;
+// Fixed slices keep unrelated row addresses stable on a one-lane edit.
+int sendBase,fieldBase,totals,receivers,ends,members;
+void configure() {
+  auto setting=std::getenv("HCP_COVER_SLOTS");
+  slots=setting ? std::stoi(setting) : 6;
+  frontier=std::getenv("HCP_FRONTIER")!=nullptr;
+  require(slots>=6 && slots<=128,"comparison capacity");
+  N=slots*width;
+  bodies=2*slots;
+  fields=bodies+BW*N;
+  rows=fields+FW*F;
+  ordinary=4*F+3*N;
+  diagnostic=ordinary+14*N+F;
+  sendBase=N*(readMax+width);
+  fieldBase=sendBase+slots*sendMax;
+  totals=rows+fieldBase+F*(slots+16);
+  receivers=totals+N;
+  ends=receivers+F;
+  members=ends+slots;
+  limit=frontier ? members+slots : rows+3*(512+8*(slots-6));
+}
 struct Cells:composition::Arena {
   SNode *book,*valid;
   Triple offset;
+  SNode *queue{},*length{},*changedKeys{},*commits{},*counts{};
+  Triple sum{},low{},error{},anchor{};
   explicit Cells(SNode &root):Arena(root,cover::slots,N+1,F,true) {
     book=composition::number(root.dense(Axis(0),limit));
     auto &b=root.dense(Axis(0),N);
     valid=composition::number(b);
     offset=triple(b);
+    if (!frontier) return;
+    auto &f=root.dense(Axis(0),F);
+    sum=triple(f); low=triple(f); error=triple(f); anchor=triple(f);
+    changedKeys=composition::number(f);
+    commits=composition::number(b);
+    queue=composition::number(root.dense(Axis(0),cover::slots*pinLimit));
+    length=composition::number(root.dense(Axis(0),pinLimit+1));
+    counts=composition::number(root.dense(Axis(0),2));
   }
 };
 
@@ -35,8 +69,54 @@ struct EmitCover:composition::Writer {
   void add(AllocaStmt *dst,V x) { create_local_store(dst,plus(create_local_load(dst),x)); }
   template<typename Function> void each(V first,V end,Function visit) {
     loop(first,end,[&](V j){
-      auto row=at(j,3,rows);
-      visit(word(row),f(word(row,1)),word(row,2));
+      if (frontier) {
+        auto row=word(j,rows);
+        visit(create_and(row,i(1023)),f(create_and(create_shr(row,i(10)),i(255))),create_shr(row,i(18)));
+      } else {
+        auto row=at(j,3,rows);
+        visit(word(row),f(word(row,1)),word(row,2));
+      }
+    });
+  }
+
+  void install_lane(V lane) {
+    auto first=mul(lane,i(width)),end=plus(first,i(width));
+    write(a.pin,lane,word(mul(lane,i(2))));
+    auto fresh=word(mul(lane,i(2)),1);
+    loop(first,end,[&](V t) {
+      // Read the old live parcels before their possible retirement.
+      // A surviving donor never changes pose in this kernel.
+      Acc sum{fresh_sum(),fresh_sum(),fresh_sum()};
+      auto mass=fresh_sum();
+      each(body(t,DonorBegin),body(t,DonorEnd),[&](V j,V w,V) {
+        add(mass,w);
+        for (int d=0;d<3;++d) add(sum[d],mul(w,read(a.x[d],j)));
+      });
+      auto old=both(create_cmp_eq(fresh,i(0)),flag(a.reduce,t));
+      auto live=body(t,Live);
+      auto p=body(t,Parent);
+      auto saved=both(create_cmp_eq(fresh,i(0)),flag(c.valid,t));
+      auto closing=both(old,create_cmp_eq(live,i(0)));
+      for (int d=0;d<3;++d) {
+        auto base=read(a.mean[d],p);
+        auto seed=create_bit_cast(body(t,SeedX+d),PrimitiveType::f32);
+        auto restored=plus(base,read(c.offset[d],t));
+        auto returning=create_div(create_local_load(sum[d]),create_max(get_float32(1),create_local_load(mass)));
+        auto donor=create_select(nonzero(create_local_load(mass)),returning,base);
+        auto origin=create_select(old,read(a.x[d],t),
+            create_select(fresh,seed,create_select(saved,restored,donor)));
+        write(a.mean[d],t,origin);
+        when(closing,[&]{write(c.offset[d],t,minus(origin,base));});
+        when(live,[&]{
+          write(a.x[d],t,origin);
+          write(a.trial[d],t,origin);
+        });
+      }
+      write(c.valid,t,bit(both(create_cmp_ne(t,first),
+            both(create_cmp_eq(live,i(0)),either(saved,closing)))));
+      write(a.pending,t,bit(both(live,either(body(t,Wake),both(old,flag(a.pending,t))))));
+      write(a.reduce,t,live);
+      write(a.proof,t,i(0));
     });
   }
 
@@ -46,44 +126,7 @@ struct EmitCover:composition::Writer {
       write(c.book,j,create_global_load(create_external_ptr(src,{j})));
     });
     loop(i(0),i(slots),[&](V lane) {
-      auto first=mul(lane,i(width)),end=plus(first,i(width));
-      write(a.pin,lane,word(mul(lane,i(2))));
-      auto fresh=word(mul(lane,i(2)),1);
-      loop(first,end,[&](V t) {
-        // Read the old live parcels before their possible retirement.
-        // A surviving donor never changes pose in this kernel.
-        Acc sum{fresh_sum(),fresh_sum(),fresh_sum()};
-        auto mass=fresh_sum();
-        each(body(t,DonorBegin),body(t,DonorEnd),[&](V j,V w,V) {
-          add(mass,w);
-          for (int d=0;d<3;++d) add(sum[d],mul(w,read(a.x[d],j)));
-        });
-        auto old=both(create_cmp_eq(fresh,i(0)),flag(a.reduce,t));
-        auto live=body(t,Live);
-        auto p=body(t,Parent);
-        auto saved=both(create_cmp_eq(fresh,i(0)),flag(c.valid,t));
-        auto closing=both(old,create_cmp_eq(live,i(0)));
-        for (int d=0;d<3;++d) {
-          auto base=read(a.mean[d],p);
-          auto seed=create_bit_cast(body(t,SeedX+d),PrimitiveType::f32);
-          auto restored=plus(base,read(c.offset[d],t));
-          auto returning=create_div(create_local_load(sum[d]),create_max(get_float32(1),create_local_load(mass)));
-          auto donor=create_select(nonzero(create_local_load(mass)),returning,base);
-          auto origin=create_select(old,read(a.x[d],t),
-              create_select(fresh,seed,create_select(saved,restored,donor)));
-          write(a.mean[d],t,origin);
-          when(closing,[&]{write(c.offset[d],t,minus(origin,base));});
-          when(live,[&]{
-            write(a.x[d],t,origin);
-            write(a.trial[d],t,origin);
-          });
-        }
-        write(c.valid,t,bit(both(create_cmp_ne(t,first),
-              both(create_cmp_eq(live,i(0)),either(saved,closing)))));
-        write(a.pending,t,bit(both(live,either(body(t,Wake),both(old,flag(a.pending,t))))));
-        write(a.reduce,t,live);
-        write(a.proof,t,i(0));
-      });
+      install_lane(lane);
     });
     loop(i(0),i(F),[&](V k) {
       write(a.dirty,k,packet(k,Replace));
@@ -244,7 +287,7 @@ struct EmitCover:composition::Writer {
           put(at(t,14,n++),read(leaf,t));
         for (auto v:{a.proof,a.pending,c.valid,a.reduce})
           put(at(t,14,n++),f(read(v,t)));
-        put(at(t,14,n),f(body(t,Live)));
+        put(at(t,14,n),f(frontier ? read(a.base,create_shr(t,i(3))) : body(t,Live)));
       }
     });
     if (audit) {
