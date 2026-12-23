@@ -4,9 +4,18 @@
 
 ### Phase 4 of SNode realignment
 
-Proceed with [paired resource measurements](snode-realignment-plan.md#4-measure-the-complete-replacement) from [#594 at `ecaf2a15`](https://github.com/Human-Cognome-Project/human-cognome-project/pull/594#issuecomment-7921657876). Check the folded start and later exposure of a higher ordinal. Compare identical studies first, then increase copies and vary shapes. Separate shared layout and compilation costs, mutable state per occurrence and active relationships. Include admission, edits, steady ticks and observation. Run both CPU transfer modes and supported comparisons on real CUDA hardware. Keep the candidate in tests. Return the PR, source pins, measurements and limits on [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) before Phase 5.
+Continue [Phase 4](snode-realignment-plan.md#4-measure-the-complete-replacement) from [#610 at `ffec76d2`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/ffec76d2cfe531542604cbab2c5c6f99dca177e2). While #610 is open, stack the native C++ test work on `codex/snode-edit-rebuild`. Follow the [coding-agent assignment on #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7969741493) for the fixtures and evidence. [Checked heads and integration boundaries](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7991641183)
+
+1. Reproduce the fixed-membership drift on one and two CPU workers and actual CUDA. Apply the shared rounding correction to ordinary displacement sums. Verify that the isolated population stops waking after convergence and that genuine motion still propagates.
+2. Batch the 9,799 releases in the mixed retirement. Measure dispatches, synchronization and elapsed cost separately from the affected-field rebuild and ordinary ticks. Check refusal, retry and reuse.
+
+Return the experimental PR, revisions, commands, results and limits on [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476). **Phase 5 remains on hold.**
 
 ## Earlier assignments
+
+### Initial Phase 4 comparison
+
+The [first Phase 4 assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7921727982) started from [#594 at `ecaf2a15`](https://github.com/Human-Cognome-Project/human-cognome-project/pull/594#issuecomment-7921657876). [#596’s paired study](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c8e7aaa0ff5a1d52da61cc0a25b6356f84525fe2/engine/tests/snode_comparison/COST.md) covered folded admission, later exposure of a higher ordinal, layout reuse and the cost of matched studies.
 
 ### Phase 3 of SNode realignment
 
