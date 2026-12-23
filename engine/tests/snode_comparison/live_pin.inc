@@ -50,6 +50,10 @@ void seed_live() {
   b.tools.clear(); b.geometry.clear();
   b.structural_occurrences.clear(); b.selections.clear();
   auto late=leaf(3011);
+  if (auto mass=std::getenv("HCP_SEED_LATE")) {
+    require(std::string(mass)=="255" || std::string(mass)=="256","late seed mass");
+    b.tools.at(0).mass=std::stoul(mass);
+  }
   b.structural_occurrences.push_back({{17,{}},late,0});
   b.selections.push_back({17,Exposure::Aggregate,{}});
   auto second=manager.publish(std::move(b)).ref();

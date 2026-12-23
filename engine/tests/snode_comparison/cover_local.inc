@@ -33,16 +33,15 @@ struct Local {
     lists[key].push_back(pack(t,weight,tag));
     if (wide) weights[key].push_back(int(weight));
   }
-  static int descriptor(RowBank::Range range,const std::vector<Reading> &v,int *first=nullptr) {
+  // Only wide responses need their sum before allocation. Equal
+  // credit vectors imply equal low bits. Retain the total for binding.
+  std::map<int,int> totalsByKey;
+  static int descriptor(RowBank::Range range,std::size_t length,int total) {
     require(range.offset>=0 && range.offset+range.length<=rowMask &&
-            v.size()==std::size_t(range.length),"response header");
-    int total=response_total(v);
+            length==std::size_t(range.length),"response header");
     // The low part is one-based so even a multiple of 2^19 at
     // offset zero remains active. Wide rows have eight spare bits.
-    if (wide) {
-      if (first) *first=(*first & ~(255<<10)) | (((total-1)>>lowBits)<<10);
-      total=1+((total-1)&lowMask);
-    }
+    if (wide) total=1+((total-1)&lowMask);
     require(total<=INT_MAX>>rowBits,"response header sum");
     return range.offset+(total<<rowBits);
   }
@@ -238,7 +237,13 @@ struct Local {
         for (auto &row:v) append(response(t),int(row.field),row.weight,
             row.self ? composition::self : row.contextual ? composition::context : composition::source);
         require(!v.empty() && v.size()<=rowMask,"response interval");
-        lists.at(response(t)).front()|=int(v.size())<<lengthShift;
+        int &first=lists.at(response(t)).front();
+        first|=int(v.size())<<lengthShift;
+        if (wide) {
+          int total=response_total(v);
+          first|=((total-1)>>lowBits)<<10;
+          totalsByKey.emplace(response(t),total);
+        }
       }
     }
   }
@@ -347,7 +352,9 @@ struct Local {
         auto e=p.occupants.at(t/width);
         auto &id=p.index->records.at(e).at(t%width).id;
         auto &rr=reads.count(id) ? reads.at(id) : p.shape.reads.at(id);
-        headers.insert(headers.end(),{t,descriptor(r,rr,&v.front())});
+        auto cached=totalsByKey.find(key);
+        int total=cached==totalsByKey.end() ? response_total(rr) : cached->second;
+        headers.insert(headers.end(),{t,descriptor(r,rr.size(),total)});
       }
       int pos=r.offset;
       for (int value:v) put(rows+pos++,value);

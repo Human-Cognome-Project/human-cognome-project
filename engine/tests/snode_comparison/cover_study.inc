@@ -1,5 +1,9 @@
 namespace cover {
 struct Full {};
+struct WidthChange : std::runtime_error {
+  Count contribution;
+  explicit WidthChange(Count n):std::runtime_error("wider rows required"),contribution(n) {}
+};
 int free_slot(std::set<int> &used,int capacity) {
   for (int j=0;j<capacity;++j) if (used.insert(j).second) return j;
   throw Full{};
@@ -565,6 +569,22 @@ struct Session {
       next=std::make_unique<Plan>(std::move(in),plan.get(),selection);
     });
     auto &b=next->input.bundle;
+    // A roster addition can activate a definition already present in
+    // the catalogue but never used in this study. Check the
+    // validated projection before touching dispatch counts or compiling.
+    if (frontier && !wide && plan && !selection && next->lanes.size()>plan->lanes.size()) {
+      Count largest=0;
+      for (auto &field:next->shape.fields)
+        for (auto &[id,ordinal,w]:field.sources) largest=std::max(largest,w);
+      for (auto &[id,rr]:next->shape.reads)
+        for (auto &r:rr) largest=std::max(largest,r.weight);
+      if (largest>255) {
+        // Unsupported arithmetic cannot be cured by a wider column.
+        for (auto &field:next->shape.fields) field_mass(field);
+        for (auto &[id,rr]:next->shape.reads) response_total(rr);
+        throw WidthChange{largest};
+      }
+    }
     auto initial=pins.size();
     auto calls=events();
     auto compile=milliseconds([&]{
@@ -742,7 +762,12 @@ struct Session {
         require(std::count(used.begin(),used.end(),0)==0,"lost capacity");
         for (auto &[id,claim]:plan->claims) {
           auto t=plan->cell.at(id);
-          expected[t]=Local::descriptor(plan->bank.lists.at(Local::response(t)),shape.reads.at(id));
+          auto range=plan->bank.lists.at(Local::response(t));
+          auto &rr=shape.reads.at(id);
+          int total=response_total(rr);
+          expected[t]=Local::descriptor(range,rr.size(),total);
+          if (wide) require(((plan->words.at(rows+range.offset)>>10)&255)==((total-1)>>lowBits),
+                            "stale response high bits");
         }
         for (int t=0;t<N;++t)
           require(int(composition::bits(v.at(ordinary+14*t+12)))==expected[t],"stale response header");
@@ -1065,7 +1090,8 @@ void weight_case(Input &start,std::string variant) {
   auto &b=start.bundle;
   const bool uniform=variant=="20" || variant=="21" || variant=="42" || variant=="43" || variant=="129" || variant=="40000";
   const bool boundary=variant=="255" || variant=="256";
-  require(uniform || boundary || variant=="511" || variant=="512" || variant=="1","weight case");
+  const bool split=variant=="524287" || variant=="524288" || variant=="524289";
+  require(uniform || boundary || split || variant=="511" || variant=="512" || variant=="1","weight case");
   const std::array<Count,7> a{123,43,40,19,24,83,59},b512{123,43,40,20,23,83,60};
   const std::array<Count,7> low{255,85,85,42,43,170,127},high{256,86,85,43,43,171,128};
   int matched=0;
@@ -1078,6 +1104,12 @@ void weight_case(Input &start,std::string variant) {
     for (unsigned j=0;j<a.size();++j)
       if (t.ref.object==letter_fixture::object(letter_fixture::floor_address(3000+j))) {
         ++matched;
+        if (split) {
+          // 512 copies of the 511 vector and 513 of the 512 vector
+          // give 2^19. Exchange one copy to test either neighbor.
+          int delta=std::stoi(variant)-(1<<19);
+          t.mass=(512-delta)*a[j]+(513+delta)*b512[j];
+        }
         if (boundary) t.mass=(variant=="255" ? low : high)[j];
         if (variant=="511" || variant=="512") t.mass=(variant=="511" ? a : b512)[j];
       }
@@ -1092,6 +1124,7 @@ void weight_case(Input &start,std::string variant) {
   warm::validate(b);
 }
 
+#include "cover_range_audit.inc"
 int drive(int argc,char **argv) {
   require(argc==8,"workers exchange bulk/direct/cuda selective/all save/restore path full/thin/control");
   int workers=std::stoi(argv[1]);
@@ -1127,12 +1160,14 @@ int drive(int argc,char **argv) {
   }
   auto weights=std::getenv("HCP_RESPONSE_CASE");
   if (weights) {
-    require(!restore && !nested && !control && slots==6,"weight fixture");
+    require(!restore && !control && (slots==6 || (nested && std::string(weights)=="40000")),"weight fixture");
     weight_case(start,weights);
   }
-  wide=frontier && (std::getenv("HCP_WIDE_ROWS") ||
-      std::any_of(start.bundle.tools.begin(),start.bundle.tools.end(),
-                  [](const auto &t){return t.mass && *t.mass>255;}));
+  bool recipeWide=std::any_of(start.bundle.tools.begin(),start.bundle.tools.end(),
+                              [](const auto &t){return t.mass && *t.mass>255;});
+  wide=frontier && (std::getenv("HCP_WIDE_ROWS") || recipeWide);
+  bool restart=false;
+  std::cout<<"recipe_wide="<<recipeWide<<" configured_wide="<<wide<<'\n';
   weightsBase=limit;
   if (wide) limit+=totals-rows;
   std::cout<<"weight_column="<<(limit-weightsBase)*sizeof(int)<<'\n';
@@ -1162,6 +1197,7 @@ int drive(int argc,char **argv) {
     measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all);});
     auto &live=*session;
     measure_phase("initial",[&]{live.edit(start);});
+    RangeAudit auditRanges;
     State previous;
     std::vector<float> last;
     auto snapshot=[&](bool advance,bool refused,bool final) {
@@ -1173,6 +1209,7 @@ int drive(int argc,char **argv) {
       measure_phase("audit",[&]{diagnostics=live.read(true);});
       require(std::equal(data.begin(),data.end(),diagnostics.begin()),"read-only observation");
       auto state=live.capture(diagnostics,true);
+      if (localEdit && std::getenv("HCP_RANGE_AUDIT")) auditRanges.observe(*live.plan,diagnostics);
       if (!last.empty()) {
         if (refused || final)
           require(last.size()==diagnostics.size() &&
@@ -1190,7 +1227,7 @@ int drive(int argc,char **argv) {
           for (auto &row:b.rows) if (row.self) require(row.offset==XYZ{},"initial impulse");
         }
       }
-      if (weights) std::cout<<"response9="<<state.bodies.at({9,{}}).divisor<<'\n';
+      if (weights && !nested) std::cout<<"response9="<<state.bodies.at({9,{}}).divisor<<'\n';
       if (live.tick) {
         auto &isolated=state.bodies.at({13,{}});
         require(!isolated.pending && (!advance || isolated.evaluated==(live.tick==1 || all)),"unrelated wake");
@@ -1278,7 +1315,32 @@ int drive(int argc,char **argv) {
         try {
           if (!refused && !same) measure_phase("edit",[&]{
             if (localEdit && selection) live.expose(action);
-            else live.edit(std::move(candidate),selection);
+            else if (op=="add" && frontier && !wide) {
+              auto calls=events();
+              auto generation=live.plan->generation;
+              std::vector<std::pair<int,int>> dispatch;
+              for (auto &p:live.pins) dispatch.emplace_back(p.live,p.proposed);
+              try {
+                live.edit(std::move(candidate));
+              } catch (const WidthChange &change) {
+                require(!control && !restore && !thin && !nested && !weights &&
+                        live.plan->lanes.size()==start.bundle.selections.size(),
+                        "width change requires a saveable full study");
+                auto after=events();
+                require(after.compile==calls.compile && after.launch==calls.launch &&
+                        after.up==calls.up && after.down==calls.down && after.sync==calls.sync &&
+                        live.pins.size()==dispatch.size(),"width refusal dispatched");
+                for (std::size_t j=0;j<dispatch.size();++j)
+                  require(dispatch[j]==std::make_pair(live.pins[j].live,live.pins[j].proposed),
+                          "width refusal changed dispatch");
+                require(live.tick==previous.tick && live.plan->generation==generation &&
+                        live.plan->claims==previous.bodies_claimed &&
+                        live.plan->packets==previous.fields_claimed,"width refusal changed claims");
+                std::cout<<"width request contribution="<<change.contribution
+                         <<" bits=8 pins="<<live.pins.size()<<" tick="<<live.tick<<'\n';
+                refused=restart=true;
+              }
+            } else live.edit(std::move(candidate),selection);
           });
         } catch (const warm::Error &) {
           require(op=="invalid","unexpected Warm refusal");
@@ -1291,13 +1353,14 @@ int drive(int argc,char **argv) {
           std::cout<<"capacity refused\n";
           refused=true;
         }
-        if (!pressure) require(refused==(op=="invalid" || op=="stale" || op=="duplicate" || op=="budget" || op=="exhaust"),"edit outcome");
+        if (!pressure) require(refused==(restart || op=="invalid" || op=="stale" || op=="duplicate" || op=="budget" || op=="exhaust"),"edit outcome");
       }
       if (!advance)
         std::cout<<"request_ms="<<std::chrono::duration<double,std::milli>(Timer::now()-begin).count()
                  <<" refused="<<refused<<'\n';
       if (control) study.actions.push_back(action);
       snapshot(advance,refused,false);
+      if (restart) break;
     }
     snapshot(false,false,true);
     require(live.plan->lanes.size()==start.bundle.selections.size(),"remove transient entries before save");
@@ -1320,6 +1383,8 @@ int drive(int argc,char **argv) {
   }
   profiling=false;
   if (control) controls(study,trace,workers,all);
-  return 0;
+  // Only signal retry after the V5 writer succeeded and the live
+  // runtime has drained. The harness owns the unpublished request.
+  return restart ? 75 : 0;
 }
 } // namespace cover
