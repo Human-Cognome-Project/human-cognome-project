@@ -85,7 +85,7 @@ struct LiveRefreshRecipient {
 struct LiveRefreshNode : CascadeNode {
   int field_command{-1};
   // Sum of the occupied radii of the two full-mass sources in a physical link.
-  // Used only by PreparedMotion::PhysicalNeighbourTargets.
+  // In a composed study zero selects the ordinary point reading.
   float contact_span{};
 };
 struct LiveRefreshContribution {
@@ -93,6 +93,9 @@ struct LiveRefreshContribution {
   CascadeSourceRow source;
   // Insert/ReplaceParticipation command, or -1 for an untouched committed row.
   int source_command{-1};
+  // A partial share may be folded at a different level from the first
+  // exposure of the shared packet. Negative selects the packet level.
+  int receiving_level{-1};
 };
 struct LiveRefreshSpec {
   const LiveRefreshNode *nodes{};

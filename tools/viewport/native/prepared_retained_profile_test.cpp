@@ -869,7 +869,8 @@ void composed_organizers() {
   std::cout << "PASS: composed opening, selective frames, exact upper shares and stable refold\n";
 }
 
-void composed_boundaries(bool cuda, bool member_self) {
+void composed_boundaries(bool cuda, bool member_self, viewport::Json *physical=nullptr,
+                         field::TickMode mode=field::TickMode::Selective) {
   using namespace assembly;
   using warm::OccurrenceId;
   using viewport::Json;
@@ -888,6 +889,12 @@ void composed_boundaries(bool cuda, bool member_self) {
     return recipe.tools.back().ref;
   };
   const auto byte0 = define(2), byte1 = define(2), byte2 = define(2);
+  if (physical) {
+    // One extra partial response on B makes the combined partial mass
+    // different from both one and two full level targets.
+    const auto partial=define(1);
+    recipe.tools.front().member_of={partial};
+  }
   const std::vector<warm::Parent> bytes{{byte0,0,{},2},{byte1,1,{},2},{byte2,2,{},2}};
   const auto whole_a = define(1), whole_p = define(1);
   const auto tile_a = define(6,bytes);
@@ -908,13 +915,32 @@ void composed_boundaries(bool cuda, bool member_self) {
       {outer_a,point_a.object,0},{outer_p,point_p.object,0}};
   recipe.selections = {{7,warm::Exposure::Parts,{p,a,a0,a1,a2,b}},
       {8,warm::Exposure::Aggregate,{}},{9,warm::Exposure::Aggregate,{}}};
+  if (physical) {
+    recipe.contacts={{a,b},{a0,a1},{a1,a2}};
+    // B's folded last byte belongs to a second level, even though its
+    // shared packet first opens in A at the root level.
+    recipe.nodes.push_back({0,warm::ScaleRole::PrimaryStep,1.});
+    for (auto &row : recipe.structural_occurrences)
+      if (row.id==OccurrenceId{7,{1,2}}) row.node=1;
+  }
   const auto source = std::make_shared<const ActiveAssembly>(ActiveAssembly::assemble(std::move(recipe),owner,false));
+  const auto motion = physical ? field::PreparedMotion::ComposedNeighbourTargets : field::PreparedMotion::DirectTarget;
+  const auto spans = physical ? std::vector<float>{2,1,1} : std::vector<float>{};
   auto request = viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
-      field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
+      motion,field::NumericalProfile::retained(),{},nullptr,true,spans);
+  if (physical) {
+    bool refused=false;
+    try {
+      (void)viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
+          motion,field::NumericalProfile::retained(),{},nullptr,true,{2,1});
+    } catch (const warm::Error &) { refused=true; }
+    check(refused,"a missing span silently became a point target");
+  }
+  request.tick_mode=mode;
   request.bindings.composed_member_self = member_self;
   // Reuse the held-child pose with both equal-mass tiles initially centred at A's accepted start.
   constexpr float start_a = 5.4618053436279296875f;
-  const std::map<OccurrenceId,double> start{{p,0},{a,start_a},{b,start_a},
+  const std::map<OccurrenceId,double> start{{p,0},{a,start_a},{b,physical ? float(start_a+4) : start_a},
       {a0,float(start_a-2.875)},{a1,float(start_a-0.2916666865348816)},{a2,float(start_a+2.8125)},
       {outer_a,12-start_a},{outer_p,-2}};
   auto &restart = request.restart.emplace();
@@ -1034,6 +1060,8 @@ void composed_boundaries(bool cuda, bool member_self) {
         XYZ selected{};
         for (int axis = 0; axis < 3; ++axis) {
           selected[axis] = previous.report.group_value(axis*groups.size()+node->field.record);
+          if (group.kind==GroupKind::PhysicalNeighbour)
+            selected[axis]=row.at("packet_target").at(axis).get<double>();
           const float expected = member_self && self ? float(expected_self[axis])
               : float(selected[axis])-float(x[axis]);
           check(expected == d[axis], "response did not read the expected completed source");
@@ -1051,7 +1079,7 @@ void composed_boundaries(bool cuda, bool member_self) {
         if (member_self && self)
           entry["member_source_ticks"] = pending_ticks;
       }
-      check(preferred == 1 && weight == (receiver == p ? 24 : 18),
+      check(preferred == 1 && weight == (receiver == p || physical ? 24 : 18),
             "native boundary has an unexpected receiving divisor");
       const auto carry = minus(outer_after,outer_before);
       const auto publication = position(current,receiver);
@@ -1090,6 +1118,92 @@ void composed_boundaries(bool cuda, bool member_self) {
         {"tile_a",boundary(a,{a0,a1,a2},position(previous,p),position(current,p),6)},
         {"tile_b_enclosing_before",minus(position(previous,b),position(previous,p))},
         {"tile_b_enclosing_after",minus(position(current,b),position(current,p))}});
+    if (physical) {
+      // Independently replay the native reads against this tick's start.
+      // The fixture is collinear, so the pair direction is exactly +/-1.
+      const auto x=[&](const OccurrenceId &id) { return float(position(previous,id)[0]); };
+      const auto accepted=[&](const OccurrenceId &id) { return float(position(current,id)[0]); };
+      const auto &trace=previous.response_trace;
+      const std::map<OccurrenceId,std::string> labels{{p,"P"},{a,"A"},{b,"B"},{a0,"0"},{a1,"1"},
+          {a2,"2"},{outer_a,"outerA"},{outer_p,"outerP"}};
+      for (const auto &[id,label] : labels) {
+        const auto m=masses.at(id);
+        const bool organizer=id==p || id==a;
+        const float carry=(id==a || id==b) ? accepted(p)-x(p) :
+            (id==a0 || id==a1 || id==a2) ? accepted(a)-x(a) : 0;
+        auto rows=Json::array();
+        std::size_t whole=0, partial=0, self=0, links=0;
+        float sum=0;
+        for (const auto &row : trace.at("rows")) {
+          if (row.at("body").at("record")!=claim(previous,id).record) continue;
+          const auto slot=row.at("child").get<int>();
+          const auto packet=std::find_if(trace.at("packets").begin(),trace.at("packets").end(),
+              [&](const auto &v) { return v.at("slot")==slot; });
+          check(packet!=trace.at("packets").end(),"missing mixed packet");
+          const auto &nodes=previous.comparisons;
+          const auto node=std::find_if(nodes.begin(),nodes.end(),[&](const auto &n) {
+            return packet->at("comparison")==std::to_string(n.comparison);
+          });
+          check(node!=nodes.end(),"missing mixed field");
+          const auto &groups=previous.report.prepared.groups;
+          const auto &group=groups.at(node->field.record);
+          const auto share=std::stoull(row.at("numerator").get<std::string>());
+          check(row.at("extraction_valid")==true && row.at("denominator")==std::to_string(m),
+                "invalid mixed response");
+          const float d=row.at("delta")[0].get<float>();
+          const float target=row.at("packet_target")[0].get<float>();
+          std::string kind="point";
+          Json details=Json::object();
+          if (group.kind==GroupKind::PhysicalNeighbour) {
+            ++links;
+            kind="link";
+            const auto &pairs=source->shared_recipe().contacts;
+            std::size_t i=0;
+            while (i<pairs.size() && group.value!=occurrence_text(handle.study,pairs[i].a,3)+" / "+
+                  occurrence_text(handle.study,pairs[i].b,3)) ++i;
+            check(i<pairs.size() && (id==pairs[i].a || id==pairs[i].b),"unknown mixed link");
+            const auto peer=id==pairs[i].a ? pairs[i].b : pairs[i].a;
+            details={{"peer",labels.at(peer)},{"span",spans[i]},
+                {"accepted_gap",std::abs(accepted(peer)-accepted(id))-spans[i]}};
+            const float distance=std::abs(x(peer)-x(id));
+            const float step=float(masses.at(peer))/float(m+masses.at(peer))*(distance-spans[i]);
+            check(distance>0 && share==m && target==x(id)+(x(peer)>x(id)?step:-step),
+                  "wrong contact target in moving frame");
+          } else {
+            check(target==previous.report.group_value(node->field.record),"point became a contact");
+          }
+          if (row.at("kind")=="preferred_point") {
+            ++self;
+            kind="self";
+            check(share==m && organizer,"wrong member self");
+          } else {
+            check(d==target-x(id),"mixed offset differs from target");
+            if (share==m) ++whole;
+            else ++partial;
+          }
+          sum+=float(share)*d;
+          details.update(Json{{"kind",kind},{"share",share},{"target",kind=="self"?x(id)+d:target},{"offset",d}});
+          rows.push_back(std::move(details));
+        }
+        check(self==std::size_t(organizer) && links==(id==a1 ? 2u : id==p || id==outer_a || id==outer_p ? 0u : 1u),
+              "mixed link or self row count changed");
+        check(partial==(id==b?4u:0u),"unexpected folded share count");
+        const auto levels=id==b ? 2u : 0u;
+        const auto divisor=m*(1+whole+levels);
+        if (id==b) check(divisor==42,"folded shares must count as two level targets");
+        if (id==a1) check(divisor==14,"middle byte must count both links and one self");
+        const float request=x(id)+(sum/float(divisor)+carry);
+        std::uint32_t bits;
+        std::memcpy(&bits,&request,sizeof(bits));
+        bits=(bits+((bits>>1)&1U))&0xfffffffeU;
+        float expected;
+        std::memcpy(&expected,&bits,sizeof(bits));
+        check(accepted(id)==expected,"mixed average and parent carry did not reproduce publication");
+        (*physical)[std::to_string(tick)][label]={{"start",x(id)},{"rows",rows},{"self_mass",m},
+            {"offset_numerator",sum},{"levels",levels},{"divisor",divisor},{"local_request",x(id)+sum/float(divisor)},
+            {"carry",carry},{"request",request},{"accepted",accepted(id)}};
+      }
+    }
     pending_ticks = {previous.tick,current.tick};
     previous = std::move(current);
     if (member_self && step == 0) {
@@ -1111,6 +1225,7 @@ void composed_boundaries(bool cuda, bool member_self) {
       previous = std::move(held);
     }
   }
+  if (physical) return;
   if (member_self) {
     std::cout << Json{{"backend",previous.backend},{"ticks",ticks},{"held_tick",held_tick},
         {"stop",{{"reason","scripted_tick_limit"},{"tick",previous.tick}}}}.dump(2) << '\n';
@@ -1269,6 +1384,17 @@ int main(int argc, char **argv) {
       const bool cuda = argc == 3 && std::string_view(argv[2]) == "--cuda";
       check(argc == 2 || cuda, "expected an optional --cuda backend");
       composed_boundaries(cuda,mode == "--composed-member-self");
+      return 0;
+    }
+    if (mode=="--composed-neighbours") {
+      const bool cuda=argc==3 && std::string_view(argv[2])=="--cuda";
+      check(argc==2 || cuda,"expected an optional --cuda backend");
+      viewport::Json selective,all;
+      composed_boundaries(cuda,true,&selective);
+      composed_boundaries(cuda,true,&all,field::TickMode::AllLoaded);
+      check(selective==all,"selective mixed trace differs from all-loaded");
+      std::cout << viewport::Json{{"backend",cuda?"cuda":"cpu"},{"ticks",selective},
+          {"held_tick",2},{"selective_matches_all_loaded",true}}.dump(2) << '\n';
       return 0;
     }
     if (mode=="--shared-fields") {

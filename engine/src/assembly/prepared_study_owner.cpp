@@ -304,6 +304,11 @@ ActiveReport PreparedStudyOwner::report_metadata(const warm::Uuid &authorization
     const auto &key=field.source.field;
     auto &group=mapping.groups.at(field.claim.record);
     group={key.kind,warm::key(key.object),key.level_node,std::string(source_->composed_use_name(key.use))};
+    if (field.source.contact >= 0) {
+      const auto &link = source_->shared_recipe().contacts.at(field.source.contact);
+      group.value = occurrence_text(source_->study(),link.a,report.recipe_version) + " / " +
+                    occurrence_text(source_->study(),link.b,report.recipe_version);
+    }
     if (key.organizer) {
       const auto &occurrence=ProjectionAccess::row(source_->projection_,*key.organizer);
       group.organizer=occurrence_text(source_->study(),occurrence.source,report.recipe_version);

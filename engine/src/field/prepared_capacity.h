@@ -87,7 +87,7 @@ enum class PreparedHierarchyMode {
   ExpressedTree, ScopedNibbleBootstrap, ScopedEndpointBootstrap, ScopedCatalogue,
   CrossLanguageCatalogue, IndependentFields
 };
-enum class PreparedMotion { ForceVelocity, DirectTarget, PhysicalNeighbourTargets };
+enum class PreparedMotion { ForceVelocity, DirectTarget, PhysicalNeighbourTargets, ComposedNeighbourTargets };
 
 // Checked logical limits and current numerical layout arithmetic only. Does
 // not allocate backing, bind kernels, or certify scratch for a future batch.
@@ -105,10 +105,13 @@ class PreparedCapacity {
   PreparedMotion motion() const { return motion_; }
   bool independent_fields() const { return hierarchy_ == PreparedHierarchyMode::IndependentFields; }
   bool direct_targets() const { return motion_ == PreparedMotion::DirectTarget || physical_neighbour_targets(); }
-  bool physical_neighbour_targets() const { return motion_ == PreparedMotion::PhysicalNeighbourTargets; }
+  bool composed_neighbours() const { return motion_ == PreparedMotion::ComposedNeighbourTargets; }
+  bool physical_neighbour_targets() const {
+    return motion_ == PreparedMotion::PhysicalNeighbourTargets || composed_neighbours();
+  }
   bool owned_positions() const { return owned_positions_; }
   bool composed_self_targets() const {
-    return motion_ == PreparedMotion::DirectTarget && profile_.retained_float() &&
+    return (motion_ == PreparedMotion::DirectTarget || composed_neighbours()) && profile_.retained_float() &&
            owned_positions_ && limits_[Budget::CascadeLinks];
   }
   bool scoped_rows() const {

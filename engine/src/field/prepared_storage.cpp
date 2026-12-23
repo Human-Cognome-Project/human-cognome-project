@@ -82,7 +82,8 @@ std::vector<StorageExtent> PreparedStorage::workspace_layout(
   check_axis(Budget::Fields,g,(axis-12)/14);
   if (l[Budget::LiveResponses]) {
     check_axis(Budget::CascadeNodes,l[Budget::CascadeNodes],
-        axis/(10 + validate.physical_neighbour_targets()));
+        axis/(10 + validate.physical_neighbour_targets() + validate.composed_self_targets()));
+    if (validate.composed_neighbours()) check_axis(Budget::Particles,p,axis/3);
     check_axis(Budget::CascadeReferences,l[Budget::CascadeReferences],axis/2);
     check_axis(Budget::LiveResponses,l[Budget::LiveResponses],axis/4);
   }

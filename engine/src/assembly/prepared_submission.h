@@ -53,6 +53,7 @@ struct PreparedStudySubmission {
   // Physical backing for the initial retained exposure. Capacity still bounds
   // the catalogue templates and the logical edit workspace.
   std::optional<PreparedResidentExtent> opening_extent{};
+  field::TickMode tick_mode{field::TickMode::Selective};
 };
 struct PreparedSubmissionResult {
   // Present only after native publication and active-session publication succeed.

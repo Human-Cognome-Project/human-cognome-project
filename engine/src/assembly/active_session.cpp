@@ -241,6 +241,7 @@ PreparedSubmissionResult ActiveSession::submit_prepared_impl(PreparedStudySubmis
   }
   e.layout.node = runtime_->program().add_snode_tree(std::move(root),false);
   e.harness = std::make_unique<field::Harness>(*runtime_,resident,request.path);
+  if (request.tick_mode != field::TickMode::Selective) e.harness->set_tick_mode(request.tick_mode);
   auto prepared = detail::PreparedStudyOwner::prepare(*e.harness,source,session_,b,
       request.resources,request.plan_work,request.metadata_work,request.editable_occurrences,
       request.lod_alternative ? &*request.lod_alternative : nullptr,
