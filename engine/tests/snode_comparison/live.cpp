@@ -5,6 +5,9 @@
 #include "shared_manager.h"
 #include "signal_guard.h"
 #include "live_restart.h"
+#include <fstream>
+#include "letter_projection_fixture.h"
+#include "live_pin.inc"
 #endif
 
 namespace comparison {

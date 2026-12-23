@@ -166,4 +166,6 @@ cancellation, real propagation and one dispatch for 9,799 retirements.
 translation and isolates rounding in motion and edit products.
 [Release validation](RELEASES.md) compares the capacity bitmap with
 sorting a mutable ticket batch.
+[Live Warm exchange](EXCHANGE.md) changes arbitrary declared covers on
+reusable walks and continues from the candidate's own V5 checkpoint.
 Occupancy and production retirement remain open.

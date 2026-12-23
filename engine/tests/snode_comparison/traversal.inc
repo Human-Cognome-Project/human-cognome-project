@@ -255,8 +255,14 @@ void measure(engine::Runtime &r,Layout &l,Meter &meter,SNode &root,bool listed,b
 
 #include "surface.inc"
 #include "composition.inc"
+#include "cover_native.inc"
+#include "cover_study.inc"
 } // namespace
 
+int exchange(int argc,char **argv) {
+  if (argc==4 && std::string(argv[3])=="seed") { seed_live(); return 0; }
+  return cover::drive(argc,argv);
+}
 int traversal(int argc,char **argv) {
   require(argc>=5,"workers traversal cpu/cuda schedule/wide/mixed/million");
   int workers=std::stoi(argv[1]);
