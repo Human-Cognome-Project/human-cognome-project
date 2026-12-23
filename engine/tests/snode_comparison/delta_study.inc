@@ -69,12 +69,50 @@ struct DeltaStudy : StudyOwner {
     if (ok) include(removal,cost);
     return ok;
   }
+  // Validate the complete request before changing either owner. A valid
+  // batch fits the existing edit array (five u64 words per arena slot).
+  bool release_batch(const std::vector<Ticket> &tickets) {
+    require(!a.retained() || a.rebuild(),"release requires edit reconstruction");
+    if (tickets.empty() || tickets.size()>std::size_t(active)) return false;
+    bool valid=true;
+    auto validation=measure([&] {
+      std::vector<bool> seen(capacity);
+      for (auto h:tickets) {
+        if (!current(h) || seen[h.address]) { valid=false; break; }
+        seen[h.address]=true;
+      }
+    });
+    if (!valid) return false;
+    std::vector<Count> batch;
+    auto stage=measure([&] {
+      batch.reserve(5*tickets.size());
+      for (auto h:tickets) batch.insert(batch.end(),{0,Count(h.address),0,0,0});
+    });
+    auto before=events();
+    auto release=measure([&]{mutate(batch);});
+    auto after=events();
+    auto commit=measure([&]{for (auto h:tickets) release_slot(h);});
+    require(after.up-before.up==batch.size()*sizeof(Count) && after.down==before.down &&
+            release.launches==1 && release.sync==1,"batch transfer");
+    for (auto cost:{validation,stage,release,commit}) include(removal,cost);
+    std::cout<<"release rows="<<tickets.size()<<" validate_ms="<<validation.ms
+             <<" stage_ms="<<stage.ms<<" release_ms="<<release.ms<<" commit_ms="<<commit.ms
+             <<" up="<<after.up-before.up<<" down="<<after.down-before.down
+             <<" launch="<<release.launches<<" sync="<<release.sync<<std::endl;
+    return true;
+  }
   Frame observed() {
     Frame frame;
     include(snapshot,measure([&]{frame=capture();}));
     return frame;
   }
   void retire_to(int left) {
+    if (a.corrected) {
+      std::vector<Ticket> tickets;
+      for (int j=active-1;j>=left;--j) tickets.push_back({slots[j].id,j,slots[j].pin});
+      require(release_batch(tickets),"D release");
+      return;
+    }
     removal=measure([&] {
       for (int j=active-1;j>=left;--j)
         require(StudyOwner::retire({slots[j].id,j,slots[j].pin}),"retirement");
@@ -312,11 +350,12 @@ struct DeltaStudy : StudyOwner {
   void apply(const std::string &label) {
     auto start=events();
     double mass_ms=milliseconds([&]{publish_masses();});
-    double compact_ms=milliseconds([&]{directory.refresh(r);});
+    auto compact=measure([&]{directory.refresh(r);});
     auto end=events();
     snapshot={};
     std::cout<<"edit "<<label<<" touched="<<touched.size()<<" scan="<<directory.high
-             <<" mass_ms="<<mass_ms<<" compact_ms="<<compact_ms<<" up="<<end.up-start.up
+             <<" mass_ms="<<mass_ms<<" compact_ms="<<compact.ms
+             <<" compact_launch="<<compact.launches<<" compact_sync="<<compact.sync<<" up="<<end.up-start.up
              <<" down="<<end.down-start.down<<" launches="<<end.launch-start.launch<<" sync="<<end.sync-start.sync<<'\n';
   }
   void trim_report(const Frame &now);
@@ -347,7 +386,11 @@ struct DeltaStudy : StudyOwner {
     auto now=observed();
     auto w=inspect(now,init);
     if (init) boundary(label,w,now);
-    if (label=="trim" && a.retained()) trim_report(now);
+    if (label=="trim" && a.retained()) {
+      if (a.rebuild()) require(w.finished==11 && keys.size()==13 && w.participants==440 &&
+                              w.sources==1710,"mixed reconstruction");
+      trim_report(now);
+    }
     auto counts=verify(old,now,init,!init);
     if (init) for (int k=0;k<int(keys.size());++k) {
       auto it=touched.find(k);
@@ -405,6 +448,7 @@ struct DeltaStudy : StudyOwner {
       auto m=moment(now,1);
       std::cout<<" motion_entries="<<w.entries<<" receiver_entries="<<w.receivers
                <<" key_tests="<<w.key_tests<<" queued="<<w.enqueued<<" contextual="<<w.context_only
+               <<" corrections="<<(!init && a.corrected ? initial_vectors(old,now) : 0)
                <<" held_moments="<<counts.held_moments<<" net_zero="<<counts.net_zero
                <<" moment_error="<<counts.moment_error<<" centre_error="<<counts.centre_error
                <<" F_high="<<m[0]<<" F_low="<<m[3];
@@ -421,6 +465,7 @@ struct DeltaStudy : StudyOwner {
 struct Supply { int count,group; std::vector<int> parts; };
 
 void trim(DeltaStudy &s,Replay &replay,int first);
+void release_checks(DeltaStudy &s,Replay &replay);
 void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::vector<Supply> &input) {
   s.control_isolated=false;
   bool active=shape=="active" || shape=="watch" || shape=="trim";
@@ -575,6 +620,7 @@ void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::
   s.checked(replay,"propagate");
   s.show(0,0);
   s.checked(replay,"response");
+  if (shape=="release") return release_checks(s,replay);
   if (input.empty() && !opposed) {
     auto keep=s.capture();
     require(!s.add(1,1) && s.touched.empty() && !s.directory.dirty,"partial admission");
@@ -599,13 +645,15 @@ void delta_run(DeltaStudy &s,Replay &replay,const std::string &shape,const std::
   }
 }
 #include "edit_study.inc"
+#include "motion_study.inc"
 int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
   require(argc==9 || argc==10,"delta shape lanes budget fields [diagnostic]");
   int lanes=std::stoi(argv[6]),budget=std::stoi(argv[7]),fields=std::stoi(argv[8]);
   require(lanes>=11 && lanes<=budget && budget<INT_MAX/32 && fields>=10 &&
           fields<INT_MAX/32 && 5LL*lanes+20LL*budget+15LL*fields+2<=INT_MAX,"delta size");
   std::string shape=argv[5];
-  bool probe=shape=="batch" || shape=="split" || shape=="direct";
+  bool balanced=shape=="grouped" || shape=="reversed" || shape=="interleaved";
+  bool probe=balanced || shape=="batch" || shape=="split" || shape=="direct";
   bool diagnostic=argc==10;
   require(!diagnostic || (probe && std::string(argv[9])=="diagnostic"),"unexpected diagnostic");
   std::vector<Supply> inputs;
@@ -619,7 +667,7 @@ int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
       inputs.push_back(std::move(supply));
     }
     require(!inputs.empty() || shape=="sparse","missing study");
-  } else require(probe || shape=="pulse" || shape=="carry" || shape=="expiry" || shape=="opposed" || shape=="cycle" || shape=="context","unknown study");
+  } else require(probe || shape=="release" || shape=="pulse" || shape=="carry" || shape=="expiry" || shape=="opposed" || shape=="cycle" || shape=="context","unknown study");
   Replay replay;
   profiling=true;
   for (bool selective:{false,true}) {
@@ -629,23 +677,26 @@ int compare_deltas(engine::InstanceSettings settings,int argc,char **argv) {
     engine::SNodeTreeOwner tree;
     tree.program=&r.program();
     auto root=std::make_unique<SNode>(0,SNodeType::root);
-    bool rebuild=selective && std::string(argv[4])=="rebuild";
+    bool corrected=selective && std::string(argv[4])=="correct";
+    bool rebuild=corrected || (selective && std::string(argv[4])=="rebuild");
     bool retained=rebuild || (selective && std::string(argv[4])=="retain");
     Arena arena(*root,lanes,budget,fields,selective,retained,rebuild);
     arena.loss_probe=probe;
+    arena.corrected=corrected;
     double setup=milliseconds([&] {
       tree.node=tree.program->add_snode_tree(std::move(root),false);
       r.synchronize();
     });
     std::cout<<"delta selective="<<selective<<" cuda="<<r.on_cuda()<<" workers="<<r.cpu_threads()
-             <<" retained="<<retained<<" rebuild="<<rebuild<<" arena="<<tree.node->root()->cell_size_bytes<<" lanes="<<lanes
+             <<" corrected="<<corrected<<" retained="<<retained<<" rebuild="<<rebuild<<" arena="<<tree.node->root()->cell_size_bytes<<" lanes="<<lanes
              <<" budget="<<budget<<" fields="<<fields<<" setup_ms="<<setup<<std::endl;
     DeltaStudy owner(r,arena,lanes,budget,fields);
     engine::SNodeTreeOwner::Drain drain(tree);
     if (probe) {
       require(retained && (!rebuild || !diagnostic),"diagnostics require old arithmetic");
       require(retained && lanes==2048 && budget==2048,"D fixture capacity");
-      survivor(owner,shape,diagnostic);
+      if (balanced) balance(owner,shape);
+      else survivor(owner,shape,diagnostic);
       return 0;
     }
     delta_run(owner,replay,shape,inputs);

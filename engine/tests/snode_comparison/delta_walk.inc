@@ -103,20 +103,28 @@
 
   // The shared add has already rounded by the time finish sees it.
   // Recover its rounding error from the actual atomic predecessor,
-  // independently on each axis. This extra work is edit-only.
+  // independently on each axis. Both edit and motion sums use this
+  // path in the corrected experiment, with disjoint scratch lifetimes.
+  void corrected_add(int field,int axis,V term,bool motion) {
+    auto old=create_atomic_add(create_global_ptr(a.moment[axis],{i(field)}),term);
+    auto sum=plus(old,term);
+    auto b=minus(sum,old);
+    auto error=plus(minus(old,minus(sum,b)),minus(term,b));
+    when(create_cmp_ne(error,get_float32(0)),[&] {
+      create_atomic_add(create_global_ptr(a.edit_error[axis],{i(field)}),error);
+      // Count secondary atomics only on audited ticks. This witness
+      // counts vectors instead on edits. Inspect differences per phase.
+      if (motion) when(create_cmp_eq(arg(4),i(2)),[&] {
+        create_atomic_add(create_global_ptr(a.init_vectors,{i(field)}),i(1));
+      });
+    });
+  }
   void replace_moments() {
     for (auto &credit:moments) when(flag(a.dirty,i(credit.first)),[&] {
       int field=credit.first;
       when(arg(4),[&]{create_atomic_add(create_global_ptr(a.init_vectors,{i(field)}),i(1));});
       for (int axis=0;axis<3;++axis) {
-        auto term=create_local_load(credit.second[axis]);
-        auto old=create_atomic_add(create_global_ptr(a.moment[axis],{i(field)}),term);
-        auto sum=plus(old,term);
-        auto b=minus(sum,old);
-        auto error=plus(minus(old,minus(sum,b)),minus(term,b));
-        when(create_cmp_ne(error,get_float32(0)),[&] {
-          create_atomic_add(create_global_ptr(a.edit_error[axis],{i(field)}),error);
-        });
+        corrected_add(field,axis,create_local_load(credit.second[axis]),false);
       }
     });
   }

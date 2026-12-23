@@ -111,7 +111,7 @@ constexpr int remove_mode=7;
 struct Arena {
   // Motion consumes the current page. Finish releases that page, then
   // changed-field wakes append to the page already seeded by motion.
-  bool loss_probe{};
+  bool loss_probe{},corrected{};
   Triple edit_error{};
   SNode *participants{};
   bool rebuild() const { return participants!=nullptr; }
@@ -306,12 +306,15 @@ struct Writer : IRBuilder {
               // On edits use only the fresh reduction, including its
               // own low word. On ticks retain the compensated history.
               x=create_select(arg(1),get_float32(0),x);
-              low=create_select(arg(1),read(a.edit_error[axis],k),low);
-              when(arg(1),[&]{write(a.edit_error[axis],k,get_float32(0));});
+              low=create_select(arg(1),a.corrected ? get_float32(0) : read(a.edit_error[axis],k),low);
             }
             auto hi=plus(x,sum);
             auto b=minus(hi,x);
-            auto err=plus(minus(x,minus(hi,b)),minus(sum,b));
+            V err=plus(minus(x,minus(hi,b)),minus(sum,b));
+            if (a.rebuild()) {
+              if (a.corrected) err=plus(err,read(a.edit_error[axis],k));
+              when(a.corrected ? i(1) : arg(1),[&]{write(a.edit_error[axis],k,get_float32(0));});
+            }
             auto lo=plus(low,err);
             auto next=plus(hi,lo);
             auto z=minus(next,hi);
@@ -741,7 +744,8 @@ struct Walk : Writer {
         Vec xyz;
         for (int axis=0;axis<3;++axis) {
           xyz[axis]=create_local_load(sum[axis]);
-          create_atomic_add(create_global_ptr(a.moment[axis],{i(field)}),xyz[axis]);
+          if (a.corrected) corrected_add(field,axis,xyz[axis],true);
+          else create_atomic_add(create_global_ptr(a.moment[axis],{i(field)}),xyz[axis]);
         }
         when(create_cmp_eq(arg(4),i(2)),[&] {
           auto buf=create_ndarray_arg_load({0},PrimitiveType::u64,1,0);
@@ -1287,17 +1291,25 @@ struct StudyOwner {
     }
     return true;
   }
-  bool retire(Ticket h) {
-    if (h.address<0 || h.address>=capacity) return false;
+  bool current(Ticket h) const {
+    if (!h.id || h.address<0 || h.address>=capacity) return false;
     auto &old=slots[h.address];
-    if (!h.id || old.pin!=h.pin || old.id!=h.id) return false;
-    int length=defs[h.pin]->recipe.size(),base=old.base;
+    return old.pin==h.pin && old.id==h.id;
+  }
+  bool retire(Ticket h) {
+    if (!current(h)) return false;
     if (a.retained() && !a.rebuild()) {
       // The accepted outgoing pose must still be addressable here.
       defs[h.pin]->call(r,edits,remove_mode,h.address,h.address+1,false);
       r.synchronize();
     }
     mutate({0,Count(h.address),0,0,0});
+    release_slot(h);
+    return true;
+  }
+  void release_slot(Ticket h) {
+    auto &old=slots[h.address];
+    int length=defs[h.pin]->recipe.size(),base=old.base;
     adjust(h.pin,-1);
     directory.changed(h.pin,h.address,-1);
     --active;
@@ -1317,7 +1329,6 @@ struct StudyOwner {
     }
     vacant.emplace(base,length);
     old={};
-    return true;
   }
   void tick(bool init,bool counters,bool pairs=false) {
     require(!directory.dirty,"stale composition membership");
