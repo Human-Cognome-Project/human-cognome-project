@@ -9,7 +9,7 @@ out=${4:?new private directory}
 compare=${5:?compiled frontier_trace.cpp}
 mkdir "$out"
 export HCP_FRONTIER=1
-unset HCP_HOST_HEAP HCP_VERIFY_PATCH HCP_RESPONSE_CASE HCP_NESTED_START
+unset HCP_FIRST_FIT HCP_COMPARE_RANGES HCP_EDIT_HEAP HCP_WIDE_ROWS HCP_HOST_HEAP HCP_VERIFY_PATCH HCP_RESPONSE_CASE HCP_NESTED_START
 {
   echo 'select 7 . 0 0/1 2'
   for ((i=0;i<16;i++)); do echo tick; done
@@ -40,19 +40,29 @@ run_case() {
   grep -q "^completed tick=$1 pins=3 " "$log"
   test ! -e "$out/$side-$name.v5"
 }
+weights=(1 20 21 511 512 255 256 42 43 129 40000)
 for side in stable local; do
   export HCP_PUBLICATION=$side
-  for name in 1 20 21 511 512; do
+  for name in "${weights[@]}"; do
     log=$out/$side-$name.log
     HCP_RESPONSE_CASE=$name HCP_COVER_SLOTS=6 run_case 16 < "$out/weight.in"
     case $name in
+      255) before=892; after=1062 ;;
+      256) before=897; after=1067 ;;
       511|512) before=$((name-80)); after=$name ;;
       *) before=$((21*name)); after=$((25*name)) ;;
     esac
     awk -F= -v a="$before" -v b="$after" '
       /^response9=/ {if ($2 != (++n==1 ? a : b)) bad=1}
       END {exit (bad || n!=19)}' "$log"
-    if [[ $name == 20 || $name == 21 ]]; then
+    case $name in
+      256|43|129|40000) grep -qx 'weight_column=1728' "$log" ;;
+      *) grep -qx 'weight_column=0' "$log" ;;
+    esac
+    if [[ $side == local && $name == 129 ]]; then
+      grep -q '^placement bytes=8 .* donor_max=258$' "$log"
+    fi
+    if [[ $name =~ ^(20|21|42|43|129|40000)$ ]]; then
       "$compare" "$out/$side-1.log" "$log" "$name" > "$out/$side-$name.csv"
     fi
   done
@@ -66,7 +76,7 @@ for side in stable local; do
       reopen)
         expected=8,4,0,0
         for path in 0/0 0/1 1; do grep -qx "saved 21/$path 0,0,0" "$log"; done
-        if [[ $side == local ]]; then grep -qx 'placement bytes=0 capacity=0 restored=3' "$log"; fi ;;
+        if [[ $side == local ]]; then grep -qx 'placement bytes=0 capacity=0 restored=3 donor_max=0' "$log"; fi ;;
     esac
     awk -v expected="$expected" '
       /^placement / && ++n>7 {bytes=bytes sep substr($2,7); sep=","}
@@ -74,7 +84,7 @@ for side in stable local; do
       END {exit !(fits && bytes==expected)}' "$log"
   done
 done
-for name in 1 20 21 511 512 direct staged reopen; do
+for name in "${weights[@]}" direct staged reopen; do
   "$compare" "$out/stable-$name.log" "$out/local-$name.log" > "$out/$name.csv"
 done
 echo "checked $mode $workers"

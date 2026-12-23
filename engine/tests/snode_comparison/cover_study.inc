@@ -200,7 +200,7 @@ struct Plan {
               require(!part.path.empty(),"missing donor");
               part=above(part);
             }
-            donors[part]+=*tool.mass;
+            add_mass(donors[part],*tool.mass);
           }
           for (auto &edge:tool.parents) {
             auto &tools=input.bundle.tools;
@@ -269,11 +269,9 @@ struct Plan {
         if (!this->index || !old) words[index]=value;
       }
     };
-    // The fixture fits an exact 24-bit diagnostic integer. Keep these
-    // guards explicit. This is a transfer layout, not a model limit.
-    auto pack=[](int index,int weight,int tag) {
-      require(index>=0 && index<1024 && weight>0 && weight<256 && tag>=0 && tag<64,"row encoding");
-      return index+(weight<<10)+(tag<<18);
+    auto row_at=[&](int offset,int address,int weight,int tag) {
+      put(rows+offset,pack(address,weight,tag));
+      if (wide) put(weightsBase+offset,weight);
     };
     auto copy=[&](int header,int offset,int capacity) {
       auto length=flat[header+1]-flat[header];
@@ -282,7 +280,7 @@ struct Plan {
       put(header+1,offset+length);
       for (int j=0;j<length;++j) {
         int r=rows+3*(flat[header]+j);
-        put(rows+offset+j,pack(flat.at(r),flat.at(r+1),flat.at(r+2)));
+        row_at(offset+j,flat.at(r),flat.at(r+1),flat.at(r+2));
       }
       return offset+length;
     };
@@ -290,6 +288,7 @@ struct Plan {
     std::map<Count,std::vector<Row>> sends;
     for (auto &f:shape.fields) {
       auto k=ranks.at(f.key);
+      field_mass(f);
       if (stableRows) bank.want(fields+FW*k+First,int(f.sources.size()+f.contextual.size()));
       for (auto &[id,o,w]:f.sources) sends[id.entry].push_back({cell.at(id),int(w),k});
     }
@@ -332,7 +331,7 @@ struct Plan {
         for (std::size_t j=0;j<v.size();++j) {
           auto row=v[j];
           if (j+1==v.size() || v[j+1][2]!=row[2]) row[2]+=F;
-          put(rows+offset,pack(row[0],row[1],row[2]));
+          row_at(offset,row[0],row[1],row[2]);
           ++offset;
         }
         put(ends+lane,offset);
@@ -347,13 +346,13 @@ struct Plan {
         for (int d:{SeedX,SeedY,SeedZ}) put(h+d,flat[h+d]);
       if (!old || !old->parts.count(id.entry) || parts.at(id.entry)!=old->parts.at(id.entry)) {
         for (int d:{Live,Parent}) put(h+d,flat[h+d]);
-        int begin=int(placement.size());
+        int begin=donor_end(placement);
         for (int j=flat[h+DonorBegin];j<flat[h+DonorEnd];++j) {
           int r=rows+3*j;
-          placement.push_back(pack(flat.at(r),flat.at(r+1),0));
+          append_donor(placement,flat.at(r),flat.at(r+1));
         }
-        put(h+DonorBegin,int(placement.size())==begin ? 0 : begin);
-        put(h+DonorEnd,int(placement.size())==begin ? 0 : int(placement.size()));
+        put(h+DonorBegin,donor_end(placement)==begin ? 0 : begin);
+        put(h+DonorEnd,donor_end(placement)==begin ? 0 : donor_end(placement));
       }
       if (!flat[h+Live]) continue;
       copy(h+Begin,reserve(h+Begin,t*readMax,flat[h+End]-flat[h+Begin]),compact ? flat[h+End]-flat[h+Begin] : readMax);
@@ -507,9 +506,19 @@ struct Session {
     }
     audit=false;
   }
-  void publish(Local &edit,EditHeap &probe) {
+  void publish(Local &edit,EditHeap &probe,const Action *action=nullptr) {
     edit.prepare(int(pins.size()));
     probe.finish();
+    if (action && edit.repacked && edit.baseline && std::getenv("HCP_COMPARE_RANGES")) {
+      // Rebuild the same proposal on the same committed ranges. This
+      // packet is never dispatched. Keep its allocation sample separate.
+      EditHeap comparison(true);
+      Local trial(*plan,plan.get());
+      trial.baseline=false;
+      trial.project(*action);
+      trial.prepare(int(pins.size()),true);
+      require(trial.payload==edit.payload && trial.repacked,"different repair input");
+    }
     transport(install,edit.packet,true,int(edit.packet.size()));
     launch(gather,{1,int(tick+edit.generation)});
     if (!edit.selecting() && plan) edit.p.words=std::move(plan->words);
@@ -544,7 +553,7 @@ struct Session {
     EditHeap probe(true);
     Local edit(*plan,plan.get());
     edit.project(action);
-    publish(edit,probe);
+    publish(edit,probe,&action);
   }
   double publish_ms{};
   void edit(Input in,bool selection=false) {
@@ -741,7 +750,7 @@ struct Session {
     }
     auto witness=[&](int j){return frontier ? v.at(j)==tick+plan->generation : v.at(j)!=0;};
     if (check) for (int j=0;j<int(plan->words.size());++j)
-      require(localEdit ? int(composition::bits(v.at(diagnostic+3*F+j)))==plan->words[j]
+      require(frontier ? int(composition::bits(v.at(diagnostic+3*F+j)))==plan->words[j]
                         : v.at(diagnostic+3*F+j)==float(plan->words[j]),"native binding mismatch");
     for (auto &f:shape.fields) {
       auto &p=s.fields[f.key];
@@ -1054,15 +1063,22 @@ void controls(Study &study,const Trace &trace,int workers,bool all) {
 // the modified definitions to Warm or to a checkpoint.
 void weight_case(Input &start,std::string variant) {
   auto &b=start.bundle;
-  const bool uniform=variant=="20" || variant=="21";
-  require(uniform || variant=="511" || variant=="512" || variant=="1","weight case");
+  const bool uniform=variant=="20" || variant=="21" || variant=="42" || variant=="43" || variant=="129" || variant=="40000";
+  const bool boundary=variant=="255" || variant=="256";
+  require(uniform || boundary || variant=="511" || variant=="512" || variant=="1","weight case");
   const std::array<Count,7> a{123,43,40,19,24,83,59},b512{123,43,40,20,23,83,60};
+  const std::array<Count,7> low{255,85,85,42,43,170,127},high{256,86,85,43,43,171,128};
   int matched=0;
   for (auto &t:b.tools) {
-    if (uniform && t.mass) *t.mass*=Count(std::stoi(variant));
+    if (uniform && t.mass) {
+      Count scale=std::stoi(variant);
+      require(*t.mass<=std::numeric_limits<Count>::max()/scale,"fixture scale");
+      *t.mass*=scale;
+    }
     for (unsigned j=0;j<a.size();++j)
       if (t.ref.object==letter_fixture::object(letter_fixture::floor_address(3000+j))) {
         ++matched;
+        if (boundary) t.mass=(variant=="255" ? low : high)[j];
         if (variant=="511" || variant=="512") t.mass=(variant=="511" ? a : b512)[j];
       }
   }
@@ -1114,6 +1130,12 @@ int drive(int argc,char **argv) {
     require(!restore && !nested && !control && slots==6,"weight fixture");
     weight_case(start,weights);
   }
+  wide=frontier && (std::getenv("HCP_WIDE_ROWS") ||
+      std::any_of(start.bundle.tools.begin(),start.bundle.tools.end(),
+                  [](const auto &t){return t.mass && *t.mass>255;}));
+  weightsBase=limit;
+  if (wide) limit+=totals-rows;
+  std::cout<<"weight_column="<<(limit-weightsBase)*sizeof(int)<<'\n';
   Study study;
   study.input=start;
   Trace trace;
@@ -1211,6 +1233,7 @@ int drive(int argc,char **argv) {
         if (frontier) std::cout<<"publish_ms="<<live.publish_ms<<'\n';
       }
       else {
+        bool pressure=op=="select" && nested && std::getenv("HCP_PRESSURE");
         bool selection=op=="select" || op=="invalid" || op=="exhaust";
         if (selection) {
           require(bool(line>>action.entry),"entry");
@@ -1264,11 +1287,11 @@ int drive(int argc,char **argv) {
           require(op=="invalid","unexpected incomplete cover");
           refused=true;
         } catch (const Full &) {
-          require(op=="budget" || op=="exhaust","unexpected capacity refusal");
+          require(op=="budget" || op=="exhaust" || pressure,"unexpected capacity refusal");
           std::cout<<"capacity refused\n";
           refused=true;
         }
-        require(refused==(op=="invalid" || op=="stale" || op=="duplicate" || op=="budget" || op=="exhaust"),"edit outcome");
+        if (!pressure) require(refused==(op=="invalid" || op=="stale" || op=="duplicate" || op=="budget" || op=="exhaust"),"edit outcome");
       }
       if (!advance)
         std::cout<<"request_ms="<<std::chrono::duration<double,std::milli>(Timer::now()-begin).count()

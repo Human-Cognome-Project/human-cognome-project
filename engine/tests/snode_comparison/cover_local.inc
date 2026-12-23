@@ -28,14 +28,23 @@ struct Local {
   static int response(int t) {return F+slots+t;}
   std::vector<int> placement;
   int restored{};
-  static int pack(int t,Count weight,Count tag) {
-    require(t>=0 && t<1024 && weight>0 && weight<256 && tag<64,"packed row");
-    return t+(int(weight)<<10)+(int(tag)<<18);
+  std::map<int,std::vector<int>> weights;
+  void append(int key,int t,Count weight,Count tag) {
+    lists[key].push_back(pack(t,weight,tag));
+    if (wide) weights[key].push_back(int(weight));
   }
-  static int descriptor(RowBank::Range range,const std::vector<Reading> &v) {
+  static int descriptor(RowBank::Range range,const std::vector<Reading> &v,int *first=nullptr) {
     require(range.offset>=0 && range.offset+range.length<=rowMask &&
             v.size()==std::size_t(range.length),"response header");
-    return range.offset+(response_total(v)<<rowBits);
+    int total=response_total(v);
+    // The low part is one-based so even a multiple of 2^19 at
+    // offset zero remains active. Wide rows have eight spare bits.
+    if (wide) {
+      if (first) *first=(*first & ~(255<<10)) | (((total-1)>>lowBits)<<10);
+      total=1+((total-1)&lowMask);
+    }
+    require(total<=INT_MAX>>rowBits,"response header sum");
+    return range.offset+(total<<rowBits);
   }
 
   Local(Plan &plan,const Plan *prior):p(plan),old(prior),generation(prior ? prior->generation+1 : 1) {
@@ -150,7 +159,8 @@ struct Local {
         notify(f,!prev);
       }
       auto &v=lists[k];
-      for (auto &[id,o,w]:f.sources) v.push_back(pack(p.cell.at(id),w,o));
+      field_mass(f);
+      for (auto &[id,o,w]:f.sources) append(k,p.cell.at(id),w,o);
       for (auto &id:f.contextual) v.push_back(p.cell.at(id));
       sources+=int(f.sources.size());
     }
@@ -158,14 +168,13 @@ struct Local {
 
   void disclose(const Id &id,int t) {
     auto &v=placement;
-    int begin=int(v.size());
+    int begin=donor_end(v);
     std::map<Id,Count> credit;
     auto descend=[&](auto &&visit,Id path,const warm::Tool &tool)->void {
       ++walked;
       if (tool.parents.empty()) {
         while (!old->claims.count(path)) path=above(path);
-        require(*tool.mass<=255-credit[path],"packed placement weight");
-        credit[path]+=*tool.mass;
+        add_mass(credit[path],*tool.mass);
       }
       for (auto &edge:tool.parents) {
         auto &tools=*p.index->tools;
@@ -175,8 +184,12 @@ struct Local {
       }
     };
     descend(descend,id,*part(id.entry).shape.branches.at(id));
-    for (auto &[path,mass]:credit) v.push_back(pack(old->cell.at(path),mass,0));
-    donor[t]={begin,int(v.size())};
+    Count sum=0;
+    for (auto &[path,mass]:credit) {
+      add_mass(sum,mass);
+      append_donor(v,old->cell.at(path),mass);
+    }
+    donor[t]={begin,donor_end(v)};
   }
   void relationships() {
     for (auto e:lanes) {
@@ -184,7 +197,7 @@ struct Local {
       auto &out=lists[send(p.lanes.at(e).address)];
       for (auto &f:s.fields) if (ranks.count(f.key)) {
         for (auto &[id,o,w]:f.sources)
-          out.push_back(pack(p.cell.at(id),w,ranks.at(f.key)));
+          append(send(p.lanes.at(e).address),p.cell.at(id),w,ranks.at(f.key));
         if (!f.sources.empty()) out.back()+=F<<18;
       }
       for (auto &record:p.index->records.at(e)) {
@@ -222,8 +235,8 @@ struct Local {
           require(tool.parents.empty() && v.size()==1+tool.member_of.size(),"leaf pattern");
           for (auto &row:v) require(!row.self && !row.contextual && row.weight==*tool.mass,"leaf credit");
         }
-        for (auto &row:v) lists[response(t)].push_back(pack(int(row.field),row.weight,
-            row.self ? composition::self : row.contextual ? composition::context : composition::source));
+        for (auto &row:v) append(response(t),int(row.field),row.weight,
+            row.self ? composition::self : row.contextual ? composition::context : composition::source);
         require(!v.empty() && v.size()<=rowMask,"response interval");
         lists.at(response(t)).front()|=int(v.size())<<lengthShift;
       }
@@ -236,6 +249,7 @@ struct Local {
   }
   std::map<int,int> gaps;
   bool repacked{};
+#include "cover_relocation.inc"
   void release(int begin,int count) {
     if (!count) return;
     auto right=gaps.lower_bound(begin);
@@ -281,6 +295,8 @@ struct Local {
         // Fragmentation. Rebind surviving pointers, copying rows only
         // for ranges which actually moved.
         repacked=true;
+        if (selecting() && !baseline && repair()) return;
+        fullPass=true;
         bank.lists.clear();
         for (auto &[key,r]:p.bank.lists) if (!lists.count(key)) bank.want(key,r.length);
         for (auto &[key,values]:lists) bank.want(key,int(values.size()));
@@ -297,6 +313,7 @@ struct Local {
   }
   void place() {
     allocate();
+    if (selecting() && repacked) movement();
     for (auto &[key,r]:bank.lists) {
       require(r.offset>=0 && r.offset+r.length<=totals-rows,"range outside bank");
       if (!lists.count(key)) {
@@ -304,11 +321,15 @@ struct Local {
         require(repacked,"unexpected relocation");
         auto it=p.words.begin()+rows+p.bank.lists.at(key).offset;
         lists[key].assign(it,it+r.length);
+        if (wide) {
+          auto w=p.words.begin()+weightsBase+p.bank.lists.at(key).offset;
+          weights[key].assign(w,w+r.length);
+        }
       }
       auto &v=lists.at(key);
       require(int(v.size())==r.length,"list exceeds range");
       int end=r.offset;
-      for (int value:v) put(rows+end++,value);
+      end+=r.length;
       if (key<F) {
         int h=fields+FW*key;
         auto &name=names.at(key);
@@ -326,7 +347,14 @@ struct Local {
         auto e=p.occupants.at(t/width);
         auto &id=p.index->records.at(e).at(t%width).id;
         auto &rr=reads.count(id) ? reads.at(id) : p.shape.reads.at(id);
-        headers.insert(headers.end(),{t,descriptor(r,rr)});
+        headers.insert(headers.end(),{t,descriptor(r,rr,&v.front())});
+      }
+      int pos=r.offset;
+      for (int value:v) put(rows+pos++,value);
+      if (wide) {
+        pos=r.offset;
+        // A context-only tail has no weight and is never gathered.
+        for (int weight:weights[key]) put(weightsBase+pos++,weight);
       }
     }
     if (!selecting() && old) for (auto &[id,claim]:old->claims)
@@ -376,17 +404,26 @@ struct Local {
     for (auto [k,x]:writes) packet.insert(packet.end(),{k,x});
   }
 
-  void prepare(int pins) {
+  int largest_credit() const {
+    int largest=0;
+    for (int j=0;j<donor_end(placement);++j)
+      largest=std::max(largest,wide ? placement[2*j+1] : (placement[j]>>10)&255);
+    return largest;
+  }
+  void prepare(int pins,bool shadow=false) {
     merge=milliseconds([&]{affected();});
     ledger=milliseconds([&]{relationships();});
     patch=milliseconds([&]{encode(pins);});
-    std::cout<<"placement bytes="<<placement.size()*sizeof(int)
-             <<" capacity="<<placement.capacity()*sizeof(int)<<" restored="<<restored<<'\n';
-    std::cout<<"local copy="<<copy<<" validation="<<validation<<" projection="<<projection
+    if (!shadow) std::cout<<"placement bytes="<<placement.size()*sizeof(int)
+             <<" capacity="<<placement.capacity()*sizeof(int)<<" restored="<<restored<<" donor_max="<<largest_credit()<<'\n';
+    std::cout<<(shadow ? "shadow" : "local")<<" copy="<<copy<<" validation="<<validation<<" projection="<<projection
              <<" merge="<<merge<<" ledger="<<ledger<<" patch="<<patch<<" keys="<<scanned
              <<" pieces="<<pieces<<" fields="<<updates.size()<<" closed="<<closed.size()
              <<" sources="<<sources<<" lanes="<<lanes.size()<<" paths="<<visited
              <<" receivers="<<reads.size()<<" donors="<<walked<<" lists="<<bank.lists.size()
+             <<" fixed="<<fixed<<" nodes="<<nodes<<" released="<<released<<" full_pass="<<fullPass
+             <<" relocated="<<relocated<<" moved="<<moved<<" displaced="<<displaced
+             <<" untouched="<<untouched<<" rewritten="<<rewritten
              <<" repacked="<<repacked<<" holes="<<gaps.size()<<" payload="<<payload<<" compared="<<compared<<" written="<<writes.size()
              <<" headers="<<headers.size()/2<<" wake="<<packet[3]<<" replaced="<<changed.size()
              <<" bytes="<<packet.size()*sizeof(int)<<" packet_capacity="<<packet.capacity()*sizeof(int)<<'\n';
@@ -435,6 +472,11 @@ struct Local {
       p.bank.lists.merge(bank.lists);
     }
     for (auto [j,x]:writes) p.words.at(j)=x;
+    if (std::getenv("HCP_LAYOUT_TRACE")) {
+      std::cout<<"ranges";
+      for (auto &[k,r]:p.bank.lists) std::cout<<" "<<k<<"/"<<r.offset<<"/"<<r.length;
+      std::cout<<'\n';
+    }
     std::cout<<"resident bodies="<<p.claims.size()<<" paths="<<p.cell.size()
              <<" fields="<<p.ranks.size()<<" book="<<p.words.size()*sizeof(int)<<'\n';
   }
