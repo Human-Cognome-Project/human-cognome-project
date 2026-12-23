@@ -9,7 +9,7 @@ mode=${3:?bulk or cuda}
 out=${4:?new private directory}
 mkdir "$out"
 export HCP_FRONTIER=1 HCP_NESTED_START=1
-unset HCP_HOST_HEAP HCP_VERIFY_PATCH
+unset HCP_RESPONSE_CASE HCP_EDIT_HEAP HCP_HOST_HEAP HCP_VERIFY_PATCH
 cat > "$out/expansion.in" <<'END'
 select 7 . 0 0/0 0/1 1 2
 select 9 . 0 0/0 0/1 1 2
@@ -46,16 +46,18 @@ for side in stable local; do
       < "$out/$name.in" > "$file.log"
     grep -q '^completed tick=1 pins=3 ' "$file.log"
     case $name in
-      expansion) grep -q ' payload=288 ' "$file.log" ;;
+      expansion) grep -q ' payload=283 ' "$file.log" ;;
       context)
-        grep -q ' payload=224 ' "$file.log"
+        grep -q ' payload=219 ' "$file.log"
         awk '/^state /{context=0; sources=0}
              /^point membership.*mT /{sources=NF-4}
              /^audit .*mT:context:/{context++}
              END {exit !(context==5 && sources==20)}' "$file.log" ;;
       exhaustion)
         grep -q '^capacity refused' "$file.log"
-        grep -q '^request select 21 . 2$' "$file.log" ;;
+        if [[ $side == local ]]; then grep -q '^needed=475 available=464$' "$file.log"; fi
+        grep -q '^request select 21 . 2$' "$file.log"
+        grep -q ' payload=445 ' "$file.log" ;;
     esac
   done
 done

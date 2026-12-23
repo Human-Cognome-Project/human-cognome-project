@@ -6,9 +6,20 @@ int slots=6,N=slots*width;
 bool frontier=false,sharedHost=false,compact=false,parallelFinish=false,verifyPatch=false;
 int starts,queueAudit;
 bool stableRows=false,localEdit=false;
-// Live response interval and divisor share the existing participation
-// word. Both endpoints address the bounded bank (at most 1408 rows).
-constexpr int rowBits=11,rowMask=(1<<rowBits)-1;
+// Participation holds first row and total. A nonempty response list
+// stores its length above the two role bits of its first row.
+constexpr int rowBits=11,rowMask=(1<<rowBits)-1,lengthShift=20;
+static_assert(rowMask<=INT_MAX>>lengthShift && rowMask*255<=INT_MAX>>rowBits);
+int response_total(const std::vector<Reading> &reads) {
+  require(!reads.empty() && reads.size()<=rowMask,"response interval");
+  Count total=0;
+  for (auto &r:reads) {
+    require(r.weight>0 && r.weight<=255,"individual response weight");
+    total+=r.weight;
+  }
+  // At most 2047 terms of at most 255. Exact in both i32 and FP32.
+  return int(total);
+}
 
 constexpr int readMax=16,sendMax=64;
 enum BodyWord { Live,Parent,Ancestor,Begin,End,Wake,SeedX,SeedY,SeedZ,DonorBegin,DonorEnd,BW };
@@ -43,6 +54,7 @@ void configure() {
   fieldBase=sendBase+slots*sendMax;
   // A single bounded row bank replaces the per-record worst cases.
   totals=rows+(compact ? 384+8*slots : fieldBase+F*(slots+16));
+  require(!compact || totals-rows<=rowMask,"packed bank address");
   receivers=totals+(localEdit ? 0 : N);
   ends=receivers+F;
   members=ends+slots;
@@ -87,10 +99,11 @@ struct EmitCover:composition::Writer {
     return v;
   }
   void add(AllocaStmt *dst,V x) { create_local_store(dst,plus(create_local_load(dst),x)); }
-  template<typename Function> void each(V first,V end,Function visit) {
+  template<typename Function> void each(V first,V end,Function visit,ArgLoadStmt *packetData=nullptr,V base=nullptr) {
     loop(first,end,[&](V j){
       if (frontier) {
-        auto row=word(j,rows);
+        auto row=packetData ? create_global_load(create_external_ptr(packetData,{plus(base,j)}))
+                            : word(j,rows);
         visit(create_and(row,i(1023)),f(create_and(create_shr(row,i(10)),i(255))),create_shr(row,i(18)));
       } else {
         auto row=at(j,3,rows);
@@ -99,10 +112,10 @@ struct EmitCover:composition::Writer {
     });
   }
 
-  void install_lane(V lane) {
-    install_geometry(lane,i(width),[&](V t,int d){return body(t,d);});
+  void install_lane(V lane,ArgLoadStmt *data=nullptr,V placement=nullptr) {
+    install_geometry(lane,i(width),[&](V t,int d){return body(t,d);},data,placement);
   }
-  template<class Load> void install_geometry(V lane,V count,Load get) {
+  template<class Load> void install_geometry(V lane,V count,Load get,ArgLoadStmt *data,V placement) {
     auto first=mul(lane,i(width)),end=plus(first,count);
     write(a.pin,lane,word(mul(lane,i(2))));
     auto fresh=word(mul(lane,i(2)),1);
@@ -114,7 +127,7 @@ struct EmitCover:composition::Writer {
       each(get(t,DonorBegin),get(t,DonorEnd),[&](V j,V w,V) {
         add(mass,w);
         for (int d=0;d<3;++d) add(sum[d],mul(w,read(a.x[d],j)));
-      });
+      },data,placement);
       auto old=both(create_cmp_eq(fresh,i(0)),flag(a.reduce,t));
       auto live=get(t,Live);
       auto p=get(t,Parent);
@@ -320,7 +333,8 @@ struct EmitCover:composition::Writer {
         for (int d=0;d<3;++d) put(at(k,3,diagnostic+d),read(a.change[d],k));
       });
       loop(i(0),arg(1),[&](V j) {
-        put(plus(i(diagnostic+3*F),j),f(word(j)));
+        auto value=word(j);
+        put(plus(i(diagnostic+3*F),j),localEdit ? create_bit_cast(value,PrimitiveType::f32) : f(value));
       });
       if (frontier) {
         int offset=diagnostic+3*F+limit;

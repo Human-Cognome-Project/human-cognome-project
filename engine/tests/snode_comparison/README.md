@@ -174,4 +174,6 @@ edits and pending motion with retained shared moments.
 ranges and the barrier between field completion and pose commit.
 [Local exposure edits](LOCAL.md) checks packed capacity, removes the body
 header table and measures affected relationships.
+[Response weights and placement](PLACEMENT.md) tests combined shares,
+temporary donor data and reopening at the live row limit.
 Occupancy and production retirement remain open.

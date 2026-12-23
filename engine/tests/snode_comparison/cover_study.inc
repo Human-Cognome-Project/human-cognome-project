@@ -57,6 +57,16 @@ struct Plan {
   RowBank bank;
   std::map<int,int> gaps;
   int usedRows{};
+  // Only validity is derivable from successful transitions. The offset
+  // (including a saved zero) stays on the device.
+  std::vector<std::uint8_t> folded;
+  static_assert(width<=8);
+  bool saved(int t) const {return folded.at(t/width)&(1u<<(t%width));}
+  void remember(int t,bool returning,bool active) {
+    auto mask=1u<<(t%width);
+    if (active) folded.at(t/width)&=~mask;
+    else if (returning && t%width) folded.at(t/width)|=mask;
+  }
   using Group=std::map<Count,const comparison::Field *>;
   std::map<std::string,Group> suppliers;
   std::map<int,std::string> names;
@@ -92,12 +102,15 @@ struct Plan {
       index(optimize ? (selection ? old->index : catalog(old)) : nullptr),
       shape(frontier ? combine(input,parts,old ? &old->parts : nullptr,index.get(),work)
                                            : Shape(input)),words(localEdit ? limit : rows),generation(old ? old->generation+1 : 1) {
+    folded.resize(slots);
     auto begin=Timer::now();
     if (!localEdit) for (int t=0;t<N;++t) words[bodies+BW*t+Parent]=N;
     std::set<int> used;
     for (auto e:shape.entries) if (old && old->lanes.count(e)) {
       lanes.emplace(e,old->lanes.at(e));
-      used.insert(lanes.at(e).address);
+      int lane=lanes.at(e).address;
+      folded[lane]=old->folded[lane];
+      used.insert(lane);
     }
     for (auto e:shape.entries) if (!lanes.count(e))
       lanes.emplace(e,Ticket{generation,free_slot(used,slots),-1});
@@ -172,12 +185,13 @@ struct Plan {
         p=above(p);
         if (shape.masses.count(p) && words[b+Ancestor]==N) words[b+Ancestor]=cell.at(p);
       }
+      if (old) remember(t,old->claims.count(id),shape.masses.count(id));
       // First disclosure in the single-level fixture. Credit each
       // terminal parcel to its finest old representative. Saved edges
       // take precedence on the device, even when their value is zero.
       if (old && old->lanes.count(id.entry) && !old->claims.count(id) &&
           (id.path.empty() || shape.masses.count(id)) &&
-          (!index || parts.at(id.entry)!=old->parts.at(id.entry))) {
+          (!index || parts.at(id.entry)!=old->parts.at(id.entry)) && !old->saved(t)) {
         std::map<Id,Count> donors;
         auto visit=[&](auto &&walk,Id part,const warm::Tool &tool)->void {
           ++work.donors;
@@ -247,7 +261,7 @@ struct Plan {
       if (cursor>totals-rows) throw Full{};
       return cursor-count;
     };
-    std::vector<int> edits,geometry,changed,wakes;
+    std::vector<int> edits,geometry,changed,wakes,placement;
     auto put=[&](int index,int value) {
       ++work.written;
       if (prior.at(index)!=value) {
@@ -284,7 +298,6 @@ struct Plan {
       for (auto &[id,t]:cell) {
         int h=bodies+BW*t;
         bank.want(h+Begin,flat[h+End]-flat[h+Begin]);
-        bank.want(h+DonorBegin,flat[h+DonorEnd]-flat[h+DonorBegin]);
       }
       if (!bank.place(old ? &old->bank : nullptr,totals-rows)) std::cout<<"repacked\n";
     }
@@ -334,13 +347,17 @@ struct Plan {
         for (int d:{SeedX,SeedY,SeedZ}) put(h+d,flat[h+d]);
       if (!old || !old->parts.count(id.entry) || parts.at(id.entry)!=old->parts.at(id.entry)) {
         for (int d:{Live,Parent}) put(h+d,flat[h+d]);
-        copy(h+DonorBegin,reserve(h+DonorBegin,N*readMax+t*width,flat[h+DonorEnd]-flat[h+DonorBegin]),compact ? flat[h+DonorEnd]-flat[h+DonorBegin] : width);
+        int begin=int(placement.size());
+        for (int j=flat[h+DonorBegin];j<flat[h+DonorEnd];++j) {
+          int r=rows+3*j;
+          placement.push_back(pack(flat.at(r),flat.at(r+1),0));
+        }
+        put(h+DonorBegin,int(placement.size())==begin ? 0 : begin);
+        put(h+DonorEnd,int(placement.size())==begin ? 0 : int(placement.size()));
       }
       if (!flat[h+Live]) continue;
       copy(h+Begin,reserve(h+Begin,t*readMax,flat[h+End]-flat[h+Begin]),compact ? flat[h+End]-flat[h+Begin] : readMax);
-      int divisor=0;
-      for (auto &r:shape.reads.at(id)) divisor+=int(r.weight);
-      require(divisor>0,"response total");
+      int divisor=response_total(shape.reads.at(id));
       if (parts.at(id.entry)->shape.branches.size()==1 &&
           parts.at(id.entry)->own.bundle.structural_occurrences.size()==1) {
         auto *tool=shape.branches.at(id);
@@ -368,7 +385,10 @@ struct Plan {
     result.insert(result.end(),geometry.begin(),geometry.end());
     result.insert(result.end(),changed.begin(),changed.end());
     result.insert(result.end(),wakes.begin(),wakes.end());
+    result.insert(result.end(),placement.begin(),placement.end());
     result.insert(result.end(),edits.begin(),edits.end());
+    std::cout<<"placement bytes="<<placement.size()*sizeof(int)
+             <<" capacity="<<placement.capacity()*sizeof(int)<<'\n';
     std::cout<<"patch reprojected="<<work.projected<<" geometry="<<geometry.size()
              <<" replaced="<<changed.size()<<" changed_words="<<edits.size()/2
              <<" wake_rows="<<wakes.size()<<" participants="<<participant<<" sends=";
@@ -388,6 +408,26 @@ struct Definition {
   Code walk;
   int live{},proposed{};
 };
+// Optional allocation replay. Observe only host construction before
+// dispatch. Unwind the scope even if the proposed cover is rejected.
+struct EditHeap {
+  bool measuring{};
+  explicit EditHeap(bool enabled) {
+    measuring=enabled && std::getenv("HCP_EDIT_HEAP");
+    if (measuring) {
+      require(!std::getenv("HCP_HOST_HEAP") && !audit,"one heap probe at a time");
+      audit=true;
+      allocations(true,"proposal");
+    }
+  }
+  void finish() {
+    if (!measuring) return;
+    allocations(false,"proposal");
+    audit=measuring=false;
+  }
+  ~EditHeap() { finish(); }
+};
+
 struct Session {
   engine::Runtime &r;
   Cells &c;
@@ -458,6 +498,7 @@ struct Session {
       allocations(true,label);
       auto prior=std::make_unique<Plan>(seed,nullptr);
       bind(*prior,nullptr);
+      prior->folded=plan->folded;
       if (pair) {
         auto next=std::make_unique<Plan>(proposed,prior.get(),true);
         auto delta=bind(*next,prior.get());
@@ -466,8 +507,9 @@ struct Session {
     }
     audit=false;
   }
-  void publish(Local &edit) {
+  void publish(Local &edit,EditHeap &probe) {
     edit.prepare(int(pins.size()));
+    probe.finish();
     transport(install,edit.packet,true,int(edit.packet.size()));
     launch(gather,{1,int(tick+edit.generation)});
     if (!edit.selecting() && plan) edit.p.words=std::move(plan->words);
@@ -486,6 +528,7 @@ struct Session {
         Local admission(*state,nullptr);
         admission.prepare(int(pins.size()));
         admission.commit();
+        state->folded=plan->folded;
       }
       if (pair) {
         Local proposal(*state,state.get());
@@ -498,12 +541,14 @@ struct Session {
   }
   void expose(const Action &action) {
     if (std::getenv("HCP_HOST_HEAP") && action.label=="select") local_heap(action);
+    EditHeap probe(true);
     Local edit(*plan,plan.get());
     edit.project(action);
-    publish(edit);
+    publish(edit,probe);
   }
   double publish_ms{};
   void edit(Input in,bool selection=false) {
+    EditHeap probe(frontier && selection);
     std::unique_ptr<Plan> next;
     auto validation=milliseconds([&]{warm::validate(in.bundle);});
     if (selection && std::getenv("HCP_HOST_HEAP")) heap_probe(in);
@@ -551,7 +596,7 @@ struct Session {
     require(events().compile-calls.compile==pins.size()-initial,"walk compile count");
     if (localEdit) {
       Local edit(*next,plan.get());
-      publish(edit);
+      publish(edit,probe);
     } else if (frontier) {
       std::vector<int> delta;
       auto flat=next->words.capacity()*sizeof(int);
@@ -573,6 +618,7 @@ struct Session {
                <<" scratch_words="<<w.scratch<<" bank="<<totals-rows
              <<" flat_capacity="<<flat<<" packet_capacity="<<delta.capacity()*sizeof(int)<<'\n';
       std::cout<<"transfer bytes="<<delta.size()*sizeof(int)<<" patch_ms="<<patch_ms<<'\n';
+      probe.finish();
       transport(install,delta,true,int(delta.size()));
       launch(gather,{1,int(tick+next->generation)});
       if (next->index && plan) {
@@ -695,7 +741,8 @@ struct Session {
     }
     auto witness=[&](int j){return frontier ? v.at(j)==tick+plan->generation : v.at(j)!=0;};
     if (check) for (int j=0;j<int(plan->words.size());++j)
-      require(v.at(diagnostic+3*F+j)==float(plan->words[j]),"native binding mismatch");
+      require(localEdit ? int(composition::bits(v.at(diagnostic+3*F+j)))==plan->words[j]
+                        : v.at(diagnostic+3*F+j)==float(plan->words[j]),"native binding mismatch");
     for (auto &f:shape.fields) {
       auto &p=s.fields[f.key];
       auto k=plan->ranks.at(f.key);
@@ -708,6 +755,7 @@ struct Session {
     for (auto &[id,t]:plan->cell) {
       int j=ordinary+14*t;
       if (check) {
+        require(bool(v.at(j+11))==plan->saved(t),"saved edge validity");
         if (v.at(j+11)) s.saved.emplace(id,xyz(j+6));
         if (!localEdit) require(v.at(j+12)==shape.masses.count(id),"native participation");
       }
@@ -1002,6 +1050,32 @@ void controls(Study &study,const Trace &trace,int workers,bool all) {
   compare_control(reference(study.input,{workers,all,{}},&study),"prepared");
 }
 
+// Apply only to a detached copy of the acquired fixture. Never write
+// the modified definitions to Warm or to a checkpoint.
+void weight_case(Input &start,std::string variant) {
+  auto &b=start.bundle;
+  const bool uniform=variant=="20" || variant=="21";
+  require(uniform || variant=="511" || variant=="512" || variant=="1","weight case");
+  const std::array<Count,7> a{123,43,40,19,24,83,59},b512{123,43,40,20,23,83,60};
+  int matched=0;
+  for (auto &t:b.tools) {
+    if (uniform && t.mass) *t.mass*=Count(std::stoi(variant));
+    for (unsigned j=0;j<a.size();++j)
+      if (t.ref.object==letter_fixture::object(letter_fixture::floor_address(3000+j))) {
+        ++matched;
+        if (variant=="511" || variant=="512") t.mass=(variant=="511" ? a : b512)[j];
+      }
+  }
+  require(matched==7,"weight fixture pins");
+  for (auto &t:b.tools) for (auto &edge:t.parents) {
+    auto target=std::find_if(b.tools.begin(),b.tools.end(),[&](auto &q){return q.ref==edge.target;});
+    require(target!=b.tools.end() && target->mass,"weight target");
+    edge.contribution=*target->mass;
+    if (edge.stored_mass) edge.stored_mass=target->mass;
+  }
+  warm::validate(b);
+}
+
 int drive(int argc,char **argv) {
   require(argc==8,"workers exchange bulk/direct/cuda selective/all save/restore path full/thin/control");
   int workers=std::stoi(argv[1]);
@@ -1034,6 +1108,11 @@ int drive(int argc,char **argv) {
       start.bundle.selections.push_back({e,warm::Exposure::Aggregate,{}});
       start.pose[{e,{}}]={float(e),0,0};
     }
+  }
+  auto weights=std::getenv("HCP_RESPONSE_CASE");
+  if (weights) {
+    require(!restore && !nested && !control && slots==6,"weight fixture");
+    weight_case(start,weights);
   }
   Study study;
   study.input=start;
@@ -1073,7 +1152,10 @@ int drive(int argc,char **argv) {
       require(std::equal(data.begin(),data.end(),diagnostics.begin()),"read-only observation");
       auto state=live.capture(diagnostics,true);
       if (!last.empty()) {
-        if (refused || final) require(last==diagnostics,"refusal or observation wrote state");
+        if (refused || final)
+          require(last.size()==diagnostics.size() &&
+                  std::memcmp(last.data(),diagnostics.data(),last.size()*sizeof(float))==0,
+                  "refusal or observation wrote state");
         else if (advance) {
           check_tick(previous,state,all);
           if (frontier) live.report_work(previous,state,diagnostics);
@@ -1086,6 +1168,7 @@ int drive(int argc,char **argv) {
           for (auto &row:b.rows) if (row.self) require(row.offset==XYZ{},"initial impulse");
         }
       }
+      if (weights) std::cout<<"response9="<<state.bodies.at({9,{}}).divisor<<'\n';
       if (live.tick) {
         auto &isolated=state.bodies.at({13,{}});
         require(!isolated.pending && (!advance || isolated.evaluated==(live.tick==1 || all)),"unrelated wake");
@@ -1195,7 +1278,7 @@ int drive(int argc,char **argv) {
     }
     snapshot(false,false,true);
     require(live.plan->lanes.size()==start.bundle.selections.size(),"remove transient entries before save");
-    if (!restore && !nested) measure_phase("save",[&]{save_live(live.plan->input,pin.bundle,previous,path);});
+    if (!restore && !nested && !weights) measure_phase("save",[&]{save_live(live.plan->input,pin.bundle,previous,path);});
     std::cout<<"completed tick="<<live.tick<<" pins="<<live.pins.size()
              <<" cell="<<tree.node->root()->cell_size_bytes<<std::endl;
     sample(r,"end");
