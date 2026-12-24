@@ -8,7 +8,7 @@
 #include <sstream>
 namespace comparison::cost {
 void seed_live();
-Input acquire_live(bool late,std::shared_ptr<void> &guard);
+Input acquire_live(Publication,std::shared_ptr<void> &guard);
 Input restore_live(const Input &,const std::string &);
 void save_live(const Input &,const warm::Bundle &,const State &,const std::string &);
 }

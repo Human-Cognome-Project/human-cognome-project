@@ -1010,11 +1010,19 @@ void select(Input &in,Count entry,const Paths &paths) {
 }
 
 // The second acquired recipe supplies a new root definition. These
-// transient occurrences leave before saving the original recipe.
+// occurrences need an exact assembled publication to survive a save.
 void admit(Input &in,const Input &late,Count e,bool related=false) {
   auto &b=in.bundle;
   require(e>=17 && b.owner==late.bundle.owner,"late entry");
-  auto &t=late.bundle.tools.at(0);
+  auto &source=late.bundle;
+  auto leaf=std::find_if(source.tools.begin(),source.tools.end(),[&](auto &tool){
+    return tool.ref.object==source.structural_occurrences.at(0).definition;
+  });
+  require(leaf!=source.tools.end(),"missing late root");
+  auto &t=*leaf;
+  for (auto &group:t.member_of)
+    require(std::any_of(b.tools.begin(),b.tools.end(),[&](auto &x){return x.ref==group;}),
+            "secondary membership revision");
   if (std::none_of(b.tools.begin(),b.tools.end(),[&](auto &x){return x.ref==t.ref;})) {
     b.tools.push_back(t);
     b.geometry.push_back(late.bundle.geometry.at(0));
@@ -1125,22 +1133,28 @@ void weight_case(Input &start,std::string variant) {
 }
 
 #include "cover_range_audit.inc"
+#include "shared_field.inc"
 int drive(int argc,char **argv) {
-  require(argc==8,"workers exchange bulk/direct/cuda selective/all save/restore path full/thin/control");
+  require(argc==8 || argc==9,"workers exchange backend policy save/restore/joined path schedule [next V5]");
   int workers=std::stoi(argv[1]);
   std::string mode=argv[3],policy=argv[4],phase=argv[5],path=argv[6],schedule=argv[7];
   cuda=mode=="cuda";
   direct=mode=="direct";
-  bool all=policy=="all",restore=phase=="restore",thin=schedule=="thin",control=schedule=="control";
+  bool shared=std::getenv("HCP_SHARED_FIELD"),joined=phase=="joined";
+  bool all=policy=="all",restore=phase=="restore" || joined,thin=schedule=="thin",control=schedule=="control";
   require((workers==1 || workers==2) && (direct || cuda || mode=="bulk") &&
           (all || policy=="selective") && (restore || phase=="save") &&
           (thin || control || schedule=="full"),"exchange arguments");
+  require((!joined && argc==8) || (shared && restore && schedule=="full" &&
+          (argc==8 || path!=argv[8])),"shared restart arguments");
   std::cout<<std::setprecision(9)<<"exchange "<<mode<<" workers="<<workers<<" "<<policy<<" "<<phase<<'\n';
   std::shared_ptr<void> lease,late_lease;
   configure();
   std::cout<<"frontier="<<frontier<<" slots="<<slots<<'\n';
   Input pin,start;
-  measure_phase("acquire",[&]{pin=acquire_live(false,lease);});
+  require(!shared || (frontier && schedule=="full" && !std::getenv("HCP_NESTED_START") &&
+          !std::getenv("HCP_RESPONSE_CASE")),"shared fixture mode");
+  measure_phase("acquire",[&]{pin=acquire_live(joined ? Publication::Joined : Publication::Base,lease);});
   if (restore) measure_phase("restore",[&]{start=restore_live(pin,path);});
   else start=pin;
   // Native admission fixture. The extra nested entries are part of the
@@ -1209,6 +1223,7 @@ int drive(int argc,char **argv) {
       measure_phase("audit",[&]{diagnostics=live.read(true);});
       require(std::equal(data.begin(),data.end(),diagnostics.begin()),"read-only observation");
       auto state=live.capture(diagnostics,true);
+      if (shared) check_shared(live.plan->input.bundle,state);
       if (localEdit && std::getenv("HCP_RANGE_AUDIT")) auditRanges.observe(*live.plan,diagnostics);
       if (!last.empty()) {
         if (refused || final)
@@ -1291,7 +1306,7 @@ int drive(int argc,char **argv) {
         } else {
           require(!control,"roster outside paired control");
           if (op=="add" || op=="related" || op=="mix" || op=="budget") {
-            if (!late) measure_phase("late",[&]{late=acquire_live(true,late_lease);});
+            if (!late) measure_phase("late",[&]{late=acquire_live(Publication::Late,late_lease);});
             for (Count e;line>>e;) admit(candidate,*late,e,op=="related" || (op=="mix" && e%2));
           } else if (op=="drop" || op=="stale" || op=="duplicate") {
             std::vector<Ticket> batch;
@@ -1363,8 +1378,17 @@ int drive(int argc,char **argv) {
       if (restart) break;
     }
     snapshot(false,false,true);
-    require(live.plan->lanes.size()==start.bundle.selections.size(),"remove transient entries before save");
-    if (!restore && !nested && !weights) measure_phase("save",[&]{save_live(live.plan->input,pin.bundle,previous,path);});
+    if (!shared)
+      require(live.plan->lanes.size()==start.bundle.selections.size(),"remove transient entries before save");
+    if ((!restore || argc==9) && !nested && !weights) {
+      bool active=live.plan->lanes.count(17);
+      std::shared_ptr<void> guard;
+      Input other;
+      if (shared && active!=joined)
+        measure_phase("catalogue",[&]{other=acquire_live(active ? Publication::Joined : Publication::Base,guard);});
+      auto &recipe=shared && active!=joined ? other.bundle : pin.bundle;
+      measure_phase("save",[&]{save_live(live.plan->input,recipe,previous,restore ? argv[8] : path);});
+    }
     std::cout<<"completed tick="<<live.tick<<" pins="<<live.pins.size()
              <<" cell="<<tree.node->root()->cell_size_bytes<<std::endl;
     sample(r,"end");

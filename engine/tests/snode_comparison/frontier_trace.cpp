@@ -30,6 +30,7 @@ struct Frame {
   int tick{},evaluated{},pending{};
   std::map<std::string,Point> poses,centres;
   std::vector<std::string> ledger;
+  std::vector<std::string> members;
   double fresh{};
   bool next(std::ifstream &in,int scale=1,bool retry=false) {
     // Normalize only the exact integer ledger. Fresh centres below
@@ -81,7 +82,10 @@ struct Frame {
         while (row>>part) {
           auto at=part.rfind('x')+1;
           ledger.push_back(part.substr(0,at)+units(part.substr(at)));
-          auto &x=poses.at(part.substr(0,part.find(':')));
+          auto id=part.substr(0,part.find(':'));
+          if (key.find("membership/")==0 && key.substr(key.size()-3)==".mU")
+            members.push_back(id);
+          auto &x=poses.at(id);
           int w=std::stoi(part.substr(part.rfind('x')+1));
           n+=w;
           for (int d=0;d<3;++d) sum[d]+=x[d]*w;
@@ -103,9 +107,11 @@ double length(const Point &x,const Point &y) {
 }
 
 int main(int argc,char **argv) try {
-  if (argc!=3 && argc!=4) throw std::runtime_error("control candidate [candidate mass scale or retry]");
-  bool retry=argc==4 && std::string(argv[3])=="retry";
-  int scale=argc==4 && !retry ? std::stoi(argv[3]) : 1;
+  if (argc!=3 && argc!=4) throw std::runtime_error("control candidate [scale|retry|boundary|shared]");
+  std::string mode=argc==4 ? argv[3] : "1";
+  bool boundary=mode=="boundary",shared=mode=="shared",retry=mode=="retry";
+  bool relative=retry || shared || boundary;
+  int scale=relative ? 1 : std::stoi(mode);
   if (scale<1) throw std::runtime_error("positive mass scale required");
   std::ifstream control(argv[1]),candidate(argv[2]);
   int frames=0,first_centre=-1,first_pose=-1,at=-1,ev_a=0,ev_b=0,wake_a=0,wake_b=0,last=-1;
@@ -117,11 +123,26 @@ int main(int argc,char **argv) try {
     if (!*in) throw std::runtime_error("missing late addition");
   }
   int start=0;
-  while (a.next(control,1,retry)) {
-    if (!frames && retry) start=a.tick;
+  double internal=0,translation=0;
+  while (a.next(control,1,relative)) {
+    if (!frames && relative) start=a.tick;
     a.tick-=start;
-    if (!b.next(candidate,scale,retry) || a.tick!=b.tick || a.ledger!=b.ledger || a.poses.size()!=b.poses.size())
+    if (!b.next(candidate,scale,relative) || a.tick!=b.tick || a.ledger!=b.ledger || a.poses.size()!=b.poses.size())
       throw std::runtime_error("selection, claim, field, ordinal, weight or response role");
+    if (boundary && a.poses!=b.poses) throw std::runtime_error("checkpoint pose");
+    if (shared) {
+      if (a.members.empty() || a.members!=b.members) throw std::runtime_error("shared sources");
+      for (int d=0;d<3;++d) {
+        auto shift=[&](const std::string &id){return b.poses.at(id)[d]-a.poses.at(id)[d];};
+        double mean=0;
+        for (auto &i:a.members) {
+          mean+=shift(i);
+          for (auto &j:a.members)
+            internal=std::max(internal,std::abs(shift(i)-shift(j)));
+        }
+        translation=std::max(translation,std::abs(mean/a.members.size()-shift("13")));
+      }
+    }
     if (a.tick>last && a.tick) {
       ev_a+=a.evaluated; ev_b+=b.evaluated;
       wake_a+=a.pending; wake_b+=b.pending;
@@ -147,10 +168,12 @@ int main(int argc,char **argv) try {
     for (auto &[i,x]:a.poses) for (auto &[j,y]:a.poses) if (i<j)
       gap=std::max(gap,std::abs(length(x,y)-length(b.poses.at(i),b.poses.at(j))));
   }
-  if (!frames || b.next(candidate)) throw std::runtime_error("trace length");
+  if (!frames || (boundary && frames!=1) || b.next(candidate)) throw std::runtime_error("trace length");
   std::cout<<std::setprecision(10)<<frames<<','<<last<<','<<first_centre<<','<<first_pose<<','
            <<vector<<','<<at<<','<<gap<<','<<common<<','<<fresh_a<<','<<fresh_b<<','
-           <<ev_a<<','<<ev_b<<','<<wake_a<<','<<wake_b<<'\n';
+           <<ev_a<<','<<ev_b<<','<<wake_a<<','<<wake_b;
+  if (shared) std::cout<<','<<internal<<','<<translation;
+  std::cout<<'\n';
   return 0;
 } catch (const std::exception &error) {
   std::cerr<<error.what()<<'\n';
