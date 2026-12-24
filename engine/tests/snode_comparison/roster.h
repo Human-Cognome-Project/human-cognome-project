@@ -1,0 +1,17 @@
+#pragma once
+#include "comparison.h"
+#include <memory>
+
+namespace comparison::cost {
+// Only synthetic public declarations cross the manager boundary.
+// No active selections, motion, device state or input commands.
+using PublicRoster=std::map<Id,warm::ToolRef>;
+struct RosterCache {
+  warm::Bundle recipe;
+  std::shared_ptr<void> lease;
+  void resolve(const PublicRoster &,bool stale);
+};
+PublicRoster declarations(const warm::Bundle &);
+Input restore_roster(const std::string &,RosterCache &);
+void catalogue_probe();
+}
