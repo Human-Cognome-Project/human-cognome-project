@@ -5,6 +5,7 @@
 namespace engine { class Runtime; }
 namespace comparison::cost {
 #ifdef HCP_COST
+enum class Publication { Base, Late, Joined };
 inline bool cuda{},direct{},profiling{},packed{},audit{};
 struct Events {
   std::uint64_t launch{},sync{},up{},down{},layouts{},compile{};

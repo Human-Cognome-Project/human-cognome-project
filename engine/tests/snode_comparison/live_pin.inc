@@ -46,6 +46,8 @@ void seed_live() {
   b.structural_occurrences.push_back({{13,{}},isolated,0});
   for (Count j:{11,13}) b.selections.push_back({j,Exposure::Aggregate,{}});
   auto first=manager.publish(b).ref();
+  bool shared=std::getenv("HCP_SHARED_FIELD");
+  auto combined=b;
   b.ref={new_uuid(),new_uuid()};
   b.tools.clear(); b.geometry.clear();
   b.structural_occurrences.clear(); b.selections.clear();
@@ -54,20 +56,41 @@ void seed_live() {
     require(std::string(mass)=="255" || std::string(mass)=="256","late seed mass");
     b.tools.at(0).mass=std::stoul(mass);
   }
+  if (shared) {
+    auto &group=combined.tools.at(6);
+    require(group.ref.object==letter_fixture::object(letter_fixture::floor_address(3006)) &&
+            b.tools.front().mass==256,"shared fixture");
+    b.tools.front().member_of.push_back(group.ref);
+    b.tools.push_back(group);
+  }
   b.structural_occurrences.push_back({{17,{}},late,0});
   b.selections.push_back({17,Exposure::Aggregate,{}});
-  auto second=manager.publish(std::move(b)).ref();
+  auto second=manager.publish(b).ref();
   std::ofstream file(setting("HCP_COVER_PINS"));
   file<<owner.str()<<' '<<first.selection.str()<<' '<<first.revision.str()<<' '
-      <<second.selection.str()<<' '<<second.revision.str()<<std::endl;
+      <<second.selection.str()<<' '<<second.revision.str();
+  if (shared) {
+    // Publish only the public structural union. Live exposure, positions
+    // and the decision to use this roster stay with the study.
+    combined.ref={new_uuid(),new_uuid()};
+    combined.tools.push_back(b.tools.front());
+    combined.geometry.push_back(b.geometry.front());
+    combined.structural_occurrences.push_back(b.structural_occurrences.front());
+    combined.selections.push_back(b.selections.front());
+    auto joined=manager.publish(std::move(combined)).ref();
+    file<<' '<<joined.selection.str()<<' '<<joined.revision.str();
+  }
+  file<<std::endl;
   require(bool(file),"fixture context");
 }
-Input acquire_live(bool late,std::shared_ptr<void> &guard) {
+Input acquire_live(Publication which,std::shared_ptr<void> &guard) {
   using namespace warm;
   std::ifstream file(setting("HCP_COVER_PINS"));
-  std::string owner,a,b,c,d;
-  require(bool(file>>owner>>a>>b>>c>>d),"fixture pins");
-  BundleRef ref{Uuid(late ? c : a),Uuid(late ? d : b)};
+  std::string owner,a,b;
+  require(bool(file>>owner>>a>>b),"fixture pins");
+  if (which!=Publication::Base) require(bool(file>>a>>b),"secondary publication missing");
+  if (which==Publication::Joined) require(bool(file>>a>>b),"assembled publication missing");
+  BundleRef ref{Uuid(a),Uuid(b)};
   auto store=std::make_shared<Toolbox>(setting("HCP_WARM_TEST_CONNINFO"),
       Context{new_uuid(),Uuid(owner),WriterRole::Reader});
   auto manager=std::make_shared<SharedManager>(*store,std::vector<ObjectKey>{letter_fixture::object("00")},
@@ -82,7 +105,14 @@ Input acquire_live(bool late,std::shared_ptr<void> &guard) {
   in.bundle=std::move(acquired.bundle);
   require(in.bundle.recipe_version==3 && in.bundle.ref.selection==ref.selection &&
           in.bundle.ref.revision==ref.revision && in.bundle.owner==Uuid(owner),"acquired pin");
-  if (late) in.pose={{{17,{}},{8,0,0}}};
+  if (which!=Publication::Base) {
+    auto root=std::find_if(in.bundle.structural_occurrences.begin(),in.bundle.structural_occurrences.end(),
+                          [](auto &row){return row.id==Id{17,{}};});
+    require(root!=in.bundle.structural_occurrences.end() &&
+            root->definition==letter_fixture::object(letter_fixture::floor_address(3011)),
+            "wrong secondary publication");
+  }
+  if (which==Publication::Late) in.pose={{{17,{}},{8,0,0}}};
   else in.pose={{{7,{}},{14,0,0}},{{7,{0}},{16,0,0}},{{7,{0,1}},{19,0,0}},
                 {{9,{}},{30,0,0}},{{11,{}},{-3,0,0}},{{13,{}},{80,0,0}}};
   return in;
@@ -91,6 +121,17 @@ Input acquire_live(bool late,std::shared_ptr<void> &guard) {
 // Materialize the existing V5 writer's detached capture only at save.
 // Position payload is entirely the candidate's committed observation.
 void save_live(const Input &in,const warm::Bundle &pin,const State &snapshot,const std::string &path) {
+  // The chosen publication must describe every committed declaration
+  // and its exact tool pins, including the membership dependencies.
+  require(in.bundle.owner==pin.owner && in.bundle.structural_occurrences.size()==pin.structural_occurrences.size() &&
+          in.bundle.selections.size()==pin.selections.size(),"checkpoint roster");
+  for (auto &row:pin.structural_occurrences)
+    require(std::any_of(in.bundle.structural_occurrences.begin(),in.bundle.structural_occurrences.end(),
+        [&](auto &x){return x.id==row.id && x.node==row.node && x.definition==row.definition;}),"checkpoint declaration");
+  for (auto &t:pin.tools)
+    require(std::any_of(in.bundle.tools.begin(),in.bundle.tools.end(),[&](auto &x){
+      return x.ref==t.ref && warm::tool_body(x)==warm::tool_body(t);
+    }),"checkpoint tool revision");
   auto original=assembly::ActiveAssembly::assemble(pin,pin.owner,false);
   auto live=original.select_composed(in.bundle.selections);
   viewport::CompletedState state{};
@@ -123,7 +164,7 @@ void save_live(const Input &in,const warm::Bundle &pin,const State &snapshot,con
 Input restore_live(const Input &pin,const std::string &path) {
   auto saved=viewport::read_retained_restart(path);
   require(saved.composed() && saved.catalogue.selection==pin.bundle.ref.selection &&
-          saved.catalogue.revision==pin.bundle.ref.revision && !saved.packed->wide && saved.dt==1e-6,"mixed V5");
+          saved.catalogue.revision==pin.bundle.ref.revision && saved.packed && !saved.packed->wide && saved.dt==1e-6,"mixed V5");
   auto restart=viewport::prepare_retained_restart(saved,pin.bundle);
   require(restart.frame==field::FrameAnchor{},"study coordinates");
   Input in=pin;

@@ -180,4 +180,6 @@ temporary donor data and reopening at the live row limit.
 weights and measures when unchanged relationships need to move.
 [Wide responses and admission](WIDTH.md) reconciles movement against installed
 rows and retries a late definition in a fresh wide receiver through V5.
+[Shared-field restart](SHARED.md) keeps a separately admitted member
+through a committed save, fresh acquisition and later retirement.
 Occupancy and production retirement remain open.
