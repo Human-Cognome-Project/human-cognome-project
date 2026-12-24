@@ -3,6 +3,8 @@
 #include "comparison.h"
 #ifdef HCP_COST
 #include "bindings.h"
+#include "roster.h"
+#include <filesystem>
 #include <iomanip>
 #include <memory>
 #include <sstream>

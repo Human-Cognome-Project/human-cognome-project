@@ -46,7 +46,8 @@ void seed_live() {
   b.structural_occurrences.push_back({{13,{}},isolated,0});
   for (Count j:{11,13}) b.selections.push_back({j,Exposure::Aggregate,{}});
   auto first=manager.publish(b).ref();
-  bool shared=std::getenv("HCP_SHARED_FIELD");
+  bool demand=std::getenv("HCP_DEMAND");
+  bool shared=demand || std::getenv("HCP_SHARED_FIELD");
   auto combined=b;
   b.ref={new_uuid(),new_uuid()};
   b.tools.clear(); b.geometry.clear();
@@ -63,13 +64,20 @@ void seed_live() {
     b.tools.front().member_of.push_back(group.ref);
     b.tools.push_back(group);
   }
-  b.structural_occurrences.push_back({{17,{}},late,0});
-  b.selections.push_back({17,Exposure::Aggregate,{}});
+  // The source declaration has its own identity, independent of
+  // the occurrence numbers assigned by a running study.
+  Count example=demand ? 1 : 17;
+  b.structural_occurrences.push_back({{example,{}},late,0});
+  b.selections.push_back({example,Exposure::Aggregate,{}});
   auto second=manager.publish(b).ref();
   std::ofstream file(setting("HCP_COVER_PINS"));
   file<<owner.str()<<' '<<first.selection.str()<<' '<<first.revision.str()<<' '
       <<second.selection.str()<<' '<<second.revision.str();
-  if (shared) {
+  if (demand) {
+    std::ofstream writer(setting("HCP_ROSTER_WRITER"));
+    writer<<author.str()<<std::endl;
+    require(bool(writer),"fixture writer");
+  } else if (shared) {
     // Publish only the public structural union. Live exposure, positions
     // and the decision to use this roster stay with the study.
     combined.ref={new_uuid(),new_uuid()};
@@ -105,6 +113,11 @@ Input acquire_live(Publication which,std::shared_ptr<void> &guard) {
   in.bundle=std::move(acquired.bundle);
   require(in.bundle.recipe_version==3 && in.bundle.ref.selection==ref.selection &&
           in.bundle.ref.revision==ref.revision && in.bundle.owner==Uuid(owner),"acquired pin");
+  if (which==Publication::Late && std::getenv("HCP_DEMAND")) {
+    require(in.bundle.structural_occurrences.size()==1 &&
+            in.bundle.structural_occurrences.front().id.path.empty(),"leaf source");
+    return in;
+  }
   if (which!=Publication::Base) {
     auto root=std::find_if(in.bundle.structural_occurrences.begin(),in.bundle.structural_occurrences.end(),
                           [](auto &row){return row.id==Id{17,{}};});
@@ -161,8 +174,7 @@ void save_live(const Input &in,const warm::Bundle &pin,const State &snapshot,con
   require(viewport::save_retained_restart(path,state,live.shared_recipe(),pin.ref,1e-6,{},
           viewport::PopulationCheckpoint::Packed,&live)==viewport::CheckpointSave::Saved,"V5 durability");
 }
-Input restore_live(const Input &pin,const std::string &path) {
-  auto saved=viewport::read_retained_restart(path);
+Input reconstruct(const Input &pin,const viewport::RetainedRestart &saved) {
   require(saved.composed() && saved.catalogue.selection==pin.bundle.ref.selection &&
           saved.catalogue.revision==pin.bundle.ref.revision && saved.packed && !saved.packed->wide && saved.dt==1e-6,"mixed V5");
   auto restart=viewport::prepare_retained_restart(saved,pin.bundle);
@@ -183,5 +195,8 @@ Input restore_live(const Input &pin,const std::string &path) {
   }
   std::cout<<"V5 saved_tick="<<saved.tick<<" local_tick=0 rows="<<in.pose.size()<<std::endl;
   return in;
+}
+Input restore_live(const Input &pin,const std::string &path) {
+  return reconstruct(pin,viewport::read_retained_restart(path));
 }
 } // namespace comparison::cost

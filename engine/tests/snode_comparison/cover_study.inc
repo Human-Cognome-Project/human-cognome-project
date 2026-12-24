@@ -929,7 +929,9 @@ void check_edit(const State &old,const State &s) {
       require(s.bodies_claimed.at(id)==old.bodies_claimed.at(id) &&
               (!old.bodies.at(id).pending || b.pending),"claim or pending lost");
     } else require(b.pending,"new receiver asleep");
-    if (id.entry<17 || std::getenv("HCP_NESTED_START")) require(b.xyz==origin(origin,id),name(id)+" edit origin");
+    auto first=old.bodies.lower_bound({id.entry,{}});
+    bool newEntry=id.path.empty() && (first==old.bodies.end() || first->first.entry!=id.entry);
+    if (!newEntry) require(b.xyz==origin(origin,id),name(id)+" edit origin");
     for (auto &row:b.rows) if (row.self) {
       XYZ expected{};
       if (old.fields.count(row.field) && old.fields.at(row.field).ordered==s.fields.at(row.field).ordered)
@@ -1013,7 +1015,8 @@ void select(Input &in,Count entry,const Paths &paths) {
 // occurrences need an exact assembled publication to survive a save.
 void admit(Input &in,const Input &late,Count e,bool related=false) {
   auto &b=in.bundle;
-  require(e>=17 && b.owner==late.bundle.owner,"late entry");
+  require(e && b.owner==late.bundle.owner && std::none_of(b.selections.begin(),b.selections.end(),
+          [e](auto &use){return use.entry==e;}),"late entry");
   auto &source=late.bundle;
   auto leaf=std::find_if(source.tools.begin(),source.tools.end(),[&](auto &tool){
     return tool.ref.object==source.structural_occurrences.at(0).definition;
@@ -1040,11 +1043,17 @@ bool retire(Session &live,Input &in,std::vector<Ticket> tickets) {
   if (!composition::validate_releases(tickets,slots,true,[&](Ticket t){return live.current(t);}))
     return false;
   auto &b=in.bundle;
+  auto removable=[&](Count e) {
+    if (!std::getenv("HCP_DEMAND")) return e>=17;
+    return std::any_of(b.structural_occurrences.begin(),b.structural_occurrences.end(),
+        [&](auto &row){return row.id==Id{e,{}} &&
+            row.definition==letter_fixture::object(letter_fixture::floor_address(3011));});
+  };
   if (live.plan->index) {
     std::set<Count> gone;
     for (auto h:tickets) {
       auto e=live.plan->occupants.at(h.address);
-      require(e>=17,"retire transient");
+      require(removable(e),"retire transient");
       gone.insert(e);
       in.pose.erase({e,{}});
     }
@@ -1058,7 +1067,7 @@ bool retire(Session &live,Input &in,std::vector<Ticket> tickets) {
   for (auto h:tickets) {
     Count e=0;
     for (auto &[id,t]:live.plan->lanes) if (t.address==h.address) e=id;
-    require(e>=17,"retire transient");
+    require(removable(e),"retire transient");
     auto erase=[&](auto &v,auto match){v.erase(std::remove_if(v.begin(),v.end(),match),v.end());};
     erase(b.selections,[&](auto &row){return row.entry==e;});
     erase(b.structural_occurrences,[&](auto &row){return row.id.entry==e;});
@@ -1140,23 +1149,30 @@ int drive(int argc,char **argv) {
   std::string mode=argv[3],policy=argv[4],phase=argv[5],path=argv[6],schedule=argv[7];
   cuda=mode=="cuda";
   direct=mode=="direct";
+  bool demand=std::getenv("HCP_DEMAND");
   bool shared=std::getenv("HCP_SHARED_FIELD"),joined=phase=="joined";
   bool all=policy=="all",restore=phase=="restore" || joined,thin=schedule=="thin",control=schedule=="control";
   require((workers==1 || workers==2) && (direct || cuda || mode=="bulk") &&
           (all || policy=="selective") && (restore || phase=="save") &&
           (thin || control || schedule=="full"),"exchange arguments");
-  require((!joined && argc==8) || (shared && restore && schedule=="full" &&
+  require(!demand || (!shared && !joined && (restore || argc==8)),"on-demand phase");
+  require((!joined && argc==8) || ((shared || demand) && restore && schedule=="full" &&
           (argc==8 || path!=argv[8])),"shared restart arguments");
   std::cout<<std::setprecision(9)<<"exchange "<<mode<<" workers="<<workers<<" "<<policy<<" "<<phase<<'\n';
   std::shared_ptr<void> lease,late_lease;
   configure();
   std::cout<<"frontier="<<frontier<<" slots="<<slots<<'\n';
   Input pin,start;
-  require(!shared || (frontier && schedule=="full" && !std::getenv("HCP_NESTED_START") &&
+  require(!(shared || demand) || (frontier && schedule=="full" && !std::getenv("HCP_NESTED_START") &&
           !std::getenv("HCP_RESPONSE_CASE")),"shared fixture mode");
-  measure_phase("acquire",[&]{pin=acquire_live(joined ? Publication::Joined : Publication::Base,lease);});
-  if (restore) measure_phase("restore",[&]{start=restore_live(pin,path);});
-  else start=pin;
+  RosterCache cache;
+  if (demand && restore) measure_phase("restore",[&]{start=restore_roster(path,cache);});
+  else {
+    measure_phase("acquire",[&]{pin=acquire_live(joined ? Publication::Joined : Publication::Base,lease);});
+    if (restore) measure_phase("restore",[&]{start=restore_live(pin,path);});
+    else start=pin;
+    if (demand) cache={pin.bundle,lease};
+  }
   // Native admission fixture. The extra nested entries are part of the
   // initial recipe, never a late leaf admission or a V5 publication.
   bool nested=std::getenv("HCP_NESTED_START")!=nullptr;
@@ -1223,7 +1239,7 @@ int drive(int argc,char **argv) {
       measure_phase("audit",[&]{diagnostics=live.read(true);});
       require(std::equal(data.begin(),data.end(),diagnostics.begin()),"read-only observation");
       auto state=live.capture(diagnostics,true);
-      if (shared) check_shared(live.plan->input.bundle,state);
+      if (shared || demand) check_shared(live.plan->input.bundle,state);
       if (localEdit && std::getenv("HCP_RANGE_AUDIT")) auditRanges.observe(*live.plan,diagnostics);
       if (!last.empty()) {
         if (refused || final)
@@ -1269,6 +1285,7 @@ int drive(int argc,char **argv) {
     snapshot(false,false,false);
     std::optional<Input> late;
     std::optional<Ticket> released;
+    unsigned saves=0;
     std::cout<<"ready"<<std::endl;
     for (std::string command;std::getline(std::cin,command);) {
       std::istringstream line(command);
@@ -1280,6 +1297,33 @@ int drive(int argc,char **argv) {
       Action action;
       action.label=op;
       action.tick=advance;
+      if (demand && (op=="checkpoint" || op=="stale-source")) {
+        require(!restore || argc==9,"missing new checkpoint prefix");
+        auto calls=events();
+        bool stale=op=="stale-source",refused=false;
+        auto &input=live.plan->input;
+        auto output=(restore ? std::string(argv[8]) : path)+"."+std::to_string(saves+1)+".v5";
+        require(!std::filesystem::exists(output),"checkpoint already exists");
+        try {
+          measure_phase("resolve",[&]{cache.resolve(declarations(input.bundle),stale);});
+        } catch (const warm::Stale &e) {
+          if (!stale || std::string(e.what())!="publication head differs from requested revision") throw;
+          refused=true;
+        }
+        require(refused==stale,"source revision refusal");
+        if (!refused) {
+          measure_phase("save",[&]{save_live(input,cache.recipe,previous,output);});
+          ++saves;
+        }
+        auto now=events();
+        require(now.compile==calls.compile && now.launch==calls.launch && now.sync==calls.sync &&
+                now.up==calls.up && now.down==calls.down && previous.tick==live.tick &&
+                previous.generation==live.plan->generation && previous.bodies_claimed==live.plan->claims &&
+                previous.fields_claimed==live.plan->packets,"checkpoint changed live state");
+        snapshot(false,true,false);
+        std::cout<<"checkpoint saves="<<saves<<" refused="<<refused<<std::endl;
+        continue;
+      }
       if (advance) {
         measure_phase("tick",[&]{live.advance();});
         if (frontier) std::cout<<"publish_ms="<<live.publish_ms<<'\n';
@@ -1378,10 +1422,11 @@ int drive(int argc,char **argv) {
       if (restart) break;
     }
     snapshot(false,false,true);
-    if (!shared)
+    if (demand) require(!restart,"use the width recovery control for narrow admission");
+    else if (!shared)
       require(live.plan->lanes.size()==start.bundle.selections.size(),"remove transient entries before save");
-    if ((!restore || argc==9) && !nested && !weights) {
-      bool active=live.plan->lanes.count(17);
+    if (!demand && (!restore || argc==9) && !nested && !weights) {
+      bool active=shared && live.plan->lanes.count(17);
       std::shared_ptr<void> guard;
       Input other;
       if (shared && active!=joined)

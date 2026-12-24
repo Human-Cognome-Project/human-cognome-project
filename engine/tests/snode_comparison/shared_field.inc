@@ -18,9 +18,10 @@ void check_shared(const warm::Bundle &b,const State &s) {
     expected[id]+=t.mass.value();
   }
   auto &field=s.fields.at(key);
-  bool present=masses.count({17,{}});
+  Count total=0;
+  for (auto &[id,w]:expected) total+=w;
   require(field.sources==expected && field.ordered.size()==expected.size() &&
-          field.mass==(present ? 267 : 11),"shared contribution ledger");
+          field.mass==total,"shared contribution ledger");
   for (auto &[id,ordinal,w]:field.ordered)
     require(!ordinal && expected.at(id)==w,"shared source ordinal");
   for (auto &[id,body]:s.bodies) {
@@ -32,17 +33,28 @@ void check_shared(const warm::Bundle &b,const State &s) {
     }
     require(reads==int(expected.count(id)),"shared participation");
   }
-  Id id{17,{}};
-  require(bool(s.bodies.count(id))==present,"late occurrence");
-  if (present) {
+  auto leaf=object(3011);
+  auto own=identity(warm::FieldKind::SiblingDefinition,warm::key(leaf));
+  std::map<Id,Count> siblings;
+  Count divisor=0;
+  for (auto &row:b.structural_occurrences) if (row.definition==leaf) {
+    auto id=row.id;
+    auto w=masses.at(id);
     auto &body=s.bodies.at(id);
-    auto own=identity(warm::FieldKind::SiblingDefinition,warm::key(object(3011)));
-    require(expected.at(id)==256 && body.rows.size()==2 && body.divisor==512 &&
-            s.fields.at(own).ordered==std::vector<Source>{{id,0,256}},"late definition");
+    require(siblings.emplace(id,w).second && expected.at(id)==w &&
+            body.rows.size()==2 && body.divisor==2*w,"late definition");
     for (auto &r:body.rows)
       require((r.field==own || r.field==key) && !r.self && !r.contextual &&
-              r.numerator==256 && r.denominator==256,"late response");
+              r.numerator==w && r.denominator==w,"late response");
+    divisor=2*w;
+  }
+  if (siblings.empty()) require(!s.fields.count(own),"retired definition");
+  else {
+    auto &p=s.fields.at(own);
+    require(p.sources==siblings && p.ordered.size()==siblings.size(),"shared definition");
+    for (auto &[id,ordinal,w]:p.ordered)
+      require(!ordinal && siblings.at(id)==w,"definition ordinal");
   }
   std::cout<<"shared mass="<<field.mass<<" sources="<<field.ordered.size()
-           <<" late_divisor="<<(present ? s.bodies.at(id).divisor : 0)<<'\n';
+           <<" late_divisor="<<divisor<<'\n';
 }

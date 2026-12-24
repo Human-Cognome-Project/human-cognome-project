@@ -182,4 +182,6 @@ weights and measures when unchanged relationships need to move.
 rows and retries a late definition in a fresh wide receiver through V5.
 [Shared-field restart](SHARED.md) keeps a separately admitted member
 through a committed save, fresh acquisition and later retirement.
+[On-demand assembly](DEMAND.md) publishes a public roster chosen after
+startup and restores repeated occurrences through two checkpoints.
 Occupancy and production retirement remain open.
