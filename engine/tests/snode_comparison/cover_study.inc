@@ -1233,6 +1233,17 @@ int drive(int argc,char **argv) {
     else start=pin;
     if (demand) cache={pin.bundle,lease};
   }
+  // First-tick claim controls use the base exposure and real response
+  // rows. Only the six initial positions differ from a fresh study.
+  if (auto test=std::getenv("HCP_SPAN_CHILD")) {
+    std::string transition=test;
+    bool moves=transition=="moves";
+    require(fit && !restore && !interactive && (moves || transition=="holds"),
+            "expected fresh span child control: moves or holds");
+    start.pose={{{7,{}},{0,0,0}},{{7,{0}},{2,0,0}},{{7,{0,1}},{16,0,0}},
+                {{9,{}},{moves ? 3.f : 2.5f,0,0}},{{11,{}},{moves ? -33.5f : -25.5f,0,0}},
+                {{13,{}},{1,0,0}}};
+  }
   // Native admission fixture. The extra nested entries are part of the
   // initial recipe, never a late leaf admission or a V5 publication.
   bool nested=std::getenv("HCP_NESTED_START")!=nullptr;

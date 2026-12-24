@@ -18,8 +18,9 @@ XYZ result(int t,int off=3) const {
 void solve(int mode,const Roster &active,const std::vector<int> *stage=nullptr) {
   placement.resize(2+9*N);
   double ms=milliseconds([&]{transport(solveSpan,placement,false,mode);});
-  std::cout<<"fit ms="<<ms<<" passes="<<placement[1]<<" claims="<<active.size()<<'\n';
   int failure=int(placement.front());
+  std::cout<<"fit ms="<<ms<<" passes="<<placement[1]<<" claims="<<active.size()
+           <<" self_hits="<<(failure<0)<<'\n';
   for (int hold:{1,0}) for (auto &[t,id]:active) {
     auto pos=2+9*t;
     if (int(placement[pos])!=hold) continue;
@@ -46,7 +47,9 @@ void solve(int mode,const Roster &active,const std::vector<int> *stage=nullptr) 
     std::cout<<'\n';
   }
   if (failure) {
-    std::cout<<"no fit slot="<<failure-1<<" mode="<<mode<<std::endl;
+    if (failure<0) std::cout<<"stale self claim slot="<<-failure-1<<std::endl;
+    else if (failure==N+1) std::cout<<"unresolved stationary set"<<std::endl;
+    else std::cout<<"no fit slot="<<failure-1<<" mode="<<mode<<std::endl;
     throw Blocked{};
   }
   double gap=std::numeric_limits<double>::infinity();

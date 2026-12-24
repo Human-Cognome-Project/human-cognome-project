@@ -122,6 +122,44 @@ instead let it reach (21.7946701, 0.0167791843, 0) after 215 blocker
 hits. The minimum gap that tick was 9.943e−11. The same 38 ticks
 completed on all five backends. Near contact can still be expensive.
 
+### Changing the stationary set after parent placement
+
+[Correction on #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8045895033)
+after [the original fit](https://github.com/Human-Cognome-Project/human-cognome-project/commit/d8f061875950dc4e9972ca54ed757ff8aa25c237).
+The earlier runs needed only one pass. They missed a child whose
+stationary status changes when a parent backs up.
+
+For the native reproduction on that head, the only fixture change was
+the initial pose override below. A temporary diagnostic stopped the
+ray after the first scan reporting `blocker == t`, cancelled the retry
+and returned a refusal before acceptance. In the moving case, pass 1
+reported `7/0` blocking itself at X = 1.75 with one hit. Tick stayed at
+zero, six bodies remained pending and the observation was unchanged.
+The reverse case already passed. Avoid running the old solver on these
+inputs without that stop.
+
+The corrected solver ends the search for the current pass on either
+status change. The next pass reserves the new stationary set before
+any mover searches. It also rejects an existing claim for the searching
+slot before inspecting blockers. The 48-pass refusal remains separate
+from the number of rounding steps on a ray.
+
+[span-study.sh](span-study.sh) runs both first ticks on the base
+exposure, with zero local history and Y = Z = 0. Initial X order is
+7, 7/0, 7/0/1, 9, 11, 13. Body 13 holds 1, so 7's request for 1
+fits at 0.75. The child takes that carry once. In both cases 7/0
+blocks 9 at contact.
+
+| HCP_SPAN_CHILD | Initial X | Child delta | Child X | 9 X | Grandchild carry | Wake attempts |
+|---|---|---:|---:|---:|---:|---:|
+| moves | 0, 2, 16, 3, −33.5, 1 | −1 | 1.75 | 2 | −0.25 | 31 |
+| holds | 0, 2, 16, 2.5, −25.5, 1 | −0.75 | 2 | 2.25 | 0 | 29 |
+
+Each control takes two passes with zero self-hits, minimum surface
+gap zero and one committed tick. Six bodies evaluate, five remain
+pending and three lanes queue. The [uninterrupted control](span-continue.sh)
+also checks that the tick 22 search still crosses the former limit.
+
 ## Checkpoint and motion evidence
 
 [The matrix](span-study.sh) ran stable and local layouts, selective

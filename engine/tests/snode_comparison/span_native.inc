@@ -212,16 +212,26 @@ struct Placement:Frontier {
           });
         });
         loop(i(0),i(N),[&](V t){
-          when(flag(z.mode,t),[&]{
+          // A break in this nested range would leave the outer solve
+          // loop. Skip the rest of the range once a rebuild is needed.
+          when(both(flag(z.mode,t),equal(load(again),i(0))),[&]{
             auto q=request(t,edit,i(all));
             auto hold=stationary(t,edit,q);
             when(different(hold,read(z.fixed,t)),[&]{
-              create_local_store(again,i(1));
+              // All reservations reflect the old stationary set. Restart
+              // before this body or any later mover can search against it.
               write(z.fixed,t,hold);
+              create_local_store(again,i(1));
             });
-            when(equal(hold,i(0)),[&]{
-              reserve(t,q,confined,failure);
-              write(z.claim,t,i(1));
+            when(both(equal(hold,i(0)),equal(load(again),i(0))),[&]{
+              // The claim set is immutable throughout the search.
+              // Refuse a stale self claim before reading any blockers.
+              auto claimed=flag(z.claim,t);
+              when(claimed,[&]{create_local_store(failure,minus(i(-1),t));});
+              when(create_logical_not(claimed),[&]{
+                reserve(t,q,confined,failure);
+                write(z.claim,t,i(1));
+              });
             });
           });
         });

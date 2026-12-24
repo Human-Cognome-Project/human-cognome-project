@@ -11,7 +11,7 @@ compare=${5:?frontier_trace}
 # shellcheck disable=SC1091
 source "$build/engine-env.sh"
 export HCP_DEMAND=1 HCP_SPAN=1 HCP_FRONTIER=1 HCP_WIDE_ROWS=1 HCP_COVER_SLOTS=6 HCP_PUBLICATION=local
-unset HCP_STUDY HCP_CONTINUITY HCP_SHARED_FIELD HCP_NESTED_START HCP_RESPONSE_CASE HCP_SPAN_PROBES HCP_RIGID_CONTROL
+unset HCP_STUDY HCP_CONTINUITY HCP_SHARED_FIELD HCP_NESTED_START HCP_RESPONSE_CASE HCP_SPAN_PROBES HCP_RIGID_CONTROL HCP_SPAN_CHILD
 p=$out/local-selective
 sequence() {
   printf '%s\n' 'add 17 23' tick tick 'select 9 . 1 2' tick 'select 9' tick 'select 9 . 1 2' tick tick 'drop 17'
@@ -21,6 +21,11 @@ run=("$build/snode_cost" "$workers" exchange "$mode" selective save unused full)
 sequence | (unset HCP_SPAN; "${run[@]}") > "$p.plain"
 sequence | "${run[@]}" > "$p.live"
 for file in "$p.plain" "$p.live"; do grep -q '^completed tick=38 ' "$file"; done
+# Tick 22 of this uninterrupted run must still clear the long search.
+awk '/^work tick=21 / {check=1}
+     check && /^claim 9 / && $7=="blocker=7/0/1" && substr($8,6)+0>192 {ok=1}
+     /^work tick=22 / {exit}
+     END{exit !ok}' "$p.live"
 "$compare" "$p.plain" "$p.live" > "$p.drift"
 segment() {
   awk -v t="$2" -v end="$3" '/^state / && $2=="tick="t {show=1}

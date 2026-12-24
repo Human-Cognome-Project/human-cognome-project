@@ -11,12 +11,31 @@ mkdir "$out"
 # shellcheck disable=SC1091
 source "$build/engine-env.sh"
 export HCP_DEMAND=1 HCP_FRONTIER=1 HCP_WIDE_ROWS=1 HCP_COVER_SLOTS=6
-unset HCP_STUDY HCP_CONTINUITY HCP_SHARED_FIELD HCP_NESTED_START HCP_RESPONSE_CASE HCP_SPAN_PROBES HCP_RIGID_CONTROL
+unset HCP_STUDY HCP_CONTINUITY HCP_SHARED_FIELD HCP_NESTED_START HCP_RESPONSE_CASE HCP_SPAN_PROBES HCP_RIGID_CONTROL HCP_SPAN_CHILD
 ticks() { local n=$1; while ((n--)); do echo tick; done; }
 boundary() {
   awk '/^state /{s=""} {s=s $0 ORS} END{printf "%s",s}' "$1" > "$1.tail"
   awk '{print} /^work /{exit}' "$2" > "$2.head"
   "$compare" "$1.tail" "$2.head" boundary > "$2.boundary"
+}
+# A fitted +0.75 parent shift replaces +1. In both directions the
+# child's new status must take effect before cell 8 searches.
+child_transition() {
+  local file=$p.$1
+  echo tick | HCP_SPAN_CHILD=$1 "${run[@]}" save unused full > "$file"
+  grep -q '^fit .* passes=2 claims=6 self_hits=0$' "$file"
+  grep -Fqx 'claim 13 slot=24 stationary=1 request=1,0,0 accepted=1,0,0' "$file"
+  grep -Fqx 'claim 7 slot=0 stationary=0 request=1,0,0 accepted=0.75,0,0 blocker=13 hits=1' "$file"
+  grep -Fqx 'carry 7/0 0.75,0,0' "$file"
+  grep -Fqx "claim 7/0 slot=1 stationary=$2 request=$3,0,0 accepted=$3,0,0" "$file"
+  awk -v x="$4" '$1=="claim" && $2=="9" && $6=="accepted="x",0,0" && $7=="blocker=7/0" {ok=1}
+    END{exit !ok}' "$file"
+  grep -Fqx "pose 9 $4,0,0" "$file"
+  grep -qx 'surface minimum=0' "$file"
+  grep -q '^work tick=0 evaluated=0 pending=6 ' "$file"
+  grep -q '^work tick=1 evaluated=6 pending=5 ' "$file"
+  [[ $(grep -c '^phase tick ' "$file") == 1 ]]
+  grep -q '^completed tick=1 ' "$file"
 }
 for layout in stable local; do
   export HCP_PUBLICATION=$layout
@@ -27,6 +46,8 @@ for layout in stable local; do
     printf '%s\n' 'add 17 23' tick | "${run[@]}" save unused full > "$p.base"
     for id in 17 23; do grep -qx "pose $id 19.9990463,0.989483714,0" "$p.base"; done
     export HCP_SPAN=1
+    child_transition moves 0 1.75 2
+    child_transition holds 1 2 2.25
     HCP_SPAN_PROBES=1 HCP_RIGID_CONTROL=1 "${run[@]}" save unused full </dev/null > "$p.probe"
     grep -qx 'span probes passed' "$p.probe"
     grep -qx 'rigid centre_shift=1 self_change=0' "$p.probe"

@@ -8,7 +8,7 @@ compare=${3:?frontier_trace}
 study=$(dirname "$0")/study.sh
 mkdir "$out"
 export HCP_SPAN=1
-unset HCP_CONTINUITY HCP_SPAN_PROBES HCP_RIGID_CONTROL
+unset HCP_CONTINUITY HCP_SPAN_PROBES HCP_RIGID_CONTROL HCP_SPAN_CHILD
 for layout in local stable; do
   export HCP_PUBLICATION=$layout
   p=$out/$layout
