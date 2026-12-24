@@ -6,6 +6,7 @@
 #include "signal_guard.h"
 #include "live_restart.h"
 #include <fstream>
+#include <filesystem>
 #include <set>
 #include <chrono>
 #include "letter_projection_fixture.h"

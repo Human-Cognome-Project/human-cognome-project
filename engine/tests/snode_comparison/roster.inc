@@ -46,12 +46,41 @@ struct Authority {
     require(bool(input>>actor),"public store writer");
     return Uuid(actor);
   }
-  void authorize(const BundleRef &published) {
-    // Only the exact result of a completed public publication is added.
-    std::ofstream out(setting("HCP_COVER_PINS"),std::ios::app);
-    out<<published.selection.str()<<' '<<published.revision.str()<<std::endl;
-    require(bool(out),"public ticket registration");
-    refs.push_back(published);
+  // Serial, trusted fixture files. Rename makes each transition visible
+  // in full across process exits. No power-loss or multi-writer claim.
+  template<class Write> static void replace(const std::string &path,Write write) {
+    auto temp=path+".next";
+    std::ofstream out(temp);
+    write(out);
+    out.close();
+    require(bool(out),"write manager configuration");
+    std::filesystem::rename(temp,path);
+  }
+  std::optional<BundleRef> pending() const {
+    std::ifstream in(setting("HCP_ROSTER_WRITER"));
+    std::string actor,s,r,extra;
+    require(bool(in>>actor) && Uuid(actor)==writer(),"manager identity");
+    if (!(in>>s) && in.eof()) return {};
+    require(bool(in>>r) && !(in>>extra) && in.eof(),"incomplete intent");
+    return BundleRef{Uuid(s),Uuid(r)};
+  }
+  void intent(const BundleRef *ref) const {
+    auto actor=writer();
+    replace(setting("HCP_ROSTER_WRITER"),[&](auto &out) {
+      out<<actor.str()<<'\n';
+      if (ref) out<<ref->selection.str()<<' '<<ref->revision.str()<<'\n';
+    });
+  }
+  void authorize(const BundleRef &published) const {
+    for (auto &t:refs) if (t.selection==published.selection) {
+      require(t.revision==published.revision,"registered revision differs");
+      return;
+    }
+    auto path=setting("HCP_COVER_PINS");
+    replace(path,[&](auto &out) {
+      std::ifstream prior(path);
+      out<<prior.rdbuf()<<published.selection.str()<<' '<<published.revision.str()<<'\n';
+    });
   }
 };
 
@@ -69,75 +98,144 @@ RosterCache acquire(const Authority &auth,const BundleRef &requested) {
   return {std::move(value.bundle),std::make_shared<viewport::Pin>(std::move(lease))};
 }
 
+void gate(const PublicRoster &requested) {
+  require(!requested.empty(),"empty public roster");
+  for (auto &[id,ref]:requested)
+    require(id.entry && ref.object.scope.nil() && !ref.revision.nil() &&
+            contains(letter_fixture::object("00"),ref.object),"public roots required");
+}
+
+// The catalogue's sample entry number is local to that catalogue.
+// Project each advertised tree onto the requested occurrence identity.
 struct Selection {
   Bundle recipe;
   std::vector<ToolRef> roots;
-  Selection(const PublicRoster &requested,const Bundle &base,const Bundle &late) {
-    // Only exact root pins advertised on the two guarded sources qualify.
-    // Repeated occurrences share a root and one geometry declaration.
-    auto first=declarations(base),second=declarations(late);
-    require(second.size()==1 && second.begin()->first.path.empty(),"late leaf catalogue");
+  Selection(const PublicRoster &requested,const std::vector<const Bundle *> &sources) {
+    gate(requested);
     std::map<ObjectKey,ToolRef> pins;
-    for (auto source:{&base,&late}) {
-      require(source->nodes.size()==1 && source->nodes.front().units==1.,"source units");
+    std::map<ObjectKey,const Geometry *> geometry;
+    using Tree=std::map<OccurrencePath,ToolRef>;
+    std::map<ObjectKey,Tree> advertised;
+    for (auto source:sources) {
+      require(source->nodes.size()==1 && source->nodes.front().units==1. &&
+              source->nodes.front().role==ScaleRole::Root,"source units");
       for (auto &tool:source->tools) {
         auto [it,inserted]=pins.emplace(tool.ref.object,tool.ref);
         if (!inserted && !(it->second==tool.ref)) throw Conflict("dependency revision mismatch");
       }
+      for (auto &g:source->geometry) {
+        auto [it,fresh]=geometry.emplace(g.object,&g);
+        if (fresh) continue;
+        auto &other=*it->second;
+        auto equal=[](auto &p,auto &q){return p.x==q.x && p.y==q.y && p.z==q.z;};
+        require(equal(g.centroid,other.centroid) && g.spheres.size()==other.spheres.size() &&
+                std::equal(g.spheres.begin(),g.spheres.end(),other.spheres.begin(),[&](auto &x,auto &y){
+                  return equal(x.centre,y.centre) && x.radius==y.radius;
+                }),"conflicting public geometry");
+      }
+      std::map<Count,Tree> trees;
+      for (auto &[id,ref]:declarations(*source)) trees[id.entry].emplace(id.path,ref);
+      for (auto &[entry,tree]:trees) {
+        auto [it,fresh]=advertised.emplace(tree.at({}).object,tree);
+        require(fresh || it->second==tree,"conflicting public paths");
+      }
     }
     recipe.ref={new_uuid(),new_uuid()};
     recipe.recipe_version=3;
-    recipe.nodes=base.nodes;
+    recipe.nodes.push_back({-1,ScaleRole::Root,1.});
+    PublicRoster expanded;
     std::set<ObjectKey> used,unique;
-    for (auto &[id,ref]:requested) {
-      auto it=first.find(id);
-      if (it!=first.end()) require(it->second==ref,"base occurrence revision");
-      else require(id.path.empty() && second.begin()->second==ref,"unadvertised declaration");
-      recipe.structural_occurrences.push_back({id,ref.object,0});
-      used.insert(ref.object);
-      if (id.path.empty()) {
-        recipe.selections.push_back({id.entry,Exposure::Aggregate,{}});
-        if (unique.insert(ref.object).second) roots.push_back(ref);
-      }
+    for (auto &[id,ref]:requested) if (id.path.empty()) {
+      require(advertised.count(ref.object) && pins.at(ref.object)==ref,"unadvertised declaration");
+      for (auto &[path,part]:advertised.at(ref.object)) expanded.emplace(Id{id.entry,path},part);
+      recipe.selections.push_back({id.entry,Exposure::Aggregate,{}});
+      if (unique.insert(ref.object).second) roots.push_back(ref);
     }
-    for (auto &[id,ref]:first) require(requested.count(id),"missing base declaration");
-    for (auto source:{&base,&late}) for (auto &g:source->geometry)
-      if (used.erase(g.object)) recipe.geometry.push_back(g);
-    require(used.empty(),"missing public geometry");
+    require(expanded==requested,"public occurrence paths or revisions");
+    for (auto &[id,ref]:requested) {
+      recipe.structural_occurrences.push_back({id,ref.object,0});
+      if (used.insert(ref.object).second) recipe.geometry.push_back(*geometry.at(ref.object));
+    }
+  }
+};
+
+// Only this comparison manager handles a writer identity or a pending
+// result. Reader acquisition always uses the ordinary configured list.
+struct PublicManager {
+  Authority auth;
+  explicit PublicManager(bool stale=false):auth(stale) {}
+
+  RosterCache finish(const BundleRef &ref) {
+    auto trusted=auth;
+    trusted.refs.push_back(ref);
+    RosterCache next;
+    timed("verify",[&]{next=acquire(trusted,ref);});
+    require(next.recipe.creator==auth.writer(),"unexpected publication writer");
+    timed("register",[&]{
+      auth.authorize(ref);
+      auth.intent(nullptr);
+    });
+    return next;
+  }
+
+  RosterCache publish(const PublicRoster &requested,const std::vector<BundleRef> &catalogues,
+                      bool interrupt=false,const BundleRef *required=nullptr) {
+    gate(requested);
+    require(!auth.pending(),"recover pending publication first");
+    std::vector<RosterCache> held;
+    std::vector<const Bundle *> sources;
+    held.reserve(catalogues.size());
+    for (auto &ref:catalogues) {
+      timed("source",[&]{held.push_back(acquire(auth,ref));});
+      sources.push_back(&held.back().recipe);
+    }
+    if (required) {
+      bool found=false;
+      for (auto source:sources) if (source->ref.selection==required->selection &&
+                                    source->ref.revision==required->revision) {
+        found=true;
+        for (auto &[id,ref]:declarations(*source))
+          require(requested.count(id) && requested.at(id)==ref,"missing base declaration");
+      }
+      require(found,"missing required source");
+    }
+    std::optional<Selection> selected;
+    timed("assemble",[&]{selected.emplace(requested,sources);});
+    Toolbox store(setting("HCP_WARM_TEST_CONNINFO"),{auth.writer(),auth.owner,WriterRole::Manager});
+    std::optional<Prepared> candidate;
+    timed("prepare",[&]{
+      candidate.emplace(store.prepare(std::move(selected->recipe),selected->roots));
+    });
+    // The prepared closure is detached. The interrupted host probe
+    // owns no runtime or study leases and has released all sources.
+    held.clear();
+    auto ref=candidate->ref();
+    timed("intent",[&]{auth.intent(&ref);});
+    timed("publish",[&]{
+      auto saved=store.publish(std::move(*candidate),{});
+      require(saved.selection==ref.selection && saved.revision==ref.revision,"publication identity");
+    });
+    if (interrupt) std::_Exit(86);
+    auto next=finish(ref);
+    require(declarations(next.recipe)==requested,"published roster mismatch");
+    std::cout<<"assembly reused=0 entries="<<next.recipe.selections.size()<<" roots="<<selected->roots.size()
+             <<" tools="<<next.recipe.tools.size()<<" declarations="<<requested.size()<<'\n';
+    return next;
   }
 };
 } // namespace roster
 
 void RosterCache::resolve(const PublicRoster &requested,bool stale) {
-  using namespace warm;
   if (lease && declarations(recipe)==requested) {
     require(!stale,"stale probe requires changed declarations");
     std::cout<<"assembly reused=1 entries="<<recipe.selections.size()<<'\n';
     return;
   }
-  roster::Authority auth(stale);
-  RosterCache base,late;
-  roster::timed("base",[&]{base=roster::acquire(auth,auth.refs[0]);});
-  roster::timed("late",[&]{late=roster::acquire(auth,auth.refs[1]);});
-  if (stale) throw std::runtime_error("accepted stale source");
-  std::optional<roster::Selection> selected;
-  roster::timed("assemble",[&]{selected.emplace(requested,base.recipe,late.recipe);});
-  // SharedManager::publish_selection has a single source. After the
-  // two-source gate above use the same Toolbox exact-root operations.
-  Toolbox store(setting("HCP_WARM_TEST_CONNINFO"),{auth.writer(),auth.owner,WriterRole::Manager});
-  std::optional<Prepared> candidate;
-  roster::timed("prepare",[&]{
-    candidate.emplace(store.prepare(std::move(selected->recipe),selected->roots));
-  });
-  BundleRef ref;
-  roster::timed("publish",[&]{ref=store.publish(std::move(*candidate),{});});
-  roster::timed("register",[&]{auth.authorize(ref);});
-  RosterCache next;
-  roster::timed("verify",[&]{next=roster::acquire(auth,ref);});
-  require(declarations(next.recipe)==requested,"published roster mismatch");
-  *this=std::move(next);
-  std::cout<<"assembly reused=0 entries="<<recipe.selections.size()<<" roots="<<selected->roots.size()
-           <<" tools="<<recipe.tools.size()<<" declarations="<<requested.size()<<'\n';
+  roster::PublicManager manager(stale);
+  auto &refs=manager.auth.refs;
+  std::vector<warm::BundleRef> sources{refs[0],refs[1]};
+  if (std::getenv("HCP_REVERSE_SOURCES")) std::reverse(sources.begin(),sources.end());
+  *this=manager.publish(requested,sources,false,&refs[0]);
 }
 
 Input restore_roster(const std::string &path,RosterCache &cache) {
@@ -148,6 +246,53 @@ Input restore_roster(const std::string &path,RosterCache &cache) {
   pin.bundle=cache.recipe;
   roster::timed("reconstruct",[&]{result=reconstruct(pin,saved);});
   return result;
+}
+
+// Host-only fixture controls. No reader accepts intent from a study.
+void manage_roster(const std::string &op) {
+  using namespace warm;
+  roster::PublicManager manager;
+  if (op=="recover") {
+    auto ref=manager.auth.pending();
+    if (ref) manager.finish(*ref);
+    std::cout<<"recovered="<<bool(ref)<<'\n';
+    return;
+  }
+  require(op=="interrupt" || op=="sources","unknown manager command");
+  auto &refs=manager.auth.refs;
+  auto base=roster::acquire(manager.auth,refs[0]);
+  auto leaf=roster::acquire(manager.auth,refs[1]);
+  auto requested=declarations(base.recipe);
+  auto extra=declarations(leaf.recipe);
+  requested.merge(extra);
+  if (op=="interrupt") {
+    base={}; leaf={};
+    manager.publish(requested,{refs[1],refs[0]},true);
+    throw std::runtime_error("missing interruption");
+  }
+  auto reject=[&](PublicRoster invalid,const std::string &message) {
+    try { roster::Selection test(invalid,{&leaf.recipe,&base.recipe}); }
+    catch (const std::runtime_error &e) { require(e.what()==message,"wrong selection refusal"); return; }
+    throw std::runtime_error("accepted conflicting selection");
+  };
+  auto broken=requested;
+  broken.erase(std::find_if(broken.begin(),broken.end(),[](auto &row){return !row.first.path.empty();}));
+  reject(broken,"public occurrence paths or revisions");
+  auto one=declarations(leaf.recipe).begin()->second;
+  broken=requested;
+  auto &unadvertised=broken.begin()->second;
+  unadvertised.object=letter_fixture::object(letter_fixture::floor_address(3020));
+  reject(broken,"unadvertised declaration");
+  for (auto &tool:leaf.recipe.tools) if (!(tool.ref==one)) tool.ref.revision=new_uuid();
+  reject(requested,"dependency revision mismatch");
+
+  // Publish a separately pinned catalogue with only the requested
+  // leaf. Substitute it for the original source on a second assembly.
+  auto alternate=manager.publish({{{81,{}},one}},{refs[1]});
+  roster::PublicManager another;
+  auto result=another.publish(requested,{alternate.recipe.ref,refs[0]});
+  require(declarations(result.recipe)==requested,"alternate source");
+  std::cout<<"alternate source and conflicts checked\n";
 }
 
 // Host-only negative control for the production one-catalogue API.
@@ -163,7 +308,7 @@ void catalogue_probe() {
   auto late=roster::acquire(auth,auth.refs[1]);
   auto requested=declarations(base.bundle);
   requested.merge(declarations(late.recipe));
-  roster::Selection unionRecipe(requested,base.bundle,late.recipe);
+  roster::Selection unionRecipe(requested,{&base.bundle,&late.recipe});
   try {
     manager.publish_selection(ticket,consumer,std::move(unionRecipe.recipe),unionRecipe.roots);
   } catch (const Unauthorized &e) {

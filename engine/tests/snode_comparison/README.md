@@ -1,5 +1,8 @@
 # Direct Warm v3 comparison
 
+[Run the Phase 4 study](RESUME.md#operator-entry-point) to choose a
+public roster after startup, save it and resume in another process.
+
 [Phase 1](../../../docs/snode-realignment-plan.md#1-establish-direct-execution)
 and [Phase 2](../../../docs/snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply)
 start from a validated bundle, exposure, study-coordinate pose and schedule.

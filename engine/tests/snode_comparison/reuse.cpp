@@ -4,6 +4,7 @@
 #ifdef HCP_COST
 #include "bindings.h"
 #include "roster.h"
+#include "picosha2.h"
 #include <filesystem>
 #include <iomanip>
 #include <memory>

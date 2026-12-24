@@ -14,4 +14,5 @@ struct RosterCache {
 PublicRoster declarations(const warm::Bundle &);
 Input restore_roster(const std::string &,RosterCache &);
 void catalogue_probe();
+void manage_roster(const std::string &);
 }
