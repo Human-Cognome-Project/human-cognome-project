@@ -1240,6 +1240,39 @@
     {
       "address": null,
       "centroid": {
+        "key": "centroid:family:afro-asiatic",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:afro-asiatic",
+      "kind": "broader-language-group",
+      "label": "Afro-Asiatic",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:family:armenian",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:armenian",
+      "kind": "broader-language-group",
+      "label": "Armenian",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:family:georgian",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:georgian",
+      "kind": "broader-language-group",
+      "label": "Georgian",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
         "key": "centroid:family:germanic",
         "state": "native-assembly-pending"
       },
@@ -1251,12 +1284,155 @@
     {
       "address": null,
       "centroid": {
+        "key": "centroid:family:hellenic",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:hellenic",
+      "kind": "broader-language-group",
+      "label": "Hellenic",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
         "key": "centroid:family:indo-european",
         "state": "native-assembly-pending"
       },
       "key": "family:indo-european",
       "kind": "broader-language-group",
       "label": "Indo-European",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:family:indo-iranian",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:indo-iranian",
+      "kind": "broader-language-group",
+      "label": "Indo-Iranian",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:family:kartvelian",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:kartvelian",
+      "kind": "broader-language-group",
+      "label": "Kartvelian",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:family:oghuz",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:oghuz",
+      "kind": "broader-language-group",
+      "label": "Oghuz",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:family:romance",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:romance",
+      "kind": "broader-language-group",
+      "label": "Romance",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:family:semitic",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:semitic",
+      "kind": "broader-language-group",
+      "label": "Semitic",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:family:slavic",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:slavic",
+      "kind": "broader-language-group",
+      "label": "Slavic",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:family:turkic",
+        "state": "native-assembly-pending"
+      },
+      "key": "family:turkic",
+      "kind": "broader-language-group",
+      "label": "Turkic",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:ar",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:ar",
+      "kind": "language",
+      "label": "ar",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:bg",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:bg",
+      "kind": "language",
+      "label": "bg",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:cs",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:cs",
+      "kind": "language",
+      "label": "cs",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:de",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:de",
+      "kind": "language",
+      "label": "de",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:el",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:el",
+      "kind": "language",
+      "label": "el",
       "store": "linguistics"
     },
     {
@@ -1306,6 +1482,160 @@
     {
       "address": null,
       "centroid": {
+        "key": "centroid:language:es",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:es",
+      "kind": "language",
+      "label": "es",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:fa",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:fa",
+      "kind": "language",
+      "label": "fa",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:fr",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:fr",
+      "kind": "language",
+      "label": "fr",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:he",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:he",
+      "kind": "language",
+      "label": "he",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:hy",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:hy",
+      "kind": "language",
+      "label": "hy",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:it",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:it",
+      "kind": "language",
+      "label": "it",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:ka",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:ka",
+      "kind": "language",
+      "label": "ka",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:nl",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:nl",
+      "kind": "language",
+      "label": "nl",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:pt",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:pt",
+      "kind": "language",
+      "label": "pt",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:ru",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:ru",
+      "kind": "language",
+      "label": "ru",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:sr",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:sr",
+      "kind": "language",
+      "label": "sr",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:tr",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:tr",
+      "kind": "language",
+      "label": "tr",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:uk",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:uk",
+      "kind": "language",
+      "label": "uk",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
+        "key": "centroid:language:ur",
+        "state": "native-assembly-pending"
+      },
+      "key": "language:ur",
+      "kind": "language",
+      "label": "ur",
+      "store": "linguistics"
+    },
+    {
+      "address": null,
+      "centroid": {
         "key": "centroid:punctuation:en",
         "state": "native-assembly-pending"
       },
@@ -1315,8 +1645,8 @@
       "store": "linguistics"
     }
   ],
-  "hierarchy_provenance": "docs/language-component-unicode-plan.md: Patrick's reviewed bootstrap membership examples; provisional, no address allocations",
-  "hierarchy_sha256": "8d3221eb8bbfd7169dd1379761de8303e10c85c7f0c116b3bf2bf001c3d13673",
+  "hierarchy_provenance": "Accepted 20-language bootstrap address map and #476 Warm hierarchy assignment, with the existing English regional links",
+  "hierarchy_sha256": "7a53305f21974160cd79ce9a7df6597268902148fbca08b8a686247f3faa5ad3",
   "inventories": [
     {
       "attributes": {},
@@ -1417,8 +1747,47 @@
     "alphabet:en": [
       "language:en"
     ],
+    "family:armenian": [
+      "family:indo-european"
+    ],
+    "family:georgian": [
+      "family:kartvelian"
+    ],
     "family:germanic": [
       "family:indo-european"
+    ],
+    "family:hellenic": [
+      "family:indo-european"
+    ],
+    "family:indo-iranian": [
+      "family:indo-european"
+    ],
+    "family:oghuz": [
+      "family:turkic"
+    ],
+    "family:romance": [
+      "family:indo-european"
+    ],
+    "family:semitic": [
+      "family:afro-asiatic"
+    ],
+    "family:slavic": [
+      "family:indo-european"
+    ],
+    "language:ar": [
+      "family:semitic"
+    ],
+    "language:bg": [
+      "family:slavic"
+    ],
+    "language:cs": [
+      "family:slavic"
+    ],
+    "language:de": [
+      "family:germanic"
+    ],
+    "language:el": [
+      "family:hellenic"
     ],
     "language:en": [
       "family:germanic"
@@ -1431,6 +1800,48 @@
     ],
     "language:en_GB": [
       "language:en"
+    ],
+    "language:es": [
+      "family:romance"
+    ],
+    "language:fa": [
+      "family:indo-iranian"
+    ],
+    "language:fr": [
+      "family:romance"
+    ],
+    "language:he": [
+      "family:semitic"
+    ],
+    "language:hy": [
+      "family:armenian"
+    ],
+    "language:it": [
+      "family:romance"
+    ],
+    "language:ka": [
+      "family:georgian"
+    ],
+    "language:nl": [
+      "family:germanic"
+    ],
+    "language:pt": [
+      "family:romance"
+    ],
+    "language:ru": [
+      "family:slavic"
+    ],
+    "language:sr": [
+      "family:slavic"
+    ],
+    "language:tr": [
+      "family:oghuz"
+    ],
+    "language:uk": [
+      "family:slavic"
+    ],
+    "language:ur": [
+      "family:indo-iranian"
     ],
     "linguistics:en:0021": [
       "language:en",
@@ -1827,11 +2238,60 @@
       "linguistics:en:0079",
       "linguistics:en:007A"
     ],
+    "family:afro-asiatic": [
+      "family:semitic"
+    ],
+    "family:armenian": [
+      "language:hy"
+    ],
+    "family:georgian": [
+      "language:ka"
+    ],
     "family:germanic": [
-      "language:en"
+      "language:de",
+      "language:en",
+      "language:nl"
+    ],
+    "family:hellenic": [
+      "language:el"
     ],
     "family:indo-european": [
-      "family:germanic"
+      "family:armenian",
+      "family:germanic",
+      "family:hellenic",
+      "family:indo-iranian",
+      "family:romance",
+      "family:slavic"
+    ],
+    "family:indo-iranian": [
+      "language:fa",
+      "language:ur"
+    ],
+    "family:kartvelian": [
+      "family:georgian"
+    ],
+    "family:oghuz": [
+      "language:tr"
+    ],
+    "family:romance": [
+      "language:es",
+      "language:fr",
+      "language:it",
+      "language:pt"
+    ],
+    "family:semitic": [
+      "language:ar",
+      "language:he"
+    ],
+    "family:slavic": [
+      "language:bg",
+      "language:cs",
+      "language:ru",
+      "language:sr",
+      "language:uk"
+    ],
+    "family:turkic": [
+      "family:oghuz"
     ],
     "language:en": [
       "alphabet:en",
@@ -1972,7 +2432,98 @@
         "bootstrap-hierarchy"
       ],
       "group": "family:indo-european",
+      "member": "family:armenian"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:kartvelian",
+      "member": "family:georgian"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:indo-european",
       "member": "family:germanic"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:indo-european",
+      "member": "family:hellenic"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:indo-european",
+      "member": "family:indo-iranian"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:turkic",
+      "member": "family:oghuz"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:indo-european",
+      "member": "family:romance"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:afro-asiatic",
+      "member": "family:semitic"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:indo-european",
+      "member": "family:slavic"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:semitic",
+      "member": "language:ar"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:slavic",
+      "member": "language:bg"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:slavic",
+      "member": "language:cs"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:germanic",
+      "member": "language:de"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:hellenic",
+      "member": "language:el"
     },
     {
       "evidence": [
@@ -2001,6 +2552,104 @@
       ],
       "group": "language:en",
       "member": "language:en_GB"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:romance",
+      "member": "language:es"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:indo-iranian",
+      "member": "language:fa"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:romance",
+      "member": "language:fr"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:semitic",
+      "member": "language:he"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:armenian",
+      "member": "language:hy"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:romance",
+      "member": "language:it"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:georgian",
+      "member": "language:ka"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:germanic",
+      "member": "language:nl"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:romance",
+      "member": "language:pt"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:slavic",
+      "member": "language:ru"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:slavic",
+      "member": "language:sr"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:oghuz",
+      "member": "language:tr"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:slavic",
+      "member": "language:uk"
+    },
+    {
+      "evidence": [
+        "bootstrap-hierarchy"
+      ],
+      "group": "family:indo-iranian",
+      "member": "language:ur"
     },
     {
       "evidence": [

@@ -38,10 +38,18 @@ warm::ObjectKey object(const std::string &s) {
   if (!address) throw std::invalid_argument("invalid fixture address");
   return {{}, *address};
 }
+struct ColdSourceHashes {
+  std::string core;
+  std::string linguistics;
+};
+const ColdSourceHashes retained_source_hashes{
+    "f8019624a617a84410c0fd927b4947ed87955b48280016af8fb40b35eb8ac121",
+    "9784ed93d361de61bfb169d13a6e2fd9d2a58eb4dd1ac889b9dc6e0d09e32296"};
 struct WarmContext {
   warm::Uuid instance;
   std::optional<std::pair<warm::BundleRef,warm::BundleRef>> publications;
   std::optional<warm::BundleRef> composed;
+  std::optional<ColdSourceHashes> cold_source_hashes;
 };
 std::optional<WarmContext> configured_warm_context() {
   const auto *setting = std::getenv("HCP_RETAINED_WARM_CONTEXT");
@@ -56,7 +64,7 @@ std::optional<WarmContext> configured_warm_context() {
     const auto ref = [&](const viewport::Json &value) -> warm::BundleRef {
       return {uuid(value.at("selection")),uuid(value.at("revision"))};
     };
-    WarmContext context{uuid(config.at("instance")),std::nullopt,std::nullopt};
+    WarmContext context{uuid(config.at("instance")),std::nullopt,std::nullopt,std::nullopt};
     if (config.contains("catalogue") || config.contains("recipe")) {
       auto catalogue = ref(config.at("catalogue"));
       auto recipe = ref(config.at("recipe"));
@@ -66,6 +74,13 @@ std::optional<WarmContext> configured_warm_context() {
     if (config.contains("composed_recipe")) {
       if (context.publications) throw warm::Error("multiple warm publication modes");
       context.composed=ref(config.at("composed_recipe"));
+    }
+    if (config.contains("cold_source_hashes")) {
+      if (context.publications || context.composed)
+        throw warm::Error("source hashes require a fresh cold publication");
+      const auto &hashes=config.at("cold_source_hashes");
+      context.cold_source_hashes=ColdSourceHashes{hashes.at("core").get<std::string>(),
+                                                hashes.at("linguistics").get<std::string>()};
     }
     return context;
   } catch (const std::exception &) {
@@ -394,11 +409,14 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
     }
     ColdReader core(env("HCP_CORE_TEST_CONNINFO")), ling(env("HCP_LING_TEST_CONNINFO"));
     if (!core.read_only() || !ling.read_only()) throw Error("read-only sources required");
+    const auto &hashes = context && context->cold_source_hashes
+        ? *context->cold_source_hashes : retained_source_hashes;
+    const auto setup = live ? Administrator::Setup::Fresh : Administrator::Setup::Configure;
     Administrator admin(conn);
     admin.configure({{object("00"), BindingKind::Shared, epoch, new_uuid(), "retained-core",
-                       "f8019624a617a84410c0fd927b4947ed87955b48280016af8fb40b35eb8ac121", {actor}},
+                       hashes.core, {actor}},
                      {object("02"), BindingKind::Shared, epoch, new_uuid(), "retained-linguistics",
-                       "9784ed93d361de61bfb169d13a6e2fd9d2a58eb4dd1ac889b9dc6e0d09e32296", {actor}}}, live ? Administrator::Setup::Fresh : Administrator::Setup::Configure);
+                       hashes.linguistics, {actor}}}, setup);
     SharedManager manager(store, {object("00"), object("02")}, [&](const ObjectKey &o) {
       return address_text(o.address).substr(0, 2) == "00" ? core.read(o.address) : ling.read(o.address);
     });

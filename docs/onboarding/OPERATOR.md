@@ -226,6 +226,12 @@ jq -c 'select(.command == "observe" and .status == "ok") | .observation.particle
   | {id, definition, exact_mass, position}' multilingual-run/producer.jsonl
 ```
 
+When publishing from a revised cold seed, include `cold_source_hashes` in the
+producer's `HCP_RETAINED_WARM_CONTEXT`. Set its `core` and `linguistics` keys
+to the SHA-256 hashes of the verified exports used by the two read-only
+connections. Warm records these hashes on the source bindings of the fresh
+publication. The example above defaults to the October 13 snapshot pair.
+
 For a new receiver shell, set `HCP_WARM_TEST_CONNINFO` to the same Warm store.
 Keep `study.v5` and its `hcp-template-DIGEST.json` together. Load the retained
 manager UUID and the two exact pins from this run's manifest. The historical

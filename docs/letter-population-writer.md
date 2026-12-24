@@ -7,11 +7,19 @@ Existing user stores remain unmodified; applying this implementation to them
 requires its review and explicitly selected targets.
 
 `tools/linguistics/populate.py` consumes the v2 manifest, accepted map and retained
-[address ledger](../data/linguistics/letter-seed-ledger.json). The first allocation
-has 2,707 components and 65 groups in root `02`. Existing ledger identities stay
-fixed; allocation appends new entries after existing slots. The writer handles
-the reviewed initial batch and its identical reruns, not arbitrary incremental
-edits to populated stores. Groups carry NULL mass and no construction parents.
+[address ledger](../data/linguistics/letter-seed-ledger.json). The full hierarchy
+seed has 2,707 components and 76 groups in root `02`. It adds 11 broader
+anchors and 27 relationships to the original allocation, retaining every
+original address and the English regional edges. Language and branch anchors
+are distinct in the Armenian and Georgian frames. Groups carry NULL mass and
+no construction parents.
+
+`allocate` accepts the original ledger for this additive revision. It verifies
+the original map hash, reserved frames and each retained entry before assigning
+the new anchors. Copy the original ledger to the working output path before
+running `allocate` to carry it forward. Populate the revised batch in fresh
+explicitly selected stores. Each revision retains its own batch journal for
+exact read-back, identical reruns and interrupted batch recovery.
 
 ## Schema and mass
 

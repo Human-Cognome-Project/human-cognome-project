@@ -169,12 +169,13 @@ remain subject to the owning-store/reference/reciprocal-write/retry contract.
 pilot, six-locale coverage and selected cross-language values, validation
 against the current full UTF-8 snapshot, the historical floor report, and the
 native address audit. The English pilot has
-**84 linguistic endpoints**: 52 ASCII letters and 32 punctuation forms, each
-with its existing core character parent and reciprocal child addition, giving
-175 deduplicated membership edges including group/hierarchy edges. The full six-locale preview
-preserves **771 source memberships**, 249 distinct source sequences (247 scalar
-source forms plus `ch`/`CH`), 294 source values including applied case variants,
-781 linguistic endpoints, 782 core child additions and 1,579 membership edges.
+**84 linguistic endpoints** (52 ASCII letters and 32 punctuation forms), each
+with its existing core character parent and reciprocal child addition. The
+pilot has 202 membership edges including the seed hierarchy. The full
+six-locale preview preserves **771 source memberships**, 249 distinct source
+sequences (247 scalar source forms plus `ch`/`CH`), 294 source values including
+applied case variants, 781 linguistic endpoints, 782 core child additions and
+1,606 membership edges.
 Case candidate counts include unapplied multi-scalar
 mappings and are not new-object counts.
 
@@ -193,8 +194,10 @@ validation. Neither operation connects to a live database.
 
 The **20-language bootstrap** has no inventory-source gaps and preserves
 2,387 source memberships and 914 source values (27 multi-scalar forms).
-It has **2,707 language-scoped endpoints**, 65 groups and 5,460 membership
-edges. **2,741 ordered core parent occurrences** have **2,741 reciprocal child
+It has **2,707 language-scoped endpoints**, 76 groups and 5,487 membership
+edges. The accepted seed supplies 20 language-to-branch and nine
+branch-to-family links across four families, plus the three English regional
+links. **2,741 ordered core parent occurrences** have **2,741 reciprocal child
 additions** across 890 core endpoints. All 1,082 referenced core endpoints and
 dependencies pass against the full UTF-8 snapshot. The checked-in compact
 inventory catalog gives each language's alphabet/punctuation member keys,
