@@ -263,6 +263,7 @@ void measure(engine::Runtime &r,Layout &l,Meter &meter,SNode &root,bool listed,b
 int exchange(int argc,char **argv) {
   if (argc==4 && std::string(argv[3])=="seed") { seed_live(); return 0; }
   if (argc==4 && std::string(argv[3])=="catalogue-probe") { catalogue_probe(); return 0; }
+  if (argc==4) { manage_roster(argv[3]); return 0; }
   return cover::drive(argc,argv);
 }
 int traversal(int argc,char **argv) {

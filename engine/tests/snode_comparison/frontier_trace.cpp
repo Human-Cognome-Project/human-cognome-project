@@ -27,7 +27,7 @@ Point parse(std::string text) {
   return p;
 }
 struct Frame {
-  int tick{},evaluated{},pending{};
+  int tick{},evaluated{},pending{},attempts{},queued{};
   std::map<std::string,Point> poses,centres;
   std::vector<std::string> ledger;
   std::vector<std::string> members;
@@ -92,6 +92,11 @@ struct Frame {
         }
         if (!n || n!=std::stod(mass.substr(5))) throw std::runtime_error("mass");
         for (int d=0;d<3;++d) fresh=std::max(fresh,std::abs(sum[d]/n-p[d]));
+      } else if (tag=="wake") {
+        std::string lanes;
+        row>>lanes;
+        attempts=std::stoi(key.substr(9));
+        queued=std::stoi(lanes.substr(7));
       } else if (tag=="work") {
         if (poses.empty() || centres.empty()) throw std::runtime_error("partial trace");
         return true;
@@ -107,9 +112,10 @@ double length(const Point &x,const Point &y) {
 }
 
 int main(int argc,char **argv) try {
-  if (argc!=3 && argc!=4) throw std::runtime_error("control candidate [scale|retry|boundary|shared]");
+  if (argc!=3 && argc!=4) throw std::runtime_error("control candidate [scale|retry|boundary|shared|resume]");
   std::string mode=argc==4 ? argv[3] : "1";
-  bool boundary=mode=="boundary",shared=mode=="shared",retry=mode=="retry";
+  bool resume=mode=="resume";
+  bool boundary=mode=="boundary",shared=resume || mode=="shared",retry=mode=="retry";
   bool relative=retry || shared || boundary;
   int scale=relative ? 1 : std::stoi(mode);
   if (scale<1) throw std::runtime_error("positive mass scale required");
@@ -124,6 +130,8 @@ int main(int argc,char **argv) try {
   }
   int start=0;
   double internal=0,translation=0;
+  std::vector<double> changes;
+  int attempts_a=0,attempts_b=0,queued_a=0,queued_b=0;
   while (a.next(control,1,relative)) {
     if (!frames && relative) start=a.tick;
     a.tick-=start;
@@ -132,18 +140,23 @@ int main(int argc,char **argv) try {
     if (boundary && a.poses!=b.poses) throw std::runtime_error("checkpoint pose");
     if (shared) {
       if (a.members.empty() || a.members!=b.members) throw std::runtime_error("shared sources");
+      double delta=0;
       for (int d=0;d<3;++d) {
         auto shift=[&](const std::string &id){return b.poses.at(id)[d]-a.poses.at(id)[d];};
         double mean=0;
         for (auto &i:a.members) {
           mean+=shift(i);
           for (auto &j:a.members)
-            internal=std::max(internal,std::abs(shift(i)-shift(j)));
+            delta=std::max(delta,std::abs(shift(i)-shift(j)));
         }
         translation=std::max(translation,std::abs(mean/a.members.size()-shift("13")));
       }
+      internal=std::max(internal,delta);
+      if (resume) changes.push_back(delta);
     }
     if (a.tick>last && a.tick) {
+      attempts_a+=a.attempts; attempts_b+=b.attempts;
+      queued_a+=a.queued; queued_b+=b.queued;
       ev_a+=a.evaluated; ev_b+=b.evaluated;
       wake_a+=a.pending; wake_b+=b.pending;
     }
@@ -173,6 +186,14 @@ int main(int argc,char **argv) try {
            <<vector<<','<<at<<','<<gap<<','<<common<<','<<fresh_a<<','<<fresh_b<<','
            <<ev_a<<','<<ev_b<<','<<wake_a<<','<<wake_b;
   if (shared) std::cout<<','<<internal<<','<<translation;
+  if (resume) {
+    // Boundary, first advance, exposure edit and (first leg only)
+    // retirement after eight advances. Each edit is a separate frame.
+    if (frames!=18 && frames!=19) throw std::runtime_error("resume schedule");
+    std::cout<<','<<changes[0]<<','<<changes[1]<<','<<changes[2]<<',';
+    if (frames==19) std::cout<<changes[10];
+    std::cout<<','<<attempts_a<<','<<attempts_b<<','<<queued_a<<','<<queued_b;
+  }
   std::cout<<'\n';
   return 0;
 } catch (const std::exception &error) {

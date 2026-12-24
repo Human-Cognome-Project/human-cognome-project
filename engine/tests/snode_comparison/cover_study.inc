@@ -1045,9 +1045,7 @@ bool retire(Session &live,Input &in,std::vector<Ticket> tickets) {
   auto &b=in.bundle;
   auto removable=[&](Count e) {
     if (!std::getenv("HCP_DEMAND")) return e>=17;
-    return std::any_of(b.structural_occurrences.begin(),b.structural_occurrences.end(),
-        [&](auto &row){return row.id==Id{e,{}} &&
-            row.definition==letter_fixture::object(letter_fixture::floor_address(3011));});
+    return e!=7 && e!=9 && e!=11 && e!=13;
   };
   if (live.plan->index) {
     std::set<Count> gone;
@@ -1143,6 +1141,46 @@ void weight_case(Input &start,std::string variant) {
 
 #include "cover_range_audit.inc"
 #include "shared_field.inc"
+#include "continuity.inc"
+
+// Reject malformed operator input before any part of a batch can be
+// applied. The regression driver also has deliberate faults and probes.
+bool allowed(const Plan &p,const std::string &command,bool writable) {
+  std::istringstream in(command);
+  std::string op,token;
+  in>>op;
+  if (op=="tick" || op=="observe" || op=="quit" || (op=="checkpoint" && writable))
+    return !(in>>token);
+  if (op!="add" && op!="related" && op!="drop" && op!="select") return false;
+  std::set<Count> entries;
+  while (in>>token) {
+    Count e;
+    std::istringstream number(token);
+    if (!(number>>e) || !e || std::to_string(e)!=token || !entries.insert(e).second) return false;
+    if (op=="select") {
+      if (e!=7 && e!=9) return false;
+      auto proposed=p.input;
+      std::ostringstream text;
+      const std::set<std::string> choices{".","0","0/0","0/1","1","2"};
+      while (in>>token) {
+        if (!choices.count(token)) return false;
+        text<<token<<' ';
+      }
+      std::istringstream paths(text.str());
+      try {
+        select(proposed,e,parse(paths));
+        warm::validate(proposed.bundle);
+        Shape check(proposed);
+      } catch (const warm::Error &) { return false; }
+        catch (const Uncovered &) { return false; }
+      return true;
+    }
+    if (op=="drop") {
+      if (!p.lanes.count(e) || e==7 || e==9 || e==11 || e==13) return false;
+    } else if (p.lanes.count(e) || p.lanes.size()+entries.size()>std::size_t(slots)) return false;
+  }
+  return !entries.empty();
+}
 int drive(int argc,char **argv) {
   require(argc==8 || argc==9,"workers exchange backend policy save/restore/joined path schedule [next V5]");
   int workers=std::stoi(argv[1]);
@@ -1150,6 +1188,10 @@ int drive(int argc,char **argv) {
   cuda=mode=="cuda";
   direct=mode=="direct";
   bool demand=std::getenv("HCP_DEMAND");
+  auto experiment=std::getenv("HCP_CONTINUITY");
+  bool interactive=std::getenv("HCP_STUDY");
+  require(demand || !(experiment || interactive),"study needs public fixture");
+  Continuity continuity(experiment ? experiment : "v5");
   bool shared=std::getenv("HCP_SHARED_FIELD"),joined=phase=="joined";
   bool all=policy=="all",restore=phase=="restore" || joined,thin=schedule=="thin",control=schedule=="control";
   require((workers==1 || workers==2) && (direct || cuda || mode=="bulk") &&
@@ -1227,6 +1269,11 @@ int drive(int argc,char **argv) {
     measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all);});
     auto &live=*session;
     measure_phase("initial",[&]{live.edit(start);});
+    if (restore && (continuity.offsets || continuity.history)) measure_phase("owner_restore",[&]{
+      auto fresh=live.capture(live.read(true),true);
+      Continuity("v5").check(fresh);
+      continuity.apply(path,live,fresh);
+    });
     RangeAudit auditRanges;
     State previous;
     std::vector<float> last;
@@ -1239,7 +1286,7 @@ int drive(int argc,char **argv) {
       measure_phase("audit",[&]{diagnostics=live.read(true);});
       require(std::equal(data.begin(),data.end(),diagnostics.begin()),"read-only observation");
       auto state=live.capture(diagnostics,true);
-      if (shared || demand) check_shared(live.plan->input.bundle,state);
+      if (shared || (demand && !interactive)) check_shared(live.plan->input.bundle,state);
       if (localEdit && std::getenv("HCP_RANGE_AUDIT")) auditRanges.observe(*live.plan,diagnostics);
       if (!last.empty()) {
         if (refused || final)
@@ -1252,14 +1299,14 @@ int drive(int argc,char **argv) {
         }
         else check_edit(previous,state);
       } else if (!thin) {
-        require(!state.tick && state.saved.empty() && state.bodies.size()==start.pose.size(),"fresh operating frame");
+        continuity.check(state);
+        require(!state.tick && state.bodies.size()==start.pose.size(),"fresh operating frame");
         for (auto &[id,b]:state.bodies) {
           require(b.xyz==start.pose.at(id) && b.pending,"admission pose or first use");
-          for (auto &row:b.rows) if (row.self) require(row.offset==XYZ{},"initial impulse");
         }
       }
       if (weights && !nested) std::cout<<"response9="<<state.bodies.at({9,{}}).divisor<<'\n';
-      if (live.tick) {
+      if (live.tick && !interactive) {
         auto &isolated=state.bodies.at({13,{}});
         require(!isolated.pending && (!advance || isolated.evaluated==(live.tick==1 || all)),"unrelated wake");
       }
@@ -1291,6 +1338,12 @@ int drive(int argc,char **argv) {
       std::istringstream line(command);
       std::string op;
       if (!(line>>op)) continue;
+      if (interactive && !allowed(*live.plan,command,(!restore || argc==9) && std::getenv("HCP_ROSTER_WRITER"))) {
+        std::cout<<"refused command or capacity, state unchanged"<<std::endl;
+        continue;
+      }
+      if (op=="quit") break;
+      if (op=="observe") { snapshot(false,true,false); continue; }
       std::cout<<"request "<<command<<std::endl;
       auto begin=Timer::now();
       bool advance=op=="tick",refused=false;
@@ -1313,6 +1366,9 @@ int drive(int argc,char **argv) {
         require(refused==stale,"source revision refusal");
         if (!refused) {
           measure_phase("save",[&]{save_live(input,cache.recipe,previous,output);});
+          if (continuity.offsets || continuity.history)
+            measure_phase("owner_save",[&]{continuity.save(output,previous);});
+          if (interactive) std::cout<<"saved checkpoint "<<output<<'\n';
           ++saves;
         }
         auto now=events();

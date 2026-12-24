@@ -146,7 +146,16 @@ void save_live(const Input &in,const warm::Bundle &pin,const State &snapshot,con
       return x.ref==t.ref && warm::tool_body(x)==warm::tool_body(t);
     }),"checkpoint tool revision");
   auto original=assembly::ActiveAssembly::assemble(pin,pin.owner,false);
-  auto live=original.select_composed(in.bundle.selections);
+  // The publication orders entries independently of live admission.
+  // Match each exposure by identity before handing it to the V5 adapter.
+  auto selections=pin.selections;
+  for (auto &use:selections) {
+    auto &active=in.bundle.selections;
+    auto match=std::find_if(active.begin(),active.end(),[&](auto &x){return x.entry==use.entry;});
+    require(match!=active.end(),"checkpoint exposure");
+    use=*match;
+  }
+  auto live=original.select_composed(std::move(selections));
   viewport::CompletedState state{};
   state.tick=snapshot.tick;
   auto &report=state.report;
