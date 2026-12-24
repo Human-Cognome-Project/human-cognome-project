@@ -2,6 +2,8 @@
 
 [Run the Phase 4 study](RESUME.md#operator-entry-point) to choose a
 public roster after startup, save it and resume in another process.
+The [full-span comparison](SPAN.md) adds optional clearance checks
+between averaging and publication on the same study.
 
 [Phase 1](../../../docs/snode-realignment-plan.md#1-establish-direct-execution)
 and [Phase 2](../../../docs/snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply)

@@ -8,7 +8,8 @@ int starts,queueAudit;
 bool stableRows=false,localEdit=false;
 // Narrow recipes keep the original 32-bit rows. Wide recipes also
 // have a parallel weight column, addressed by the same row number.
-bool wide=false;
+bool wide=false,fit=false;
+constexpr float spanRadius=0.125f;
 int weightsBase;
 constexpr int rowBits=11,rowMask=(1<<rowBits)-1,lengthShift=20;
 constexpr int lowBits=19,lowMask=(1<<lowBits)-1,exactMass=1<<24;
@@ -81,12 +82,25 @@ void configure() {
   queueAudit=frontier ? pinLimit*(slots+1) : 0;
   limit=frontier ? starts+(compact ? slots : 0) : rows+3*(512+8*(slots-6));
 }
+// All attempt-local data is separate from live work and observations.
+struct FitCells {
+  Triple delta{},origin{},answer{},raw{},shift{},direction{};
+  SNode *parent{},*active{},*mode{},*fixed{},*claim{},*visited{},*awake{},*blocker{},*hits{},*organizer{};
+  void allocate(SNode &root) {
+    auto &b=root.dense(Axis(0),N+1);
+    for (auto *v:{&delta,&origin,&answer,&raw,&shift,&direction}) *v=triple(b);
+    for (auto **v:{&parent,&active,&mode,&fixed,&claim,&visited,&awake,&blocker,&hits,&organizer})
+      *v=composition::number(b);
+  }
+};
 struct Cells:composition::Arena {
+  FitCells fitCells;
   SNode *book,*valid;
   Triple offset;
   SNode *queue{},*length{},*changedKeys{},*commits{},*counts{};
   Triple sum{},low{},error{},anchor{};
   explicit Cells(SNode &root):Arena(root,cover::slots,N+1,F,true) {
+    if (fit) fitCells.allocate(root);
     book=composition::number(root.dense(Axis(0),limit));
     auto &b=root.dense(Axis(0),N);
     valid=composition::number(b);
@@ -165,6 +179,7 @@ struct EmitCover:composition::Writer {
         auto donor=create_select(nonzero(create_local_load(mass)),returning,base);
         auto origin=create_select(old,read(a.x[d],t),
             create_select(fresh,seed,create_select(saved,restored,donor)));
+        if (fit) origin=create_select(live,read(c.fitCells.answer[d],t),origin);
         write(a.mean[d],t,origin);
         when(closing,[&]{write(c.offset[d],t,minus(origin,base));});
         when(live,[&]{

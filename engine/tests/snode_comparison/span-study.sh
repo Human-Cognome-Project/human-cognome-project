@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Run serially with a fresh public study seed. Each run owns its leases.
+set -euo pipefail
+umask 077
+build=${1:?build directory}
+workers=${2:?workers}
+mode=${3:?bulk direct cuda}
+out=${4:?new private output directory}
+compare=${5:?compiled frontier_trace.cpp}
+mkdir "$out"
+# shellcheck disable=SC1091
+source "$build/engine-env.sh"
+export HCP_DEMAND=1 HCP_FRONTIER=1 HCP_WIDE_ROWS=1 HCP_COVER_SLOTS=6
+unset HCP_STUDY HCP_CONTINUITY HCP_SHARED_FIELD HCP_NESTED_START HCP_RESPONSE_CASE HCP_SPAN_PROBES HCP_RIGID_CONTROL HCP_SPAN_CHILD
+ticks() { local n=$1; while ((n--)); do echo tick; done; }
+boundary() {
+  awk '/^state /{s=""} {s=s $0 ORS} END{printf "%s",s}' "$1" > "$1.tail"
+  awk '{print} /^work /{exit}' "$2" > "$2.head"
+  "$compare" "$1.tail" "$2.head" boundary > "$2.boundary"
+}
+# A fitted +0.75 parent shift replaces +1. In both directions the
+# child's new status must take effect before cell 8 searches.
+child_transition() {
+  local file=$p.$1
+  echo tick | HCP_SPAN_CHILD=$1 "${run[@]}" save unused full > "$file"
+  grep -q '^fit .* passes=2 claims=6 self_hits=0$' "$file"
+  grep -Fqx 'claim 13 slot=24 stationary=1 request=1,0,0 accepted=1,0,0' "$file"
+  grep -Fqx 'claim 7 slot=0 stationary=0 request=1,0,0 accepted=0.75,0,0 blocker=13 hits=1' "$file"
+  grep -Fqx 'carry 7/0 0.75,0,0' "$file"
+  grep -Fqx "claim 7/0 slot=1 stationary=$2 request=$3,0,0 accepted=$3,0,0" "$file"
+  awk -v x="$4" '$1=="claim" && $2=="9" && $6=="accepted="x",0,0" && $7=="blocker=7/0" {ok=1}
+    END{exit !ok}' "$file"
+  grep -Fqx "pose 9 $4,0,0" "$file"
+  grep -qx 'surface minimum=0' "$file"
+  grep -q '^work tick=0 evaluated=0 pending=6 ' "$file"
+  grep -q '^work tick=1 evaluated=6 pending=5 ' "$file"
+  [[ $(grep -c '^phase tick ' "$file") == 1 ]]
+  grep -q '^completed tick=1 ' "$file"
+}
+for layout in stable local; do
+  export HCP_PUBLICATION=$layout
+  for policy in selective all; do
+    run=("$build/snode_cost" "$workers" exchange "$mode" "$policy")
+    p=$out/$layout-$policy
+    unset HCP_SPAN
+    printf '%s\n' 'add 17 23' tick | "${run[@]}" save unused full > "$p.base"
+    for id in 17 23; do grep -qx "pose $id 19.9990463,0.989483714,0" "$p.base"; done
+    export HCP_SPAN=1
+    child_transition moves 0 1.75 2
+    child_transition holds 1 2 2.25
+    HCP_SPAN_PROBES=1 HCP_RIGID_CONTROL=1 "${run[@]}" save unused full </dev/null > "$p.probe"
+    grep -qx 'span probes passed' "$p.probe"
+    grep -qx 'rigid centre_shift=1 self_change=0' "$p.probe"
+    printf '%s\n' 'add 17' tick 'zero-self 7' tick | "${run[@]}" save unused full > "$p.zero"
+    printf '%s\n' 'add 17' tick tick | "${run[@]}" save unused full > "$p.self"
+    grep -q '^pose 7 19.34166' "$p.zero"
+    grep -q '^pose 7 20.09610' "$p.self"
+    if grep -q ' blocker=' "$p.self" "$p.zero"; then exit 1; fi
+    printf '%s\n' 'add 23 17' tick | "${run[@]}" save unused full > "$p.reverse"
+    grep -q '^claim 17 .* blocker=23 ' "$p.reverse"
+    printf '%s\n' 'add 17 23' confined tick tick 'select 9 . 1 2' tick \
+      'select 9' tick 'select 9 . 1 2' tick checkpoint |
+      "${run[@]}" save "$p.a" full > "$p.write"
+    grep -qx 'refused tick=0' "$p.write"
+    grep -q '^claim 23 .* blocker=17 ' "$p.write"
+    grep -q '^claim 9/1 .* direction=' "$p.write"
+    grep -q '^claim 9/1 .* blocker=' "$p.write"
+    grep -q '^completed tick=5 pins=4 ' "$p.write"
+    { echo tick; echo 'drop 17'; ticks 16; echo checkpoint; } |
+      "${run[@]}" restore "$p.a.1.v5" full "$p.b" > "$p.middle"
+    boundary "$p.write" "$p.middle"
+    grep -q '^completed tick=17 pins=4 ' "$p.middle"
+    ticks 16 | "${run[@]}" restore "$p.b.1.v5" full > "$p.last"
+    boundary "$p.middle" "$p.last"
+    grep -q '^completed tick=16 pins=4 ' "$p.last"
+    if grep -q '^pose 17 ' "$p.last"; then exit 1; fi
+    for part in base self zero reverse write middle last; do
+      if [[ $policy == all ]]; then
+        "$compare" "$out/$layout-selective.$part" "$p.$part" > "$p.$part.work"
+      fi
+      if [[ $layout == local ]]; then
+        "$compare" "$out/stable-$policy.$part" "$p.$part" > "$p.$part.layout"
+      fi
+    done
+    echo "checked $layout $policy $mode $workers"
+  done
+done

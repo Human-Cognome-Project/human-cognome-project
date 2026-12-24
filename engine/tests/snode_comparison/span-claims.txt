@@ -1,0 +1,197 @@
+[base]
+request add 17 23
+pose 17 17,1,0
+pose 23 23,1,0
+request tick
+pose 17 19.9990463,0.989483714,0
+pose 23 19.9990463,0.989483714,0
+wake attempts=37 queued=5 history=2
+
+[reverse]
+surface minimum=1.75
+request add 23 17
+claim 23 slot=32 stationary=0 request=23,1,0 accepted=23,1,0
+claim 17 slot=40 stationary=0 request=17,1,0 accepted=17,1,0
+surface minimum=1.16421356
+request tick
+claim 23 slot=32 stationary=0 request=19.9990444,0.989483714,0 accepted=19.9990463,0.989483714,0
+claim 17 slot=40 stationary=0 request=19.9990444,0.989483714,0 accepted=19.7490463,0.99036026,0 blocker=23 hits=1
+surface minimum=1.53666073e-06
+wake attempts=37 queued=5 history=2
+
+[probe]
+claim 1 slot=0 stationary=0 request=0.960286379,0,0 accepted=0.960286379,0,0
+claim 2 slot=1 stationary=0 request=1.12003946,0,0 accepted=1.21028638,0,0 blocker=1 hits=1 direction=1,0,0
+surface minimum=0
+pair A=7.68229103 B=9.68229103 gap=0
+claim 1 slot=0 stationary=0 request=1.21028638,0,0 accepted=1.21028638,0,0
+claim 2 slot=1 stationary=0 request=1.37003946,0,0 accepted=1.46028638,0,0 blocker=1 hits=1 direction=1,0,0
+surface minimum=0
+pair A=9.68229103 B=11.682291 gap=0
+claim 99 slot=47 stationary=1 request=0,0,0 accepted=0,0,0
+claim 1 slot=0 stationary=0 request=0.125,0,0 accepted=0.25,0,0 blocker=99 hits=1 direction=1,0,0
+surface minimum=0
+claim 1 slot=0 stationary=0 request=0,0,0 accepted=0,0,0
+claim 2 slot=1 stationary=0 request=0.375,0,0 accepted=0.375,0,0
+claim 3 slot=2 stationary=0 request=0.75,0,0 accepted=0.75,0,0
+claim 4 slot=3 stationary=0 request=0.0625,0,0 accepted=1,0,0 blocker=3 hits=3 direction=1,0,0
+surface minimum=0
+claim 1 slot=0 stationary=0 request=0,0,0 accepted=0,0,0
+claim 2 slot=1 stationary=0 request=0,0.125,0 accepted=0.216506392,0.125,0 blocker=1 hits=2 direction=1,0,0
+surface minimum=3.53490598e-08
+surface minimum=1.75
+rigid centre_shift=1 self_change=0
+
+[zero]
+claim 7 slot=0 stationary=0 request=14,0,0 accepted=14,0,0
+surface minimum=1.75
+request add 17
+claim 7 slot=0 stationary=1 request=14,0,0 accepted=14,0,0
+surface minimum=1.16421356
+request tick
+claim 7 slot=0 stationary=0 request=18.5081139,0.213066995,0 accepted=18.5081139,0.213066995,0
+surface minimum=1.17400122
+request zero-self 7
+removed self=2.26331711 weight=6 divisor=18
+request tick
+claim 7 slot=0 stationary=0 request=19.3416672,0.387994468,0 accepted=19.3416672,0.387994468,0
+surface minimum=0.612701467
+
+[self]
+claim 7 slot=0 stationary=0 request=14,0,0 accepted=14,0,0
+surface minimum=1.75
+request add 17
+claim 7 slot=0 stationary=1 request=14,0,0 accepted=14,0,0
+surface minimum=1.16421356
+request tick
+claim 7 slot=0 stationary=0 request=18.5081139,0.213066995,0 accepted=18.5081139,0.213066995,0
+surface minimum=1.17400122
+request tick
+claim 7 slot=0 stationary=0 request=20.0961056,0.423505664,0 accepted=20.0961075,0.423505664,0
+surface minimum=0.159662462
+
+[write]
+claim 7 slot=0 stationary=0 request=14,0,0 accepted=14,0,0
+claim 7/0 slot=1 stationary=0 request=16,0,0 accepted=16,0,0
+claim 7/0/1 slot=3 stationary=0 request=19,0,0 accepted=19,0,0
+claim 9 slot=8 stationary=0 request=30,0,0 accepted=30,0,0
+claim 11 slot=16 stationary=0 request=-3,0,0 accepted=-3,0,0
+claim 13 slot=24 stationary=0 request=80,0,0 accepted=80,0,0
+surface minimum=1.75
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+request add 17 23
+claim 7 slot=0 stationary=1 request=14,0,0 accepted=14,0,0
+claim 7/0 slot=1 stationary=1 request=16,0,0 accepted=16,0,0
+claim 7/0/1 slot=3 stationary=1 request=19,0,0 accepted=19,0,0
+claim 9 slot=8 stationary=1 request=30,0,0 accepted=30,0,0
+claim 11 slot=16 stationary=1 request=-3,0,0 accepted=-3,0,0
+claim 13 slot=24 stationary=1 request=80,0,0 accepted=80,0,0
+claim 17 slot=32 stationary=0 request=17,1,0 accepted=17,1,0
+claim 23 slot=40 stationary=0 request=23,1,0 accepted=23,1,0
+surface minimum=1.16421356
+work tick=0 evaluated=0 pending=8 dirty=2 saved=0
+request confined
+claim 13 slot=24 stationary=1 request=80,0,0 accepted=80,0,0
+claim 7 slot=0 stationary=0 request=19.1477222,0.217548326,0 accepted=19.1477203,0.217548311,0
+claim 7/0 slot=1 stationary=0 request=23.7308407,0.326322466,0 accepted=23.7308426,0.326322436,0
+claim 7/0/1 slot=3 stationary=0 request=30.2141762,0.326322436,0 accepted=30.2141762,0.326322436,0
+claim 9 slot=8 stationary=0 request=21.7773209,0.233087495,0 accepted=21.7773209,0.23308748,0
+claim 11 slot=16 stationary=0 request=17.1657104,0.489483744,0 accepted=17.1657104,0.489483714,0
+claim 17 slot=32 stationary=0 request=19.9990444,0.989483714,0 accepted=19.9990463,0.989483714,0
+claim 23 slot=40 stationary=0 request=19.9990444,0.989483714,0 accepted=19.9990463,0.989483714,0 blocker=17 hits=1
+no fit slot=40 mode=3
+work tick=0 evaluated=0 pending=8 dirty=2 saved=0
+refused tick=0
+request tick
+claim 13 slot=24 stationary=1 request=80,0,0 accepted=80,0,0
+claim 7 slot=0 stationary=0 request=19.1477222,0.217548326,0 accepted=19.1477203,0.217548311,0
+claim 7/0 slot=1 stationary=0 request=23.7308407,0.326322466,0 accepted=23.7308426,0.326322436,0
+claim 7/0/1 slot=3 stationary=0 request=30.2141762,0.326322436,0 accepted=30.2141762,0.326322436,0
+claim 9 slot=8 stationary=0 request=21.7773209,0.233087495,0 accepted=21.7773209,0.23308748,0
+claim 11 slot=16 stationary=0 request=17.1657104,0.489483744,0 accepted=17.1657104,0.489483714,0
+claim 17 slot=32 stationary=0 request=19.9990444,0.989483714,0 accepted=19.9990463,0.989483714,0
+claim 23 slot=40 stationary=0 request=19.9990444,0.989483714,0 accepted=20.2490463,0.990359783,0 blocker=17 hits=1
+surface minimum=1.53498931e-06
+wake attempts=37 queued=5 history=2
+work tick=1 evaluated=8 pending=7 dirty=9 saved=0
+request tick
+claim 9 slot=8 stationary=0 request=21.785944,0.427755982,0 accepted=21.7859421,0.427755952,0
+surface minimum=3.3391169e-07
+wake attempts=37 queued=5 history=2
+work tick=2 evaluated=7 pending=7 dirty=9 saved=0
+request select 9 . 1 2
+claim 9 slot=8 stationary=1 request=21.7859421,0.427755952,0 accepted=21.7859421,0.427755952,0
+claim 9/1 slot=12 stationary=0 request=21.7859421,0.427755952,0 accepted=21.7859421,0.677755952,0 blocker=9 hits=1 direction=0,1,0
+claim 9/2 slot=13 stationary=0 request=21.7859421,0.427755952,0 accepted=21.7859421,0.177755952,0 blocker=9 hits=1 direction=0,-1,0
+surface minimum=0
+work tick=2 evaluated=0 pending=9 dirty=5 saved=0
+request tick
+claim 9 slot=8 stationary=0 request=22.3670273,0.493261456,0 accepted=22.3670273,0.493261456,0
+claim 9/1 slot=12 stationary=0 request=22.2707195,0.614298582,0 accepted=22.3670273,0.743261456,0 blocker=9 hits=1
+claim 9/2 slot=13 stationary=0 request=22.2707195,0.614298582,0 accepted=22.3670273,0.243261456,0 blocker=9/1 hits=2
+surface minimum=0
+carry 9/1 0.581085205,0.0655055046,0
+wake attempts=51 queued=5 history=2
+work tick=3 evaluated=9 pending=9 dirty=11 saved=0
+request select 9
+claim 9 slot=8 stationary=1 request=22.3670273,0.493261456,0 accepted=22.3670273,0.493261456,0
+surface minimum=6.49321189e-07
+work tick=3 evaluated=0 pending=7 dirty=3 saved=2
+request tick
+claim 9 slot=8 stationary=0 request=21.6316223,0.654959679,0 accepted=21.6316223,0.654959679,0
+surface minimum=4.7710273e-07
+wake attempts=37 queued=5 history=2
+work tick=4 evaluated=7 pending=7 dirty=9 saved=2
+request select 9 . 1 2
+claim 9 slot=8 stationary=1 request=21.6316223,0.654959679,0 accepted=21.6316223,0.654959679,0
+claim 9/1 slot=12 stationary=0 request=21.6316223,0.904959679,0 accepted=21.6316223,0.904959679,0
+claim 9/2 slot=13 stationary=0 request=21.6316223,0.404959679,0 accepted=21.6316223,0.404959679,0
+surface minimum=0
+work tick=4 evaluated=0 pending=9 dirty=5 saved=0
+request tick
+claim 9 slot=8 stationary=0 request=21.2064056,0.685114801,0 accepted=21.2467079,0.682256818,0 blocker=7/0 hits=6
+claim 9/1 slot=12 stationary=0 request=20.6642952,0.752175391,0 accepted=21.2485428,0.932823539,0 blocker=7/0 hits=5
+claim 9/2 slot=13 stationary=0 request=20.6642952,0.752175391,0 accepted=21.0203934,0.556570053,0 blocker=7/0/1 hits=9
+surface minimum=1.51677564e-08
+carry 9/1 -0.384914398,0.0272971392,0
+wake attempts=52 queued=5 history=3
+work tick=5 evaluated=9 pending=9 dirty=11 saved=0
+request checkpoint
+work tick=5 evaluated=9 pending=9 dirty=11 saved=0
+work tick=5 evaluated=9 pending=9 dirty=11 saved=0
+
+[middle]
+V5 saved_tick=5 local_tick=0 rows=10
+surface minimum=1.51677564e-08
+state tick=0 generation=1 7=parts 9=parts 11=fold 13=fold 17=fold 23=fold
+work tick=0 evaluated=0 pending=10 dirty=12 saved=0
+surface minimum=5.94855004e-09
+state tick=1 generation=1 7=parts 9=parts 11=fold 13=fold 17=fold 23=fold
+work tick=1 evaluated=10 pending=9 dirty=11 saved=0
+surface minimum=5.94855004e-09
+
+[last]
+V5 saved_tick=17 local_tick=0 rows=9
+surface minimum=1.0456322e-07
+state tick=0 generation=1 7=parts 9=parts 11=fold 13=fold 23=fold
+work tick=0 evaluated=0 pending=9 dirty=12 saved=0
+surface minimum=9.76572303e-08
+state tick=1 generation=1 7=parts 9=parts 11=fold 13=fold 23=fold
+work tick=1 evaluated=9 pending=8 dirty=11 saved=0
+surface minimum=5.24508431e-09
+
+[live]
+work tick=21 evaluated=8 pending=8 dirty=11 saved=0
+request tick
+claim 13 slot=24 stationary=1 request=80,0,0 accepted=80,0,0
+claim 7 slot=0 stationary=0 request=21.4962597,0.435531586,0 accepted=21.4962616,0.435531616,0
+claim 7/0 slot=1 stationary=0 request=21.6411819,0.354536921,0 accepted=21.7270889,0.339516997,0 blocker=7 hits=1
+claim 7/0/1 slot=3 stationary=0 request=21.661665,0.162458003,0 accepted=21.5769348,0.139632642,0 blocker=7/0 hits=1
+claim 9 slot=8 stationary=0 request=21.6777687,0.192148656,0 accepted=21.7946701,0.0167791843,0 blocker=7/0/1 hits=215
+claim 9/1 slot=12 stationary=0 request=21.5634346,0.354086369,0 accepted=21.9750443,0.371433914,0 blocker=7/0/1 hits=3
+claim 9/2 slot=13 stationary=0 request=21.5634346,0.354086339,0 accepted=21.5478745,-0.108672604,0 blocker=7/0/1 hits=21
+claim 11 slot=16 stationary=0 request=21.3949165,0.63688308,0 accepted=21.5645905,0.676012754,0 blocker=7 hits=3
+claim 23 slot=40 stationary=0 request=21.0846844,0.928842425,0 accepted=21.0846863,0.928842425,0
+surface minimum=9.94302418e-11
+wake attempts=48 queued=4 history=2
+work tick=22 evaluated=8 pending=8 dirty=11 saved=0
