@@ -7,8 +7,9 @@ comparison only. Production, Warm, shared APIs and ordinary V5 are
 unchanged. Phase 5 remains held.
 
 See [the one-tick child claim comparison](RETURN.md) for the opt-in
-alternative to the alternating refusal. Leave `HCP_SPAN_RETAIN` unset
-for the control throughout this page.
+alternative to the alternating refusal and [the second blocker](BLOCKER.md)
+for replacement after a repeated cycle. Leave `HCP_SPAN_RETAIN` and
+`HCP_SPAN_REPLACE` unset for the default throughout this page.
 
 ## Run it
 

@@ -5,7 +5,8 @@ struct Blocked:std::runtime_error {
   Blocked():std::runtime_error("no clear placement on the allowed ray") {}
 };
 bool restoring{};
-const bool retainChild=std::getenv("HCP_SPAN_RETAIN")!=nullptr;
+const bool replaceChild=std::getenv("HCP_SPAN_REPLACE")!=nullptr;
+const bool retainChild=replaceChild || std::getenv("HCP_SPAN_RETAIN")!=nullptr;
 std::mt19937 random{137};
 using Roster=std::map<int,Id>;
 std::vector<float> placement;
@@ -18,28 +19,37 @@ XYZ result(int t,int off=3) const {
 }
 void solve(int mode,const Roster &active,const std::vector<int> *stage=nullptr) {
   int end=2+claimWords*N;
-  int counts=end+(traceChild ? passWords*N : 0);
-  placement.resize(counts+(retainChild ? 2 : 0));
+  int counts=end+traceWords*N;
+  placement.resize(counts+(retainChild ? 2 : 0)+(replaceChild ? 2 : 0));
   double ms=milliseconds([&]{transport(solveSpan,placement,false,mode);});
   int failure=int(placement.front());
   std::cout<<"fit ms="<<ms<<" passes="<<placement[1]<<" claims="<<active.size()
            <<" self_hits="<<(failure<0)<<'\n';
   if (retainChild)
     std::cout<<"return searches="<<placement[counts]<<" matches="<<placement[counts+1]<<'\n';
-  if (failure==N+1) {
-    // An interrupted pass has no complete set of accepted positions.
-    if (traceChild) {
-      require(active.at(0)==Id{7,{}} && active.at(1)==Id{7,{0}},"unexpected trace slots");
-      for (int j=0;j<N;++j) {
-        auto row=placement.data()+end+j*passWords;
-        require(row[7]==0,"failure during provisional pass");
-        int blocker=int(row[2]);
-        std::cout<<"pass "<<j+1<<" parent_request="<<row[0]<<" parent_fit="<<row[1]
-                 <<" blocker="<<(blocker<0 ? "none" : name(active.at(blocker)))
-                 <<" child_held="<<row[3]<<" delta="<<row[4]<<" child_request="<<row[5]
-                 <<" next_hold="<<row[6]<<'\n';
-      }
+  if (replaceChild)
+    std::cout<<"cycle replacements="<<placement[counts+2]<<" rechecks="<<placement[counts+3]<<'\n';
+  if (traceWords && (failure==N+1 || (traceWords==blockerWords && mode==2))) {
+    require(active.at(0)==Id{7,{}} && active.at(1)==Id{7,{0}},"unexpected trace slots");
+    for (int j=0;j<int(placement[1]);++j) {
+      auto row=placement.data()+end+j*traceWords;
+      if (failure==N+1) require(row[7]==0,"failure during provisional pass");
+      int blocker=int(row[2]);
+      std::cout<<"pass "<<j+1<<" parent_request="<<row[0]<<" parent_fit="<<row[1]
+               <<" blocker="<<(blocker<0 ? "none" : name(active.at(blocker)))
+               <<" child_held="<<row[3]<<" delta="<<row[4]<<" child_request="<<row[5]
+               <<" next_hold="<<row[6];
+      if (traceWords==blockerWords && row[10]>=0)
+        std::cout<<" trial="<<row[8]<<" trial_blocker="<<(row[9]<0 ? "none" : name(active.at(int(row[9]))))
+                 <<" hits="<<row[10];
+      std::cout<<'\n';
     }
+  }
+  if (failure==N+2) {
+    std::cout<<"replacement changed earlier fit"<<std::endl;
+    throw Blocked{};
+  }
+  if (failure==N+1) {
     std::cout<<"unresolved stationary set"<<std::endl;
     throw Blocked{};
   }
