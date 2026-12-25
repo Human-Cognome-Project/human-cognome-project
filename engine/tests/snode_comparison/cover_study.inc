@@ -432,6 +432,8 @@ struct EditHeap {
   ~EditHeap() { finish(); }
 };
 
+#include "centre_study.inc"
+
 struct Session {
   engine::Runtime &r;
   Cells &c;
@@ -708,6 +710,7 @@ struct Session {
   std::vector<float> read(bool check) {
     int n=check ? int(plan->words.size()) : 0;
     std::vector<float> data(check ? diagnostic+F*3+n+queueAudit : ordinary);
+    if (check && studyCentre) data.resize(momentBase+3*F);
     transport(check ? inspect : observe,data,false,n);
     return data;
   }
@@ -757,7 +760,7 @@ struct Session {
              <<" sources="<<rows_read<<" vectors="<<vectors<<" local="<<local
              <<" scatter="<<scatter<<" commits="<<commit_rows<<'\n';
   }
-  State capture(const std::vector<float> &v,bool check) const {
+  State capture(const std::vector<float> &v,bool check,const State *previous=nullptr) const {
     auto xyz=[&](int j){return XYZ{v.at(j),v.at(j+1),v.at(j+2)};};
     State s;
     s.tick=tick;
@@ -843,7 +846,8 @@ struct Session {
       }
       require(expected.empty(),"missing work");
     }
-    coherence::centres(s);
+    if (studyCentre) study_centres(*plan,s,v,previous);
+    else coherence::centres(s);
     return s;
   }
 };
@@ -1275,6 +1279,13 @@ int drive(int argc,char **argv) {
                 {{9,{}},{moves ? 3.f : 2.5f,0,0}},{{11,{}},{moves ? -33.5f : -25.5f,0,0}},
                 {{13,{}},{1,0,0}}};
   }
+  if (auto option=std::getenv("HCP_CENTRE_STUDY")) {
+    auto child=std::getenv("HCP_SPAN_CHILD");
+    require(std::string(option)=="observe" && child &&
+            (std::string(child)=="changed" || std::string(child)=="adjacent"),
+            "centre observation requires a fresh six-body replay");
+    studyCentre=true;
+  }
   // Native admission fixture. The extra nested entries are part of the
   // initial recipe, never a late leaf admission or a V5 publication.
   bool nested=std::getenv("HCP_NESTED_START")!=nullptr;
@@ -1302,6 +1313,7 @@ int drive(int argc,char **argv) {
   std::cout<<"recipe_wide="<<recipeWide<<" configured_wide="<<wide<<'\n';
   weightsBase=limit;
   if (wide) limit+=totals-rows;
+  momentBase=diagnostic+3*F+limit+queueAudit;
   std::cout<<"weight_column="<<(limit-weightsBase)*sizeof(int)<<'\n';
   Study study;
   study.input=start;
@@ -1367,7 +1379,7 @@ int drive(int argc,char **argv) {
       display(view,*live.plan);
       measure_phase("audit",[&]{diagnostics=live.read(true);});
       require(std::equal(data.begin(),data.end(),diagnostics.begin()),"read-only observation");
-      auto state=live.capture(diagnostics,true);
+      auto state=live.capture(diagnostics,true,final || refused ? nullptr : &previous);
       if (fit && !refused && !final) {
         for (auto &[id,b]:state.bodies) {
           auto t=live.plan->cell.at(id);
@@ -1449,6 +1461,7 @@ int drive(int argc,char **argv) {
         continue;
       }
       if (op=="quit") break;
+      if (studyCentre) require(op=="tick" || op=="observe","centre observation commands");
       if (op=="observe") { snapshot(false,true,false); continue; }
       std::cout<<"request "<<command<<std::endl;
       auto begin=Timer::now();
