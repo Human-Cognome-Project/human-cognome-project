@@ -106,20 +106,51 @@ resume() {
   "$compare" "$log.before" "$log" boundary > "$log.boundary"
 }
 
-from_idle related 'related 5'
-finish
-from_idle add 'add 17'
-send 'related 5'
+prior_dir=${8:-$out}
+if [[ -z ${8:-} ]]; then
+  from_idle related 'related 5'
+  finish
+  from_idle add 'add 17'
+  send 'related 5'
+  send tick
+  send observe
+  send checkpoint 'checkpoint saves=1'
+  finish
+  unset HCP_SPAN_CHILD HCP_SPAN_FIRST
+  resume both resume "$out/add.1.v5" "$out/both"
+  send 'drop 5'
+  send tick
+  send checkpoint 'checkpoint saves=1'
+  finish
+  resume survivor resume "$out/both.1.v5"
+  send tick
+  finish
+else
+  unset HCP_SPAN_CHILD HCP_SPAN_FIRST
+fi
+
+# Branch twice from the same saved survivor, before its first advance.
+# Always compare against the actual writer, even when reusing a #631 run.
+log=$prior_dir/both
+resume reuse resume "$prior_dir/both.1.v5" "$out/reuse"
+send 'drop 17'
+send observe
 send tick
+send 'add 23'
+send observe
+send tick
+send checkpoint 'checkpoint saves=1'
+finish
+resume reused resume "$out/reuse.1.v5"
+send tick
+finish
+
+log=$prior_dir/both
+resume blocked resume "$prior_dir/both.1.v5" "$out/blocked"
+send 'add 16'
 send observe
 send checkpoint 'checkpoint saves=1'
 finish
-unset HCP_SPAN_CHILD HCP_SPAN_FIRST
-resume both resume "$out/add.1.v5" "$out/both"
-send 'drop 5'
-send tick
-send checkpoint 'checkpoint saves=1'
-finish
-resume survivor resume "$out/both.1.v5"
+resume fitted resume "$out/blocked.1.v5"
 send tick
 finish

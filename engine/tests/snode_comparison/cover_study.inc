@@ -441,6 +441,7 @@ struct Session {
   bool all;
   int traceWords;
   bool quietRoster{};
+  WalkCounts launched{};
   std::set<int> notices;
   std::unique_ptr<Plan> plan;
   std::vector<Definition> pins;
@@ -689,8 +690,10 @@ struct Session {
     auto before=events();
     if (frontier) {
       int start=0,stamp=int(tick+plan->generation+1);
+      if (quietRoster) launched.fill(0);
       for (auto &d:pins) if (d.live) {
         launch(d.walk,{all,start,d.live,stamp});
+        if (quietRoster) ++launched.at(&d-pins.data());
         start+=d.live;
       }
       if (fit) {
@@ -1401,6 +1404,9 @@ int drive(int argc,char **argv) {
       if (fit && !refused && !final) {
         for (auto &[id,b]:state.bodies) {
           auto t=live.plan->cell.at(id);
+          if (quiet && !advance && !previous.bodies.empty() && !previous.bodies.count(id))
+            roster_admission(*live.plan,previous,id,live.result(t,6),live.result(t),b.xyz,
+                             int(live.placement.at(2+claimWords*t+2)),int(live.placement.at(2+claimWords*t+1)));
           require(b.xyz==live.result(t),"accepted span publication");
           if (advance && b.evaluated) {
             require(b.target==live.result(t,6),"raw span request");
@@ -1444,7 +1450,7 @@ int drive(int argc,char **argv) {
       if (weights && !nested) std::cout<<"response9="<<state.bodies.at({9,{}}).divisor<<'\n';
       if (quiet && !final && !refused) {
         check_shared(live.plan->input.bundle,state,3007);
-        roster_frame(*live.plan,state,previous,advance,live.notices,diagnostics,live.pins);
+        roster_frame(*live.plan,state,previous,advance,live.notices,diagnostics,live.pins,live.launched);
       }
       if (live.tick && (!interactive || quiet)) {
         auto &isolated=state.bodies.at({13,{}});
@@ -1624,6 +1630,7 @@ int drive(int argc,char **argv) {
                 refused=restart=true;
               }
             } else live.edit(std::move(candidate),selection);
+            if (quiet && released) require(!live.current(*released),"released ticket still current");
           });
         } catch (const Session::Blocked &) {
           snapshot(false,true,false);

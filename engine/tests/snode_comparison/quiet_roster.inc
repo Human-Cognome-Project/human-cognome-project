@@ -25,9 +25,82 @@ std::set<int> roster_notices(const std::vector<int> &packet) {
   return result;
 }
 
+// Verify cache contents independently of the live lane set. Launches
+// count calls, while the device queue can be empty even for a live walk.
+using WalkCounts=std::array<int,pinLimit>;
+
+void roster_walks(const Plan &plan,const std::vector<Definition> &pins,
+                  const WalkCounts &launched,bool advance) {
+  WalkCounts users{},expected{};
+  for (auto &[entry,lane]:plan.lanes) {
+    auto &definition=pins.at(lane.pin-1);
+    require(definition.pin==plan.shape.branches.at({entry,{}})->ref,"walk definition");
+    ++users.at(lane.pin-1);
+  }
+  for (std::size_t i=0;i<pins.size();++i) {
+    for (std::size_t j=0;j<i;++j)
+      require(!(pins[j].pin==pins[i].pin),"duplicate traversal");
+    require(pins[i].live==users.at(i),"walk dispatch count");
+    expected[i]=users[i]!=0;
+  }
+  if (advance) {
+    auto valid=[&](const WalkCounts &calls){return calls==expected;};
+    require(valid(launched),"stale walk dispatch");
+    for (std::size_t i=0;i<pins.size();++i) if (!users[i]) {
+      auto stale=launched;
+      ++stale[i];
+      require(!valid(stale),"accepted stale dispatch control");
+      std::cout<<"negative stale dispatch rejected pin="<<i+1<<'\n';
+    }
+  }
+  std::cout<<"walks users=";
+  for (std::size_t i=0;i<pins.size();++i) std::cout<<(i ? "," : "")<<users[i];
+  if (advance) {
+    std::cout<<" launches=";
+    for (std::size_t i=0;i<pins.size();++i) std::cout<<(i ? "," : "")<<launched[i];
+  }
+  std::cout<<'\n';
+}
+
+// Check the seed against existing claims. The solver reports the last
+// blocker, which can differ from the first after multiple contacts.
+void roster_admission(const Plan &plan,const State &before,const Id &id,
+                      const XYZ &request,const XYZ &accepted,const XYZ &published,
+                      int blocker,int hits) {
+  auto &ticket=plan.lanes.at(id.entry);
+  require(id.path.empty() && ticket.id==plan.generation && plan.claims.at(id)==ticket.id,
+          "admission ownership");
+  require(request==XYZ{float(id.entry),1,0},"admission seed");
+  bool occupied=false;
+  for (auto &[other,b]:before.bodies) {
+    double d2=0;
+    for (int d=0;d<3;++d) {
+      double dx=double(request[d])-b.xyz[d];
+      d2+=dx*dx;
+    }
+    if (d2<4.*spanRadius*spanRadius) {
+      occupied=true;
+      if (hits==1) require(plan.cell.at(other)==blocker,"admission blocker");
+    }
+  }
+  bool blocked=blocker>=0;
+  if (plan.claims.size()==before.bodies.size()+1)
+    require(occupied==blocked,"single admission conflict");
+  require(blocked==(hits>0) && (!occupied || blocked) && (blocked || accepted==request),
+          "admission fit");
+  auto valid=[&](const XYZ &pose){return pose==accepted;};
+  require(valid(published),"admission publication");
+  if (blocked) {
+    require(!valid(request),"accepted unfitted publication control");
+    std::cout<<"negative unfitted publication rejected entry="<<id.entry<<'\n';
+  }
+  std::cout<<"admitted "<<id.entry<<" lane="<<ticket.address<<" pin="<<ticket.pin
+           <<" owner="<<ticket.id<<" blocked="<<blocked<<'\n';
+}
+
 void roster_frame(const Plan &plan,const State &s,const State &before,bool advance,
                   const std::set<int> &notices,const std::vector<float> &data,
-                  const std::vector<Definition> &pins) {
+                  const std::vector<Definition> &pins,const WalkCounts &launched) {
   auto group=[](int n){return membership(letter_fixture::object(letter_fixture::floor_address(n)));};
   auto &u=s.fields.at(group(3006)),&v=s.fields.at(group(3007));
   bool edit=!advance && !before.bodies.empty();
@@ -46,8 +119,6 @@ void roster_frame(const Plan &plan,const State &s,const State &before,bool advan
     if (idle) require(b.xyz==before.bodies.at(id).xyz && !b.pending,"idle movement or wake");
     if (edit) {
       bool added=!before.bodies.count(id);
-      if (added)
-        require(id.path.empty() && b.xyz==XYZ{float(id.entry),1,0},"admission seed");
       bool notify=added;
       for (auto &row:b.rows) notify|=s.fields.at(row.field).dirty;
       if (notify) {
@@ -60,18 +131,13 @@ void roster_frame(const Plan &plan,const State &s,const State &before,bool advan
     }
   }
   if (edit) require(expected==notices,"roster notice interval");
-  if (!advance) {
-    std::map<int,int> live;
-    for (auto &[entry,lane]:plan.lanes) {
-      auto &definition=pins.at(lane.pin-1);
-      require(definition.pin==plan.shape.branches.at({entry,{}})->ref,"walk definition");
-      for (int j=0;j<lane.pin-1;++j)
-        require(!(pins[j].pin==definition.pin),"duplicate traversal");
-      ++live[lane.pin];
-    }
-    require(live.size()==pins.size(),"unused walk");
-    for (auto &[pin,n]:live) require(pins.at(pin-1).live==n,"walk dispatch count");
+  if (edit) for (auto &[id,b]:before.bodies) if (!s.bodies.count(id)) {
+    require(!plan.lanes.count(id.entry) && !plan.cell.count(id) && !plan.claims.count(id) &&
+            !plan.shape.reads.count(id),"retired occurrence");
+    for (auto &[key,field]:s.fields) require(!field.sources.count(id),"retired source");
+    std::cout<<"retired "<<name(id)<<" owner="<<before.bodies_claimed.at(id)<<'\n';
   }
+  roster_walks(plan,pins,launched,advance);
   auto base=diagnostic+3*F+limit;
   std::cout<<"roster tick="<<s.tick<<" generation="<<s.generation
            <<" mU="<<u.mass<<" mV="<<v.mass<<" pins="<<pins.size()
