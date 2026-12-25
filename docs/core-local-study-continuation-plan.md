@@ -4,9 +4,11 @@
 
 ### Phase 4 of SNode realignment
 
-**[Next check on #476 · Verify refusal and recovery when claims alternate](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8067018991).** Start from [#625 at `55c61bf8`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/55c61bf8e5c02e29a1e06839f65ebd336ca9bdb4) on `codex/snode-full-span` while open. The [stale-claim correction](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8046177268) is complete for both original transitions. Keep those tests and use the [separate six-body case](snode-realignment-plan.md#when-parent-and-child-claims-alternate) for the next native comparison.
+**[Current assignment on #476 · Test a child retaining its claim after a full-span fit](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8067568439).** Continue from [#626 at `0c910c66`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/0c910c66415a2dec80180d15c70e62b30b9b0a61) on `codex/snode-alternating-claims` while open. Keep the [refusal and recovery sequence](https://github.com/Human-Cognome-Project/human-cognome-project/blob/0c910c66415a2dec80180d15c70e62b30b9b0a61/engine/tests/snode_comparison/span-study.sh#L40-L76) as the control. Compare the [proposed placement rule](snode-realignment-plan.md#when-a-child-fits-back-at-its-original-centre) in the native study with the child still exposed.
 
-Check that both the first attempt and an unchanged retry refuse cleanly at the existing pass limit. Compare the committed state and pending work, then fold 7 and check that one tick can commit. Run the nearby control and return native traces, backend coverage and any discrepancy on #476. **Stop for review before changing priority or the pass limit.** Production, Warm and ordinary V5 stay unchanged. No merge, retirement or Phase 5.
+Check a child that already holds its span against every other established claim. Keep its priority for this tick only if the first clear fit returns it to its original published centre. Verify movement when the fit lands elsewhere, one-level feedback, wakes and the next tick. Return measurements and any counterexample on #476. **Stop for review before adopting a default.** Production, Warm and ordinary V5 stay unchanged. No merge, retirement or Phase 5.
+
+**Review handoff.** Whenever a review leaves work open, record the next coding-agent task on the owning issue and update this section, the owning plan and [current state](onboarding/CURRENT-STATE.md#current-state) in the same review. Give the starting revision, the result to verify and the point to return for review. If a decision is pending, prepare the comparison that will inform it and leave the decision open.
 
 ## Earlier assignments
 
@@ -19,6 +21,8 @@ The [runnable study assignment](https://github.com/Human-Cognome-Project/human-c
 The [full-span assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8044727514) returned in [#625](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8045264187). The fitted comparison preserved the first claim in either admission order and kept the original calculation available as a control. The original runs all settled stationary claims in one pass. Review exposed a failure when fitting the parent changes a child’s claim.
 
 The [follow-up](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8045895033) returned in [`55c61bf8`](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8046177268). A change of stationary status ends the provisional pass before another search. Both first-tick controls settled in two passes without self-hits. The [reconciliation through #625](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8067018991) separates the hosted results from the local CPU and CUDA evidence.
+
+The [alternating claims check](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8067018991) returned in [#626](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8067315223). Two attempted ticks refused with the same committed state. The native study recovered after folding 7 and also advanced with a nearby starting position. The contributor left the proposed change to priority for a separate comparison.
 
 ### Displacement, retirement and overlapping fields
 
