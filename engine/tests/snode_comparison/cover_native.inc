@@ -9,6 +9,8 @@ bool stableRows=false,localEdit=false;
 // Narrow recipes keep the original 32-bit rows. Wide recipes also
 // have a parallel weight column, addressed by the same row number.
 bool wide=false,fit=false;
+bool studyCentre=false;
+int momentBase;
 constexpr float spanRadius=0.125f;
 int weightsBase;
 constexpr int rowBits=11,rowMask=(1<<rowBits)-1,lengthShift=20;
@@ -353,6 +355,11 @@ struct EmitCover:composition::Writer {
       for (int d=0;d<3;++d) put(at(k,4,d),read(a.centre[d],k));
       put(at(k,4,3),read(a.mass,k));
       if (audit) put(plus(k,i(ordinary+14*N)),f(read(a.finished,k)));
+      if (audit && studyCentre) {
+        put(at(k,3,momentBase),read(c.anchor[0],k));
+        put(at(k,3,momentBase+1),read(c.sum[0],k));
+        put(at(k,3,momentBase+2),read(c.low[0],k));
+      }
     });
     loop(i(0),i(N),[&](V t){
       for (int d=0;d<3;++d) put(at(t,3,4*F+d),read(a.x[d],t));
