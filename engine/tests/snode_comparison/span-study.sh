@@ -82,7 +82,7 @@ child_nearby() {
 child_control() {
   local p=$1
   (
-    unset HCP_SPAN_RETAIN
+    unset HCP_SPAN_RETAIN HCP_SPAN_REPLACE
     child_transition moves 0 1.75 2
     child_transition holds 1 2 2.25
     child_nearby
@@ -132,7 +132,7 @@ for layout in stable local; do
     child_transition moves 0 1.75 2
     child_transition holds 1 2 2.25
     child_nearby
-    if [[ -v HCP_SPAN_RETAIN ]]; then
+    if [[ -v HCP_SPAN_RETAIN || -v HCP_SPAN_REPLACE ]]; then
       child_control "$p.control"
       child_return
     else

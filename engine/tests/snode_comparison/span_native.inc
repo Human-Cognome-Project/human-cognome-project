@@ -2,7 +2,7 @@
 // origin per definition, all at the root scale. Only the span test and
 // ray parameter use double. Motion and publication stay in FP32.
 constexpr int stageWords=12;
-constexpr int claimWords=9,passWords=8;
+constexpr int claimWords=9,passWords=8,blockerWords=11;
 struct Placement:Frontier {
   FitCells &z;
   Placement(engine::Runtime &r,Cells &c):Frontier(r,c),z(c.fitCells) {}
@@ -176,9 +176,64 @@ struct Placement:Frontier {
     create_local_store(time,load(exit));
   }
 
+  // One classification flip ends a pass. Two consecutive flips of
+  // the same slot restore the entire starting claim set. Also compare
+  // all three raw request components on the repeated held pass.
+  struct Cycle {
+    Var previous{},last{},installed{},replacements{},rechecks{};
+    Acc raw{};
+  };
+  struct Trial {
+    Var x{},blocker{},hits{};
+  };
+
+  // Replay earlier slots in order. Keep every stationary
+  // reservation (including sleepers), plus the proposed replacement.
+  // Recheck even an earlier return to its own original centre.
+  void recheck(V child,V all,Var failure,Var rechecks) {
+    loop(i(0),child,[&](V t){
+      when(equal(read(z.fixed,t),i(0)),[&]{write(z.claim,t,i(0));});
+    });
+    loop(i(0),child,[&](V t){
+      when(both(flag(z.mode,t),equal(load(failure),i(0))),[&]{
+        auto q=request(t,i(0),all);
+        when(equal(stationary(t,i(0),q),i(0)),[&]{
+          Vec prior{};
+          for (int d=0;d<3;++d) prior[d]=read(z.answer[d],t);
+          add(rechecks,i(1));
+          write(z.claim,t,i(0));
+          write(z.hits,t,i(0));
+          write(z.blocker,t,i(-1));
+          reserve(t,q,i(0),failure);
+          write(z.claim,t,i(1));
+          V same=equal(load(failure),i(0));
+          for (int d=0;d<3;++d) same=both(same,equal(prior[d],read(z.answer[d],t)));
+          when(create_logical_not(same),[&]{create_local_store(failure,i(N+2));});
+        });
+      });
+    });
+  }
+
+  // Only the experimental alternative may install a different trial
+  // result. The ordinary trial already excluded just this child.
+  void replace(V t,V all,Var failure,Cycle &cycle) {
+    auto repeated=both(equal(load(cycle.previous),t),equal(load(cycle.last),t));
+    for (int d=0;d<3;++d)
+      repeated=both(repeated,equal(load(cycle.raw[d]),read(z.raw[d],t)));
+    when(both(repeated,equal(load(failure),i(0))),[&]{
+      create_local_store(cycle.installed,t);
+      create_local_store(cycle.previous,i(-1));
+      create_local_store(cycle.last,i(-1));
+      add(cycle.replacements,i(1));
+      write(z.fixed,t,i(0));
+      recheck(t,all,failure,cycle.rechecks);
+    });
+  }
+
   // Candidate only. All other established claims stay in place. The
   // ordinary search writes scratch and keeps its own failure status.
-  V try_return(V t,Vec q,V hold,V edit,V confined,Var searches,Var matches) {
+  V try_return(V t,Vec q,V hold,V edit,V confined,Var searches,Var matches,
+               Trial &trial,Cycle &cycle,V all,Var failure) {
     auto result=var(hold);
     auto child=both(equal(edit,i(0)),different(read(z.parent,t),i(N)));
     auto leaving=both(flag(z.fixed,t),equal(hold,i(0)));
@@ -190,13 +245,22 @@ struct Placement:Frontier {
       write(z.claim,t,i(1));
       Vec fitted{};
       for (int d=0;d<3;++d) fitted[d]=read(z.answer[d],t);
+      if (trial.x) {
+        create_local_store(trial.x,fitted[0]);
+        create_local_store(trial.blocker,read(z.blocker,t));
+        create_local_store(trial.hits,read(z.hits,t));
+      }
       when(both(equal(load(rejected),i(0)),stationary(t,edit,fitted)),[&]{
         add(matches,i(1));
         create_local_store(result,i(1));
       });
-      // A miss changes the classification below and ends this pass.
-      // Never expose a discarded trial as a parent's accepted shift.
-      for (int d=0;d<3;++d) write(z.answer[d],t,read(a.x[d],t));
+      if (cycle.installed) when(both(equal(load(rejected),i(0)),equal(load(result),i(0))),[&]{
+        replace(t,all,failure,cycle);
+      });
+      // A discarded fit cannot contribute to descendant carry.
+      auto restore=[&]{for (int d=0;d<3;++d) write(z.answer[d],t,read(a.x[d],t));};
+      if (cycle.installed) when(different(load(cycle.installed),t),restore);
+      else restore();
     });
     return load(result);
   }
@@ -204,12 +268,16 @@ struct Placement:Frontier {
   // One deterministic serial range after all per-definition walks. A
   // fitted ancestor may change whether a descendant requests zero world
   // motion. Reclassify before committing any tentative reservation.
-  Code solve(bool all,bool traceChild,bool retainChild) {
+  Code solve(bool all,int traceWords,bool retainChild,bool replaceChild) {
     auto dst=create_ndarray_arg_load({0},PrimitiveType::f32,1,0);
     auto put=[&](V j,V x){create_global_store(create_external_ptr(dst,{j}),x);};
     auto edit=equal(arg(1),i(1)),confined=equal(arg(1),i(3));
     loop(i(0),i(1),[&](V){
       auto failure=var(i(0)),again=var(i(1)),passes=var(i(0));
+      Cycle cycle;
+      if (replaceChild)
+        cycle={var(i(-1)),var(i(-1)),var(i(-1)),var(i(0)),var(i(0)),
+               {fresh_sum(),fresh_sum(),fresh_sum()}};
       auto searches=retainChild ? var(i(0)) : nullptr;
       auto matches=retainChild ? var(i(0)) : nullptr;
       loop(i(0),i(N),[&](V t){
@@ -228,6 +296,9 @@ struct Placement:Frontier {
           create_break();
         });
         add(passes,i(1));
+        Trial trial;
+        if (traceWords==blockerWords) trial={fresh_sum(),var(i(-1)),var(i(-1))};
+        if (replaceChild) create_local_store(cycle.installed,i(-1));
         create_local_store(again,i(0));
         create_local_store(failure,i(0));
         loop(i(0),i(N),[&](V t){
@@ -239,20 +310,33 @@ struct Placement:Frontier {
             for (int d=0;d<3;++d) write(z.answer[d],t,read(a.x[d],t));
           });
         });
+        auto held=traceWords ? read(z.claim,i(1)) : nullptr;
         loop(i(0),i(N),[&](V t){
           // A break in this nested range would leave the outer solve
           // loop. Skip the rest of the range once a rebuild is needed.
-          when(both(flag(z.mode,t),equal(load(again),i(0))),[&]{
+          auto ready=both(flag(z.mode,t),equal(load(again),i(0)));
+          if (replaceChild) ready=both(ready,equal(load(failure),i(0)));
+          when(ready,[&]{
             auto q=request(t,edit,i(all));
             auto hold=stationary(t,edit,q);
-            if (retainChild) hold=try_return(t,q,hold,edit,confined,searches,matches);
+            if (retainChild)
+              hold=try_return(t,q,hold,edit,confined,searches,matches,trial,cycle,i(all),failure);
             when(different(hold,read(z.fixed,t)),[&]{
               // All reservations reflect the old stationary set. Restart
               // before this body or any later mover can search against it.
+              if (replaceChild) {
+                create_local_store(cycle.previous,load(cycle.last));
+                create_local_store(cycle.last,t);
+                when(flag(z.fixed,t),[&]{
+                  for (int d=0;d<3;++d) create_local_store(cycle.raw[d],read(z.raw[d],t));
+                });
+              }
               write(z.fixed,t,hold);
               create_local_store(again,i(1));
             });
-            when(both(equal(hold,i(0)),equal(load(again),i(0))),[&]{
+            auto search=both(equal(hold,i(0)),equal(load(again),i(0)));
+            if (replaceChild) search=both(search,different(load(cycle.installed),t));
+            when(search,[&]{
               // The claim set is immutable throughout the search.
               // Refuse a stale self claim before reading any blockers.
               auto claimed=flag(z.claim,t);
@@ -264,24 +348,29 @@ struct Placement:Frontier {
             });
           });
         });
-        // Only the alternating fixture observes provisional passes. On
-        // reclassification cell 1 still has its old reservation in claim
-        // and its next classification in fixed. No trial is committed.
-        if (traceChild) when(load(again),[&]{
+        // The six-body controls trace the first two slots only.
+        if (traceWords) when(traceWords==blockerWords ? i(1) : load(again),[&]{
           auto row=minus(load(passes),i(1));
           int start=2+claimWords*N;
           for (auto x:{read(z.raw[0],i(0)),read(z.answer[0],i(0)),f(read(z.blocker,i(0))),
-                       f(read(z.claim,i(1))),read(z.delta[0],i(1)),read(z.raw[0],i(1)),
+                       f(held),read(z.delta[0],i(1)),read(z.raw[0],i(1)),
                        f(read(z.fixed,i(1))),f(load(failure))})
-            put(at(row,passWords,start++),x);
+            put(at(row,traceWords,start++),x);
+          if (traceWords==blockerWords)
+            for (auto x:{load(trial.x),f(load(trial.blocker)),f(load(trial.hits))})
+              put(at(row,traceWords,start++),x);
         });
       }
       put(i(0),f(load(failure)));
       put(i(1),f(load(passes)));
       if (retainChild) {
-        int counts=2+claimWords*N+(traceChild ? passWords*N : 0);
+        int counts=2+claimWords*N+traceWords*N;
         put(i(counts),f(load(searches)));
         put(i(counts+1),f(load(matches)));
+        if (replaceChild) {
+          put(i(counts+2),f(load(cycle.replacements)));
+          put(i(counts+3),f(load(cycle.rechecks)));
+        }
       }
       loop(i(0),i(N),[&](V t){
         auto out=[&](int j,V x){put(at(t,claimWords,2+j),x);};

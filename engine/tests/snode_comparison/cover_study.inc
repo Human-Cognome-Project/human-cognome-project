@@ -435,19 +435,20 @@ struct EditHeap {
 struct Session {
   engine::Runtime &r;
   Cells &c;
-  bool all,traceChild;
+  bool all;
+  int traceWords;
   std::unique_ptr<Plan> plan;
   std::vector<Definition> pins;
   Code install,gather,commit,observe,inspect;
   Count tick{};
-  Session(engine::Runtime &r,Cells &c,bool all,bool trace):r(r),c(c),all(all),traceChild(trace),
+  Session(engine::Runtime &r,Cells &c,bool all,int trace):r(r),c(c),all(all),traceWords(trace),
     install(frontier ? Frontier(r,c).patch() : EmitCover(r,c).install()),
     gather(frontier ? Frontier(r,c).finish_pending() : EmitCover(r,c).gather()),
     observe(EmitCover(r,c).observe(false)),inspect(EmitCover(r,c).observe(true)) {
     if (!frontier) commit=EmitCover(r,c).commit();
     if (fit) {
       stageSpan=Placement(r,c).stage();
-      solveSpan=Placement(r,c).solve(all,traceChild,retainChild);
+      solveSpan=Placement(r,c).solve(all,traceWords,retainChild,replaceChild);
       acceptSpan=Placement(r,c).accept();
     }
   }
@@ -1235,15 +1236,23 @@ int drive(int argc,char **argv) {
   }
   // First-tick claim controls use the base exposure and real response
   // rows. Only the six initial positions differ from a fresh study.
-  bool traceChild=false;
+  int traceWords=0;
   if (auto test=std::getenv("HCP_SPAN_CHILD")) {
     std::string transition=test;
     bool moves=transition=="moves";
-    traceChild=transition=="alternate";
+    const std::map<std::string,float> blockers{
+      {"second",.75f},{"lower",.75f-0x1p-23f},{"upper",.75f+0x1p-23f},
+      {"middle",.8125f},{"touch",.875f}};
+    auto blocker=blockers.find(transition);
+    if (blocker!=blockers.end()) traceWords=blockerWords;
+    if (transition=="alternate") traceWords=passWords;
     bool nearby=transition=="nearby";
-    require(fit && !restore && !interactive && (moves || transition=="holds" || traceChild || nearby),
-            "expected fresh span child control: moves, holds, alternate or nearby");
-    if (traceChild || nearby)
+    require(fit && !restore && !interactive && (moves || transition=="holds" || traceWords || nearby),
+            "expected a fresh span child control");
+    if (blocker!=blockers.end())
+      start.pose={{{7,{}},{0,0,0}},{{7,{0}},{1.125f,0,0}},{{7,{0,1}},{-14.625f,0,0}},
+                  {{9,{}},{6.5f,0,0}},{{11,{}},{-30.875f,0,0}},{{13,{}},{blocker->second,0,0}}};
+    else if (traceWords || nearby)
       start.pose={{{7,{}},{0,0,0}},{{7,{0}},{1,0,0}},{{7,{0,1}},{-19,0,0}},
                   {{9,{}},{7,0,0}},{{11,{}},{nearby ? -30.25f : -30.5f,0,0}},{{13,{}},{80,0,0}}};
     else start.pose={{{7,{}},{0,0,0}},{{7,{0}},{2,0,0}},{{7,{0,1}},{16,0,0}},
@@ -1301,7 +1310,7 @@ int drive(int argc,char **argv) {
     });
     engine::SNodeTreeOwner::Drain drain(tree);
     std::unique_ptr<Session> session;
-    measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all,traceChild);});
+    measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all,traceWords);});
     auto &live=*session;
     live.restoring=restore;
     if (fit && std::getenv("HCP_SPAN_PROBES")) live.span_probes();
@@ -1364,7 +1373,7 @@ int drive(int argc,char **argv) {
           require(last.size()==diagnostics.size() &&
                   std::memcmp(last.data(),diagnostics.data(),last.size()*sizeof(float))==0,
                   "refusal or observation wrote state");
-          if (traceChild && refused) {
+          if (traceWords && refused) {
             require(previous.tick==state.tick && previous.generation==state.generation &&
                     previous.bodies_claimed==state.bodies_claimed &&
                     previous.fields_claimed==state.fields_claimed,"refusal changed ownership");
