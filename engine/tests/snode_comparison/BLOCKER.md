@@ -5,7 +5,8 @@ replaying the parent gives the same first clear X = 0.5. All six bodies
 stay exposed. The tick commits on pass three and the next tick advances
 without replacement. This is a [Phase 4 comparison](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8068292852)
 from [#627](https://github.com/Human-Cognome-Project/human-cognome-project/commit/c0a2043cb31fd1e25e8d4e1017ba173352c1188e).
-The priority decision remains open.
+The priority decision remains open. The [changed-fit refusal test](REPLAY.md)
+exercises the same guard with one and two earlier movers.
 
 ## Three rules
 

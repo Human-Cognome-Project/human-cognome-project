@@ -2,9 +2,17 @@
 // origin per definition, all at the root scale. Only the span test and
 // ray parameter use double. Motion and publication stay in FP32.
 constexpr int stageWords=12;
-constexpr int claimWords=9,passWords=8,blockerWords=11;
+constexpr int claimWords=9,passWords=8,blockerWords=11,replayWords=5;
+int replay_start() { return 2+claimWords*N+blockerWords*N+5; }
 struct Placement:Frontier {
   FitCells &z;
+  // Optional final-pass diagnostic. Replayed XYZ and blocker already
+  // occupy the ordinary claim record, even when the guard refuses.
+  ArgLoadStmt *replayTrace{};
+  void replay_word(V slot,int column,V value) {
+    auto j=at(slot,replayWords,replay_start()+column);
+    create_global_store(create_external_ptr(replayTrace,{j}),value);
+  }
   Placement(engine::Runtime &r,Cells &c):Frontier(r,c),z(c.fitCells) {}
   using Var=AllocaStmt *;
   V load(Var p) { return create_local_load(p); }
@@ -185,6 +193,7 @@ struct Placement:Frontier {
   };
   struct Trial {
     Var x{},blocker{},hits{};
+    V watched{};
   };
 
   // Replay earlier slots in order. Keep every stationary
@@ -200,6 +209,10 @@ struct Placement:Frontier {
         when(equal(stationary(t,i(0),q),i(0)),[&]{
           Vec prior{};
           for (int d=0;d<3;++d) prior[d]=read(z.answer[d],t);
+          if (replayTrace) {
+            replay_word(t,1,f(read(z.blocker,t)));
+            for (int d=0;d<3;++d) replay_word(t,2+d,prior[d]);
+          }
           add(rechecks,i(1));
           write(z.claim,t,i(0));
           write(z.hits,t,i(0));
@@ -208,6 +221,7 @@ struct Placement:Frontier {
           write(z.claim,t,i(1));
           V same=equal(load(failure),i(0));
           for (int d=0;d<3;++d) same=both(same,equal(prior[d],read(z.answer[d],t)));
+          if (replayTrace) replay_word(t,0,create_select(same,get_float32(1),get_float32(-1)));
           when(create_logical_not(same),[&]{create_local_store(failure,i(N+2));});
         });
       });
@@ -245,11 +259,11 @@ struct Placement:Frontier {
       write(z.claim,t,i(1));
       Vec fitted{};
       for (int d=0;d<3;++d) fitted[d]=read(z.answer[d],t);
-      if (trial.x) {
+      if (trial.x) when(equal(t,trial.watched),[&]{
         create_local_store(trial.x,fitted[0]);
         create_local_store(trial.blocker,read(z.blocker,t));
         create_local_store(trial.hits,read(z.hits,t));
-      }
+      });
       when(both(equal(load(rejected),i(0)),stationary(t,edit,fitted)),[&]{
         add(matches,i(1));
         create_local_store(result,i(1));
@@ -272,6 +286,8 @@ struct Placement:Frontier {
     auto dst=create_ndarray_arg_load({0},PrimitiveType::f32,1,0);
     auto put=[&](V j,V x){create_global_store(create_external_ptr(dst,{j}),x);};
     auto edit=equal(arg(1),i(1)),confined=equal(arg(1),i(3));
+    auto watched=traceWords ? arg(2) : nullptr;
+    if (replaceChild && traceWords==blockerWords) replayTrace=dst;
     loop(i(0),i(1),[&](V){
       auto failure=var(i(0)),again=var(i(1)),passes=var(i(0));
       Cycle cycle;
@@ -297,11 +313,16 @@ struct Placement:Frontier {
         });
         add(passes,i(1));
         Trial trial;
-        if (traceWords==blockerWords) trial={fresh_sum(),var(i(-1)),var(i(-1))};
+        if (traceWords==blockerWords) trial={fresh_sum(),var(i(-1)),var(i(-1)),watched};
+        auto trace=[&](int column,V value){
+          put(at(minus(load(passes),i(1)),traceWords,2+claimWords*N+column),value);
+        };
+        if (traceWords) trace(3,get_float32(-1));
         if (replaceChild) create_local_store(cycle.installed,i(-1));
         create_local_store(again,i(0));
         create_local_store(failure,i(0));
         loop(i(0),i(N),[&](V t){
+          if (replayTrace) replay_word(t,0,get_float32(0));
           auto hold=both(flag(z.mode,t),flag(z.fixed,t));
           write(z.claim,t,bit(hold));
           write(z.hits,t,i(0));
@@ -310,7 +331,6 @@ struct Placement:Frontier {
             for (int d=0;d<3;++d) write(z.answer[d],t,read(a.x[d],t));
           });
         });
-        auto held=traceWords ? read(z.claim,i(1)) : nullptr;
         loop(i(0),i(N),[&](V t){
           // A break in this nested range would leave the outer solve
           // loop. Skip the rest of the range once a rebuild is needed.
@@ -319,6 +339,16 @@ struct Placement:Frontier {
           when(ready,[&]{
             auto q=request(t,edit,i(all));
             auto hold=stationary(t,edit,q);
+            // Capture the earlier fit before replay can overwrite it.
+            if (traceWords) when(equal(t,watched),[&]{
+              auto p=read(z.parent,t);
+              trace(0,read(z.raw[0],p));
+              trace(1,read(z.answer[0],p));
+              trace(2,f(read(z.blocker,p)));
+              trace(3,f(read(z.claim,t)));
+              trace(4,read(z.delta[0],t));
+              trace(5,read(z.raw[0],t));
+            });
             if (retainChild)
               hold=try_return(t,q,hold,edit,confined,searches,matches,trial,cycle,i(all),failure);
             when(different(hold,read(z.fixed,t)),[&]{
@@ -348,17 +378,14 @@ struct Placement:Frontier {
             });
           });
         });
-        // The six-body controls trace the first two slots only.
-        if (traceWords) when(traceWords==blockerWords ? i(1) : load(again),[&]{
-          auto row=minus(load(passes),i(1));
-          int start=2+claimWords*N;
-          for (auto x:{read(z.raw[0],i(0)),read(z.answer[0],i(0)),f(read(z.blocker,i(0))),
-                       f(held),read(z.delta[0],i(1)),read(z.raw[0],i(1)),
-                       f(read(z.fixed,i(1))),f(load(failure))})
-            put(at(row,traceWords,start++),x);
-          if (traceWords==blockerWords)
-            for (auto x:{load(trial.x),f(load(trial.blocker)),f(load(trial.hits))})
-              put(at(row,traceWords,start++),x);
+        if (traceWords) when(different(watched,i(N)),[&]{
+          trace(6,f(read(z.fixed,watched)));
+          trace(7,f(load(failure)));
+          if (traceWords==blockerWords) {
+            trace(8,load(trial.x));
+            trace(9,f(load(trial.blocker)));
+            trace(10,f(load(trial.hits)));
+          }
         });
       }
       put(i(0),f(load(failure)));
@@ -370,6 +397,7 @@ struct Placement:Frontier {
         if (replaceChild) {
           put(i(counts+2),f(load(cycle.replacements)));
           put(i(counts+3),f(load(cycle.rechecks)));
+          if (replayTrace) put(i(counts+4),f(load(cycle.installed)));
         }
       }
       loop(i(0),i(N),[&](V t){
@@ -383,7 +411,9 @@ struct Placement:Frontier {
         }
       });
     });
-    return build("span_solve",{Param::array(PrimitiveType::f32),integer()});
+    std::vector<Param> params{Param::array(PrimitiveType::f32),integer()};
+    if (traceWords) params.push_back(integer());
+    return build("span_solve",params);
   }
 
   // Detached control on a freshly admitted study. Translate the

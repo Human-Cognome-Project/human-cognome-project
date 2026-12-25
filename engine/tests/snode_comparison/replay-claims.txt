@@ -1,0 +1,297 @@
+[local selective bulk 1, first=7 changed, replace]
+request tick
+fit passes=3 claims=6 self_hits=0
+return searches=2 matches=0
+cycle attempts=1 rechecks=1
+watch parent=7 slot=0 child=7/0 slot=1
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+pass 3 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+recheck 1 body=7 slot=0 original=0.25,0,0 blocker=13 replay=1,0,0 blocker=none changed=1
+first changed=7
+replacement changed earlier fit
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+refused tick=0
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+request tick
+fit passes=3 claims=6 self_hits=0
+return searches=2 matches=0
+cycle attempts=1 rechecks=1
+watch parent=7 slot=0 child=7/0 slot=1
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+pass 3 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+recheck 1 body=7 slot=0 original=0.25,0,0 blocker=13 replay=1,0,0 blocker=none changed=1
+first changed=7
+replacement changed earlier fit
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+refused tick=0
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+
+[local selective bulk 1, first=7 adjacent, replace]
+request tick
+fit passes=3 claims=6 self_hits=0
+return searches=2 matches=0
+cycle attempts=1 rechecks=1
+watch parent=7 slot=0 child=7/0 slot=1
+pass 1 parent_request=1 parent_fit=0.250000119 blocker=13 child_held=1 delta=-1 child_request=0.125000119 next_hold=0 trial=0.750000119 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+pass 3 parent_request=1 parent_fit=0.250000119 blocker=13 child_held=1 delta=-1 child_request=0.125000119 next_hold=0 trial=0.750000119 trial_blocker=13 hits=2
+recheck 1 body=7 slot=0 original=0.250000119,0,0 blocker=13 replay=0.250000119,0,0 blocker=13 changed=0
+claim 13 slot=24 stationary=1 request=0.500000119,0,0 accepted=0.500000119,0,0
+claim 7 slot=0 stationary=0 request=1,0,0 accepted=0.250000119,0,0 blocker=13 hits=2
+claim 7/0 slot=1 stationary=0 request=0.125000119,0,0 accepted=0.750000119,0,0 blocker=13 hits=2
+claim 7/0/1 slot=3 stationary=0 request=-6.01250076,0,0 accepted=-6.01250076,0,0
+claim 9 slot=8 stationary=0 request=0.348214149,0,0 accepted=1.00000024,0,0 blocker=7/0 hits=4
+claim 11 slot=16 stationary=0 request=-3.25,0,0 accepted=-3.25,0,0
+surface minimum=0
+replacement committed tick=1 slot=1
+carry 7/0 0.250000119,0,0
+carry 7/0/1 -0.124999881,0,0
+wake attempts=31 queued=3 history=2
+audit 7/0 claim=1 evaluated=1 pending=1 self:2/2@17.4874992
+work tick=1 evaluated=6 pending=5 dirty=8 saved=0
+preserved tick=1 generation=1 bodies=6 fields=9 queued=3 audit_bytes=8616
+audit 7/0 claim=1 evaluated=1 pending=1 self:2/2@17.4874992
+work tick=1 evaluated=6 pending=5 dirty=8 saved=0
+request tick
+fit passes=1 claims=6 self_hits=0
+return searches=0 matches=0
+cycle attempts=0 rechecks=0
+watch parent=7 slot=0 child=7/0 slot=1
+pass 1 parent_request=0.0933922827 parent_fit=0.0933922827 blocker=none child_held=0 delta=3.39079309 child_request=3.98418522 next_hold=0
+claim 13 slot=24 stationary=1 request=0.500000119,0,0 accepted=0.500000119,0,0
+claim 7 slot=0 stationary=0 request=0.0933922827,0,0 accepted=0.0933922827,0,0
+claim 7/0 slot=1 stationary=0 request=3.98418522,0,0 accepted=3.98418522,0,0
+claim 7/0/1 slot=3 stationary=0 request=1.42522669,0,0 accepted=1.42522669,0,0
+claim 9 slot=8 stationary=0 request=-0.0623377562,0,0 accepted=0.750000119,0,0 blocker=13 hits=3
+claim 11 slot=16 stationary=0 request=-0.0909090042,0,0 accepted=-0.156607717,0,0 blocker=7 hits=1
+surface minimum=0
+carry 7/0 -0.156607836,0,0
+carry 7/0/1 3.23418522,0,0
+wake attempts=31 queued=3 history=2
+audit 7/0 claim=1 evaluated=1 pending=1 self:2/2@4.20354223
+work tick=2 evaluated=5 pending=5 dirty=8 saved=0
+
+[local selective bulk 1, first=11 changed, replace]
+request tick
+fit passes=3 claims=6 self_hits=0
+return searches=2 matches=0
+cycle attempts=1 rechecks=2
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+pass 3 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+recheck 1 body=11 slot=0 original=-3.25,0,0 blocker=none replay=-3.25,0,0 blocker=none changed=0
+recheck 2 body=7 slot=8 original=0.25,0,0 blocker=13 replay=1,0,0 blocker=none changed=1
+first changed=7
+replacement changed earlier fit
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+refused tick=0
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+request tick
+fit passes=3 claims=6 self_hits=0
+return searches=2 matches=0
+cycle attempts=1 rechecks=2
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+pass 3 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+recheck 1 body=11 slot=0 original=-3.25,0,0 blocker=none replay=-3.25,0,0 blocker=none changed=0
+recheck 2 body=7 slot=8 original=0.25,0,0 blocker=13 replay=1,0,0 blocker=none changed=1
+first changed=7
+replacement changed earlier fit
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+refused tick=0
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+
+[local selective bulk 1, first=11 adjacent, replace]
+request tick
+fit passes=3 claims=6 self_hits=0
+return searches=2 matches=0
+cycle attempts=1 rechecks=2
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.250000119 blocker=13 child_held=1 delta=-1 child_request=0.125000119 next_hold=0 trial=0.750000119 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+pass 3 parent_request=1 parent_fit=0.250000119 blocker=13 child_held=1 delta=-1 child_request=0.125000119 next_hold=0 trial=0.750000119 trial_blocker=13 hits=2
+recheck 1 body=11 slot=0 original=-3.25,0,0 blocker=none replay=-3.25,0,0 blocker=none changed=0
+recheck 2 body=7 slot=8 original=0.250000119,0,0 blocker=13 replay=0.250000119,0,0 blocker=13 changed=0
+claim 13 slot=24 stationary=1 request=0.500000119,0,0 accepted=0.500000119,0,0
+claim 11 slot=0 stationary=0 request=-3.25,0,0 accepted=-3.25,0,0
+claim 7 slot=8 stationary=0 request=1,0,0 accepted=0.250000119,0,0 blocker=13 hits=2
+claim 7/0 slot=9 stationary=0 request=0.125000119,0,0 accepted=0.750000119,0,0 blocker=13 hits=2
+claim 7/0/1 slot=11 stationary=0 request=-6.01250076,0,0 accepted=-6.01250076,0,0
+claim 9 slot=16 stationary=0 request=0.348214149,0,0 accepted=1.00000024,0,0 blocker=7/0 hits=4
+surface minimum=0
+replacement committed tick=1 slot=9
+carry 7/0 0.250000119,0,0
+carry 7/0/1 -0.124999881,0,0
+wake attempts=31 queued=3 history=2
+audit 7/0 claim=1 evaluated=1 pending=1 self:2/2@17.4874992
+work tick=1 evaluated=6 pending=5 dirty=8 saved=0
+preserved tick=1 generation=1 bodies=6 fields=9 queued=3 audit_bytes=8616
+audit 7/0 claim=1 evaluated=1 pending=1 self:2/2@17.4874992
+work tick=1 evaluated=6 pending=5 dirty=8 saved=0
+request tick
+fit passes=1 claims=6 self_hits=0
+return searches=0 matches=0
+cycle attempts=0 rechecks=0
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=0.0933922827 parent_fit=0.159090996 blocker=11 child_held=0 delta=3.39079309 child_request=4.04988384 next_hold=0
+claim 13 slot=24 stationary=1 request=0.500000119,0,0 accepted=0.500000119,0,0
+claim 11 slot=0 stationary=0 request=-0.0909090042,0,0 accepted=-0.0909090042,0,0
+claim 7 slot=8 stationary=0 request=0.0933922827,0,0 accepted=0.159090996,0,0 blocker=11 hits=1
+claim 7/0 slot=9 stationary=0 request=4.04988384,0,0 accepted=4.04988384,0,0
+claim 7/0/1 slot=11 stationary=0 request=1.49092531,0,0 accepted=1.49092531,0,0
+claim 9 slot=16 stationary=0 request=-0.0623377562,0,0 accepted=0.750000119,0,0 blocker=13 hits=3
+surface minimum=0
+carry 7/0 -0.0909091234,0,0
+carry 7/0/1 3.29988384,0,0
+wake attempts=31 queued=3 history=2
+audit 7/0 claim=1 evaluated=1 pending=1 self:2/2@4.20354223
+work tick=2 evaluated=5 pending=5 dirty=8 saved=0
+
+[local selective bulk 1, first=9 changed, replace]
+request tick
+fit passes=3 claims=6 self_hits=0
+return searches=2 matches=0
+cycle attempts=1 rechecks=1
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+pass 3 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+recheck 1 body=9 slot=0 original=1.125,0,0 blocker=7/0 replay=1,0,0 blocker=7/0 changed=1
+first changed=9
+replacement changed earlier fit
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+refused tick=0
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+request tick
+fit passes=3 claims=6 self_hits=0
+return searches=2 matches=0
+cycle attempts=1 rechecks=1
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+pass 3 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+recheck 1 body=9 slot=0 original=1.125,0,0 blocker=7/0 replay=1,0,0 blocker=7/0 changed=1
+first changed=9
+replacement changed earlier fit
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+refused tick=0
+audit 7/0 claim=1 evaluated=0 pending=1 self:2/2@0
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+
+[local selective bulk 1, first=9 adjacent, replace]
+request tick
+fit passes=2 claims=6 self_hits=0
+return searches=1 matches=0
+cycle attempts=0 rechecks=0
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.250000119 blocker=13 child_held=1 delta=-1 child_request=0.125000119 next_hold=0 trial=0.750000119 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=0.250000119 blocker=13 child_held=0 delta=-1 child_request=0.125000119 next_hold=0
+claim 13 slot=24 stationary=1 request=0.500000119,0,0 accepted=0.500000119,0,0
+claim 9 slot=0 stationary=0 request=0.348214149,0,0 accepted=0.750000119,0,0 blocker=13 hits=1
+claim 7 slot=8 stationary=0 request=1,0,0 accepted=0.250000119,0,0 blocker=13 hits=2
+claim 7/0 slot=9 stationary=0 request=0.125000119,0,0 accepted=1.00000024,0,0 blocker=9 hits=4
+claim 7/0/1 slot=11 stationary=0 request=-5.76250076,0,0 accepted=-5.76250076,0,0
+claim 11 slot=16 stationary=0 request=-3.25,0,0 accepted=-3.25,0,0
+surface minimum=0
+carry 7/0 0.250000119,0,0
+carry 7/0/1 0.125000238,0,0
+wake attempts=31 queued=3 history=2
+audit 7/0 claim=1 evaluated=1 pending=1 self:2/2@17.4874992
+work tick=1 evaluated=6 pending=5 dirty=8 saved=0
+preserved tick=1 generation=1 bodies=6 fields=9 queued=3 audit_bytes=8616
+audit 7/0 claim=1 evaluated=1 pending=1 self:2/2@17.4874992
+work tick=1 evaluated=6 pending=5 dirty=8 saved=0
+request tick
+fit passes=1 claims=6 self_hits=0
+return searches=0 matches=0
+cycle attempts=0 rechecks=0
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=0.119486615 parent_fit=0.119486615 blocker=none child_held=0 delta=3.22328472 child_request=4.09277153 next_hold=0
+claim 13 slot=24 stationary=1 request=0.500000119,0,0 accepted=0.500000119,0,0
+claim 9 slot=0 stationary=0 request=-0.131601751,0,0 accepted=-0.131601751,0,0
+claim 7 slot=8 stationary=0 request=0.119486615,0,0 accepted=0.119486615,0,0
+claim 7/0 slot=9 stationary=0 request=4.09277153,0,0 accepted=4.09277153,0,0
+claim 7/0/1 slot=11 stationary=0 request=1.30047894,0,0 accepted=1.30047894,0,0
+claim 11 slot=16 stationary=0 request=-0.136363506,0,0 accepted=-0.381601751,0,0 blocker=9 hits=1
+surface minimum=0
+carry 7/0 -0.130513504,0,0
+carry 7/0/1 3.09277129,0,0
+wake attempts=31 queued=3 history=2
+audit 7/0 claim=1 evaluated=1 pending=1 self:2/2@3.97020817
+work tick=2 evaluated=5 pending=5 dirty=8 saved=0
+
+[local selective bulk 1, first=11 changed, default]
+request tick
+fit passes=48 claims=6 self_hits=0
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+...
+pass 47 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0
+pass 48 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+unresolved stationary set
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+refused tick=0
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+request tick
+fit passes=48 claims=6 self_hits=0
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+...
+pass 47 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0
+pass 48 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+unresolved stationary set
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+refused tick=0
+
+[local selective bulk 1, first=11 changed, retain]
+request tick
+fit passes=48 claims=6 self_hits=0
+return searches=24 matches=0
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+...
+pass 47 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 48 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+unresolved stationary set
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+refused tick=0
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+request tick
+fit passes=48 claims=6 self_hits=0
+return searches=24 matches=0
+watch parent=7 slot=8 child=7/0 slot=9
+pass 1 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+...
+pass 47 parent_request=1 parent_fit=0.25 blocker=13 child_held=1 delta=-1 child_request=0.125 next_hold=0 trial=0.75 trial_blocker=13 hits=2
+pass 48 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=0.875 next_hold=1
+unresolved stationary set
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+refused tick=0

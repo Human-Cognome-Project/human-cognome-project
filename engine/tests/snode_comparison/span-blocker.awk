@@ -26,7 +26,7 @@ BEGIN {
 }
 /^cycle / && step {
   replaced=(alternating && step==1 ? 1 : 0)
-  check($2=="replacements=" replaced && $3=="rechecks=" replaced)
+  check($2=="attempts=" replaced && $3=="rechecks=" replaced)
   cycles++
 }
 /^pass / {
