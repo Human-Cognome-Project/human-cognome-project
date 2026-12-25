@@ -433,12 +433,15 @@ struct EditHeap {
 };
 
 #include "centre_study.inc"
+#include "quiet_roster.inc"
 
 struct Session {
   engine::Runtime &r;
   Cells &c;
   bool all;
   int traceWords;
+  bool quietRoster{};
+  std::set<int> notices;
   std::unique_ptr<Plan> plan;
   std::vector<Definition> pins;
   Code install,gather,commit,observe,inspect;
@@ -535,6 +538,7 @@ struct Session {
       require(trial.payload==edit.payload && trial.repacked,"different repair input");
     }
     if (fit) preflight(edit.p,&edit);
+    if (quietRoster) notices=roster_notices(edit.packet);
     transport(install,edit.packet,true,int(edit.packet.size()));
     launch(gather,{1,int(tick+edit.generation)});
     if (!edit.selecting() && plan) edit.p.words=std::move(plan->words);
@@ -661,6 +665,7 @@ struct Session {
              <<" flat_capacity="<<flat<<" packet_capacity="<<delta.capacity()*sizeof(int)<<'\n';
       std::cout<<"transfer bytes="<<delta.size()*sizeof(int)<<" patch_ms="<<patch_ms<<'\n';
       probe.finish();
+      if (quietRoster) notices=roster_notices(delta);
       transport(install,delta,true,int(delta.size()));
       launch(gather,{1,int(tick+next->generation)});
       if (next->index && plan) {
@@ -847,6 +852,7 @@ struct Session {
       require(expected.empty(),"missing work");
     }
     if (studyCentre) study_centres(*plan,s,v,previous);
+    else if (quietRoster) roster_centres(*plan,s,previous!=nullptr);
     else coherence::centres(s);
     return s;
   }
@@ -1233,6 +1239,17 @@ int drive(int argc,char **argv) {
   fit=std::getenv("HCP_SPAN");
   require(!fit || (demand && stableRows && !parallelFinish && slots==6 && std::getenv("HCP_WIDE_ROWS")
                    && !experiment),"span comparison requires ordinary V5, wide stable or local layout");
+  auto quiet=std::getenv("HCP_QUIET_ROSTER");
+  if (quiet) {
+    auto child=std::getenv("HCP_SPAN_CHILD"),first=std::getenv("HCP_SPAN_FIRST");
+    require(std::string(quiet)=="observe" && fit && interactive &&
+            !std::getenv("HCP_SPAN_RETAIN") && !std::getenv("HCP_SPAN_REPLACE") &&
+            !std::getenv("HCP_CENTRE_STUDY") && !std::getenv("HCP_SPAN_PROBES") &&
+            !std::getenv("HCP_RIGID_CONTROL") &&
+            (restore ? !child && !first : child && std::string(child)=="changed" &&
+                                           first && std::string(first)=="9"),
+            "expected default quiet roster start or ordinary restore");
+  }
   RosterCache cache;
   if (demand && restore) measure_phase("restore",[&]{start=restore_roster(path,cache);});
   else {
@@ -1255,7 +1272,7 @@ int drive(int argc,char **argv) {
     if (blocker!=blockers.end() || replay) traceWords=blockerWords;
     if (transition=="alternate") traceWords=passWords;
     bool nearby=transition=="nearby";
-    require(fit && !restore && !interactive && (moves || transition=="holds" || traceWords || nearby),
+    require(fit && !restore && (!interactive || quiet) && (moves || transition=="holds" || traceWords || nearby),
             "expected a fresh span child control");
     if (replay) {
       float x=transition=="changed" ? .5f : .5f+0x1p-23f;
@@ -1341,6 +1358,7 @@ int drive(int argc,char **argv) {
     measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all,traceWords);});
     auto &live=*session;
     live.restoring=restore;
+    live.quietRoster=quiet!=nullptr;
     if (fit && std::getenv("HCP_SPAN_PROBES")) live.span_probes();
     measure_phase("initial",[&]{live.edit(start);});
     if (fit && std::getenv("HCP_RIGID_CONTROL")) {
@@ -1392,7 +1410,7 @@ int drive(int argc,char **argv) {
           }
         }
       }
-      if (shared || (demand && !interactive)) check_shared(live.plan->input.bundle,state);
+      if (shared || (demand && !interactive) || quiet) check_shared(live.plan->input.bundle,state);
       if (localEdit && std::getenv("HCP_RANGE_AUDIT")) auditRanges.observe(*live.plan,diagnostics);
       if (!last.empty()) {
         if (refused || final) {
@@ -1401,7 +1419,7 @@ int drive(int argc,char **argv) {
           require(last.size()==diagnostics.size() &&
                   std::memcmp(last.data(),diagnostics.data(),last.size()*sizeof(float))==0,
                   "refusal or observation wrote state");
-          if (traceWords && refused) {
+          if ((traceWords || quiet) && refused) {
             require(previous.tick==state.tick && previous.generation==state.generation &&
                     previous.bodies_claimed==state.bodies_claimed &&
                     previous.fields_claimed==state.fields_claimed,"refusal changed ownership");
@@ -1424,7 +1442,11 @@ int drive(int argc,char **argv) {
         }
       }
       if (weights && !nested) std::cout<<"response9="<<state.bodies.at({9,{}}).divisor<<'\n';
-      if (live.tick && !interactive) {
+      if (quiet && !final && !refused) {
+        check_shared(live.plan->input.bundle,state,3007);
+        roster_frame(*live.plan,state,previous,advance,live.notices,diagnostics,live.pins);
+      }
+      if (live.tick && (!interactive || quiet)) {
         auto &isolated=state.bodies.at({13,{}});
         require(!isolated.pending && (!advance || isolated.evaluated==(live.tick==1 || all)),"unrelated wake");
       }
@@ -1461,6 +1483,7 @@ int drive(int argc,char **argv) {
         continue;
       }
       if (op=="quit") break;
+      if (quiet) require(op!="select","quiet roster keeps the seed exposure");
       if (studyCentre) require(op=="tick" || op=="observe","centre observation commands");
       if (op=="observe") { snapshot(false,true,false); continue; }
       std::cout<<"request "<<command<<std::endl;

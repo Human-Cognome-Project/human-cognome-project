@@ -1,11 +1,11 @@
-// Independent fixture oracle. Each direct mU member here is a leaf.
+// Independent fixture oracle for a group with direct leaf members.
 // Charge each declared occurrence to the nearest disclosed ancestor,
 // including repeated uses of the same definition at distinct ordinals.
-void check_shared(const warm::Bundle &b,const State &s) {
+void check_shared(const warm::Bundle &b,const State &s,int number=3006) {
   auto object=[](int n){return letter_fixture::object(letter_fixture::floor_address(n));};
   std::map<warm::ObjectKey,const warm::Tool *> tools;
   for (auto &t:b.tools) tools.emplace(t.ref.object,&t);
-  auto &group=tools.at(object(3006))->ref;
+  auto &group=tools.at(object(number))->ref;
   auto key=membership(group.object);
   std::map<Id,Count> expected,masses;
   for (auto &row:b.structural_occurrences) {
@@ -33,6 +33,7 @@ void check_shared(const warm::Bundle &b,const State &s) {
     }
     require(reads==int(expected.count(id)),"shared participation");
   }
+  if (number!=3006) return;
   auto leaf=object(3011);
   auto own=identity(warm::FieldKind::SiblingDefinition,warm::key(leaf));
   std::map<Id,Count> siblings;
