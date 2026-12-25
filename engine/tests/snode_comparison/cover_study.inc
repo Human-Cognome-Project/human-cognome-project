@@ -435,19 +435,19 @@ struct EditHeap {
 struct Session {
   engine::Runtime &r;
   Cells &c;
-  bool all;
+  bool all,traceChild;
   std::unique_ptr<Plan> plan;
   std::vector<Definition> pins;
   Code install,gather,commit,observe,inspect;
   Count tick{};
-  Session(engine::Runtime &r,Cells &c,bool all):r(r),c(c),all(all),
+  Session(engine::Runtime &r,Cells &c,bool all,bool trace):r(r),c(c),all(all),traceChild(trace),
     install(frontier ? Frontier(r,c).patch() : EmitCover(r,c).install()),
     gather(frontier ? Frontier(r,c).finish_pending() : EmitCover(r,c).gather()),
     observe(EmitCover(r,c).observe(false)),inspect(EmitCover(r,c).observe(true)) {
     if (!frontier) commit=EmitCover(r,c).commit();
     if (fit) {
       stageSpan=Placement(r,c).stage();
-      solveSpan=Placement(r,c).solve(all);
+      solveSpan=Placement(r,c).solve(all,traceChild);
       acceptSpan=Placement(r,c).accept();
     }
   }
@@ -1235,12 +1235,18 @@ int drive(int argc,char **argv) {
   }
   // First-tick claim controls use the base exposure and real response
   // rows. Only the six initial positions differ from a fresh study.
+  bool traceChild=false;
   if (auto test=std::getenv("HCP_SPAN_CHILD")) {
     std::string transition=test;
     bool moves=transition=="moves";
-    require(fit && !restore && !interactive && (moves || transition=="holds"),
-            "expected fresh span child control: moves or holds");
-    start.pose={{{7,{}},{0,0,0}},{{7,{0}},{2,0,0}},{{7,{0,1}},{16,0,0}},
+    traceChild=transition=="alternate";
+    bool nearby=transition=="nearby";
+    require(fit && !restore && !interactive && (moves || transition=="holds" || traceChild || nearby),
+            "expected fresh span child control: moves, holds, alternate or nearby");
+    if (traceChild || nearby)
+      start.pose={{{7,{}},{0,0,0}},{{7,{0}},{1,0,0}},{{7,{0,1}},{-19,0,0}},
+                  {{9,{}},{7,0,0}},{{11,{}},{nearby ? -30.25f : -30.5f,0,0}},{{13,{}},{80,0,0}}};
+    else start.pose={{{7,{}},{0,0,0}},{{7,{0}},{2,0,0}},{{7,{0,1}},{16,0,0}},
                 {{9,{}},{moves ? 3.f : 2.5f,0,0}},{{11,{}},{moves ? -33.5f : -25.5f,0,0}},
                 {{13,{}},{1,0,0}}};
   }
@@ -1295,7 +1301,7 @@ int drive(int argc,char **argv) {
     });
     engine::SNodeTreeOwner::Drain drain(tree);
     std::unique_ptr<Session> session;
-    measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all);});
+    measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all,traceChild);});
     auto &live=*session;
     live.restoring=restore;
     if (fit && std::getenv("HCP_SPAN_PROBES")) live.span_probes();
@@ -1352,11 +1358,23 @@ int drive(int argc,char **argv) {
       if (shared || (demand && !interactive)) check_shared(live.plan->input.bundle,state);
       if (localEdit && std::getenv("HCP_RANGE_AUDIT")) auditRanges.observe(*live.plan,diagnostics);
       if (!last.empty()) {
-        if (refused || final)
+        if (refused || final) {
+          // The audit includes pending bits, local history, queue lengths
+          // and every queue entry. Ownership and clocks live on the host.
           require(last.size()==diagnostics.size() &&
                   std::memcmp(last.data(),diagnostics.data(),last.size()*sizeof(float))==0,
                   "refusal or observation wrote state");
-        else if (advance) {
+          if (traceChild && refused) {
+            require(previous.tick==state.tick && previous.generation==state.generation &&
+                    previous.bodies_claimed==state.bodies_claimed &&
+                    previous.fields_claimed==state.fields_claimed,"refusal changed ownership");
+            int queued=0;
+            for (int j=0;j<pinLimit;++j) queued+=int(diagnostics.at(diagnostic+3*F+limit+j));
+            std::cout<<"preserved tick="<<state.tick<<" generation="<<state.generation
+                     <<" bodies="<<state.bodies_claimed.size()<<" fields="<<state.fields_claimed.size()
+                     <<" queued="<<queued<<" audit_bytes="<<diagnostics.size()*sizeof(float)<<'\n';
+          }
+        } else if (advance) {
           check_tick(previous,state,all);
           if (frontier) live.report_work(previous,state,diagnostics);
         }

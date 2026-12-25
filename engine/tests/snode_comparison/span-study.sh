@@ -37,6 +37,43 @@ child_transition() {
   [[ $(grep -c '^phase tick ' "$file") == 1 ]]
   grep -q '^completed tick=1 ' "$file"
 }
+# The two attempts must follow the same alternating cycle, with an
+# observation between them. Only the tick after folding 7 may publish.
+child_refusal() {
+  printf '%s\n' tick observe tick 'select 7' tick |
+    HCP_SPAN_CHILD=alternate "${run[@]}" save unused full > "$p.alternate"
+  awk '
+    /^pass / {
+      n++
+      if ($2!=n || $3!="parent_request=1" || $7!="delta=-1") exit 1
+      if (n%2) {
+        if ($4!="parent_fit=0.75" || $5!="blocker=7/0" || $6!="child_held=1" ||
+            $8!="child_request=0.75" || $9!="next_hold=0") exit 1
+      } else if ($4!="parent_fit=1" || $5!="blocker=none" || $6!="child_held=0" ||
+                 $8!="child_request=1" || $9!="next_hold=1") exit 1
+    }
+    /^unresolved stationary set$/ {if(n!=48) exit 1; n=0; refusals++}
+    /^phase tick / {if (!folded) exit 1; ticks++}
+    /^request select 7$/ {if(refusals!=2) exit 1; folded=1}
+    END {if(n || refusals!=2 || ticks!=1) exit 1}
+  ' "$p.alternate"
+  [[ $(grep -c '^fit .* passes=48 claims=6 self_hits=0$' "$p.alternate") == 2 ]]
+  [[ $(grep -c '^refused tick=0$' "$p.alternate") == 2 ]]
+  [[ $(grep -c '^work tick=0 evaluated=0 pending=6 ' "$p.alternate") == 4 ]]
+  [[ $(grep -c '^preserved tick=0 generation=1 bodies=6 fields=9 queued=4 ' "$p.alternate") == 3 ]]
+  [[ $(grep -c '^fit .* passes=1 claims=4 self_hits=0$' "$p.alternate") == 2 ]]
+  grep -q '^state tick=1 generation=2 7=fold ' "$p.alternate"
+  grep -q '^work tick=1 evaluated=4 pending=3 ' "$p.alternate"
+  grep -q '^claim 9 .* blocker=7 hits=1$' "$p.alternate"
+  grep -qx 'surface minimum=0' "$p.alternate"
+  grep -q '^completed tick=1 ' "$p.alternate"
+  echo tick | HCP_SPAN_CHILD=nearby "${run[@]}" save unused full > "$p.nearby"
+  [[ $(grep -c '^fit .* passes=1 claims=6 self_hits=0$' "$p.nearby") == 2 ]]
+  grep -q '^work tick=1 evaluated=6 pending=5 ' "$p.nearby"
+  grep -q '^claim 7/0 .* blocker=7 hits=1$' "$p.nearby"
+  grep -qx 'surface minimum=0' "$p.nearby"
+  grep -q '^completed tick=1 ' "$p.nearby"
+}
 for layout in stable local; do
   export HCP_PUBLICATION=$layout
   for policy in selective all; do
@@ -48,6 +85,7 @@ for layout in stable local; do
     export HCP_SPAN=1
     child_transition moves 0 1.75 2
     child_transition holds 1 2 2.25
+    child_refusal
     HCP_SPAN_PROBES=1 HCP_RIGID_CONTROL=1 "${run[@]}" save unused full </dev/null > "$p.probe"
     grep -qx 'span probes passed' "$p.probe"
     grep -qx 'rigid centre_shift=1 self_change=0' "$p.probe"
