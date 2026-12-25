@@ -459,7 +459,7 @@ struct Session {
     code.launch(ctx);
     r.synchronize();
   }
-  template<class T> void transport(Code &code,std::vector<T> &data,bool send,int length) {
+  template<class T> void transport(Code &code,std::vector<T> &data,bool send,int length,int traceSlot=-1) {
     int n=int(data.size());
     auto bytes=n*sizeof(T);
     auto ctx=code.make_context();
@@ -472,6 +472,7 @@ struct Session {
       ctx.set_arg_ndarray({0},*buffer);
     }
     if (length) ctx.set_arg_int({1},length);
+    if (traceSlot>=0) ctx.set_arg_int({2},traceSlot);
     code.launch(ctx);
     r.synchronize();
     if (!direct && !send) engine::readback(*buffer,data.data(),bytes);
@@ -701,6 +702,8 @@ struct Session {
     require(after.compile==before.compile && after.up==before.up && (fit || after.down==before.down),
             "unexpected tick compile or transfer");
     ++tick;
+    if (fit && installedSlot>=0)
+      std::cout<<"replacement committed tick="<<tick<<" slot="<<installedSlot<<'\n';
   }
   std::vector<float> read(bool check) {
     int n=check ? int(plan->words.size()) : 0;
@@ -1235,7 +1238,7 @@ int drive(int argc,char **argv) {
     if (demand) cache={pin.bundle,lease};
   }
   // First-tick claim controls use the base exposure and real response
-  // rows. Only the six initial positions differ from a fresh study.
+  // rows. Assign positions by identity before varying lane order.
   int traceWords=0;
   if (auto test=std::getenv("HCP_SPAN_CHILD")) {
     std::string transition=test;
@@ -1244,12 +1247,25 @@ int drive(int argc,char **argv) {
       {"second",.75f},{"lower",.75f-0x1p-23f},{"upper",.75f+0x1p-23f},
       {"middle",.8125f},{"touch",.875f}};
     auto blocker=blockers.find(transition);
-    if (blocker!=blockers.end()) traceWords=blockerWords;
+    bool replay=transition=="changed" || transition=="adjacent";
+    if (blocker!=blockers.end() || replay) traceWords=blockerWords;
     if (transition=="alternate") traceWords=passWords;
     bool nearby=transition=="nearby";
     require(fit && !restore && !interactive && (moves || transition=="holds" || traceWords || nearby),
             "expected a fresh span child control");
-    if (blocker!=blockers.end())
+    if (replay) {
+      float x=transition=="changed" ? .5f : .5f+0x1p-23f;
+      start.pose={{{7,{}},{0,0,0}},{{7,{0}},{.875f,0,0}},{{7,{0,1}},{-23.375f,0,0}},
+                  {{9,{}},{7.5f,0,0}},{{11,{}},{-30.125f,0,0}},{{13,{}},{x,0,0}}};
+      if (auto order=std::getenv("HCP_SPAN_FIRST")) {
+        std::string first=order;
+        require(first=="7" || first=="9" || first=="11","expected first entry 7, 9 or 11");
+        auto &uses=start.bundle.selections;
+        auto it=std::find_if(uses.begin(),uses.end(),[&](auto &use){return std::to_string(use.entry)==first;});
+        require(it!=uses.end(),"missing first entry");
+        std::rotate(uses.begin(),it,it+1);
+      }
+    } else if (blocker!=blockers.end())
       start.pose={{{7,{}},{0,0,0}},{{7,{0}},{1.125f,0,0}},{{7,{0,1}},{-14.625f,0,0}},
                   {{9,{}},{6.5f,0,0}},{{11,{}},{-30.875f,0,0}},{{13,{}},{blocker->second,0,0}}};
     else if (traceWords || nearby)

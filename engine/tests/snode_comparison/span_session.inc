@@ -10,6 +10,7 @@ const bool retainChild=replaceChild || std::getenv("HCP_SPAN_RETAIN")!=nullptr;
 std::mt19937 random{137};
 using Roster=std::map<int,Id>;
 std::vector<float> placement;
+int installedSlot=-1;
 static void vector(std::ostream &out,const XYZ &x) {
   out<<x[0]<<','<<x[1]<<','<<x[2];
 }
@@ -20,19 +21,28 @@ XYZ result(int t,int off=3) const {
 void solve(int mode,const Roster &active,const std::vector<int> *stage=nullptr) {
   int end=2+claimWords*N;
   int counts=end+traceWords*N;
-  placement.resize(counts+(retainChild ? 2 : 0)+(replaceChild ? 2 : 0));
-  double ms=milliseconds([&]{transport(solveSpan,placement,false,mode);});
+  bool replay=replaceChild && traceWords==blockerWords;
+  placement.resize(replay ? replay_start()+replayWords*N : counts+(retainChild ? 2 : 0)+(replaceChild ? 2 : 0));
+  installedSlot=-1;
+  int watched=traceWords ? N : -1;
+  if (traceWords && !stage)
+    for (auto &[slot,id]:active) if (id==Id{7,{0}}) watched=slot;
+  double ms=milliseconds([&]{transport(solveSpan,placement,false,mode,watched);});
   int failure=int(placement.front());
   std::cout<<"fit ms="<<ms<<" passes="<<placement[1]<<" claims="<<active.size()
            <<" self_hits="<<(failure<0)<<'\n';
   if (retainChild)
     std::cout<<"return searches="<<placement[counts]<<" matches="<<placement[counts+1]<<'\n';
   if (replaceChild)
-    std::cout<<"cycle replacements="<<placement[counts+2]<<" rechecks="<<placement[counts+3]<<'\n';
-  if (traceWords && (failure==N+1 || (traceWords==blockerWords && mode==2))) {
-    require(active.at(0)==Id{7,{}} && active.at(1)==Id{7,{0}},"unexpected trace slots");
+    std::cout<<"cycle attempts="<<placement[counts+2]<<" rechecks="<<placement[counts+3]<<'\n';
+  if (traceWords && watched!=N && (failure==N+1 || (traceWords==blockerWords && mode==2))) {
+    auto child=active.at(watched);
+    auto parent=above(child);
+    std::cout<<"watch parent="<<name(parent)<<" slot="<<plan->cell.at(parent)
+             <<" child="<<name(child)<<" slot="<<watched<<'\n';
     for (int j=0;j<int(placement[1]);++j) {
       auto row=placement.data()+end+j*traceWords;
+      if (row[3]<0) continue;
       if (failure==N+1) require(row[7]==0,"failure during provisional pass");
       int blocker=int(row[2]);
       std::cout<<"pass "<<j+1<<" parent_request="<<row[0]<<" parent_fit="<<row[1]
@@ -44,6 +54,22 @@ void solve(int mode,const Roster &active,const std::vector<int> *stage=nullptr) 
                  <<" hits="<<row[10];
       std::cout<<'\n';
     }
+  }
+  if (replay && placement[counts+2]>0) {
+    auto blocker=[&](int slot){return slot<0 ? std::string("none") : name(active.at(slot));};
+    int number=0;
+    for (auto &[slot,id]:active) {
+      auto row=placement.data()+replay_start()+replayWords*slot;
+      if (!row[0]) continue;
+      std::cout<<"recheck "<<++number<<" body="<<name(id)<<" slot="<<slot<<" original=";
+      vector(std::cout,{row[2],row[3],row[4]});
+      std::cout<<" blocker="<<blocker(int(row[1]))<<" replay=";
+      vector(std::cout,result(slot));
+      std::cout<<" blocker="<<blocker(int(placement[2+claimWords*slot+2]))
+               <<" changed="<<(row[0]<0)<<'\n';
+      if (row[0]<0) std::cout<<"first changed="<<name(id)<<'\n';
+    }
+    if (!failure) installedSlot=int(placement[counts+4]);
   }
   if (failure==N+2) {
     std::cout<<"replacement changed earlier fit"<<std::endl;
