@@ -195,3 +195,71 @@ claim 23 slot=40 stationary=0 request=21.0846844,0.928842425,0 accepted=21.08468
 surface minimum=9.94302418e-11
 wake attempts=48 queued=4 history=2
 work tick=22 evaluated=8 pending=8 dirty=11 saved=0
+
+[alternate, local selective, bulk 1]
+fit passes=1 claims=6 self_hits=0
+surface minimum=0.75
+state tick=0 generation=1 7=parts 9=fold 11=fold 13=fold
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+request tick
+fit passes=48 claims=6 self_hits=0
+pass 1 parent_request=1 parent_fit=0.75 blocker=7/0 child_held=1 delta=-1 child_request=0.75 next_hold=0
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=1 next_hold=1
+pass 47 parent_request=1 parent_fit=0.75 blocker=7/0 child_held=1 delta=-1 child_request=0.75 next_hold=0
+pass 48 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=1 next_hold=1
+unresolved stationary set
+state tick=0 generation=1 7=parts 9=fold 11=fold 13=fold
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+refused tick=0
+state tick=0 generation=1 7=parts 9=fold 11=fold 13=fold
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+request tick
+fit passes=48 claims=6 self_hits=0
+pass 1 parent_request=1 parent_fit=0.75 blocker=7/0 child_held=1 delta=-1 child_request=0.75 next_hold=0
+pass 2 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=1 next_hold=1
+pass 47 parent_request=1 parent_fit=0.75 blocker=7/0 child_held=1 delta=-1 child_request=0.75 next_hold=0
+pass 48 parent_request=1 parent_fit=1 blocker=none child_held=0 delta=-1 child_request=1 next_hold=1
+unresolved stationary set
+state tick=0 generation=1 7=parts 9=fold 11=fold 13=fold
+preserved tick=0 generation=1 bodies=6 fields=9 queued=4 audit_bytes=8616
+work tick=0 evaluated=0 pending=6 dirty=9 saved=0
+refused tick=0
+request select 7
+fit passes=1 claims=4 self_hits=0
+claim 7 slot=0 stationary=1 request=0,0,0 accepted=0,0,0
+claim 9 slot=8 stationary=1 request=7,0,0 accepted=7,0,0
+claim 11 slot=16 stationary=1 request=-30.5,0,0 accepted=-30.5,0,0
+claim 13 slot=24 stationary=1 request=80,0,0 accepted=80,0,0
+surface minimum=6.75
+state tick=0 generation=2 7=fold 9=fold 11=fold 13=fold
+work tick=0 evaluated=0 pending=4 dirty=3 saved=2
+request tick
+fit passes=1 claims=4 self_hits=0
+claim 13 slot=24 stationary=1 request=80,0,0 accepted=80,0,0
+claim 7 slot=0 stationary=0 request=1.26767671,0,0 accepted=1.26767683,0,0
+claim 9 slot=8 stationary=0 request=1.26767683,0,0 accepted=1.51767683,0,0 blocker=7 hits=1
+claim 11 slot=16 stationary=0 request=-3.71212196,0,0 accepted=-3.71212196,0,0
+surface minimum=0
+state tick=1 generation=2 7=fold 9=fold 11=fold 13=fold
+wake attempts=11 queued=3 history=0
+work tick=1 evaluated=4 pending=3 dirty=3 saved=2
+
+[nearby, local selective, bulk 1]
+fit passes=1 claims=6 self_hits=0
+claim 13 slot=24 stationary=1 request=80,0,0 accepted=80,0,0
+claim 7 slot=0 stationary=0 request=1.00505042,0,0 accepted=1.00505042,0,0
+claim 7/0 slot=1 stationary=0 request=1.01683486,0,0 accepted=1.25505042,0,0 blocker=7 hits=1
+claim 7/0/1 slot=3 stationary=0 request=-4.14494896,0,0 accepted=-4.14494896,0,0
+claim 9 slot=8 stationary=0 request=0.53318882,0,0 accepted=0.53318882,0,0
+claim 11 slot=16 stationary=0 request=-3.44696999,0,0 accepted=-3.44696999,0,0
+surface minimum=0
+carry 7 0,0,0
+carry 7/0 1.00505042,0,0
+carry 7/0/1 0.255050421,0,0
+carry 9 0,0,0
+carry 11 0,0,0
+carry 13 0,0,0
+wake attempts=31 queued=3 history=2
+work tick=1 evaluated=6 pending=5 dirty=8 saved=0

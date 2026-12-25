@@ -2,6 +2,7 @@
 // origin per definition, all at the root scale. Only the span test and
 // ray parameter use double. Motion and publication stay in FP32.
 constexpr int stageWords=12;
+constexpr int claimWords=9,passWords=8;
 struct Placement:Frontier {
   FitCells &z;
   Placement(engine::Runtime &r,Cells &c):Frontier(r,c),z(c.fitCells) {}
@@ -178,7 +179,7 @@ struct Placement:Frontier {
   // One deterministic serial range after all per-definition walks. A
   // fitted ancestor may change whether a descendant requests zero world
   // motion. Reclassify before committing any tentative reservation.
-  Code solve(bool all) {
+  Code solve(bool all,bool traceChild) {
     auto dst=create_ndarray_arg_load({0},PrimitiveType::f32,1,0);
     auto put=[&](V j,V x){create_global_store(create_external_ptr(dst,{j}),x);};
     auto edit=equal(arg(1),i(1)),confined=equal(arg(1),i(3));
@@ -235,11 +236,22 @@ struct Placement:Frontier {
             });
           });
         });
+        // Only the alternating fixture observes provisional passes. On
+        // reclassification cell 1 still has its old reservation in claim
+        // and its next classification in fixed. No trial is committed.
+        if (traceChild) when(load(again),[&]{
+          auto row=minus(load(passes),i(1));
+          int start=2+claimWords*N;
+          for (auto x:{read(z.raw[0],i(0)),read(z.answer[0],i(0)),f(read(z.blocker,i(0))),
+                       f(read(z.claim,i(1))),read(z.delta[0],i(1)),read(z.raw[0],i(1)),
+                       f(read(z.fixed,i(1))),f(load(failure))})
+            put(at(row,passWords,start++),x);
+        });
       }
       put(i(0),f(load(failure)));
       put(i(1),f(load(passes)));
       loop(i(0),i(N),[&](V t){
-        auto out=[&](int j,V x){put(at(t,9,2+j),x);};
+        auto out=[&](int j,V x){put(at(t,claimWords,2+j),x);};
         out(0,f(read(z.fixed,t)));
         out(1,f(read(z.hits,t)));
         out(2,f(read(z.blocker,t)));

@@ -12,17 +12,35 @@ static void vector(std::ostream &out,const XYZ &x) {
   out<<x[0]<<','<<x[1]<<','<<x[2];
 }
 XYZ result(int t,int off=3) const {
-  int j=2+9*t+off;
+  int j=2+claimWords*t+off;
   return {placement.at(j),placement.at(j+1),placement.at(j+2)};
 }
 void solve(int mode,const Roster &active,const std::vector<int> *stage=nullptr) {
-  placement.resize(2+9*N);
+  int end=2+claimWords*N;
+  placement.resize(end+(traceChild ? passWords*N : 0));
   double ms=milliseconds([&]{transport(solveSpan,placement,false,mode);});
   int failure=int(placement.front());
   std::cout<<"fit ms="<<ms<<" passes="<<placement[1]<<" claims="<<active.size()
            <<" self_hits="<<(failure<0)<<'\n';
+  if (failure==N+1) {
+    // An interrupted pass has no complete set of accepted positions.
+    if (traceChild) {
+      require(active.at(0)==Id{7,{}} && active.at(1)==Id{7,{0}},"unexpected trace slots");
+      for (int j=0;j<N;++j) {
+        auto row=placement.data()+end+j*passWords;
+        require(row[7]==0,"failure during provisional pass");
+        int blocker=int(row[2]);
+        std::cout<<"pass "<<j+1<<" parent_request="<<row[0]<<" parent_fit="<<row[1]
+                 <<" blocker="<<(blocker<0 ? "none" : name(active.at(blocker)))
+                 <<" child_held="<<row[3]<<" delta="<<row[4]<<" child_request="<<row[5]
+                 <<" next_hold="<<row[6]<<'\n';
+      }
+    }
+    std::cout<<"unresolved stationary set"<<std::endl;
+    throw Blocked{};
+  }
   for (int hold:{1,0}) for (auto &[t,id]:active) {
-    auto pos=2+9*t;
+    auto pos=2+claimWords*t;
     if (int(placement[pos])!=hold) continue;
     int blocker=int(placement[pos+2]);
     auto raw=result(t,6);
@@ -48,7 +66,6 @@ void solve(int mode,const Roster &active,const std::vector<int> *stage=nullptr) 
   }
   if (failure) {
     if (failure<0) std::cout<<"stale self claim slot="<<-failure-1<<std::endl;
-    else if (failure==N+1) std::cout<<"unresolved stationary set"<<std::endl;
     else std::cout<<"no fit slot="<<failure-1<<" mode="<<mode<<std::endl;
     throw Blocked{};
   }
@@ -152,7 +169,7 @@ void span_probes() {
   place({{{.125f,0,0},{1,0,0}}},true);
   require(result(0)[0]==.25f && result(N-1)==XYZ{},"last sleeper");
   place({{{0,0,0},{}},{{.375f,0,0},{}},{{.75f,0,0},{}},{{.0625f,0,0},{1,0,0}}});
-  require(result(3)[0]==1 && placement[2+9*3+1]>=3,"multiple blockers");
+  require(result(3)[0]==1 && placement[2+claimWords*3+1]>=3,"multiple blockers");
   place({{{0,0,0},{}},{{0,.125f,0},{1,0,0}}});
   auto x=result(1)[0];
   require(double(x)*x+.015625>=.0625 && x<.2165065f,"oblique rounded contact");

@@ -160,6 +160,54 @@ gap zero and one committed tick. Six bodies evaluate, five remain
 pending and three lanes queue. The [uninterrupted control](span-continue.sh)
 also checks that the tick 22 search still crosses the former limit.
 
+### Alternating claims and recovery
+
+[Refusal check on #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8067018991)
+from [#625 at `55c61bf8`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/55c61bf8e5c02e29a1e06839f65ebd336ca9bdb4).
+[span-study.sh](span-study.sh) runs two more fresh base cases in each
+matrix configuration. Use the [same build and seed](#reproduce).
+The following commands replay both cases with local selective work
+in the private fixture directory.
+
+```bash
+source "$CPU/engine-env.sh"
+unset HCP_CONTINUITY HCP_STUDY HCP_SPAN_PROBES HCP_RIGID_CONTROL
+export HCP_DEMAND=1 HCP_FRONTIER=1 HCP_WIDE_ROWS=1 HCP_COVER_SLOTS=6
+export HCP_SPAN=1 HCP_PUBLICATION=local
+run=("$CPU/snode_cost" 1 exchange bulk selective save unused full)
+printf '%s\n' tick observe tick 'select 7' tick | HCP_SPAN_CHILD=alternate "${run[@]}"
+echo tick | HCP_SPAN_CHILD=nearby "${run[@]}"
+```
+
+The [trace excerpts](span-claims.txt) end with both new controls.
+The alternating case starts with X = (0, 1, −19, 7, −30.5, 80)
+for (7, 7/0, 7/0/1, 9, 11, 13). Y and Z are zero.
+On both attempts 7 requests 1 and 7/0 has local delta −1. The native
+trace records the child's reservation before the change and its next
+classification. No provisional position is published.
+
+| Pass | Child held | Parent blocker | Fitted 7 | Requested 7/0 | Next child claim |
+|---|---|---|---:|---:|---|
+| 1 and every odd pass through 47 | Yes | 7/0 | 0.75 | 0.75 | Moving |
+| 2 and every even pass through 48 | No | None | 1 | 1 | Stationary |
+
+Both attempts refuse at 48 passes with zero self-hits. After each
+refusal and the intervening observation, the full audit matches the
+prior frame byte for byte, including history, pending bits, queue
+lengths and entries. The test also compares the host clocks and both
+claim maps. Tick 0, generation 1, six pending bodies, nine fields and
+four queued lanes survive all three checks. Only `alternate` adds a
+diagnostic readback of eight FP32 words per possible pass (1,536 bytes
+per solve). The ordinary study and its timing controls omit that trace.
+
+Folding 7 leaves four pending bodies at tick 0. One pass commits
+tick 1. Body 7 takes X = 1.26767683 and blocks 9 at 1.51767683.
+The shared field still has mass 11 across three sources. Three bodies
+remain pending. In the separate `nearby` run only 11 changes to −30.25.
+One pass commits tick 1 with 7 at 1.00505042 and 7/0 at 1.25505042
+against 7. Five bodies remain pending. Both final surface gaps are
+zero. Priority and the pass budget remain unchanged pending review.
+
 ## Checkpoint and motion evidence
 
 [The matrix](span-study.sh) ran stable and local layouts, selective
@@ -184,10 +232,10 @@ All fitted observations checked full clearance.
 
 These are per-run tick totals, excluding edits and refused attempts.
 [Uninterrupted local selective runs](span-continue.sh) had 196 retreats,
-1,802 attempts and 158 queued lanes. The original uninterrupted control had 1,835 attempts and 158 queued
-lanes. All fitted runs resolved the stationary set in one pass.
-The first resumed advance already
-differed in pose. Against that uninterrupted run, maximum pair-distance
+1,802 attempts and 158 queued lanes. The original uninterrupted
+control had 1,835 attempts and 158 queued lanes. All fitted ticks in
+this uninterrupted schedule resolved the stationary set in one pass.
+The first resumed advance already differed in pose. Against that uninterrupted run, maximum pair-distance
 changes over the two segments were 0.811847 and 1.186991. Maximum
 shared-source relative component changes were 0.770824 and 0.787601.
 The second segment includes drift accumulated during the first segment.
