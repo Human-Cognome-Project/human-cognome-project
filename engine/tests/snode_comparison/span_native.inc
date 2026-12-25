@@ -176,15 +176,42 @@ struct Placement:Frontier {
     create_local_store(time,load(exit));
   }
 
+  // Candidate only. All other established claims stay in place. The
+  // ordinary search writes scratch and keeps its own failure status.
+  V try_return(V t,Vec q,V hold,V edit,V confined,Var searches,Var matches) {
+    auto result=var(hold);
+    auto child=both(equal(edit,i(0)),different(read(z.parent,t),i(N)));
+    auto leaving=both(flag(z.fixed,t),equal(hold,i(0)));
+    when(both(child,leaving),[&]{
+      add(searches,i(1));
+      auto rejected=var(i(0));
+      write(z.claim,t,i(0));
+      reserve(t,q,confined,rejected);
+      write(z.claim,t,i(1));
+      Vec fitted{};
+      for (int d=0;d<3;++d) fitted[d]=read(z.answer[d],t);
+      when(both(equal(load(rejected),i(0)),stationary(t,edit,fitted)),[&]{
+        add(matches,i(1));
+        create_local_store(result,i(1));
+      });
+      // A miss changes the classification below and ends this pass.
+      // Never expose a discarded trial as a parent's accepted shift.
+      for (int d=0;d<3;++d) write(z.answer[d],t,read(a.x[d],t));
+    });
+    return load(result);
+  }
+
   // One deterministic serial range after all per-definition walks. A
   // fitted ancestor may change whether a descendant requests zero world
   // motion. Reclassify before committing any tentative reservation.
-  Code solve(bool all,bool traceChild) {
+  Code solve(bool all,bool traceChild,bool retainChild) {
     auto dst=create_ndarray_arg_load({0},PrimitiveType::f32,1,0);
     auto put=[&](V j,V x){create_global_store(create_external_ptr(dst,{j}),x);};
     auto edit=equal(arg(1),i(1)),confined=equal(arg(1),i(3));
     loop(i(0),i(1),[&](V){
       auto failure=var(i(0)),again=var(i(1)),passes=var(i(0));
+      auto searches=retainChild ? var(i(0)) : nullptr;
+      auto matches=retainChild ? var(i(0)) : nullptr;
       loop(i(0),i(N),[&](V t){
         when(equal(edit,i(0)),[&]{write(z.mode,t,read(z.active,t));});
         when(flag(z.mode,t),[&]{
@@ -218,6 +245,7 @@ struct Placement:Frontier {
           when(both(flag(z.mode,t),equal(load(again),i(0))),[&]{
             auto q=request(t,edit,i(all));
             auto hold=stationary(t,edit,q);
+            if (retainChild) hold=try_return(t,q,hold,edit,confined,searches,matches);
             when(different(hold,read(z.fixed,t)),[&]{
               // All reservations reflect the old stationary set. Restart
               // before this body or any later mover can search against it.
@@ -250,6 +278,11 @@ struct Placement:Frontier {
       }
       put(i(0),f(load(failure)));
       put(i(1),f(load(passes)));
+      if (retainChild) {
+        int counts=2+claimWords*N+(traceChild ? passWords*N : 0);
+        put(i(counts),f(load(searches)));
+        put(i(counts+1),f(load(matches)));
+      }
       loop(i(0),i(N),[&](V t){
         auto out=[&](int j,V x){put(at(t,claimWords,2+j),x);};
         out(0,f(read(z.fixed,t)));

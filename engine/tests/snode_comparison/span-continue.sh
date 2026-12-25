@@ -19,7 +19,14 @@ sequence() {
 }
 run=("$build/snode_cost" "$workers" exchange "$mode" selective save unused full)
 sequence | (unset HCP_SPAN; "${run[@]}") > "$p.plain"
+if [[ -v HCP_SPAN_RETAIN ]]; then
+  sequence | (unset HCP_SPAN_RETAIN; "${run[@]}") > "$p.control"
+  grep -q '^completed tick=38 ' "$p.control"
+fi
 sequence | "${run[@]}" > "$p.live"
+if [[ -v HCP_SPAN_RETAIN ]]; then
+  "$compare" "$p.control" "$p.live" > "$p.placement"
+fi
 for file in "$p.plain" "$p.live"; do grep -q '^completed tick=38 ' "$file"; done
 # Tick 22 of this uninterrupted run must still clear the long search.
 awk '/^work tick=21 / {check=1}

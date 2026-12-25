@@ -6,6 +6,10 @@ at `4179f5a5171603c11fed41f5fd6c3dcbb4b0f250`. Experimental native
 comparison only. Production, Warm, shared APIs and ordinary V5 are
 unchanged. Phase 5 remains held.
 
+See [the one-tick child claim comparison](RETURN.md) for the opt-in
+alternative to the alternating refusal. Leave `HCP_SPAN_RETAIN` unset
+for the control throughout this page.
+
 ## Run it
 
 Use the [operator setup and seed](RESUME.md#operator-entry-point) once
