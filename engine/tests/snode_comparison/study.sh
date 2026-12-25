@@ -30,5 +30,9 @@ if [[ $action == start || $# == 4 ]]; then
   : "${HCP_ROSTER_WRITER:?writer required to publish a new roster}"
   if [[ -e ${!#}.1.v5 ]]; then echo 'Choose a fresh output prefix' >&2; exit 2; fi
 fi
-echo 'At ready use tick, observe, add ID..., related ID..., select 7|9 [PATH...], drop ID..., checkpoint or quit.'
+if [[ ${HCP_QUIET_ROSTER:-} == observe ]]; then
+  echo 'At ready use group SOURCE ID, select ID [PATH...], add ID..., related ID..., drop ID..., tick, observe, checkpoint or quit.'
+else
+  echo 'At ready use tick, observe, add ID..., related ID..., select 7|9 [PATH...], drop ID..., checkpoint or quit.'
+fi
 exec "${run[@]}" "${BACKEND:-bulk}" selective "${args[@]}"

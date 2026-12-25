@@ -10,6 +10,8 @@ production, Warm and ordinary V5 are unchanged.
 from [#631 at 3b5cbbbe](https://github.com/Human-Cognome-Project/human-cognome-project/commit/3b5cbbbefd00717d98d800ed152b1f279a137109).
 See the [before and after traces](quiet-edits-trace.txt),
 [phase costs](quiet-edits-costs.csv) and [commands](#reproduce).
+The [whole group study](QUIET-GROUPS.md) uses the same survivor
+to exercise a new nested occurrence and independent disclosure.
 
 ## Two independent stops
 
