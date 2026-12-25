@@ -67,12 +67,58 @@ child_refusal() {
   grep -q '^claim 9 .* blocker=7 hits=1$' "$p.alternate"
   grep -qx 'surface minimum=0' "$p.alternate"
   grep -q '^completed tick=1 ' "$p.alternate"
+}
+child_nearby() {
   echo tick | HCP_SPAN_CHILD=nearby "${run[@]}" save unused full > "$p.nearby"
   [[ $(grep -c '^fit .* passes=1 claims=6 self_hits=0$' "$p.nearby") == 2 ]]
   grep -q '^work tick=1 evaluated=6 pending=5 ' "$p.nearby"
   grep -q '^claim 7/0 .* blocker=7 hits=1$' "$p.nearby"
   grep -qx 'surface minimum=0' "$p.nearby"
   grep -q '^completed tick=1 ' "$p.nearby"
+}
+# In the opt-in matrix, pair the four comparison cases with fresh
+# controls. The control folds after two refusals, the candidate folds
+# from the identical starting observation in a separate process.
+child_control() {
+  local p=$1
+  (
+    unset HCP_SPAN_RETAIN
+    child_transition moves 0 1.75 2
+    child_transition holds 1 2 2.25
+    child_nearby
+    child_refusal
+  )
+}
+child_return() {
+  local part
+  printf '%s\n' tick tick | HCP_SPAN_CHILD=alternate "${run[@]}" save unused full > "$p.return"
+  awk '
+    /^request tick$/ {step++}
+    /^phase tick / {commits++}
+    /^fit / && ($3!="passes=1" || $5!="self_hits=0") {exit 1}
+    /^return / && step==1 && $2=="searches=1" && $3=="matches=1" {kept++}
+    /^return / && step==2 && $2=="searches=0" && $3=="matches=0" {fresh++}
+    /^audit 7\/0 / && step==1 && $4=="evaluated=1" && $5=="pending=1" {pending++}
+    /^claim 7\/0 / && step==2 && $4=="stationary=0" && $6!="accepted=1,0,0" {moved++}
+    END {if(step!=2 || commits!=2 || kept!=1 || fresh!=1 || pending!=1 || moved!=1) exit 1}
+  ' "$p.return"
+  grep -Fqx 'claim 7 slot=0 stationary=0 request=1,0,0 accepted=0.75,0,0 blocker=7/0 hits=1' "$p.return"
+  grep -Fqx 'claim 7/0 slot=1 stationary=1 request=0.75,0,0 accepted=1,0,0 blocker=7 hits=1' "$p.return"
+  grep -q '^claim 9 .* accepted=1.25,0,0 blocker=7/0 hits=2$' "$p.return"
+  grep -Fqx 'carry 7/0 0.75,0,0' "$p.return"
+  grep -Fqx 'carry 7/0/1 0,0,0' "$p.return"
+  grep -q '^completed tick=2 ' "$p.return"
+
+  printf '%s\n' 'select 7' tick | HCP_SPAN_CHILD=alternate "${run[@]}" save unused full > "$p.folded"
+  awk '/^request select 7$/{show=1} show' "$p.control.alternate" > "$p.control.folded"
+  # Start both folded comparisons at the committed edit.
+  awk '/^request select 7$/{show=1} show' "$p.folded" > "$p.folded.tail"
+  "$compare" "$p.control.folded" "$p.folded.tail" > "$p.folded.pair"
+  for part in moves holds nearby; do
+    "$compare" "$p.control.$part" "$p.$part" > "$p.$part.pair"
+  done
+  awk -F, '$3!=-1 || $4!=-1 {exit 1}' "$p".{moves,holds,nearby,folded}.pair
+  grep -Fqx 'return searches=1 matches=0' "$p.moves"
 }
 for layout in stable local; do
   export HCP_PUBLICATION=$layout
@@ -85,7 +131,13 @@ for layout in stable local; do
     export HCP_SPAN=1
     child_transition moves 0 1.75 2
     child_transition holds 1 2 2.25
-    child_refusal
+    child_nearby
+    if [[ -v HCP_SPAN_RETAIN ]]; then
+      child_control "$p.control"
+      child_return
+    else
+      child_refusal
+    fi
     HCP_SPAN_PROBES=1 HCP_RIGID_CONTROL=1 "${run[@]}" save unused full </dev/null > "$p.probe"
     grep -qx 'span probes passed' "$p.probe"
     grep -qx 'rigid centre_shift=1 self_change=0' "$p.probe"

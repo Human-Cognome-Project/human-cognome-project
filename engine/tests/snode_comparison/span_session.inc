@@ -5,6 +5,7 @@ struct Blocked:std::runtime_error {
   Blocked():std::runtime_error("no clear placement on the allowed ray") {}
 };
 bool restoring{};
+const bool retainChild=std::getenv("HCP_SPAN_RETAIN")!=nullptr;
 std::mt19937 random{137};
 using Roster=std::map<int,Id>;
 std::vector<float> placement;
@@ -17,11 +18,14 @@ XYZ result(int t,int off=3) const {
 }
 void solve(int mode,const Roster &active,const std::vector<int> *stage=nullptr) {
   int end=2+claimWords*N;
-  placement.resize(end+(traceChild ? passWords*N : 0));
+  int counts=end+(traceChild ? passWords*N : 0);
+  placement.resize(counts+(retainChild ? 2 : 0));
   double ms=milliseconds([&]{transport(solveSpan,placement,false,mode);});
   int failure=int(placement.front());
   std::cout<<"fit ms="<<ms<<" passes="<<placement[1]<<" claims="<<active.size()
            <<" self_hits="<<(failure<0)<<'\n';
+  if (retainChild)
+    std::cout<<"return searches="<<placement[counts]<<" matches="<<placement[counts+1]<<'\n';
   if (failure==N+1) {
     // An interrupted pass has no complete set of accepted positions.
     if (traceChild) {

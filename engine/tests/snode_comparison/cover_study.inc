@@ -447,7 +447,7 @@ struct Session {
     if (!frontier) commit=EmitCover(r,c).commit();
     if (fit) {
       stageSpan=Placement(r,c).stage();
-      solveSpan=Placement(r,c).solve(all,traceChild);
+      solveSpan=Placement(r,c).solve(all,traceChild,retainChild);
       acceptSpan=Placement(r,c).accept();
     }
   }
