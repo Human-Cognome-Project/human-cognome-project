@@ -9,7 +9,9 @@ No requested operation was unsupported in the live comparison.
 [Phase 4 assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8071011770)
 on [#630](https://github.com/Human-Cognome-Project/human-cognome-project/commit/066ec02ec928891e9fa3e815d22b16d2ddc08557).
 See the [selected native trace](quiet-trace.txt), [phase medians](quiet-costs.csv)
-and [reproduction commands](#reproduce).
+and [reproduction commands](#reproduce). The [follow-up](QUIET-EDITS.md)
+branches twice from the second save to check removal of the last
+user of a traversal and admission on an occupied span.
 
 ## From quiet to the first two advances
 
