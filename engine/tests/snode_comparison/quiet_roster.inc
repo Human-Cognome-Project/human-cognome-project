@@ -119,6 +119,7 @@ void roster_frame(const Plan &plan,const State &s,const State &before,bool advan
     if (idle) require(b.xyz==before.bodies.at(id).xyz && !b.pending,"idle movement or wake");
     if (edit) {
       bool added=!before.bodies.count(id);
+      if (added) require(s.bodies_claimed.at(id)==s.generation,"fresh disclosure claim");
       bool notify=added;
       for (auto &row:b.rows) notify|=s.fields.at(row.field).dirty;
       if (notify) {
@@ -132,10 +133,22 @@ void roster_frame(const Plan &plan,const State &s,const State &before,bool advan
   }
   if (edit) require(expected==notices,"roster notice interval");
   if (edit) for (auto &[id,b]:before.bodies) if (!s.bodies.count(id)) {
-    require(!plan.lanes.count(id.entry) && !plan.cell.count(id) && !plan.claims.count(id) &&
-            !plan.shape.reads.count(id),"retired occurrence");
-    for (auto &[key,field]:s.fields) require(!field.sources.count(id),"retired source");
-    std::cout<<"retired "<<name(id)<<" owner="<<before.bodies_claimed.at(id)<<'\n';
+    bool folded=plan.lanes.count(id.entry);
+    require(plan.cell.count(id)==folded && !plan.claims.count(id) &&
+            !plan.shape.reads.count(id),"inactive occurrence");
+    for (auto &[key,field]:s.fields) require(!field.sources.count(id),"inactive source");
+    std::cout<<(folded ? "folded " : "retired ")<<name(id)
+             <<" owner="<<before.bodies_claimed.at(id)<<'\n';
+  }
+  if (!advance) {
+    std::cout<<"entries count="<<plan.lanes.size()
+             <<" declarations="<<plan.input.bundle.structural_occurrences.size();
+    for (auto &[entry,h]:plan.lanes) {
+      std::cout<<' '<<entry<<'='<<h.address<<'/'<<h.pin<<'/'<<h.id;
+      if (h.id==plan.generation)
+        require(!plan.folded.at(h.address),"new lane inherited offsets");
+    }
+    std::cout<<'\n';
   }
   roster_walks(plan,pins,launched,advance);
   auto base=diagnostic+3*F+limit;

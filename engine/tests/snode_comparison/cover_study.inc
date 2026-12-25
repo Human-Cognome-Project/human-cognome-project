@@ -953,8 +953,15 @@ void check_edit(const State &old,const State &s) {
     }
     return x;
   };
-  for (auto &[id,x]:old.saved) if (!s.bodies.count(id))
-    require(s.saved.at(id)==x,"lost dormant edge");
+  // A hidden child retains its local edge only while the occurrence
+  // still has a live cover. The root itself need not be exposed.
+  auto retained=[&](Count entry) {
+    auto first=s.bodies.lower_bound({entry,{}});
+    return first!=s.bodies.end() && first->first.entry==entry;
+  };
+  for (auto &[id,x]:s.saved) require(retained(id.entry),"retired dormant edge");
+  for (auto &[id,x]:old.saved) if (retained(id.entry) && !s.bodies.count(id))
+    require(s.saved.count(id) && s.saved.at(id)==x,"lost dormant edge "+name(id));
   for (auto &[id,b]:s.bodies) {
     require(!s.saved.count(id),"active dormant edge");
     if (old.bodies.count(id)) {
@@ -971,7 +978,8 @@ void check_edit(const State &old,const State &s) {
       require(row.offset==expected,"edit history");
     }
   }
-  for (auto &[id,b]:old.bodies) if (!id.path.empty() && !s.bodies.count(id)) {
+  for (auto &[id,b]:old.bodies) if (!id.path.empty() && retained(id.entry) && !s.bodies.count(id)) {
+    require(s.saved.count(id),"missing folded edge "+name(id));
     auto base=origin(origin,above(id));
     for (int d=0;d<3;++d) require(b.xyz[d]-base[d]==s.saved.at(id)[d],"folded edge");
   }
@@ -980,6 +988,26 @@ void check_edit(const State &old,const State &s) {
     if (same) require(old.fields_claimed.at(key)==s.fields_claimed.at(key),"field claim");
     require(p.dirty==(!same || old.fields.at(key).ordered!=p.ordered),"edit invalidation");
   }
+}
+
+// Detached controls use the same edit checker. Never restore offsets
+// to a released lane, even when an obsolete offset has value zero.
+void check_group_edit(const Plan &plan,const State &old,const State &s) {
+  auto reject=[&](const Id &id) {
+    State stale=s;
+    stale.saved[id]={};
+    try { check_edit(old,stale); }
+    catch (const std::runtime_error &e) {
+      if (std::string(e.what())!="retired dormant edge") throw;
+      std::cout<<"negative retired offset rejected "<<name(id)<<'\n';
+      return;
+    }
+    throw std::runtime_error("accepted retired offset");
+  };
+  for (auto &[id,b]:old.bodies)
+    if (!id.path.empty() && !plan.lanes.count(id.entry)) { reject(id); return; }
+  for (auto &[id,x]:old.saved)
+    if (!plan.lanes.count(id.entry)) { reject(id); return; }
 }
 
 template<class F> void measure_phase(std::string stage,F fn) {
@@ -1041,6 +1069,17 @@ void select(Input &in,Count entry,const Paths &paths) {
     return;
   }
   throw std::runtime_error("unknown occurrence");
+}
+
+// Re-key only the validated declaration tree. Tools and geometry already
+// belong to the pinned bundle. Admission supplies a new root seed.
+void admit_group(Input &in,const Plan &plan,Count source,Count entry) {
+  for (auto row:plan.index->records.at(source)) {
+    row.id.entry=entry;
+    in.bundle.structural_occurrences.push_back(row);
+  }
+  in.bundle.selections.push_back({entry,warm::Exposure::Aggregate,{}});
+  in.pose[{entry,{}}]={float(entry),1,0};
 }
 
 // The second acquired recipe supplies a new root definition. These
@@ -1177,12 +1216,23 @@ void weight_case(Input &start,std::string variant) {
 
 // Reject malformed operator input before any part of a batch can be
 // applied. The regression driver also has deliberate faults and probes.
-bool allowed(const Plan &p,const std::string &command,bool writable) {
+bool allowed(const Plan &p,const std::string &command,bool writable,bool quiet) {
   std::istringstream in(command);
   std::string op,token;
   in>>op;
   if (op=="tick" || op=="observe" || op=="quit" || (op=="checkpoint" && writable))
     return !(in>>token);
+  auto group=[&](Count e) {
+    return p.lanes.count(e) && p.index && p.index->records.at(e).size()>1;
+  };
+  if (op=="group" && quiet) {
+    Count source,entry;
+    std::string a,b;
+    if (!(in>>a>>b) || in>>token) return false;
+    std::istringstream ids(a+" "+b);
+    return ids>>source>>entry && std::to_string(source)==a && std::to_string(entry)==b &&
+           group(source) && entry && !p.lanes.count(entry) && p.lanes.size()<std::size_t(slots);
+  }
   if (op!="add" && op!="related" && op!="drop" && op!="select") return false;
   std::set<Count> entries;
   while (in>>token) {
@@ -1190,10 +1240,13 @@ bool allowed(const Plan &p,const std::string &command,bool writable) {
     std::istringstream number(token);
     if (!(number>>e) || !e || std::to_string(e)!=token || !entries.insert(e).second) return false;
     if (op=="select") {
-      if (e!=7 && e!=9) return false;
+      if (quiet ? !group(e) : (e!=7 && e!=9)) return false;
       auto proposed=p.input;
       std::ostringstream text;
-      const std::set<std::string> choices{".","0","0/0","0/1","1","2"};
+      std::set<std::string> choices{"."};
+      for (auto &row:proposed.bundle.structural_occurrences)
+        if (row.id.entry==e && !row.id.path.empty())
+          choices.insert(name(row.id).substr(std::to_string(e).size()+1));
       while (in>>token) {
         if (!choices.count(token)) return false;
         text<<token<<' ';
@@ -1404,7 +1457,8 @@ int drive(int argc,char **argv) {
       if (fit && !refused && !final) {
         for (auto &[id,b]:state.bodies) {
           auto t=live.plan->cell.at(id);
-          if (quiet && !advance && !previous.bodies.empty() && !previous.bodies.count(id))
+          if (quiet && !advance && !previous.bodies.empty() && id.path.empty() &&
+              live.plan->lanes.at(id.entry).id==state.generation)
             roster_admission(*live.plan,previous,id,live.result(t,6),live.result(t),b.xyz,
                              int(live.placement.at(2+claimWords*t+2)),int(live.placement.at(2+claimWords*t+1)));
           require(b.xyz==live.result(t),"accepted span publication");
@@ -1439,7 +1493,10 @@ int drive(int argc,char **argv) {
           check_tick(previous,state,all);
           if (frontier) live.report_work(previous,state,diagnostics);
         }
-        else check_edit(previous,state);
+        else {
+          check_edit(previous,state);
+          if (quiet) check_group_edit(*live.plan,previous,state);
+        }
       } else if (!thin) {
         continuity.check(state);
         require(!state.tick && state.bodies.size()==start.pose.size(),"fresh operating frame");
@@ -1484,12 +1541,11 @@ int drive(int argc,char **argv) {
       std::istringstream line(command);
       std::string op;
       if (!(line>>op)) continue;
-      if (interactive && !allowed(*live.plan,command,(!restore || argc==9) && std::getenv("HCP_ROSTER_WRITER"))) {
+      if (interactive && !allowed(*live.plan,command,(!restore || argc==9) && std::getenv("HCP_ROSTER_WRITER"),live.quietRoster)) {
         std::cout<<"refused command or capacity, state unchanged"<<std::endl;
         continue;
       }
       if (op=="quit") break;
-      if (quiet) require(op!="select","quiet roster keeps the seed exposure");
       if (studyCentre) require(op=="tick" || op=="observe","centre observation commands");
       if (op=="observe") { snapshot(false,true,false); continue; }
       std::cout<<"request "<<command<<std::endl;
@@ -1579,7 +1635,11 @@ int drive(int argc,char **argv) {
           if (!localEdit) select(candidate,action.entry,action.paths);
         } else {
           require(!control,"roster outside paired control");
-          if (op=="add" || op=="related" || op=="mix" || op=="budget") {
+          if (op=="group" && quiet) {
+            Count source,entry;
+            require(bool(line>>source>>entry),"group source and entry");
+            admit_group(candidate,*live.plan,source,entry);
+          } else if (op=="add" || op=="related" || op=="mix" || op=="budget") {
             if (!late) measure_phase("late",[&]{late=acquire_live(Publication::Late,late_lease);});
             for (Count e;line>>e;) admit(candidate,*late,e,op=="related" || (op=="mix" && e%2));
           } else if (op=="drop" || op=="stale" || op=="duplicate") {
