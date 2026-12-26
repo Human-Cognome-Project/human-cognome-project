@@ -13,6 +13,7 @@ struct RosterCache {
 };
 PublicRoster declarations(const warm::Bundle &);
 Input restore_roster(const std::string &,RosterCache &);
+std::size_t authorized_walks(const PublicRoster &);
 bool branch_enabled();
 std::vector<warm::StructuralOccurrence> branch_tree(PublicRoster,Count);
 void catalogue_probe();
