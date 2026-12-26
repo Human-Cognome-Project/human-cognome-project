@@ -4,7 +4,8 @@
 21 left.** The three-row definition at 7/0 could also serve as a root
 once explicitly advertised. The results support a wider comparison
 after review. They cover two nested definitions within six lanes and
-four traversal slots.
+four traversal slots. The [next comparison](QUIET-BUDGET.md)
+checks exhaustion with active and idle walks.
 
 [Phase 4 assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8094612747)
 from [#634 at 73610306](https://github.com/Human-Cognome-Project/human-cognome-project/commit/73610306ad660505ec56623293ef1b48c3b2fd88)
@@ -87,7 +88,10 @@ Each restart establishes fresh local claim generations.
 All 160 first observations matched their writers by identity before
 input. The 120 publications each resolved four distinct roots and
 nine tools. Across 640 full-span fits the minimum of 30,320 XYZ gaps
-was zero, including 13,020 pair checks on 240 ticks. No centre flags
+was zero, including 11,920 pair checks on 240 ticks. The [reader](quiet-branch.awk)
+assigns each claim count to the following phase. Installations
+account for 7,400 pairs and edits for 11,000. The earlier tick
+subtotal included 1,100 installation pairs. No centre flags
 or unexpected refusals occurred. The checks allow later poses to vary
 within the field constraints.
 

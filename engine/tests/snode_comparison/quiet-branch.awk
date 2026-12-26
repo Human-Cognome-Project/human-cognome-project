@@ -39,6 +39,7 @@ BEGINFILE {
   a=!first && !last
   b=drop || last
   stage="initial"
+  pairs=initial_pairs=edit_pairs=tick_pairs=0
   steps=visits=frames=fits=walks=entries=restores=saves=assemblies=done=0
   retired=refusals=preserved=catalogues=installs=edits=ticks=requests=0
 }
@@ -132,8 +133,22 @@ BEGINFILE {
 /^checkpoint saves=1 refused=0$/ { saves++ }
 /^completed / { done++ }
 /^request_ms=/ { check($2=="refused=0","edit refusal"); sample("request-" stage,val($1),edit_compile); requests++ }
+# A restart can follow a tick in a different file. Attribute each fit
+# to the phase that completed it, never to the last command seen.
+/^fit / {
+  check(!pairs && $4~/^claims=[0-9]+$/,"fit claims")
+  bodies=val($4)
+  pairs=bodies*(bodies-1)/2
+}
 /^phase / {
   p=$2
+  if (p=="initial" || p=="edit" || p=="tick") {
+    check(pairs>0,"missing fit claims")
+    if (p=="initial") initial_pairs+=pairs
+    if (p=="edit") edit_pairs+=pairs
+    if (p=="tick") tick_pairs+=pairs
+    pairs=0
+  }
   n=p=="common" ? 7 : p=="initial" ? 4-first : (p=="edit" && stage=="branch-21")
   check(val($4)==n,"compilation")
   if (p=="catalogue") catalogues++
@@ -152,6 +167,9 @@ BEGINFILE {
   sample(p,val($3),val($5))
 }
 ENDFILE {
+  check(!pairs && initial_pairs==(first ? 36 : reuse ? 66 : drop ? 55 : 28),"installation pairs")
+  check(edit_pairs==(first ? 111 : reuse ? 136 : drop ? 28 : 0),"edit pairs")
+  check(tick_pairs==(first ? 66 : reuse ? 121 : drop ? 83 : 28),"tick pairs")
   check(steps==commands && done==1 && visits==1+reuse+drop,"incomplete sequence")
   check(frames==1+visits+(first ? 2 : reuse ? 3 : drop) && frames==fits,"missing frame")
   check(installs==1 && entries==installs+edits && edits==requests && ticks==visits,"missing phase")

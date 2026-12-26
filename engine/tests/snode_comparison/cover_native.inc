@@ -1,7 +1,8 @@
 // Included only in the explicit cost experiment. One book for the current
 // cover. Offsets and motion state never cross the edit boundary.
 namespace cover {
-constexpr int width=8,F=32,pinLimit=4;
+constexpr int width=8,F=32,maxWalks=5;
+int pinLimit=4;
 int slots=6,N=slots*width;
 bool frontier=false,sharedHost=false,compact=false,parallelFinish=false,verifyPatch=false;
 int starts,queueAudit;
@@ -81,6 +82,12 @@ void configure() {
   ends=receivers+F;
   members=ends+slots;
   starts=members+slots;
+  pinLimit=4;
+  if (auto option=std::getenv("HCP_FIVE_WALKS")) {
+    require(std::string(option)=="1" && frontier && slots==6 &&
+            std::getenv("HCP_QUIET_ROSTER"),"five walks require the quiet six-entry comparison");
+    pinLimit=maxWalks;
+  }
   queueAudit=frontier ? pinLimit*(slots+1) : 0;
   limit=frontier ? starts+(compact ? slots : 0) : rows+3*(512+8*(slots-6));
 }

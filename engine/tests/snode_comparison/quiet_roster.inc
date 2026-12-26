@@ -27,7 +27,7 @@ std::set<int> roster_notices(const std::vector<int> &packet) {
 
 // Verify cache contents independently of the live lane set. Launches
 // count calls, while the device queue can be empty even for a live walk.
-using WalkCounts=std::array<int,pinLimit>;
+using WalkCounts=std::array<int,maxWalks>;
 
 void roster_walks(const Plan &plan,const std::vector<Definition> &pins,
                   const WalkCounts &launched,bool advance) {
