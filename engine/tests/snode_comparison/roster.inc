@@ -14,6 +14,11 @@ PublicRoster declarations(const warm::Bundle &b) {
   return roster;
 }
 
+bool branch_enabled() {
+  auto mode=std::getenv("HCP_BRANCH_ROOT");
+  return mode && std::string(mode)=="3001";
+}
+
 namespace roster {
 using namespace warm;
 template<class F> void timed(const char *name,F action) {
@@ -159,6 +164,31 @@ struct Selection {
   }
 };
 
+// Trusted, comparison-only public fixture. Advertise precisely this
+// construction from the acquired base, independent of any live exposure.
+// This detached catalogue is never registered as a restart ticket.
+Bundle branch_catalogue(const Bundle &base) {
+  require(branch_enabled(),"branch catalogue disabled");
+  auto refs=declarations(base);
+  Bundle branch=base;
+  branch.ref={new_uuid(),new_uuid()};
+  branch.structural_occurrences.clear();
+  branch.selections={{1,Exposure::Aggregate,{}}};
+  auto advertise=[&](OccurrencePath path,int number) {
+    auto source=path;
+    source.insert(source.begin(),0);
+    auto &pin=refs.at({7,source});
+    require(pin.object==letter_fixture::object(letter_fixture::floor_address(number)),
+            "unexpected public branch");
+    branch.structural_occurrences.push_back({{1,path},pin.object,0});
+  };
+  advertise({},3001);
+  advertise({0},3003);
+  advertise({1},3004);
+  validate(branch);
+  return branch;
+}
+
 // Only this comparison manager handles a writer identity or a pending
 // result. Reader acquisition always uses the ordinary configured list.
 struct PublicManager {
@@ -189,15 +219,18 @@ struct PublicManager {
       timed("source",[&]{held.push_back(acquire(auth,ref));});
       sources.push_back(&held.back().recipe);
     }
+    std::optional<Bundle> branch;
     if (required) {
       bool found=false;
       for (auto source:sources) if (source->ref.selection==required->selection &&
                                     source->ref.revision==required->revision) {
         found=true;
+        if (branch_enabled()) branch=branch_catalogue(*source);
         for (auto &[id,ref]:declarations(*source))
           require(requested.count(id) && requested.at(id)==ref,"missing base declaration");
       }
       require(found,"missing required source");
+      if (branch) sources.push_back(&*branch);
     }
     std::optional<Selection> selected;
     timed("assemble",[&]{selected.emplace(requested,sources);});
@@ -224,6 +257,20 @@ struct PublicManager {
   }
 };
 } // namespace roster
+
+// Validate the proposed public declarations before touching the live
+// plan. Use the same sources and selection checks again at checkpoint.
+std::vector<warm::StructuralOccurrence> branch_tree(PublicRoster requested,Count entry) {
+  roster::Authority auth;
+  auto base=roster::acquire(auth,auth.refs[0]);
+  auto leaf=roster::acquire(auth,auth.refs[1]);
+  auto branch=roster::branch_catalogue(base.recipe);
+  for (auto &[id,ref]:declarations(branch))
+    require(requested.emplace(Id{entry,id.path},ref).second,"duplicate branch");
+  roster::Selection check(requested,{&base.recipe,&leaf.recipe,&branch});
+  auto &rows=branch.structural_occurrences;
+  return {rows.begin(),rows.end()};
+}
 
 void RosterCache::resolve(const PublicRoster &requested,bool stale) {
   if (lease && declarations(recipe)==requested) {
@@ -258,10 +305,34 @@ void manage_roster(const std::string &op) {
     std::cout<<"recovered="<<bool(ref)<<'\n';
     return;
   }
-  require(op=="interrupt" || op=="sources","unknown manager command");
+  require(op=="interrupt" || op=="sources" || op=="branch-check","unknown manager command");
   auto &refs=manager.auth.refs;
   auto base=roster::acquire(manager.auth,refs[0]);
   auto leaf=roster::acquire(manager.auth,refs[1]);
+  if (op=="branch-check") {
+    auto branch=roster::branch_catalogue(base.recipe);
+    auto requested=declarations(branch);
+    std::vector<const Bundle *> sources{&base.recipe,&leaf.recipe};
+    auto refuse=[&](const PublicRoster &rows,const std::string &why) {
+      try { roster::Selection test(rows,sources); }
+      catch (const std::runtime_error &e) {
+        require(e.what()==why,"wrong branch refusal");
+        std::cout<<"negative branch rejected "<<why<<'\n';
+        return;
+      }
+      throw std::runtime_error("invalid branch accepted");
+    };
+    refuse(requested,"unadvertised declaration");
+    sources.push_back(&branch);
+    roster::Selection valid(requested,sources);
+    auto missing=requested;
+    missing.erase({1,{1}});
+    refuse(missing,"public occurrence paths or revisions");
+    for (auto &tool:branch.tools)
+      if (tool.ref==requested.at({1,{0}})) tool.ref.revision=new_uuid();
+    refuse(requested,"dependency revision mismatch");
+    return;
+  }
   auto requested=declarations(base.recipe);
   auto extra=declarations(leaf.recipe);
   requested.merge(extra);
