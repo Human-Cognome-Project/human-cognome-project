@@ -88,7 +88,6 @@ void configure() {
             std::getenv("HCP_QUIET_ROSTER"),"five walks require the quiet six-entry comparison");
     pinLimit=maxWalks;
   }
-  queueAudit=frontier ? pinLimit*(slots+1) : 0;
   limit=frontier ? starts+(compact ? slots : 0) : rows+3*(512+8*(slots-6));
 }
 // All attempt-local data is separate from live work and observations.

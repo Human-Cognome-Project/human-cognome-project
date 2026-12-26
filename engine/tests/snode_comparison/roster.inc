@@ -115,6 +115,7 @@ void gate(const PublicRoster &requested) {
 struct Selection {
   Bundle recipe;
   std::vector<ToolRef> roots;
+  std::size_t authorized{};
   Selection(const PublicRoster &requested,const std::vector<const Bundle *> &sources) {
     gate(requested);
     std::map<ObjectKey,ToolRef> pins;
@@ -157,6 +158,8 @@ struct Selection {
       if (unique.insert(ref.object).second) roots.push_back(ref);
     }
     require(expanded==requested,"public occurrence paths or revisions");
+    // Each advertised root now has one exact revision and path domain.
+    authorized=advertised.size();
     for (auto &[id,ref]:requested) {
       recipe.structural_occurrences.push_back({id,ref.object,0});
       if (used.insert(ref.object).second) recipe.geometry.push_back(*geometry.at(ref.object));
@@ -187,6 +190,11 @@ Bundle branch_catalogue(const Bundle &base) {
   advertise({1},3004);
   validate(branch);
   return branch;
+}
+
+void require_base(const PublicRoster &requested,const Bundle &base) {
+  for (auto &[id,ref]:declarations(base))
+    require(requested.count(id) && requested.at(id)==ref,"missing base declaration");
 }
 
 // Only this comparison manager handles a writer identity or a pending
@@ -226,8 +234,7 @@ struct PublicManager {
                                     source->ref.revision==required->revision) {
         found=true;
         if (branch_enabled()) branch=branch_catalogue(*source);
-        for (auto &[id,ref]:declarations(*source))
-          require(requested.count(id) && requested.at(id)==ref,"missing base declaration");
+        require_base(requested,*source);
       }
       require(found,"missing required source");
       if (branch) sources.push_back(&*branch);
@@ -257,6 +264,31 @@ struct PublicManager {
   }
 };
 } // namespace roster
+
+// Size from the two configured public sources and the optional branch.
+// A restore ticket identifies a frame to check, never a new source.
+std::size_t authorized_walks(const PublicRoster &requested) {
+  roster::gate(requested);
+  roster::Authority auth;
+  RosterCache base,leaf;
+  roster::timed("capacity_base",[&]{base=roster::acquire(auth,auth.refs[0]);});
+  roster::timed("capacity_leaf",[&]{leaf=roster::acquire(auth,auth.refs[1]);});
+  std::size_t capacity{};
+  roster::timed("capacity_check",[&]{
+    roster::require_base(requested,base.recipe);
+    std::vector<const warm::Bundle *> sources{&base.recipe,&leaf.recipe};
+    std::optional<warm::Bundle> branch;
+    if (branch_enabled()) {
+      branch=roster::branch_catalogue(base.recipe);
+      sources.push_back(&*branch);
+    }
+    roster::Selection checked(requested,sources);
+    capacity=checked.authorized;
+    std::cout<<"catalogues="<<sources.size()<<" authorized="<<capacity
+             <<" starting="<<checked.roots.size()<<" declarations="<<requested.size()<<'\n';
+  });
+  return capacity;
+}
 
 // Validate the proposed public declarations before touching the live
 // plan. Use the same sources and selection checks again at checkpoint.

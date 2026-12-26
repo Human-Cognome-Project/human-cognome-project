@@ -10,7 +10,7 @@ definitions could operate together.
 [Phase 4 assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8095110554)
 on [#635 at 9d82a5f7](https://github.com/Human-Cognome-Project/human-cognome-project/commit/9d82a5f7b7bcd7bc2421c2580a3bb03c3621dfc4)
 · [Native traces](quiet-budget-trace.txt) · [Phase costs](quiet-budget-costs.csv)
-· [Reproduction](#reproduce).
+· [Reproduction](#reproduce) · [Follow-up on automatic sizing](QUIET-AUTO.md).
 
 ## Where the unchanged operator stopped
 

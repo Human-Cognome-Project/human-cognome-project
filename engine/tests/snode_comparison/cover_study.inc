@@ -1333,9 +1333,9 @@ int drive(int argc,char **argv) {
                                            first && std::string(first)=="9"),
             "expected default quiet roster start or ordinary restore");
   }
-  if (quiet)
-    std::cout<<"walk_slots="<<pinLimit<<" queue_bytes="<<sizeof(int)*(queueAudit+1)
-             <<" queue_audit_bytes="<<sizeof(float)*queueAudit<<'\n';
+  auto automatic=std::getenv("HCP_AUTO_WALKS");
+  require(!automatic || (quiet && std::string(automatic)=="1" && !std::getenv("HCP_FIVE_WALKS")),
+          "automatic walks require the quiet comparison without a manual override");
   RosterCache cache;
   if (demand && restore) measure_phase("restore",[&]{start=restore_roster(path,cache);});
   else {
@@ -1344,6 +1344,26 @@ int drive(int argc,char **argv) {
     else start=pin;
     if (demand) cache={pin.bundle,lease};
   }
+  if (quiet) {
+    measure_phase("capacity",[&]{
+      auto requested=declarations(start.bundle);
+      if (automatic) {
+        auto count=authorized_walks(requested);
+        require(count && count<=maxWalks,"authorized roots exceed comparison audit storage");
+        pinLimit=int(count);
+      } else {
+        // A fixed control needs room only for the current frame.
+        std::set<warm::ObjectKey> roots;
+        for (auto &[id,ref]:requested) if (id.path.empty()) roots.insert(ref.object);
+        require(roots.size()<=std::size_t(pinLimit),"definition budget: required="+
+                std::to_string(roots.size())+" available="+std::to_string(pinLimit));
+      }
+    });
+  }
+  queueAudit=frontier ? pinLimit*(slots+1) : 0;
+  if (quiet)
+    std::cout<<"walk_slots="<<pinLimit<<" queue_bytes="<<sizeof(int)*(queueAudit+1)
+             <<" queue_audit_bytes="<<sizeof(float)*queueAudit<<'\n';
   // First-tick claim controls use the base exposure and real response
   // rows. Assign positions by identity before varying lane order.
   int traceWords=0;
