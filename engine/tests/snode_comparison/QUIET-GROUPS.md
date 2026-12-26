@@ -10,6 +10,8 @@ unsupported in this six-slot comparison.
 from [#632 at de7f1e30](https://github.com/Human-Cognome-Project/human-cognome-project/commit/de7f1e303533aec1e196a5bdd2eaad527b1189cd).
 [Trace excerpts](quiet-groups-trace.txt) · [Measured costs](quiet-groups-costs.csv)
 · [Reproduce](#reproduce).
+The [two-group comparison](QUIET-TWO.md) checks whether a new
+occurrence stays independent after its source leaves.
 
 ## Operator sequence
 
