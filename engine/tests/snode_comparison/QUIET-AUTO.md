@@ -10,7 +10,7 @@ source catalogues.
 [Phase 4 assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8095570804)
 on [#636 at 8a36be69](https://github.com/Human-Cognome-Project/human-cognome-project/commit/8a36be694aa0eee044b5d6005934d0f2e98e24ac)
 · [Native traces](quiet-auto-trace.txt) · [Phase medians](quiet-auto-costs.csv)
-· [Reproduction](#reproduce)
+· [Reproduction](#reproduce) · [Follow-up on occurrence capacity](QUIET-ROWS.md)
 
 ## First limit
 

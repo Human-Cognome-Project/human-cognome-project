@@ -1,0 +1,41 @@
+--- a/engine/tests/snode_comparison/cover_study.inc
++++ b/engine/tests/snode_comparison/cover_study.inc
+@@ -53 +53,4 @@
+-        if (cursor>capacity) throw Full{};
++        if (cursor>capacity) {
++          std::cout<<"needed="<<cursor<<" available="<<capacity<<'\n';
++          throw Full{};
++        }
+@@ -1323,2 +1325,0 @@
+-  require(!fit || (demand && stableRows && !parallelFinish && slots==6 && std::getenv("HCP_WIDE_ROWS")
+-                   && !experiment),"span comparison requires ordinary V5, wide stable or local layout");
+@@ -1325,0 +1327,4 @@
++  auto automatic=std::getenv("HCP_AUTO_WALKS");
++  require(!fit || (demand && stableRows && !parallelFinish && (slots==6 || (quiet && automatic)) &&
++                   std::getenv("HCP_WIDE_ROWS")
++                   && !experiment),"span comparison requires ordinary V5, wide stable or local layout");
+@@ -1336 +1340,0 @@
+-  auto automatic=std::getenv("HCP_AUTO_WALKS");
+@@ -1728,0 +1733,2 @@
++        auto rng=live.random;
++        auto scratch=live.placement;
+@@ -1784,0 +1791,7 @@
++          auto after=events();
++          std::cout<<"failure first="<<counts[0].first<<"/"<<counts[0].second
++                   <<" now="<<dispatch()[0].first<<"/"<<dispatch()[0].second
++                   <<" rng_changed="<<(live.random!=rng)<<" scratch_changed="<<(live.placement!=scratch)
++                   <<" compile="<<after.compile-before.compile<<" launch="<<after.launch-before.launch
++                   <<" sync="<<after.sync-before.sync<<" up="<<after.up-before.up<<" down="<<after.down-before.down<<'\n';
++          snapshot(false,true,false);
+diff --git a/engine/tests/snode_comparison/study.sh b/engine/tests/snode_comparison/study.sh
+index da686a3e..c3d58be9 100755
+--- a/engine/tests/snode_comparison/study.sh
++++ b/engine/tests/snode_comparison/study.sh
+@@ -12 +12,6 @@ source "$build/engine-env.sh"
+-export HCP_DEMAND=1 HCP_STUDY=1 HCP_FRONTIER=1 HCP_WIDE_ROWS=1 HCP_COVER_SLOTS=6
++export HCP_DEMAND=1 HCP_STUDY=1 HCP_FRONTIER=1 HCP_WIDE_ROWS=1
++if [[ ${HCP_QUIET_ROSTER:-} == observe && ${HCP_AUTO_WALKS:-} == 1 ]]; then
++  export HCP_COVER_SLOTS=${HCP_COVER_SLOTS:-6}
++else
++  export HCP_COVER_SLOTS=6
++fi

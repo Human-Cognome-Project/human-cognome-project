@@ -289,6 +289,7 @@ struct Local {
       } else release(r.offset,r.length);
     }
     if (payload>totals-rows) {
+      if (std::getenv("HCP_QUIET_ROSTER")) check_rows(payload);
       std::cout<<"needed="<<payload<<" available="<<totals-rows<<'\n';
       throw Full{};
     }

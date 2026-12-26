@@ -1,8 +1,26 @@
 namespace cover {
 #include "span_native.inc"
 struct Full {};
-struct DefinitionBudget : std::runtime_error {
-  DefinitionBudget():std::runtime_error("definition budget") {}
+struct StudyBudget : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+void check_rows(int required) {
+  if (required>totals-rows)
+    throw StudyBudget("row budget required="+std::to_string(required)+
+                      " available="+std::to_string(totals-rows));
+}
+// Packed lists contain one send for every field source, one receiver
+// per contextual relationship and a response for each body reading.
+struct RowUse {
+  int sources{},contexts{},responses{};
+  explicit RowUse(const Shape &shape) {
+    for (auto &f:shape.fields) {
+      sources+=int(f.sources.size());
+      contexts+=int(f.contextual.size());
+    }
+    for (auto &[id,reads]:shape.reads) responses+=int(reads.size());
+  }
+  int size() const { return 2*sources+contexts+responses; }
 };
 struct WidthChange : std::runtime_error {
   Count contribution;
@@ -590,7 +608,7 @@ struct Session {
       int j=0;
       while (j<n && !(*roots[j]==ref)) ++j;
       if (j<n) continue;
-      if (n==pinLimit) throw DefinitionBudget{};
+      if (n==pinLimit) throw StudyBudget("definition budget");
       roots.at(n++)=&ref;
     }
   }
@@ -621,6 +639,10 @@ struct Session {
       }
     }
     if (frontier) check_walk_budget(*next);
+    // Check the complete proposal before staging users, compiling a
+    // walk or consuming a placement direction. Local selection checks
+    // its changed lists against the retained bank in Local::allocate.
+    if (quietRoster) check_rows(RowUse(next->shape).size());
     auto initial=pins.size();
     auto calls=events();
     auto compile=milliseconds([&]{
@@ -1320,9 +1342,11 @@ int drive(int argc,char **argv) {
   require(!(shared || demand) || (frontier && schedule=="full" && !std::getenv("HCP_NESTED_START") &&
           !std::getenv("HCP_RESPONSE_CASE")),"shared fixture mode");
   fit=std::getenv("HCP_SPAN");
-  require(!fit || (demand && stableRows && !parallelFinish && slots==6 && std::getenv("HCP_WIDE_ROWS")
-                   && !experiment),"span comparison requires ordinary V5, wide stable or local layout");
   auto quiet=std::getenv("HCP_QUIET_ROSTER");
+  auto automatic=std::getenv("HCP_AUTO_WALKS");
+  require(!fit || (demand && stableRows && !parallelFinish && (slots==6 || (quiet && automatic)) &&
+                   std::getenv("HCP_WIDE_ROWS")
+                   && !experiment),"span comparison requires ordinary V5, wide stable or local layout");
   if (quiet) {
     auto child=std::getenv("HCP_SPAN_CHILD"),first=std::getenv("HCP_SPAN_FIRST");
     require(std::string(quiet)=="observe" && fit && interactive &&
@@ -1333,7 +1357,6 @@ int drive(int argc,char **argv) {
                                            first && std::string(first)=="9"),
             "expected default quiet roster start or ordinary restore");
   }
-  auto automatic=std::getenv("HCP_AUTO_WALKS");
   require(!automatic || (quiet && std::string(automatic)=="1" && !std::getenv("HCP_FIVE_WALKS")),
           "automatic walks require the quiet comparison without a manual override");
   RosterCache cache;
@@ -1757,7 +1780,7 @@ int drive(int argc,char **argv) {
             } else live.edit(std::move(candidate),selection);
             if (quiet && released) require(!live.current(*released),"released ticket still current");
           });
-        } catch (const DefinitionBudget &) {
+        } catch (const StudyBudget &limitReached) {
           if (!interactive) throw;
           auto after=events();
           require(after.compile==before.compile && after.launch==before.launch &&
@@ -1769,7 +1792,7 @@ int drive(int argc,char **argv) {
           std::cout<<" saves="<<saves<<" compile=0 launch=0 sync=0 up=0 down=0 request_ms="
                    <<std::chrono::duration<double,std::milli>(Timer::now()-begin).count()<<'\n';
           snapshot(false,true,false);
-          std::cout<<"refused definition budget"<<std::endl;
+          std::cout<<"refused "<<limitReached.what()<<std::endl;
           continue;
         } catch (const Session::Blocked &) {
           snapshot(false,true,false);

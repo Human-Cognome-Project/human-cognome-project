@@ -1,0 +1,492 @@
+# Bulk CPU 1, selective. Selected native lines in emission order.
+# Widened #637 with the diagnostic probe. All four exited 1.
+
+# rows-before/local-16
+frontier=1 slots=16
+V5 saved_tick=1 local_tick=0 rows=9
+walk_slots=5 queue_bytes=344 queue_audit_bytes=340
+request select 39 . 0 0/1
+needed=520 available=512
+failure first=10/10 now=10/10 rng_changed=0 scratch_changed=0 compile=0 launch=0 sync=0 up=0 down=0
+preserved tick=0 generation=16 bodies=31 fields=26 queued=14 audit_bytes=15124
+snode comparison: unexpected capacity refusal
+
+# rows-before/local-17
+frontier=1 slots=17
+V5 saved_tick=1 local_tick=0 rows=9
+walk_slots=5 queue_bytes=364 queue_audit_bytes=360
+request group 7 41
+needed=541 available=520
+failure first=10/10 now=10/11 rng_changed=0 scratch_changed=0 compile=0 launch=0 sync=0 up=0 down=0
+preserved tick=0 generation=17 bodies=33 fields=28 queued=14 audit_bytes=15772
+snode comparison: unexpected capacity refusal
+
+# rows-before/stable-16
+frontier=1 slots=16
+V5 saved_tick=1 local_tick=0 rows=9
+walk_slots=5 queue_bytes=344 queue_audit_bytes=340
+request select 39 . 0 0/1
+fit ms=0.057805 passes=1 claims=33 self_hits=0
+needed=520 available=512
+failure first=10/10 now=10/10 rng_changed=1 scratch_changed=1 compile=0 launch=2 sync=2 up=6160 down=4616
+preserved tick=0 generation=16 bodies=31 fields=26 queued=14 audit_bytes=21268
+snode comparison: unexpected capacity refusal
+
+# rows-before/stable-17
+frontier=1 slots=17
+V5 saved_tick=1 local_tick=0 rows=9
+walk_slots=5 queue_bytes=364 queue_audit_bytes=360
+request group 7 41
+fit ms=0.062987 passes=1 claims=34 self_hits=0
+needed=541 available=520
+failure first=10/10 now=10/11 rng_changed=1 scratch_changed=1 compile=0 launch=2 sync=2 up=6528 down=4904
+preserved tick=0 generation=17 bodies=33 fields=28 queued=14 audit_bytes=22300
+snode comparison: unexpected capacity refusal
+
+# Revised run. Each successful restart matched its writer before input.
+
+# local six
+frontier=1 slots=6
+V5 saved_tick=1 local_tick=0 rows=9
+catalogues=3 authorized=5 starting=5 declarations=18
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+phase initial ms=225.137285 compile=5 compile_us=160711.609 launch=4 sync=4 up=5548 down=1736
+bank used=120 available=432 sources=39 sends=39 contexts=0 responses=42 bodies=9 fields=12
+refused command or capacity, state unchanged
+request tick
+phase tick ms=46.255 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+visited lanes=6 paths=18 responses=42 sources=39 vectors=25 local=3 scatter=41 commits=8
+bank used=120 available=432 sources=39 sends=39 contexts=0 responses=42 bodies=9 fields=12
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=268 mV=7 pins=5
+completed tick=1 pins=5 cell=18456
+
+# local folded
+frontier=1 slots=12
+V5 saved_tick=1 local_tick=0 rows=9
+catalogues=3 authorized=5 starting=5 declarations=18
+walk_slots=5 queue_bytes=264 queue_audit_bytes=260
+phase initial ms=220.460314 compile=5 compile_us=155674.522 launch=4 sync=4 up=7852 down=3464
+bank used=120 available=480 sources=39 sends=39 contexts=0 responses=42 bodies=9 fields=12
+request group 7 25
+fit ms=0.071682 passes=1 claims=10 self_hits=0
+claim 25 slot=48 stationary=0 request=25,1,0 accepted=25,1,0
+surface minimum=3.7104741e-07
+phase edit ms=0.801365 compile=0 compile_us=0 launch=4 sync=4 up=7116 down=3464
+admitted 25 lane=6 pin=1 owner=2 blocked=0
+bank used=141 available=480 sources=46 sends=46 contexts=0 responses=49 bodies=10 fields=12
+request group 7 27
+bank used=162 available=480 sources=53 sends=53 contexts=0 responses=56 bodies=11 fields=12
+request group 7 29
+bank used=183 available=480 sources=60 sends=60 contexts=0 responses=63 bodies=12 fields=12
+request group 7 31
+bank used=204 available=480 sources=67 sends=67 contexts=0 responses=70 bodies=13 fields=12
+request group 7 33
+bank used=225 available=480 sources=74 sends=74 contexts=0 responses=77 bodies=14 fields=12
+request group 7 35
+fit ms=0.057371 passes=1 claims=15 self_hits=0
+claim 25 slot=48 stationary=1 request=25,1,0 accepted=25,1,0
+claim 35 slot=88 stationary=0 request=35,1,0 accepted=35,1,0
+surface minimum=3.7104741e-07
+phase edit ms=0.679559 compile=0 compile_us=0 launch=4 sync=4 up=8200 down=3464
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=298 centre=18.0347214,0.989066839,-0.00168742985 7:0x4 7/0:0x1 9:0x5 11:0x1 17:0x256 23:0x1 25:0x5 27:0x5 29:0x5 31:0x5 33:0x5 35:0x5
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=19 centre=23.6168633,0.935678959,-0.00876115263 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1 23:0x1 23/1:0x1 25:0x2 27:0x2 29:0x2 31:0x2 33:0x2 35:0x2
+admitted 35 lane=11 pin=1 owner=7 blocked=0
+bank used=246 available=480 sources=81 sends=81 contexts=0 responses=84 bodies=15 fields=12
+request tick
+fit ms=0.071601 passes=1 claims=15 self_hits=0
+claim 25 slot=48 stationary=0 request=23.3750591,0.957188487,-0.00685056765 accepted=23.6249733,0.963772774,-0.00579696894 blocker=9 hits=5
+claim 35 slot=88 stationary=0 request=23.375061,0.957188487,-0.00685056765 accepted=24.8749733,0.962712288,-0.00596667081 blocker=33 hits=9
+surface minimum=2.62362942e-09
+phase tick ms=46.270058 compile=0 compile_us=0 launch=8 sync=8 up=0 down=3464
+visited lanes=12 paths=54 responses=84 sources=81 vectors=67 local=3 scatter=83 commits=14
+bank used=246 available=480 sources=81 sends=81 contexts=0 responses=84 bodies=15 fields=12
+walks users=8,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=7 mU=298 mV=19 pins=5
+preserved tick=1 generation=7 bodies=15 fields=12 queued=11 audit_bytes=12532
+request checkpoint
+assembly reused=0 entries=12 roots=5 tools=10 declarations=54
+preserved tick=1 generation=7 bodies=15 fields=12 queued=11 audit_bytes=12532
+checkpoint saves=1 refused=0
+completed tick=1 pins=5 cell=29640
+
+# local folded-check
+frontier=1 slots=12
+V5 saved_tick=1 local_tick=0 rows=15
+catalogues=3 authorized=5 starting=5 declarations=54
+walk_slots=5 queue_bytes=264 queue_audit_bytes=260
+phase initial ms=222.641628 compile=5 compile_us=156363.269 launch=4 sync=4 up=11260 down=3464
+bank used=246 available=480 sources=81 sends=81 contexts=0 responses=84 bodies=15 fields=12
+request tick
+phase tick ms=50.218642 compile=0 compile_us=0 launch=8 sync=8 up=0 down=3464
+visited lanes=12 paths=54 responses=84 sources=81 vectors=67 local=3 scatter=83 commits=14
+bank used=246 available=480 sources=81 sends=81 contexts=0 responses=84 bodies=15 fields=12
+walks users=8,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=298 mV=19 pins=5
+completed tick=1 pins=5 cell=29640
+
+# local opened
+frontier=1 slots=12
+V5 saved_tick=1 local_tick=0 rows=9
+catalogues=3 authorized=5 starting=5 declarations=18
+walk_slots=5 queue_bytes=264 queue_audit_bytes=260
+phase initial ms=224.576243 compile=5 compile_us=158707.587 launch=4 sync=4 up=7852 down=3464
+bank used=120 available=480 sources=39 sends=39 contexts=0 responses=42 bodies=9 fields=12
+request group 7 25
+fit ms=0.051521 passes=1 claims=10 self_hits=0
+claim 25 slot=48 stationary=0 request=25,1,0 accepted=25,1,0
+surface minimum=3.7104741e-07
+phase edit ms=0.636649 compile=0 compile_us=0 launch=4 sync=4 up=7116 down=3464
+admitted 25 lane=6 pin=1 owner=2 blocked=0
+bank used=141 available=480 sources=46 sends=46 contexts=0 responses=49 bodies=10 fields=12
+request select 25 . 0 0/1
+fit ms=0.045034 passes=1 claims=12 self_hits=0
+claim 25 slot=48 stationary=1 request=25,1,0 accepted=25,1,0
+claim 25/0 slot=49 stationary=0 request=25,1,0 accepted=25,1,0.25 blocker=25 hits=1 direction=0,0,1
+claim 25/0/1 slot=51 stationary=0 request=25,1,0 accepted=25.25,1,0 blocker=25 hits=1 direction=1,0,0
+surface minimum=0
+phase edit ms=0.474812 compile=0 compile_us=0 launch=4 sync=4 up=6156 down=3464
+bank used=170 available=480 sources=55 sends=55 contexts=0 responses=60 bodies=12 fields=14
+request group 7 27
+bank used=191 available=480 sources=62 sends=62 contexts=0 responses=67 bodies=13 fields=14
+request select 27 . 0 0/1
+bank used=220 available=480 sources=71 sends=71 contexts=0 responses=78 bodies=15 fields=16
+request group 7 29
+bank used=241 available=480 sources=78 sends=78 contexts=0 responses=85 bodies=16 fields=16
+request select 29 . 0 0/1
+bank used=270 available=480 sources=87 sends=87 contexts=0 responses=96 bodies=18 fields=18
+request group 7 31
+bank used=291 available=480 sources=94 sends=94 contexts=0 responses=103 bodies=19 fields=18
+request select 31 . 0 0/1
+bank used=320 available=480 sources=103 sends=103 contexts=0 responses=114 bodies=21 fields=20
+request group 7 33
+bank used=341 available=480 sources=110 sends=110 contexts=0 responses=121 bodies=22 fields=20
+request select 33 . 0 0/1
+bank used=370 available=480 sources=119 sends=119 contexts=0 responses=132 bodies=24 fields=22
+request group 7 35
+fit ms=0.054056 passes=1 claims=25 self_hits=0
+claim 25 slot=48 stationary=1 request=25,1,0 accepted=25,1,0
+claim 25/0 slot=49 stationary=1 request=25,1,0.25 accepted=25,1,0.25
+claim 25/0/1 slot=51 stationary=1 request=25.25,1,0 accepted=25.25,1,0
+claim 35 slot=88 stationary=0 request=35,1,0 accepted=35,1,0
+surface minimum=0
+phase edit ms=0.886531 compile=0 compile_us=0 launch=4 sync=4 up=10224 down=3464
+admitted 35 lane=11 pin=1 owner=12 blocked=0
+bank used=391 available=480 sources=126 sends=126 contexts=0 responses=139 bodies=25 fields=22
+request select 35 . 0 0/1
+fit ms=0.053759 passes=1 claims=27 self_hits=0
+claim 25 slot=48 stationary=1 request=25,1,0 accepted=25,1,0
+claim 25/0 slot=49 stationary=1 request=25,1,0.25 accepted=25,1,0.25
+claim 25/0/1 slot=51 stationary=1 request=25.25,1,0 accepted=25.25,1,0
+claim 35 slot=88 stationary=1 request=35,1,0 accepted=35,1,0
+claim 35/0 slot=89 stationary=0 request=35,1,0 accepted=35.25,1,0 blocker=35 hits=1 direction=1,0,0
+claim 35/0/1 slot=91 stationary=0 request=35,1,0 accepted=35.5,1,0 blocker=35/0 hits=2 direction=1,0,0
+surface minimum=0
+phase edit ms=0.582505 compile=0 compile_us=0 launch=4 sync=4 up=6792 down=3464
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=298 centre=18.0347214,0.988227904,-0.000848506577 7:0x4 7/0:0x1 9:0x5 11:0x1 17:0x256 23:0x1 25:0x4 25/0:0x1 27:0x4 27/0:0x1 29:0x4 29/0:0x1 31:0x4 31/0:0x1 33:0x4 33/0:0x1 35:0x4 35/0:0x1
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=19 centre=23.6694946,0.935678959,0.00439674407 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1 23:0x1 23/1:0x1 25/0:0x1 25/0/1:0x1 27/0:0x1 27/0/1:0x1 29/0:0x1 29/0/1:0x1 31/0:0x1 31/0/1:0x1 33/0:0x1 33/0/1:0x1 35/0:0x1 35/0/1:0x1
+bank used=420 available=480 sources=135 sends=135 contexts=0 responses=150 bodies=27 fields=24
+request tick
+fit ms=0.07867 passes=1 claims=27 self_hits=0
+claim 25 slot=48 stationary=0 request=23.629364,0.976836801,-0.00147517258 accepted=23.6491432,0.977171063,-0.00145388581 blocker=9 hits=5
+claim 25/0 slot=49 stationary=0 request=22.6480331,0.94536984,0.100532323 accepted=22.6480331,0.94536984,0.100532323
+claim 25/0/1 slot=51 stationary=0 request=22.3365993,0.903514564,-0.150523335 accepted=22.3366013,0.903514624,-0.150523335
+claim 35 slot=88 stationary=0 request=26.9626961,0.976836801,-0.00147517258 accepted=26.9626961,0.976836801,-0.00147517258
+claim 35/0 slot=89 stationary=0 request=20.0615864,0.945035577,0.000511043705 accepted=21.372406,0.950864792,0.000146964507 blocker=33/0 hits=6
+claim 35/0/1 slot=91 stationary=0 request=12.5193062,0.909009516,-0.000908691494 accepted=12.5193062,0.909009457,-0.000908691436
+surface minimum=1.5107356e-06
+phase tick ms=47.790285 compile=0 compile_us=0 launch=8 sync=8 up=0 down=3464
+visited lanes=12 paths=54 responses=150 sources=135 vectors=67 local=15 scatter=149 commits=26
+bank used=420 available=480 sources=135 sends=135 contexts=0 responses=150 bodies=27 fields=24
+walks users=8,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=13 mU=298 mV=19 pins=5
+preserved tick=1 generation=13 bodies=27 fields=24 queued=11 audit_bytes=12532
+request checkpoint
+assembly reused=0 entries=12 roots=5 tools=10 declarations=54
+preserved tick=1 generation=13 bodies=27 fields=24 queued=11 audit_bytes=12532
+checkpoint saves=1 refused=0
+completed tick=1 pins=5 cell=29640
+
+# local opened-check
+frontier=1 slots=12
+V5 saved_tick=1 local_tick=0 rows=27
+catalogues=3 authorized=5 starting=5 declarations=54
+walk_slots=5 queue_bytes=264 queue_audit_bytes=260
+phase initial ms=227.016831 compile=5 compile_us=160908.479 launch=4 sync=4 up=14620 down=3464
+bank used=420 available=480 sources=135 sends=135 contexts=0 responses=150 bodies=27 fields=24
+request tick
+phase tick ms=46.85171 compile=0 compile_us=0 launch=8 sync=8 up=0 down=3464
+visited lanes=12 paths=54 responses=150 sources=135 vectors=67 local=15 scatter=149 commits=26
+bank used=420 available=480 sources=135 sends=135 contexts=0 responses=150 bodies=27 fields=24
+walks users=8,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=298 mV=19 pins=5
+completed tick=1 pins=5 cell=29640
+
+# local selection
+frontier=1 slots=16
+V5 saved_tick=1 local_tick=0 rows=9
+catalogues=3 authorized=5 starting=5 declarations=18
+walk_slots=5 queue_bytes=344 queue_audit_bytes=340
+phase initial ms=227.841007 compile=5 compile_us=161888.128 launch=4 sync=4 up=9388 down=4616
+bank used=120 available=512 sources=39 sends=39 contexts=0 responses=42 bodies=9 fields=12
+request group 7 25
+phase edit ms=0.606319 compile=0 compile_us=0 launch=4 sync=4 up=8652 down=4616
+admitted 25 lane=6 pin=1 owner=2 blocked=0
+bank used=141 available=512 sources=46 sends=46 contexts=0 responses=49 bodies=10 fields=12
+request select 25 . 0 0/1
+phase edit ms=0.469154 compile=0 compile_us=0 launch=4 sync=4 up=7692 down=4616
+bank used=170 available=512 sources=55 sends=55 contexts=0 responses=60 bodies=12 fields=14
+request group 7 27
+bank used=191 available=512 sources=62 sends=62 contexts=0 responses=67 bodies=13 fields=14
+request select 27 . 0 0/1
+bank used=220 available=512 sources=71 sends=71 contexts=0 responses=78 bodies=15 fields=16
+request group 7 29
+bank used=241 available=512 sources=78 sends=78 contexts=0 responses=85 bodies=16 fields=16
+request select 29 . 0 0/1
+bank used=270 available=512 sources=87 sends=87 contexts=0 responses=96 bodies=18 fields=18
+request group 7 31
+bank used=291 available=512 sources=94 sends=94 contexts=0 responses=103 bodies=19 fields=18
+request select 31 . 0 0/1
+bank used=320 available=512 sources=103 sends=103 contexts=0 responses=114 bodies=21 fields=20
+request group 7 33
+bank used=341 available=512 sources=110 sends=110 contexts=0 responses=121 bodies=22 fields=20
+request select 33 . 0 0/1
+bank used=370 available=512 sources=119 sends=119 contexts=0 responses=132 bodies=24 fields=22
+request group 7 35
+phase edit ms=0.754277 compile=0 compile_us=0 launch=4 sync=4 up=11760 down=4616
+admitted 35 lane=11 pin=1 owner=12 blocked=0
+bank used=391 available=512 sources=126 sends=126 contexts=0 responses=139 bodies=25 fields=22
+request select 35 . 0 0/1
+phase edit ms=0.566231 compile=0 compile_us=0 launch=4 sync=4 up=8328 down=4616
+bank used=420 available=512 sources=135 sends=135 contexts=0 responses=150 bodies=27 fields=24
+request group 7 37
+phase edit ms=0.802022 compile=0 compile_us=0 launch=4 sync=4 up=12348 down=4616
+bank used=441 available=512 sources=142 sends=142 contexts=0 responses=157 bodies=28 fields=24
+request select 37 . 0 0/1
+phase edit ms=0.55299 compile=0 compile_us=0 launch=4 sync=4 up=8348 down=4616
+bank used=470 available=512 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+request group 7 39
+phase edit ms=0.979364 compile=0 compile_us=0 launch=4 sync=4 up=12936 down=4616
+admitted 39 lane=13 pin=1 owner=16 blocked=0
+bank used=491 available=512 sources=158 sends=158 contexts=0 responses=175 bodies=31 fields=26
+roster tick=0 generation=16 mU=308 mV=23 pins=5
+request checkpoint
+assembly reused=0 entries=14 roots=5 tools=10 declarations=66
+preserved tick=0 generation=16 bodies=31 fields=26 queued=14 audit_bytes=15124
+checkpoint saves=1 refused=0
+request select 39 . 0 0/1
+budget cached=5 live/proposed=10/10,1/1,1/1,1/1,1/1 saves=1 compile=0 launch=0 sync=0 up=0 down=0 request_ms=0.232027
+preserved tick=0 generation=16 bodies=31 fields=26 queued=14 audit_bytes=15124
+refused row budget required=520 available=512
+checkpoint bytes unchanged
+request drop 25
+phase edit ms=0.839378 compile=0 compile_us=0 launch=4 sync=4 up=12280 down=4616
+bank used=441 available=512 sources=142 sends=142 contexts=0 responses=157 bodies=28 fields=24
+request select 39 . 0 0/1
+phase edit ms=0.629928 compile=0 compile_us=0 launch=4 sync=4 up=8196 down=4616
+bank used=470 available=512 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+request tick
+phase tick ms=48.18768 compile=0 compile_us=0 launch=8 sync=8 up=0 down=4616
+visited lanes=13 paths=60 responses=168 sources=151 vectors=74 local=17 scatter=167 commits=29
+bank used=470 available=512 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+walks users=9,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=18 mU=303 mV=21 pins=5
+preserved tick=1 generation=18 bodies=30 fields=26 queued=12 audit_bytes=15124
+request checkpoint
+assembly reused=0 entries=13 roots=5 tools=10 declarations=60
+preserved tick=1 generation=18 bodies=30 fields=26 queued=12 audit_bytes=15124
+checkpoint saves=2 refused=0
+completed tick=1 pins=5 cell=37096
+
+# local selection-check
+frontier=1 slots=16
+V5 saved_tick=1 local_tick=0 rows=30
+catalogues=3 authorized=5 starting=5 declarations=60
+walk_slots=5 queue_bytes=344 queue_audit_bytes=340
+phase initial ms=227.607648 compile=5 compile_us=158769.539 launch=4 sync=4 up=17284 down=4616
+bank used=470 available=512 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+request tick
+phase tick ms=47.162643 compile=0 compile_us=0 launch=8 sync=8 up=0 down=4616
+visited lanes=13 paths=60 responses=168 sources=151 vectors=74 local=17 scatter=167 commits=29
+bank used=470 available=512 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+walks users=9,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=303 mV=21 pins=5
+completed tick=1 pins=5 cell=37096
+
+# local group
+frontier=1 slots=17
+V5 saved_tick=1 local_tick=0 rows=9
+catalogues=3 authorized=5 starting=5 declarations=18
+walk_slots=5 queue_bytes=364 queue_audit_bytes=360
+phase initial ms=227.071972 compile=5 compile_us=160071.921 launch=4 sync=4 up=9772 down=4904
+bank used=120 available=520 sources=39 sends=39 contexts=0 responses=42 bodies=9 fields=12
+request group 7 25
+phase edit ms=0.623113 compile=0 compile_us=0 launch=4 sync=4 up=9036 down=4904
+admitted 25 lane=6 pin=1 owner=2 blocked=0
+bank used=141 available=520 sources=46 sends=46 contexts=0 responses=49 bodies=10 fields=12
+request select 25 . 0 0/1
+phase edit ms=0.543186 compile=0 compile_us=0 launch=4 sync=4 up=8076 down=4904
+bank used=170 available=520 sources=55 sends=55 contexts=0 responses=60 bodies=12 fields=14
+request group 7 27
+bank used=191 available=520 sources=62 sends=62 contexts=0 responses=67 bodies=13 fields=14
+request select 27 . 0 0/1
+bank used=220 available=520 sources=71 sends=71 contexts=0 responses=78 bodies=15 fields=16
+request group 7 29
+bank used=241 available=520 sources=78 sends=78 contexts=0 responses=85 bodies=16 fields=16
+request select 29 . 0 0/1
+bank used=270 available=520 sources=87 sends=87 contexts=0 responses=96 bodies=18 fields=18
+request group 7 31
+bank used=291 available=520 sources=94 sends=94 contexts=0 responses=103 bodies=19 fields=18
+request select 31 . 0 0/1
+bank used=320 available=520 sources=103 sends=103 contexts=0 responses=114 bodies=21 fields=20
+request group 7 33
+bank used=341 available=520 sources=110 sends=110 contexts=0 responses=121 bodies=22 fields=20
+request select 33 . 0 0/1
+bank used=370 available=520 sources=119 sends=119 contexts=0 responses=132 bodies=24 fields=22
+request group 7 35
+phase edit ms=0.796732 compile=0 compile_us=0 launch=4 sync=4 up=12144 down=4904
+admitted 35 lane=11 pin=1 owner=12 blocked=0
+bank used=391 available=520 sources=126 sends=126 contexts=0 responses=139 bodies=25 fields=22
+request select 35 . 0 0/1
+phase edit ms=0.587514 compile=0 compile_us=0 launch=4 sync=4 up=8712 down=4904
+bank used=420 available=520 sources=135 sends=135 contexts=0 responses=150 bodies=27 fields=24
+request group 7 37
+phase edit ms=0.91569 compile=0 compile_us=0 launch=4 sync=4 up=12732 down=4904
+bank used=441 available=520 sources=142 sends=142 contexts=0 responses=157 bodies=28 fields=24
+request select 37 . 0 0/1
+phase edit ms=0.57871 compile=0 compile_us=0 launch=4 sync=4 up=8732 down=4904
+bank used=470 available=520 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+request group 7 39
+phase edit ms=0.885278 compile=0 compile_us=0 launch=4 sync=4 up=13320 down=4904
+admitted 39 lane=13 pin=1 owner=16 blocked=0
+bank used=491 available=520 sources=158 sends=158 contexts=0 responses=175 bodies=31 fields=26
+roster tick=0 generation=16 mU=308 mV=23 pins=5
+request select 39 . 0 0/1
+phase edit ms=0.620126 compile=0 compile_us=0 launch=4 sync=4 up=9400 down=4904
+bank used=520 available=520 sources=167 sends=167 contexts=0 responses=186 bodies=33 fields=28
+roster tick=0 generation=17 mU=308 mV=23 pins=5
+request checkpoint
+assembly reused=0 entries=14 roots=5 tools=10 declarations=66
+preserved tick=0 generation=17 bodies=33 fields=28 queued=14 audit_bytes=15772
+checkpoint saves=1 refused=0
+request group 7 41
+budget cached=5 live/proposed=10/10,1/1,1/1,1/1,1/1 saves=1 compile=0 launch=0 sync=0 up=0 down=0 request_ms=0.362068
+preserved tick=0 generation=17 bodies=33 fields=28 queued=14 audit_bytes=15772
+refused row budget required=541 available=520
+checkpoint bytes unchanged
+request drop 25
+phase edit ms=0.85264 compile=0 compile_us=0 launch=4 sync=4 up=13288 down=4904
+bank used=470 available=520 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+request group 7 41
+phase edit ms=0.886915 compile=0 compile_us=0 launch=4 sync=4 up=13568 down=4904
+admitted 41 lane=6 pin=1 owner=19 blocked=0
+bank used=491 available=520 sources=158 sends=158 contexts=0 responses=175 bodies=31 fields=26
+roster tick=0 generation=19 mU=308 mV=23 pins=5
+request select 41 . 0 0/1
+phase edit ms=0.599707 compile=0 compile_us=0 launch=4 sync=4 up=9128 down=4904
+bank used=520 available=520 sources=167 sends=167 contexts=0 responses=186 bodies=33 fields=28
+roster tick=0 generation=20 mU=308 mV=23 pins=5
+request tick
+phase tick ms=48.005718 compile=0 compile_us=0 launch=8 sync=8 up=0 down=4904
+visited lanes=14 paths=66 responses=186 sources=167 vectors=81 local=19 scatter=185 commits=32
+bank used=520 available=520 sources=167 sends=167 contexts=0 responses=186 bodies=33 fields=28
+walks users=10,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=20 mU=308 mV=23 pins=5
+preserved tick=1 generation=20 bodies=33 fields=28 queued=13 audit_bytes=15772
+request checkpoint
+assembly reused=0 entries=14 roots=5 tools=10 declarations=66
+preserved tick=1 generation=20 bodies=33 fields=28 queued=13 audit_bytes=15772
+checkpoint saves=2 refused=0
+completed tick=1 pins=5 cell=38960
+
+# local group-check
+frontier=1 slots=17
+V5 saved_tick=1 local_tick=0 rows=33
+catalogues=3 authorized=5 starting=5 declarations=66
+walk_slots=5 queue_bytes=364 queue_audit_bytes=360
+phase initial ms=224.397953 compile=5 compile_us=157915.266 launch=4 sync=4 up=18796 down=4904
+bank used=520 available=520 sources=167 sends=167 contexts=0 responses=186 bodies=33 fields=28
+roster tick=0 generation=1 mU=308 mV=23 pins=5
+request tick
+phase tick ms=46.593214 compile=0 compile_us=0 launch=8 sync=8 up=0 down=4904
+visited lanes=14 paths=66 responses=186 sources=167 vectors=81 local=19 scatter=185 commits=32
+bank used=520 available=520 sources=167 sends=167 contexts=0 responses=186 bodies=33 fields=28
+walks users=10,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=308 mV=23 pins=5
+completed tick=1 pins=5 cell=38960
+
+# local short
+frontier=1 slots=16
+V5 saved_tick=0 local_tick=0 rows=33
+phase restore ms=14.90204 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+catalogues=3 authorized=5 starting=5 declarations=66
+phase capacity ms=23.085534 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=344 queue_audit_bytes=340
+phase runtime ms=73.940157 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+phase tree ms=1.635112 compile=0 compile_us=0 launch=0 sync=1 up=0 down=0
+phase common ms=570.720886 compile=7 compile_us=569656.955 launch=0 sync=0 up=0 down=0
+snode comparison: row budget required=520 available=512
+exit=1 checkpoint bytes unchanged leases=0
+
+# local exact
+frontier=1 slots=17
+V5 saved_tick=0 local_tick=0 rows=33
+catalogues=3 authorized=5 starting=5 declarations=66
+walk_slots=5 queue_bytes=364 queue_audit_bytes=360
+phase initial ms=227.076831 compile=5 compile_us=160372.349 launch=4 sync=4 up=18796 down=4904
+bank used=520 available=520 sources=167 sends=167 contexts=0 responses=186 bodies=33 fields=28
+roster tick=0 generation=1 mU=308 mV=23 pins=5
+request tick
+phase tick ms=47.371012 compile=0 compile_us=0 launch=8 sync=8 up=0 down=4904
+visited lanes=14 paths=66 responses=186 sources=167 vectors=81 local=19 scatter=185 commits=32
+bank used=520 available=520 sources=167 sends=167 contexts=0 responses=186 bodies=33 fields=28
+walks users=10,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=308 mV=23 pins=5
+completed tick=1 pins=5 cell=38960
+
+# stable group
+budget cached=5 live/proposed=10/10,1/1,1/1,1/1,1/1 saves=1 compile=0 launch=0 sync=0 up=0 down=0 request_ms=0.466278
+preserved tick=0 generation=17 bodies=33 fields=28 queued=14 audit_bytes=22300
+refused row budget required=541 available=520
+checkpoint bytes unchanged
+request drop 25
+phase edit ms=0.724819 compile=0 compile_us=0 launch=4 sync=4 up=7676 down=4904
+bank used=470 available=520 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+request group 7 41
+phase edit ms=0.747685 compile=0 compile_us=0 launch=4 sync=4 up=7996 down=4904
+bank used=491 available=520 sources=158 sends=158 contexts=0 responses=175 bodies=31 fields=26
+request select 41 . 0 0/1
+phase edit ms=0.802717 compile=0 compile_us=0 launch=4 sync=4 up=8012 down=4904
+bank used=520 available=520 sources=167 sends=167 contexts=0 responses=186 bodies=33 fields=28
+request tick
+phase tick ms=58.659586 compile=0 compile_us=0 launch=8 sync=8 up=0 down=4904
+visited lanes=14 paths=66 responses=186 sources=167 vectors=81 local=19 scatter=185 commits=32
+bank used=520 available=520 sources=167 sends=167 contexts=0 responses=186 bodies=33 fields=28
+preserved tick=1 generation=20 bodies=33 fields=28 queued=13 audit_bytes=22300
+request checkpoint
+assembly reused=0 entries=14 roots=5 tools=10 declarations=66
+preserved tick=1 generation=20 bodies=33 fields=28 queued=13 audit_bytes=22300
+checkpoint saves=2 refused=0
+completed tick=1 pins=5 cell=45488
+
+# stable selection
+budget cached=5 live/proposed=10/10,1/1,1/1,1/1,1/1 saves=1 compile=0 launch=0 sync=0 up=0 down=0 request_ms=0.394271
+preserved tick=0 generation=16 bodies=31 fields=26 queued=14 audit_bytes=21268
+refused row budget required=520 available=512
+checkpoint bytes unchanged
+request drop 25
+phase edit ms=0.743474 compile=0 compile_us=0 launch=4 sync=4 up=7268 down=4616
+bank used=441 available=512 sources=142 sends=142 contexts=0 responses=157 bodies=28 fields=24
+request select 39 . 0 0/1
+phase edit ms=0.741 compile=0 compile_us=0 launch=4 sync=4 up=7576 down=4616
+bank used=470 available=512 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+request tick
+phase tick ms=48.904632 compile=0 compile_us=0 launch=8 sync=8 up=0 down=4616
+visited lanes=13 paths=60 responses=168 sources=151 vectors=74 local=17 scatter=167 commits=29
+bank used=470 available=512 sources=151 sends=151 contexts=0 responses=168 bodies=30 fields=26
+preserved tick=1 generation=18 bodies=30 fields=26 queued=12 audit_bytes=21268
+request checkpoint
+assembly reused=0 entries=13 roots=5 tools=10 declarations=60
+preserved tick=1 generation=18 bodies=30 fields=26 queued=12 audit_bytes=21268
+checkpoint saves=2 refused=0
+completed tick=1 pins=5 cell=43240

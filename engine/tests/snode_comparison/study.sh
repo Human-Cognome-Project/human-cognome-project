@@ -9,7 +9,12 @@ action=${2:?seed, start, resume or recover}
 : "${HCP_COVER_PINS:?path to trusted fixture tickets}"
 # shellcheck disable=SC1091
 source "$build/engine-env.sh"
-export HCP_DEMAND=1 HCP_STUDY=1 HCP_FRONTIER=1 HCP_WIDE_ROWS=1 HCP_COVER_SLOTS=6
+export HCP_DEMAND=1 HCP_STUDY=1 HCP_FRONTIER=1 HCP_WIDE_ROWS=1
+if [[ ${HCP_QUIET_ROSTER:-} == observe && ${HCP_AUTO_WALKS:-} == 1 ]]; then
+  export HCP_COVER_SLOTS=${HCP_COVER_SLOTS:-6}
+else
+  export HCP_COVER_SLOTS=6
+fi
 export HCP_PUBLICATION=${HCP_PUBLICATION:-local}
 unset HCP_SHARED_FIELD HCP_NESTED_START HCP_RESPONSE_CASE HCP_EDIT_HEAP HCP_HOST_HEAP HCP_VERIFY_PATCH
 run=("$build/snode_cost" "${WORKERS:-1}" exchange)

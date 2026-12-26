@@ -150,6 +150,13 @@ void roster_frame(const Plan &plan,const State &s,const State &before,bool advan
     }
     std::cout<<'\n';
   }
+  RowUse use(plan.shape);
+  int packedRows=0;
+  for (auto &[header,list]:plan.bank.lists) packedRows+=list.length;
+  require(packedRows==use.size() && (!localEdit || packedRows==plan.usedRows),"packed relationship count");
+  std::cout<<"bank used="<<packedRows<<" available="<<totals-rows
+           <<" sources="<<use.sources<<" sends="<<use.sources<<" contexts="<<use.contexts
+           <<" responses="<<use.responses<<" bodies="<<s.bodies.size()<<" fields="<<s.fields.size()<<'\n';
   roster_walks(plan,pins,launched,advance);
   auto base=diagnostic+3*F+limit;
   std::cout<<"roster tick="<<s.tick<<" generation="<<s.generation
