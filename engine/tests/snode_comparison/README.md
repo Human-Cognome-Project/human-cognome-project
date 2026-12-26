@@ -9,7 +9,9 @@ two ordinary restarts after the device queues empty. The
 [whole group study](QUIET-GROUPS.md) adds a nested occurrence,
 changes its exposure and compares both removal orders. The
 [two-group comparison](QUIET-TWO.md) then removes the occurrence
-used to instantiate a second group.
+used to instantiate a second group. The
+[second definition study](QUIET-BRANCH.md) admits an explicitly
+advertised branch as its own root and reuses a vacated lane.
 
 [Phase 1](../../../docs/snode-realignment-plan.md#1-establish-direct-execution)
 and [Phase 2](../../../docs/snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply)

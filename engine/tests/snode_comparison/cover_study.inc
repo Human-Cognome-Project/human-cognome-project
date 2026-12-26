@@ -1073,8 +1073,8 @@ void select(Input &in,Count entry,const Paths &paths) {
 
 // Re-key only the validated declaration tree. Tools and geometry already
 // belong to the pinned bundle. Admission supplies a new root seed.
-void admit_group(Input &in,const Plan &plan,Count source,Count entry) {
-  for (auto row:plan.index->records.at(source)) {
+void admit_group(Input &in,const std::vector<warm::StructuralOccurrence> &rows,Count entry) {
+  for (auto row:rows) {
     row.id.entry=entry;
     in.bundle.structural_occurrences.push_back(row);
   }
@@ -1225,6 +1225,14 @@ bool allowed(const Plan &p,const std::string &command,bool writable,bool quiet) 
   auto group=[&](Count e) {
     return p.lanes.count(e) && p.index && p.index->records.at(e).size()>1;
   };
+  if (op=="branch" && quiet && branch_enabled()) {
+    Count entry;
+    std::string id;
+    if (!(in>>id) || in>>token) return false;
+    std::istringstream number(id);
+    return number>>entry && entry && std::to_string(entry)==id && !p.lanes.count(entry) &&
+           p.lanes.size()<std::size_t(slots);
+  }
   if (op=="group" && quiet) {
     Count source,entry;
     std::string a,b;
@@ -1638,7 +1646,13 @@ int drive(int argc,char **argv) {
           if (op=="group" && quiet) {
             Count source,entry;
             require(bool(line>>source>>entry),"group source and entry");
-            admit_group(candidate,*live.plan,source,entry);
+            admit_group(candidate,live.plan->index->records.at(source),entry);
+          } else if (op=="branch" && quiet && branch_enabled()) {
+            Count entry;
+            require(bool(line>>entry),"branch entry");
+            measure_phase("catalogue",[&]{
+              admit_group(candidate,branch_tree(declarations(candidate.bundle),entry),entry);
+            });
           } else if (op=="add" || op=="related" || op=="mix" || op=="budget") {
             if (!late) measure_phase("late",[&]{late=acquire_live(Publication::Late,late_lease);});
             for (Count e;line>>e;) admit(candidate,*late,e,op=="related" || (op=="mix" && e%2));

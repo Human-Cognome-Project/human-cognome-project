@@ -4,7 +4,8 @@
 left.** Both selections passed on all 20 configurations using the
 unchanged #633 operator. The results support testing a different
 definition family next. This fixture exercises multiple occurrences
-of one nested definition and leaves that next question open.
+of one nested definition. The [next comparison](QUIET-BRANCH.md)
+tests an independently advertised three-row tree.
 
 [Phase 4 assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8094210394)
 on [#633 at 8ff06909](https://github.com/Human-Cognome-Project/human-cognome-project/commit/8ff069090489f294a3891bf5775d05821eb051c3).
