@@ -15,7 +15,9 @@ advertised branch as its own root and reuses a vacated lane.
 The [traversal budget study](QUIET-BUDGET.md) compares four and five
 cached root walks with the same six entry slots. The
 [automatic comparison](QUIET-AUTO.md) sizes queues from the trusted
-catalogues and compiles each walk on first use.
+catalogues and compiles each walk on first use. The [larger roster
+comparison](QUIET-ROWS.md) measures the rows needed by folded and
+exposed copies at the same five roots and tests recovery on exhaustion.
 
 [Phase 1](../../../docs/snode-realignment-plan.md#1-establish-direct-execution)
 and [Phase 2](../../../docs/snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply)
