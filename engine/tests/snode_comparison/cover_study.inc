@@ -4,6 +4,13 @@ struct Full {};
 struct StudyBudget : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
+// F also marks the last send in a group. Count the complete active
+// key set before assigning new ranks, without widening that encoding.
+void check_fields(std::size_t required) {
+  if (required>F && std::getenv("HCP_QUIET_ROSTER"))
+    throw StudyBudget("field budget required="+std::to_string(required)+
+                      " available="+std::to_string(F));
+}
 void check_rows(int required) {
   if (required>totals-rows)
     throw StudyBudget("row budget required="+std::to_string(required)+
@@ -156,6 +163,7 @@ struct Plan {
     }
     work.index=std::chrono::duration<double,std::milli>(Timer::now()-begin).count();
     begin=Timer::now();
+    check_fields(shape.fields.size());
     if (localEdit) {
       require(input.bundle.focal_fields.empty(),"local exchange needs unrestricted fields");
       for (auto &[e,f]:parts) link(e,*f,true);
@@ -1460,6 +1468,9 @@ int drive(int argc,char **argv) {
   weightsBase=limit;
   if (wide) limit+=totals-rows;
   momentBase=diagnostic+3*F+limit+queueAudit;
+  if (quiet)
+    std::cout<<"capacity rows="<<totals-rows<<" row_bytes="<<2*sizeof(int)*(totals-rows)
+             <<" fields="<<F<<'\n';
   std::cout<<"weight_column="<<(limit-weightsBase)*sizeof(int)<<'\n';
   Study study;
   study.input=start;
@@ -1749,6 +1760,8 @@ int drive(int argc,char **argv) {
         auto before=events();
         auto cached=live.pins.size();
         auto counts=frontier ? dispatch() : decltype(dispatch()){};
+        std::optional<std::mt19937> directions;
+        if (quiet) directions=live.random;
         try {
           if (!refused && !same) measure_phase("edit",[&]{
             if (localEdit && selection) live.expose(action);
@@ -1786,6 +1799,10 @@ int drive(int argc,char **argv) {
           require(after.compile==before.compile && after.launch==before.launch &&
                   after.sync==before.sync && after.up==before.up && after.down==before.down &&
                   live.pins.size()==cached && dispatch()==counts,"budget refusal changed dispatch");
+          if (directions) {
+            require(*directions==live.random,"budget refusal consumed placement direction");
+            std::cout<<"placement direction unchanged\n";
+          }
           std::cout<<"budget cached="<<cached<<" live/proposed=";
           for (std::size_t j=0;j<cached;++j)
             std::cout<<(j ? "," : "")<<counts[j].first<<'/'<<counts[j].second;

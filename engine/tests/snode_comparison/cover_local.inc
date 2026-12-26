@@ -140,6 +140,7 @@ struct Local {
     // ordinal fields ordered by their numeric organizer path.
     std::vector<const Field *> fresh;
     for (auto &[key,f]:updates) if (!ranks.count(key)) fresh.push_back(&f);
+    check_fields(ranks.size()+fresh.size());
     auto category=[](const Field &f) {
       return f.organizer ? 2 : f.key.find("definition/")==0 ? 0 : f.key.find("ordinal/")==0 ? 1 : 3;
     };

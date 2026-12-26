@@ -9,7 +9,7 @@ folded copy required another 21.
 [Phase 4 assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8096169538)
 from [#637 at 6766f31b](https://github.com/Human-Cognome-Project/human-cognome-project/commit/6766f31b998fa78739b1ae204f1d1e0070ae8dc2)
 · [Selected traces](quiet-rows-trace.txt) · [Counts and costs](quiet-rows-costs.csv)
-· [Reproduce](#reproduce)
+· [Reproduce](#reproduce) · [Independent rows and field limits](QUIET-FIELDS.md)
 
 ## First failure
 

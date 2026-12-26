@@ -1,5 +1,6 @@
 # gawk on quiet-rows.sh logs. Derive live relationships from commands
-# independently of both packed allocators. See QUIET-ROWS.md.
+# independently of both packed allocators. Add -v independent=1 for
+# quiet-fields.sh. See QUIET-ROWS.md and QUIET-FIELDS.md.
 function check(ok,why) {
   if (!ok) {
     print FILENAME,FNR,why > "/dev/stderr"
@@ -50,16 +51,49 @@ function schedule( id) {
   command("tick")
   if (batch) command("checkpoint")
 }
+# Independent row capacities, including the unchanged 36-lane
+# formula. A -check log begins with the surviving copies.
+function independent_series( last,folded,reader,id,final,over) {
+  check(role~/^(six|short|exact|r(519|520|540|541|569|570|670|672)(-check)?)$/,"unknown series")
+  capacity=role=="six" ? 432 : shortStart ? 519 : role=="exact" ? 520 : substr(role,2,3)+0
+  slots=capacity==432 ? 6 : capacity==672 ? 36 : capacity<=520 ? 16 : 17
+  last=capacity<=520 ? 39 : capacity<670 ? 41 : 45
+  folded=capacity==540 || capacity==541
+  reader=role~/-check$/
+  batch=role~/^r/ && !reader
+  over=capacity==519 || capacity==540 || capacity==569 || last==45
+  recover=batch && over
+  if (reader || shortStart || role=="exact") {
+    first=reader && over ? 27 : 25
+    for (id=first;id<=last;id+=2) {
+      copies++
+      owner[id]=1
+      if (!folded || id!=last) { opened++; parts[id]=1 }
+    }
+  }
+  if (shortStart) return
+  if (batch) {
+    for (id=25;id<last;id+=2) {
+      command("group 7 " id)
+      command("select " id " . 0 0/1")
+    }
+    if (!folded) command("group 7 " last)
+    final=folded ? "group 7 " last : "select " last " . 0 0/1"
+    if (recover) {
+      command("checkpoint")
+      command(final)
+      command("drop 25")
+    }
+    command(final)
+  }
+  command("tick")
+  if (batch) command("checkpoint")
+}
 BEGIN {OFS=","}
 BEGINFILE {
   role=FILENAME
   sub(/^.*\//,"",role)
-  check(role~/^(six|short|exact|(folded|opened|selection|group)(-check)?)$/,"unknown process")
   shortStart=role=="short"
-  slots=role=="six" ? 6 : role~/^(folded|opened)/ ? 12 : shortStart || role~/^selection/ ? 16 : 17
-  capacity=384+8*slots
-  batch=role~/^(folded|opened|selection|group)$/
-  recover=role=="selection" || role=="group"
   commands=steps=saves=published=refused=checked=guard=limit=kept=0
   configs=plans=restarts=starts=installs=edits=ticks=visits=frames=walks=0
   fits=claims=surfaces=done=accepted=admissions=added=0
@@ -70,16 +104,25 @@ BEGINFILE {
   claimRows=common=entries=runtime=tree=states=observed=0
   delete owner
   delete parts
-  if (role~/-check$/ || shortStart || role=="exact") {
-    copies=slots==12 ? 6 : role=="selection-check" ? 7 : 8
-    opened=role=="folded-check" ? 0 : copies
-    first=role~/^(group|selection)-check$/ ? 27 : 25
-    for (j=0;j<copies;j++) {
-      owner[first+2*j]=1
-      if (opened) parts[first+2*j]=1
+  directions=capacities=verified=0
+  if (independent) independent_series()
+  else {
+    check(role~/^(six|short|exact|(folded|opened|selection|group)(-check)?)$/,"unknown process")
+    slots=role=="six" ? 6 : role~/^(folded|opened)/ ? 12 : shortStart || role~/^selection/ ? 16 : 17
+    capacity=384+8*slots
+    batch=role~/^(folded|opened|selection|group)$/
+    recover=role=="selection" || role=="group"
+    if (role~/-check$/ || shortStart || role=="exact") {
+      copies=slots==12 ? 6 : role=="selection-check" ? 7 : 8
+      opened=role=="folded-check" ? 0 : copies
+      first=role~/^(group|selection)-check$/ ? 27 : 25
+      for (j=0;j<copies;j++) {
+        owner[first+2*j]=1
+        if (opened) parts[first+2*j]=1
+      }
     }
+    schedule()
   }
-  schedule()
 }
 /^exchange / {backend=$2 val($3); direct=$2=="direct"}
 /^frontier=/ {check($1=="frontier=1" && val($2)==slots,"effective slots"); configs++}
@@ -95,6 +138,10 @@ BEGINFILE {
 /^walk_slots=/ {
   check($1=="walk_slots=5" && val($2)==4+20*(slots+1) && val($3)==20*(slots+1),"queue size")
   starts++
+}
+/^capacity rows=/ {
+  check(val($2)==capacity && val($3)==8*capacity && $4=="fields=32","configured capacity")
+  capacities++
 }
 /^request / {
   check(substr($0,9)==order[++steps],"command order")
@@ -145,15 +192,21 @@ BEGINFILE {
     if (p=="edit") {
       check(action~/^(group|drop|select)$/,"edit")
       edits++
-      label=role "-" (refused ? "retry-" : "") action
+      label=role "-" (refused ? "retry-" : independent && rows()==capacity ? "exact-" : "") action
     }
+  }
+  if (independent && rejecting) {
+    check(guard==1 && verified<2 && p==(verified ? "audit" : "observe") &&
+          $6=="launch=1" && $7=="sync=1" && $8=="up=0","separate verifying read")
+    verified++
+    label=role "-verify-" p
   }
   sample(label,val($3),move ? claims : 0,val($4),val($6),val($7),val($8),val($9),val($5))
   if (move) claims=0
 }
 /^request_ms=/ {check($2=="refused=0","accepted edit"); accepted++}
 /^admitted / {
-  check($4=="pin=1" && val($5)==owner[$2] && val($3)==($2==41 ? 6 : copies+5),"root owner")
+  check($4=="pin=1" && val($5)==owner[$2] && val($3)==(refused ? 6 : copies+5),"root owner")
   admissions++
 }
 /^bank / {
@@ -203,8 +256,10 @@ BEGINFILE {
         val($5)==sources(),"tick work")
   visits++
 }
+/^placement direction unchanged$/ {check(rejecting,"direction check"); directions++}
 /^budget / {
-  check(rejecting && $2=="cached=5" && $3=="live/proposed=10/10,1/1,1/1,1/1,1/1" &&
+  users=copies+2
+  check(rejecting && $2=="cached=5" && $3=="live/proposed=" users "/" users ",1/1,1/1,1/1,1/1" &&
         $4=="saves=1" && $5=="compile=0" && $6=="launch=0" && $7=="sync=0" &&
         $8=="up=0" && $9=="down=0","refusal dispatch")
   sample(role "-refusal",val($10))
@@ -212,13 +267,22 @@ BEGINFILE {
 }
 /^preserved / && rejecting {
   check($2=="tick=0" && val($3)==generation && val($4)==bodies() &&
-        val($5)==fields() && $6=="queued=14","refusal state")
+        val($5)==fields() && val($6)==6+copies,"refusal state")
   kept++
 }
 /^refused / {
-  if (role=="six") check($0=="refused command or capacity, state unchanged","six-lane control")
-  else check(rejecting && kept==1 && guard==1 && $0=="refused row budget required=" \
-             (role=="selection" ? 520 : 541) " available=" capacity,"row refusal")
+  if (role=="six" && !independent) check($0=="refused command or capacity, state unchanged","six-lane control")
+  else {
+    needed=rows()+(action=="group" ? 21 : 29)
+    if (fields()==32) {
+      check(action=="select" && needed<=capacity,"field-only limit")
+      reason="field budget required=34 available=32"
+    } else {
+      check(needed>capacity && (!independent || needed==capacity+1),"row-only limit")
+      reason="row budget required=" needed " available=" capacity
+    }
+    check(rejecting && kept==1 && guard==1 && $0=="refused " reason,"budget refusal")
+  }
   refused++
   rejecting=0
 }
@@ -232,7 +296,7 @@ BEGINFILE {
 /^completed / {check($2=="tick=1" && $3=="pins=5","completion"); done++}
 /^centre flag/ {check(0,"centre flag")}
 /^snode comparison:/ {
-  check(shortStart && $0=="snode comparison: row budget required=520 available=512","startup diagnostic")
+  check(shortStart && $0=="snode comparison: row budget required=520 available=" capacity,"startup diagnostic")
   limit++
 }
 /^exit=1 checkpoint bytes unchanged leases=0$/ {checked++}
@@ -242,7 +306,8 @@ ENDFILE {
   check(done==!shortStart && installs==done && visits==done && ticks==done && limit==shortStart,"lifecycle")
   check(!claims && fits==installs+ticks+edits && fits==surfaces && fits==frames && fits==walks,"fits")
   check(accepted==edits && admissions==added && saves==batch+recover && saves==published,"edits or saves")
-  check(refused==(role=="six" || recover) && guard==recover && kept==recover &&
+  if (independent) check(capacities==1 && directions==recover && verified==2*recover,"capacity or direction check")
+  check(refused==((!independent && role=="six") || recover) && guard==recover && kept==recover &&
         checked==shortStart+recover,"refusal checks")
 }
 END {

@@ -76,7 +76,16 @@ void configure() {
   sendBase=N*(readMax+width);
   fieldBase=sendBase+slots*sendMax;
   // A single bounded row bank replaces the per-record worst cases.
-  totals=rows+(compact ? 384+8*slots : fieldBase+F*(slots+16));
+  int capacity=compact ? 384+8*slots : fieldBase+F*(slots+16);
+  if (auto option=std::getenv("HCP_COVER_ROWS")) {
+    require(std::getenv("HCP_QUIET_ROSTER") && std::getenv("HCP_AUTO_WALKS"),
+            "row override requires automatic quiet comparison");
+    auto end=option+std::strlen(option);
+    auto parsed=std::from_chars(option,end,capacity);
+    require(parsed.ec==std::errc{} && parsed.ptr==end && capacity>0 && capacity<=rowMask,
+            "expected row count from 1 through 2047");
+  }
+  totals=rows+capacity;
   require(!compact || totals-rows<=rowMask,"packed bank address");
   receivers=totals+(localEdit ? 0 : N);
   ends=receivers+F;
