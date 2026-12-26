@@ -1,6 +1,9 @@
 namespace cover {
 #include "span_native.inc"
 struct Full {};
+struct DefinitionBudget : std::runtime_error {
+  DefinitionBudget():std::runtime_error("definition budget") {}
+};
 struct WidthChange : std::runtime_error {
   Count contribution;
   explicit WidthChange(Count n):std::runtime_error("wider rows required"),contribution(n) {}
@@ -576,6 +579,21 @@ struct Session {
     edit.project(action);
     publish(edit,probe,&action);
   }
+  // Count the union of cached and requested roots. Idle code still
+  // occupies its slot. Check the whole batch before staging any users.
+  void check_walk_budget(const Plan &next) const {
+    std::array<const warm::ToolRef *,maxWalks> roots{};
+    int n=0;
+    for (auto &p:pins) roots.at(n++)=&p.pin;
+    for (auto &[entry,lane]:next.lanes) {
+      auto &ref=next.shape.branches.at({entry,{}})->ref;
+      int j=0;
+      while (j<n && !(*roots[j]==ref)) ++j;
+      if (j<n) continue;
+      if (n==pinLimit) throw DefinitionBudget{};
+      roots.at(n++)=&ref;
+    }
+  }
   double publish_ms{};
   void edit(Input in,bool selection=false) {
     EditHeap probe(frontier && selection);
@@ -602,6 +620,7 @@ struct Session {
         throw WidthChange{largest};
       }
     }
+    if (frontier) check_walk_budget(*next);
     auto initial=pins.size();
     auto calls=events();
     auto compile=milliseconds([&]{
@@ -625,7 +644,7 @@ struct Session {
         int h=0;
         while (h<int(pins.size()) && !(pins[h].pin==tool->ref)) ++h;
         if (h==int(pins.size())) {
-          require(!frontier || h<pinLimit,"definition budget");
+          require(!frontier || h<pinLimit,"walk preflight mismatch");
           std::vector<int> parents;
           if (frontier) for (auto &[id,t]:next->cell) if (id.entry==e)
             parents.push_back(id.path.empty() ? -1 : next->cell.at(above(id))%width);
@@ -1314,6 +1333,9 @@ int drive(int argc,char **argv) {
                                            first && std::string(first)=="9"),
             "expected default quiet roster start or ordinary restore");
   }
+  if (quiet)
+    std::cout<<"walk_slots="<<pinLimit<<" queue_bytes="<<sizeof(int)*(queueAudit+1)
+             <<" queue_audit_bytes="<<sizeof(float)*queueAudit<<'\n';
   RosterCache cache;
   if (demand && restore) measure_phase("restore",[&]{start=restore_roster(path,cache);});
   else {
@@ -1675,6 +1697,15 @@ int drive(int argc,char **argv) {
             if (!refused) released=lastTicket;
           } else throw std::runtime_error("unknown command");
         }
+        auto dispatch=[&]{
+          std::array<std::pair<int,int>,maxWalks> counts{};
+          for (std::size_t j=0;j<live.pins.size();++j)
+            counts.at(j)={live.pins[j].live,live.pins[j].proposed};
+          return counts;
+        };
+        auto before=events();
+        auto cached=live.pins.size();
+        auto counts=frontier ? dispatch() : decltype(dispatch()){};
         try {
           if (!refused && !same) measure_phase("edit",[&]{
             if (localEdit && selection) live.expose(action);
@@ -1706,6 +1737,20 @@ int drive(int argc,char **argv) {
             } else live.edit(std::move(candidate),selection);
             if (quiet && released) require(!live.current(*released),"released ticket still current");
           });
+        } catch (const DefinitionBudget &) {
+          if (!interactive) throw;
+          auto after=events();
+          require(after.compile==before.compile && after.launch==before.launch &&
+                  after.sync==before.sync && after.up==before.up && after.down==before.down &&
+                  live.pins.size()==cached && dispatch()==counts,"budget refusal changed dispatch");
+          std::cout<<"budget cached="<<cached<<" live/proposed=";
+          for (std::size_t j=0;j<cached;++j)
+            std::cout<<(j ? "," : "")<<counts[j].first<<'/'<<counts[j].second;
+          std::cout<<" saves="<<saves<<" compile=0 launch=0 sync=0 up=0 down=0 request_ms="
+                   <<std::chrono::duration<double,std::milli>(Timer::now()-begin).count()<<'\n';
+          snapshot(false,true,false);
+          std::cout<<"refused definition budget"<<std::endl;
+          continue;
         } catch (const Session::Blocked &) {
           snapshot(false,true,false);
           std::cout<<"refused edit tick="<<live.tick<<std::endl;
