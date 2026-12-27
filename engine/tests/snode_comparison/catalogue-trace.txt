@@ -1,0 +1,48 @@
+# Retained operator and detached comparison
+Verified full Warm v3 catalogue admission, four FP32 ticks, exact French í shares and unchanged unrelated claims through exchange.
+Verified 2136 exact FP32 XYZ bindings, 4 disclosure paths, 13363 participation rows, exact Warm pins and the next tick.
+roots=2133 paths=7977 pins=3103 nodes=2
+root_pins=2133 max_paths=8 above_eight=0 potential_definition=3039 ordinal=906 organizer=3827 membership=47
+combine=single-level comparison projected=0
+create tick=0 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=1.71988e-07
+tick tick=1 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=4.12769e-08
+expand tick=1 bodies=2135 singleton=2135 zero=2137 fields=2183/0/0/0 sources=13292/0/0/0 reads=13296/0/0/0 contexts=2 packed_demand=39882
+max_component_error=5.53328e-08
+tick tick=2 bodies=2135 singleton=2135 zero=2135 fields=2183/0/0/0 sources=13292/0/0/0 reads=13296/0/0/0 contexts=2 packed_demand=39882
+max_component_error=3.05685e-08
+expand tick=2 bodies=2136 singleton=2134 zero=2135 fields=2185/0/0/0 sources=13363/0/0/0 reads=13369/0/0/0 contexts=4 packed_demand=40099
+max_component_error=2.68432e-08
+tick tick=3 bodies=2136 singleton=2134 zero=2134 fields=2185/0/0/0 sources=13363/0/0/0 reads=13369/0/0/0 contexts=4 packed_demand=40099
+max_component_error=6.25958e-09
+refold tick=3 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=2.57197e-09
+tick tick=4 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=6.38621e-10
+create tick=0 bodies=2136 singleton=2134 zero=2136 fields=2185/0/0/0 sources=13363/0/0/0 reads=13369/0/0/0 contexts=4 packed_demand=40099
+max_component_error=8.12223e-09
+tick tick=1 bodies=2136 singleton=2134 zero=2134 fields=2185/0/0/0 sources=13363/0/0/0 reads=13369/0/0/0 contexts=4 packed_demand=40099
+max_component_error=5.53092e-09
+refold tick=1 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=8.51495e-10
+tick tick=2 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=4.23835e-10
+
+# Unchanged #639 resume, lease count after each exit
+single exit=1
+frontier=1 slots=6
+snode comparison: public sources
+0
+pins exit=1
+frontier=1 slots=6
+snode comparison: outside shared source authority
+0
+
+# Altered observations and final lease count
+ordinal rejected
+duplicate rejected
+weight rejected
+centre rejected
+role rejected
+0
