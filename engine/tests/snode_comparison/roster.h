@@ -13,6 +13,9 @@ struct RosterCache {
 };
 PublicRoster declarations(const warm::Bundle &);
 Input retained_catalogue(std::shared_ptr<void> &lease);
+void probe_composed_save(const Input &,const warm::Bundle &,const State &,
+                         const std::string &path,const std::string &baseline);
+Input receive_composed(const Input &,const std::string &);
 Input restore_roster(const std::string &,RosterCache &);
 std::size_t authorized_walks(const PublicRoster &);
 bool branch_enabled();

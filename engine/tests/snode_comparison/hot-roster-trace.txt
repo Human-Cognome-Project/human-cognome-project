@@ -1,0 +1,136 @@
+[writer.log]
+retained CPU workers=1 pins=3103 nodes=2
+claims=2133 blocked=2116 passes=1 gap=1.72303771e-09
+frame tick=0 generation=1 entries=2133 paths=7977 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2608452 max_error=9.42548116e-05
+ready
+claims=2136 blocked=3 passes=1 gap=0
+frame tick=0 generation=2 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=9.42548116e-05
+ready
+claims=2136 blocked=2134 passes=1 gap=8.54089421e-09
+verified raw targets=2136
+frame tick=1 generation=2 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=8.21068173e-05
+ready
+frame tick=1 generation=2 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=8.21068173e-05
+saved tick=1
+ready
+ready
+claims=2135 blocked=0 passes=1 gap=8.54089421e-09
+frame tick=1 generation=3 entries=2132 paths=7977 bodies=2135 shared=2182 local=2 sources=13356 reads=13362 bytes=2769452 max_error=8.21068173e-05
+ready
+ready
+frame tick=1 generation=3 entries=2132 paths=7977 bodies=2135 shared=2182 local=2 sources=13356 reads=13362 bytes=2769452 max_error=8.21068173e-05
+refused checkpoint roster
+frame tick=1 generation=3 entries=2132 paths=7977 bodies=2135 shared=2182 local=2 sources=13356 reads=13362 bytes=2769452 max_error=8.21068173e-05
+ready
+frame tick=1 generation=3 entries=2132 paths=7977 bodies=2135 shared=2182 local=2 sources=13356 reads=13362 bytes=2769452 max_error=8.21068173e-05
+select_composed entries=2132 reference=2133 refused invalid or incomplete active input
+diagnostic V5 same manifest and disclosures=4 control=2136 surviving=2135
+ready
+frame tick=1 generation=3 entries=2132 paths=7977 bodies=2135 shared=2182 local=2 sources=13356 reads=13362 bytes=2769452 max_error=8.21068173e-05
+ready
+ready
+
+[invalid.log]
+V5 saved_tick=1 local_tick=0 rows=2135
+ordinary bindings=2135 disclosures=4
+snode comparison: saved positions differ from the composed disclosure
+
+[entry.log]
+snode comparison: missing Hot membership
+
+[pose.log]
+snode comparison: missing or mismatched Hot pose
+
+[damaged.log]
+snode comparison: Hot witness checksum
+
+[wrong.log]
+snode comparison: Hot reference mismatch
+
+[revision.log]
+snode comparison: publication head differs from requested revision
+
+[owner.log]
+snode comparison: bundle owner
+
+[fresh/restored.log]
+Hot saved_tick=1 local_tick=0 present=2132 absent=1 poses=2135
+retained CPU workers=1 pins=3103 nodes=2
+restart pairs=2278045 overlaps=0 minimum=8.54089421e-09
+claims=2135 blocked=0 passes=1 gap=8.54089421e-09
+frame tick=0 generation=1 entries=2132 paths=7977 bodies=2135 shared=2182 local=2 sources=13356 reads=13362 bytes=2769452 max_error=8.21068173e-05
+ready
+claims=2135 blocked=2133 passes=1 gap=2.07359108e-09
+verified raw targets=2135
+frame tick=1 generation=1 entries=2132 paths=7977 bodies=2135 shared=2182 local=2 sources=13356 reads=13362 bytes=2769452 max_error=9.0930582e-05
+ready
+ready
+claims=2136 blocked=1 passes=1 gap=2.07359108e-09
+frame tick=1 generation=2 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=0.000412132905
+ready
+ready
+frame tick=1 generation=2 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=0.000412132905
+saved tick=1
+ready
+
+[fresh/returned.log]
+V5 saved_tick=1 local_tick=0 rows=2136
+ordinary bindings=2136 disclosures=4
+ordinary composed submission accepted
+retained CPU workers=1 pins=3103 nodes=2
+restart pairs=2280180 overlaps=0 minimum=2.07359108e-09
+claims=2136 blocked=0 passes=1 gap=2.07359108e-09
+frame tick=0 generation=1 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=0.000412132905
+ready
+
+[control.log]
+V5 saved_tick=1 local_tick=0 rows=2136
+ordinary bindings=2136 disclosures=4
+ordinary composed submission accepted
+retained CPU workers=1 pins=3103 nodes=2
+restart pairs=2280180 overlaps=0 minimum=8.54089421e-09
+claims=2136 blocked=0 passes=1 gap=8.54089421e-09
+frame tick=0 generation=1 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=8.21068173e-05
+ready
+
+[driver]
+refused checkpoint roster
+snode comparison: saved positions differ from the composed disclosure
+snode comparison: missing Hot membership
+snode comparison: missing or mismatched Hot pose
+snode comparison: Hot reference mismatch
+snode comparison: Hot witness checksum
+snode comparison: publication head differs from requested revision
+snode comparison: bundle owner
+removed=1 folded=2 expanded=465
+Warm reference unchanged, publications=0 lease inserts=9 deletes=9 remaining=0
+Hot comparison and V5 boundary passed.
+[lease counters before / after: inserted updated deleted]
+50 0 50
+59 0 59
+[sha256 of reference observations and native frame evidence]
+a402ebd192e2b77f409de678f51a21a1f52ca6ee5db5245eadd540ceebb99c6b  start.reference
+a402ebd192e2b77f409de678f51a21a1f52ca6ee5db5245eadd540ceebb99c6b  finish.reference
+49e152df7a31b726f9593383390f14972f4cdee6f285e13351facc5a894f3933  control.poses
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  control.rows
+fade30f7533ff879eaa7904e185cfd4e14d1f0ceb68573a1497f99347c4a0aef  control.ordered
+49e152df7a31b726f9593383390f14972f4cdee6f285e13351facc5a894f3933  control-first.poses
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  control-first.rows
+fade30f7533ff879eaa7904e185cfd4e14d1f0ceb68573a1497f99347c4a0aef  control-first.ordered
+79157ab78b96e3c756b91600bc758b81a4a75b866af297480b0c047888353794  absent.poses
+aa08af4ef7f5edc2919d235e11b8d297dc8d62875511b185f495d03f3f41db61  absent.rows
+b8c7309ed41c36c7d0a481ed96ce214c45c03187e93e4f2eb0e96683713f54ca  absent.ordered
+8b77f691fa5acd52508fe501b9ad11bf2a2e2377ffd47aa33649bde7ae2d59f1  absent.claims
+79157ab78b96e3c756b91600bc758b81a4a75b866af297480b0c047888353794  unchanged.poses
+aa08af4ef7f5edc2919d235e11b8d297dc8d62875511b185f495d03f3f41db61  unchanged.rows
+b8c7309ed41c36c7d0a481ed96ce214c45c03187e93e4f2eb0e96683713f54ca  unchanged.ordered
+8b77f691fa5acd52508fe501b9ad11bf2a2e2377ffd47aa33649bde7ae2d59f1  unchanged.claims
+79157ab78b96e3c756b91600bc758b81a4a75b866af297480b0c047888353794  fresh/restored.poses
+aa08af4ef7f5edc2919d235e11b8d297dc8d62875511b185f495d03f3f41db61  fresh/restored.rows
+b8c7309ed41c36c7d0a481ed96ce214c45c03187e93e4f2eb0e96683713f54ca  fresh/restored.ordered
+c3d85c830e974c9187cc7fefe2b1c1b171ff4f0448c8c7a9bf97f76fa22359a5  fresh/returned.poses
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  fresh/returned.rows
+fade30f7533ff879eaa7904e185cfd4e14d1f0ceb68573a1497f99347c4a0aef  fresh/returned.ordered
+c3d85c830e974c9187cc7fefe2b1c1b171ff4f0448c8c7a9bf97f76fa22359a5  fresh/returned-first.poses
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  fresh/returned-first.rows
+fade30f7533ff879eaa7904e185cfd4e14d1f0ceb68573a1497f99347c4a0aef  fresh/returned-first.ordered

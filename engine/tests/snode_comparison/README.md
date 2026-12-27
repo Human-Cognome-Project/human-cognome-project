@@ -25,6 +25,8 @@ discovery against the retained operator and identifies the live
 comparison’s admission and storage constraints. The
 [retained CPU entry](LIVE-CATALOGUE.md) now opens that full publication,
 edits exposure, places full spans and resumes its own ordinary V5.
+The [Hot roster experiment](HOT-ROSTER.md) checks the composed V5
+boundary after a removal and reconstructs the reduced study separately.
 
 [Phase 1](../../../docs/snode-realignment-plan.md#1-establish-direct-execution)
 and [Phase 2](../../../docs/snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply)

@@ -58,7 +58,8 @@ use `observe`, `select ENTRY [PATH ...]`, `drop ENTRY`, `add ENTRY`,
 denotes the root, slash separates ordinals and no paths refolds.
 An add re-admits a dropped entry from the ticket. A save requires
 the complete ticket roster. The reader cannot publish a different
-roster or authorize another source.
+roster or authorize another source. See the [changed roster experiment](HOT-ROSTER.md)
+for the ordinary receiver check and separate Hot reconstruction.
 
 ## Observations
 

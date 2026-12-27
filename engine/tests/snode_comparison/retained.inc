@@ -134,6 +134,8 @@ struct Layout {
   float radius(int t) const {return real(book.at(t*PathWords+Radius));}
 };
 
+#include "hot_roster.inc"
+
 struct Program:EmitCover {
   FitCells &z;
   ArgLoadStmt *ledger;
@@ -442,6 +444,13 @@ struct Resident {
     auto &l=layout;
     auto data=readback();
     require(std::equal(l.book.begin(),l.book.end(),data.begin()),"native ledger changed");
+    // Verify the merge independently of the per-entry cache. Record the
+    // native traversal order too, which a sorted multiset cannot test.
+    std::map<std::string,int> ranks;
+    for (auto &f:l.shape.fields) ranks.emplace(f.key,narrow(ranks.size()));
+    verify_fragments(l.shape,ranks);
+    std::ofstream order(prefix+".ordered");
+    order<<hot::reference(l.input.bundle)<<'\n';
     Inventory rows;
     std::ofstream poses(prefix+".poses"),claims(prefix+".claims");
     claims<<tick<<' '<<generation<<'\n';
@@ -449,11 +458,15 @@ struct Resident {
       auto &key=l.shape.fields[k].key;
       rows.fields.insert(key);
       int h=l.fieldBase+FieldWords*int(k);
-      for (int j=data[h+SourceFirst];j<data[h+SourceEnd];j+=stride)
+      order<<"F "<<key<<' '<<data[h+LocalOwner]<<' '<<data[h+Shared]<<'\n';
+      for (int j=data[h+SourceFirst];j<data[h+SourceEnd];j+=stride) {
+        order<<"S "<<name(path_at(data[j]))<<' '<<data[j+2]<<' '<<data[j+1]<<'\n';
         rows.sources.emplace(key,path_at(data[j]),data[j+2],data[j+1]);
+      }
     }
     for (auto &id:l.active) {
       int t=l.domain.cell.at(id),h=t*PathWords;
+      order<<"B "<<hot::binding(l.domain,t)<<' '<<data[h+Mass]<<' '<<data[h+Divisor]<<'\n';
       claims<<name(id)<<' '<<data[h+Claim]<<'\n';
       poses<<name(id)<<' '<<data[h+Pin]<<' '<<data[h+Node]<<' '<<data[h+Units];
       for (int d=0;d<3;++d) poses<<' '<<data[l.book.size()+3*t+d];
@@ -461,12 +474,14 @@ struct Resident {
       for (int j=data[h+ReadFirst];j<data[h+ReadEnd];j+=stride) {
         auto &key=l.shape.fields.at(data[j]).key;
         auto role=data[j+2];
+        order<<"R "<<key<<' '<<role<<' '<<data[j+1]<<'\n';
         rows.reads.emplace(key,id,role==composition::self,role==composition::context,data[j+1],data[h+Mass]);
       }
     }
     poses.close();
     claims.close();
-    require(poses && claims,"write pose and claim evidence");
+    order.close();
+    require(poses && claims && order,"write pose and claim evidence");
     rows.save(prefix+".rows");
   }
   State observe() {
@@ -510,7 +525,9 @@ struct Resident {
 };
 
 int drive(int argc,char **argv) {
-  require(argc==4 || argc==5,"workers exchange retained [V5]");
+  bool witness=argc==6 && std::string(argv[4])=="hot";
+  bool ordinary=argc==6 && std::string(argv[4])=="ordinary";
+  require(argc==4 || argc==5 || witness || ordinary,"workers exchange retained [V5 | ordinary V5 | hot FILE]");
   int workers=std::stoi(argv[1]);
   require(workers==1 || workers==2,"CPU worker count");
   direct=true;
@@ -519,7 +536,9 @@ int drive(int argc,char **argv) {
   std::shared_ptr<void> lease;
   auto pin=retained_catalogue(lease);
   Domain domain(pin);
-  auto initial=argc==5 ? restore_live(pin,argv[4]) : pin;
+  auto initial=witness ? hot::reopen(pin,domain,argv[5]) :
+               ordinary ? receive_composed(pin,argv[5]) :
+               argc==5 ? restore_live(pin,argv[4]) : pin;
   engine::InstanceSettings settings;
   settings.cuda=false;
   settings.cpu_threads=workers;
@@ -531,6 +550,12 @@ int drive(int argc,char **argv) {
   Native owner(runtime,domain);
   auto live=std::make_unique<Resident>(owner,domain,std::move(initial),nullptr,random);
   live->commit_edit();
+  auto audit=[&](const std::string &prefix){
+    for (auto ext:{".rows",".poses",".claims",".ordered"})
+      require(!std::filesystem::exists(prefix+ext),"expected fresh evidence prefix");
+    live->evidence(prefix);
+  };
+  if (auto first=std::getenv("HCP_RETAINED_FIRST")) audit(first);
   std::string line;
   while (std::cout<<"ready"<<std::endl,std::getline(std::cin,line)) {
     std::istringstream stream(line);
@@ -539,9 +564,19 @@ int drive(int argc,char **argv) {
     if (op=="quit") break;
     if (op=="observe") { live->observe(); continue; }
     if (op=="audit") {
-      require(bool(stream>>arg) && !std::filesystem::exists(arg+".rows") &&
-              !std::filesystem::exists(arg+".poses") && !std::filesystem::exists(arg+".claims"),"expected fresh evidence prefix");
-      live->evidence(arg);
+      require(bool(stream>>arg),"expected evidence prefix");
+      audit(arg);
+      continue;
+    }
+    if (op=="hot" || op=="probe-v5") {
+      require(bool(stream>>arg) && !std::filesystem::exists(arg),"expected new diagnostic file");
+      auto state=live->observe();
+      if (op=="hot") hot::capture(arg,live->layout,state);
+      else {
+        std::string baseline;
+        require(bool(stream>>baseline),"expected control checkpoint");
+        probe_composed_save(live->layout.input,pin.bundle,state,arg,baseline);
+      }
       continue;
     }
     if (op=="tick") {

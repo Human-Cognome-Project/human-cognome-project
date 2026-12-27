@@ -165,6 +165,8 @@ Input acquire_live(Publication which,std::shared_ptr<void> &guard) {
   return in;
 }
 
+void write_capture(const assembly::ActiveAssembly &,const warm::Bundle &,const State &,const std::string &);
+
 // Materialize the existing V5 writer's detached capture only at save.
 // Position payload is entirely the candidate's committed observation.
 void save_live(const Input &in,const warm::Bundle &pin,const State &snapshot,const std::string &path) {
@@ -190,6 +192,11 @@ void save_live(const Input &in,const warm::Bundle &pin,const State &snapshot,con
     use=*match;
   }
   auto live=original.select_composed(std::move(selections));
+  write_capture(live,pin,snapshot,path);
+}
+
+void write_capture(const assembly::ActiveAssembly &live,const warm::Bundle &pin,
+                   const State &snapshot,const std::string &path) {
   viewport::CompletedState state{};
   state.tick=snapshot.tick;
   auto &report=state.report;
@@ -254,5 +261,75 @@ Input reconstruct(const Input &pin,const viewport::RetainedRestart &saved) {
 }
 Input restore_live(const Input &pin,const std::string &path) {
   return reconstruct(pin,viewport::read_retained_restart(path));
+}
+
+// Negative control only. Try the actual Hot membership first. Separately
+// isolate the writer's active rows from the disclosure projection, exactly
+// as if a folded position had gone missing in a complete study.
+void probe_composed_save(const Input &in,const warm::Bundle &pin,const State &snapshot,
+                         const std::string &path,const std::string &baseline) {
+  auto original=assembly::ActiveAssembly::assemble(pin,pin.owner,false);
+  std::map<Count,warm::Selection> present;
+  for (auto &use:in.bundle.selections)
+    require(present.emplace(use.entry,use).second,"duplicate live entry");
+  warm::RecipeTable<warm::Selection> hot;
+  auto control=pin.selections;
+  for (auto &use:control) {
+    auto it=present.find(use.entry);
+    if (it!=present.end()) {
+      use=it->second;
+      hot.push_back(use);
+    } else require(use.exposure==warm::Exposure::Aggregate,"expected folded neighbour");
+  }
+  require(hot.size()==present.size() && hot.size()<control.size(),"expected reduced Hot selection");
+  bool refused=false;
+  try {
+    (void)original.select_composed(hot);
+  } catch (const warm::Error &e) {
+    std::cout<<"select_composed entries="<<hot.size()<<" reference="<<control.size()
+             <<" refused "<<e.what()<<std::endl;
+    refused=true;
+  }
+  require(refused,"review newly supported subset");
+  auto view=original.select_composed(std::move(control));
+  view.require_complete_composed_cover();
+  write_capture(view,pin,snapshot,path);
+  auto full=viewport::read_retained_restart(baseline);
+  auto reduced=viewport::read_retained_restart(path);
+  require(full.composed() && reduced.composed() && full.tick==reduced.tick &&
+          full.packed->manifest==reduced.packed->manifest &&
+          *full.packed->disclosed==*reduced.packed->disclosed,"different control disclosure");
+  auto before=viewport::prepare_retained_restart(full,pin);
+  auto after=viewport::prepare_retained_restart(reduced,pin);
+  std::size_t kept=0;
+  for (auto &p:before.positions) {
+    if (!present.count(p.occurrence.entry)) {
+      require(p.occurrence.path.empty(),"removed entry was expanded");
+      continue;
+    }
+    auto &q=after.positions.at(kept++);
+    require(p.occurrence==q.occurrence && p.definition==q.definition && p.units==q.units &&
+            p.position==q.position,"V5 survivor changed");
+  }
+  require(kept==after.positions.size() && kept==snapshot.bodies.size() &&
+          before.positions.size()-kept==pin.selections.size()-present.size(),"V5 active rows");
+  std::cout<<"diagnostic V5 same manifest and disclosures="<<full.packed->disclosed->size()
+           <<" control="<<before.positions.size()<<" surviving="<<kept<<std::endl;
+}
+
+// Exercise the ordinary submission builder as well as the comparison's
+// decoder. Do not infer intentional absence from a missing physical row.
+Input receive_composed(const Input &pin,const std::string &path) {
+  auto saved=viewport::read_retained_restart(path);
+  require(saved.composed(),"expected composed V5");
+  auto decoded=reconstruct(pin,saved);
+  std::cout<<"ordinary bindings="<<saved.packed->active.size()
+           <<" disclosures="<<saved.packed->disclosed->size()<<std::endl;
+  auto source=std::make_shared<const assembly::ActiveAssembly>(
+      assembly::ActiveAssembly::assemble(pin.bundle,pin.bundle.owner,false,{},saved.study));
+  (void)viewport::retained_restart_submission(source,saved,field::HostPath::CpuDirect,
+                                               field::PreparedMotion::DirectTarget);
+  std::cout<<"ordinary composed submission accepted"<<std::endl;
+  return decoded;
 }
 } // namespace comparison::cost
