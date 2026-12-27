@@ -527,7 +527,7 @@ struct Resident {
 int drive(int argc,char **argv) {
   bool witness=argc==6 && std::string(argv[4])=="hot";
   bool ordinary=argc==6 && std::string(argv[4])=="ordinary";
-  require(argc==4 || argc==5 || witness || ordinary,"workers exchange retained [V5 | ordinary V5 | hot FILE]");
+  require(argc==4 || argc==5 || witness || ordinary,"workers exchange retained [CHECKPOINT | ordinary V5 | hot FILE]");
   int workers=std::stoi(argv[1]);
   require(workers==1 || workers==2,"CPU worker count");
   direct=true;
@@ -538,7 +538,7 @@ int drive(int argc,char **argv) {
   Domain domain(pin);
   auto initial=witness ? hot::reopen(pin,domain,argv[5]) :
                ordinary ? receive_composed(pin,argv[5]) :
-               argc==5 ? restore_live(pin,argv[4]) : pin;
+               argc==5 ? reopen_study(pin,argv[4]) : pin;
   engine::InstanceSettings settings;
   settings.cuda=false;
   settings.cpu_threads=workers;
@@ -588,9 +588,10 @@ int drive(int argc,char **argv) {
     std::unique_ptr<Resident> candidate;
     auto next=random;
     try {
-      if (op=="checkpoint") {
-        require(bool(stream>>arg) && !std::filesystem::exists(arg),"expected new V5 path");
-        save_live(live->layout.input,pin.bundle,live->observe(),arg);
+      if (op=="checkpoint" || op=="checkpoint-v5") {
+        require(bool(stream>>arg) && !std::filesystem::exists(arg),"expected new checkpoint path");
+        auto save=op=="checkpoint" ? save_study : save_live;
+        save(live->layout.input,pin.bundle,live->observe(),arg);
         std::cout<<"saved tick="<<live->tick<<'\n';
         continue;
       }

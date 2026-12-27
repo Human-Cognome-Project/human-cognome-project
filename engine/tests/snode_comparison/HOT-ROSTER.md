@@ -36,6 +36,9 @@ file. Inferring absence from those rows would also accept a lost pose.
 
 ## Proposed checkpoint change for review
 
+The [subsequent experiment](STUDY-CHECKPOINT.md) exercises a private
+bitmap through `checkpoint`. This historical control uses `checkpoint-v5`.
+
 Add an explicit, versioned **membership bitmap** to the study checkpoint,
 indexed by the exact reference selection order. For this catalogue it
 takes 267 bytes before framing. Bind its length and contents to the

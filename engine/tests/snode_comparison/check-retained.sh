@@ -32,7 +32,7 @@ select 465 . 0 0/0 0/1
 audit both
 tick
 audit writer
-checkpoint live.v5
+checkpoint-v5 live.v5
 select 465 0/0
 audit refused
 quit
@@ -97,7 +97,7 @@ audit parallel
 tick
 audit second
 drop 465
-checkpoint unavailable.v5
+checkpoint-v5 unavailable.v5
 add 465
 audit complete
 quit

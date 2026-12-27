@@ -54,12 +54,14 @@ For interactive use, source `"$CPU/engine-env.sh"` and run
 `"$CPU/snode_cost" 1 exchange retained` in a fresh private directory.
 Append the V5 path to resume with its manifest present. At `ready`,
 use `observe`, `select ENTRY [PATH ...]`, `drop ENTRY`, `add ENTRY`,
-`tick`, `checkpoint NEW_FILE`, `audit NEW_PREFIX` or `quit`. A dot
+`tick`, `checkpoint-v5 NEW_FILE`, `audit NEW_PREFIX` or `quit`. A dot
 denotes the root, slash separates ordinals and no paths refolds.
-An add re-admits a dropped entry from the ticket. A save requires
+An add re-admits a dropped entry from the ticket. A V5 save requires
 the complete ticket roster. The reader cannot publish a different
 roster or authorize another source. See the [changed roster experiment](HOT-ROSTER.md)
 for the ordinary receiver check and separate Hot reconstruction.
+The current `checkpoint` command uses the [private study format](STUDY-CHECKPOINT.md)
+and supports a reduced roster.
 
 ## Observations
 

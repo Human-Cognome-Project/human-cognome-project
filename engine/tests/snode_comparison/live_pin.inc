@@ -225,7 +225,8 @@ void write_capture(const assembly::ActiveAssembly &live,const warm::Bundle &pin,
   require(viewport::save_retained_restart(path,state,live.shared_recipe(),pin.ref,1e-6,{},
           viewport::PopulationCheckpoint::Packed,&live)==viewport::CheckpointSave::Saved,"V5 durability");
 }
-Input reconstruct(const Input &pin,const viewport::RetainedRestart &saved) {
+Input reconstruct(const Input &pin,const viewport::RetainedRestart &saved,
+                  const std::set<Count> *present=nullptr) {
   require(saved.composed() && saved.catalogue.selection==pin.bundle.ref.selection &&
           saved.catalogue.revision==pin.bundle.ref.revision && saved.packed && !saved.packed->wide && saved.dt==1e-6,"mixed V5");
   auto &nodes=pin.bundle.nodes;
@@ -238,6 +239,17 @@ Input reconstruct(const Input &pin,const viewport::RetainedRestart &saved) {
   require(restart.frame==field::FrameAnchor{},"study coordinates");
   Input in=pin;
   in.pose.clear();
+  if (present) {
+    auto &uses=in.bundle.selections;
+    uses.erase(std::remove_if(uses.begin(),uses.end(),[&](auto &use){
+      return !present->count(use.entry);
+    }),uses.end());
+    require(uses.size()==present->size() && !uses.empty(),"study membership");
+    for (auto &row:*saved.packed->disclosed)
+      require(present->count(row.id.entry),"disclosure for absent entry");
+    for (auto &row:saved.packed->active)
+      require(present->count(row.id.entry),"pose for absent entry");
+  }
   for (auto &use:in.bundle.selections) {
     use={use.entry,warm::Exposure::Aggregate,{}};
     for (auto &row:*saved.packed->disclosed) if (row.id.entry==use.entry) {
