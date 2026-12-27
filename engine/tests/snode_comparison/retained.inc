@@ -270,6 +270,7 @@ struct Native {
   std::unique_ptr<Cells> cells;
   std::unique_ptr<Session> session;
   Code install,motion,publish,inspect;
+  bool tickTrace{}; // Scratch is usable only after successful tick publication.
   Native(engine::Runtime &r,const Domain &d) {
     tree.program=&r.program();
     auto root=std::make_unique<SNode>(0,SNodeType::root);
@@ -338,12 +339,13 @@ struct Resident {
     native.tree.synchronize();
     fit(true);
   }
-  void commit_edit() {
+  State commit_edit() {
     publish(true);
     auto state=observe();
     auto &pose=layout.input.pose;
     for (auto &[id,x]:pose) require(state.bodies.at(id).xyz==x,"restart position changed");
     pose.clear();
+    return state;
   }
 
   double clearance(const Id &a,const XYZ &x,const Id &b,const XYZ &y) const {
@@ -381,6 +383,7 @@ struct Resident {
     std::cout<<"verified raw targets="<<l.active.size()<<'\n';
   }
   void fit(bool edit) {
+    native.tickTrace=false;
     auto &s=*native.session;
     if (!edit) {
       auto ctx=native.motion.make_context();
@@ -423,6 +426,7 @@ struct Resident {
     ctx.set_arg_int({2},!edit);
     native.publish.launch(ctx);
     native.tree.synchronize();
+    native.tickTrace=!edit;
     if (!edit) ++tick;
   }
   std::vector<int> readback() {
@@ -451,12 +455,19 @@ struct Resident {
     verify_fragments(l.shape,ranks);
     std::ofstream order(prefix+".ordered");
     order<<hot::reference(l.input.bundle)<<'\n';
+    // Full unfiltered centre words and pre-publication requests for
+    // checking the operator report against the native audit.
+    std::ofstream detail(prefix+".detail");
     Inventory rows;
     std::ofstream poses(prefix+".poses"),claims(prefix+".claims");
     claims<<tick<<' '<<generation<<'\n';
     for (std::size_t k=0;k<l.shape.fields.size();++k) {
       auto &key=l.shape.fields[k].key;
       rows.fields.insert(key);
+      auto point=data.data()+l.book.size()+3*N+7*k;
+      detail<<"C "<<key;
+      for (int d=0;d<4;++d) detail<<' '<<point[d];
+      detail<<'\n';
       int h=l.fieldBase+FieldWords*int(k);
       order<<"F "<<key<<' '<<data[h+LocalOwner]<<' '<<data[h+Shared]<<'\n';
       for (int j=data[h+SourceFirst];j<data[h+SourceEnd];j+=stride) {
@@ -468,6 +479,13 @@ struct Resident {
       int t=l.domain.cell.at(id),h=t*PathWords;
       order<<"B "<<hot::binding(l.domain,t)<<' '<<data[h+Mass]<<' '<<data[h+Divisor]<<'\n';
       claims<<name(id)<<' '<<data[h+Claim]<<'\n';
+      if (native.tickTrace) {
+        auto &trace=native.session->placement;
+        int start=2+t*claimWords;
+        detail<<"T "<<name(id)<<' '<<trace.at(start+1);
+        for (int d=0;d<3;++d) detail<<' '<<bits(trace.at(start+6+d));
+        detail<<'\n';
+      }
       poses<<name(id)<<' '<<data[h+Pin]<<' '<<data[h+Node]<<' '<<data[h+Units];
       for (int d=0;d<3;++d) poses<<' '<<data[l.book.size()+3*t+d];
       poses<<'\n';
@@ -481,7 +499,8 @@ struct Resident {
     poses.close();
     claims.close();
     order.close();
-    require(poses && claims && order,"write pose and claim evidence");
+    detail.close();
+    require(poses && claims && order && detail,"write pose and claim evidence");
     rows.save(prefix+".rows");
   }
   State observe() {
@@ -524,6 +543,8 @@ struct Resident {
   const Id &path_at(int t) const {return layout.domain.path.at(t);}
 };
 
+#include "inspect.inc"
+
 int drive(int argc,char **argv) {
   bool witness=argc==6 && std::string(argv[4])=="hot";
   bool ordinary=argc==6 && std::string(argv[4])=="ordinary";
@@ -549,9 +570,14 @@ int drive(int argc,char **argv) {
   std::mt19937 random(137);
   Native owner(runtime,domain);
   auto live=std::make_unique<Resident>(owner,domain,std::move(initial),nullptr,random);
-  live->commit_edit();
+  inspect::Watch watch;
+  if (auto initialWatch=std::getenv("HCP_RETAINED_WATCH")) {
+    std::istringstream args(initialWatch);
+    require(watch.set(domain,args),"expected a shared field and two reference entries");
+  }
+  watch.show(*live,live->commit_edit());
   auto audit=[&](const std::string &prefix){
-    for (auto ext:{".rows",".poses",".claims",".ordered"})
+    for (auto ext:{".rows",".poses",".claims",".ordered",".detail"})
       require(!std::filesystem::exists(prefix+ext),"expected fresh evidence prefix");
     live->evidence(prefix);
   };
@@ -562,7 +588,13 @@ int drive(int argc,char **argv) {
     std::string op,arg;
     stream>>op;
     if (op=="quit") break;
-    if (op=="observe") { live->observe(); continue; }
+    if (op=="pair") { inspect::suggest(live->layout,stream); continue; }
+    if (op=="watch") {
+      if (!watch.set(domain,stream)) std::cout<<"expected watch FIELD LEFT RIGHT or watch off\n";
+      else if (!watch.key.empty()) watch.show(*live,live->observe());
+      continue;
+    }
+    if (op=="observe") { watch.show(*live,live->observe()); continue; }
     if (op=="audit") {
       require(bool(stream>>arg),"expected evidence prefix");
       audit(arg);
@@ -582,7 +614,7 @@ int drive(int argc,char **argv) {
     if (op=="tick") {
       live->fit(false);
       live->publish(false);
-      live->observe();
+      watch.show(*live,live->observe());
       continue;
     }
     std::unique_ptr<Resident> candidate;
@@ -638,7 +670,7 @@ int drive(int argc,char **argv) {
       live->observe();
       continue;
     }
-    candidate->commit_edit();
+    watch.show(*candidate,candidate->commit_edit());
     live.swap(candidate);
     random=next;
   }

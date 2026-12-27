@@ -1,5 +1,8 @@
 # Direct Warm v3 comparison
 
+[Inspect two contributors live](INSPECT.md) in the experimental CPU study.
+Find a shared field, watch a removal and reopen with the survivor in view.
+
 [Run the Phase 4 study](RESUME.md#operator-entry-point) to choose a
 public roster after startup, save it and resume in another process.
 The [full-span comparison](SPAN.md) adds optional clearance checks

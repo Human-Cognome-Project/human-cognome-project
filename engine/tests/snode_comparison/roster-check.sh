@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 : "${HCP_RETAINED_WARM_CONTEXT:?trusted composed publication required}"
 : "${HCP_WARM_TEST_CONNINFO:?dedicated Warm database required}"
-unset HCP_CORE_TEST_CONNINFO HCP_LING_TEST_CONNINFO HCP_RETAINED_FIRST
+unset HCP_CORE_TEST_CONNINFO HCP_LING_TEST_CONNINFO HCP_RETAINED_FIRST HCP_RETAINED_WATCH
 cpu=$(realpath "${1:?comparison build}")
 out=$(realpath -m "${2:?new private output directory}")
 mkdir "$out"
@@ -87,6 +87,6 @@ finish_checks() {
   test "$changed" = "$b"
   test "$((a-acquired))" = "$((c-released))"
   test "$a" -gt "$acquired"
-  echo "removed=$1 folded=$2 expanded=465"
+  if (( $# )); then echo "removed=$1 folded=$2 expanded=465"; fi
   echo "Warm reference unchanged, publications=0 lease inserts=$((a-acquired)) deletes=$((c-released)) remaining=0"
 }
