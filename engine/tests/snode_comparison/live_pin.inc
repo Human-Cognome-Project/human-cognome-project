@@ -97,6 +97,34 @@ void seed_live() {
   file<<std::endl;
   require(bool(file),"fixture context");
 }
+// One host-configured public ticket. Neither a command nor a checkpoint
+// supplies a namespace, owner, or additional publication.
+Input retained_catalogue(std::shared_ptr<void> &lease) {
+  using namespace warm;
+  auto context=viewport::Json::parse(setting("HCP_RETAINED_WARM_CONTEXT"));
+  require(!context.contains("catalogue") && !context.contains("recipe"),"expected composed context");
+  auto &pin=context.at("composed_recipe");
+  Uuid owner(context.at("instance").get<std::string>());
+  BundleRef ref{Uuid(pin.at("selection").get<std::string>()),Uuid(pin.at("revision").get<std::string>())};
+  require(!owner.nil(),"missing public owner");
+  auto store=std::make_shared<Toolbox>(setting("HCP_WARM_TEST_CONNINFO"),
+      Context{new_uuid(),owner,WriterRole::Reader});
+  auto manager=std::make_shared<SharedManager>(*store,
+      std::vector<ObjectKey>{letter_fixture::object("00"),letter_fixture::object("02")},
+      SharedManager::Source{},std::vector<BundleRef>{ref});
+  auto ticket=manager->configured_ticket(ref);
+  auto consumer=new_uuid();
+  auto [value,guard]=viewport::acquire_guarded(
+      [&]{return manager->acquire(ticket,consumer);},
+      [store,manager,ticket,consumer]{manager->release(ticket,consumer);});
+  auto &b=value.bundle;
+  require(b.owner==owner && b.recipe_version==3 && b.ref.selection==ref.selection &&
+          b.ref.revision==ref.revision && b.focal_fields.empty() && b.contacts.empty(),
+          "expected unrestricted composed publication");
+  lease=std::make_shared<viewport::Pin>(std::move(guard));
+  return {std::move(b),{},{}};
+}
+
 Input acquire_live(Publication which,std::shared_ptr<void> &guard) {
   using namespace warm;
   std::ifstream file(setting("HCP_COVER_PINS"));
@@ -168,20 +196,21 @@ void save_live(const Input &in,const warm::Bundle &pin,const State &snapshot,con
   report.frame_anchor={0.,0.,0.};
   report.handle.study=live.study();
   report.numerical_profile=field::NumericalProfile::retained();
-  report.prepared.scales.push_back({{nullptr,-1,assembly::ScaleRole::Root},1.});
+  for (auto &node:pin.nodes)
+    report.prepared.scales.push_back({{nullptr,node.parent,assembly::ScaleRole(node.role)},node.units.value()});
   report.prepared.capacity=int(snapshot.bodies.size());
   report.particles.resize(3*snapshot.bodies.size());
   for (auto &[id,body]:snapshot.bodies) {
     auto key=id;
     auto &rows=pin.structural_occurrences;
     auto row=std::find_if(rows.begin(),rows.end(),[&](auto &item){return item.id==key;});
-    require(row!=rows.end() && !row->node,"save declaration");
+    require(row!=rows.end(),"save declaration");
     auto tool=std::find_if(pin.tools.begin(),pin.tools.end(),[&](auto &t){return t.ref.object==row->definition;});
     require(tool!=pin.tools.end(),"save origin");
     report.origins.push_back({{live.study(),id},tool->ref,{}});
     assembly::PreparedParticle p{};
     p.occurrence.id=std::string(live.study().str())+"/"+name(id);
-    p.occurrence.study_node=0;
+    p.occurrence.study_node=row->node;
     p.occurrence.slot=int(report.prepared.particles.size());
     for (int k=0;k<3;++k) report.particles[k*snapshot.bodies.size()+p.occurrence.slot]=body.xyz[k];
     report.prepared.particles.push_back(std::move(p));
@@ -192,6 +221,12 @@ void save_live(const Input &in,const warm::Bundle &pin,const State &snapshot,con
 Input reconstruct(const Input &pin,const viewport::RetainedRestart &saved) {
   require(saved.composed() && saved.catalogue.selection==pin.bundle.ref.selection &&
           saved.catalogue.revision==pin.bundle.ref.revision && saved.packed && !saved.packed->wide && saved.dt==1e-6,"mixed V5");
+  auto &nodes=pin.bundle.nodes;
+  auto &space=saved.packed->space;
+  require(space.size()==nodes.size(),"restart space size");
+  for (std::size_t j=0;j<nodes.size();++j)
+    require(space[j].node.parent==nodes[j].parent && space[j].node.role==assembly::ScaleRole(nodes[j].role)
+            && space[j].units==nodes[j].units.value(),"restart node binding");
   auto restart=viewport::prepare_retained_restart(saved,pin.bundle);
   require(restart.frame==field::FrameAnchor{},"study coordinates");
   Input in=pin;
@@ -203,9 +238,15 @@ Input reconstruct(const Input &pin,const viewport::RetainedRestart &saved) {
       use.parts.push_back(row.id);
     }
   }
+  std::map<Id,int> binding;
+  for (auto &row:pin.bundle.structural_occurrences) binding.emplace(row.id,row.node);
+  for (auto &row:*saved.packed->disclosed)
+    require(binding.at(row.id)==int(row.node),"disclosure node");
+  for (auto &row:saved.packed->active)
+    require(binding.at(row.id)==int(row.node),"active node");
   for (auto &p:restart.positions) {
     auto &x=p.position;
-    require(p.units==1. && in.pose.emplace(p.occurrence,XYZ{float(x[0]),float(x[1]),float(x[2])}).second,
+    require(p.units==space.at(binding.at(p.occurrence)).units && in.pose.emplace(p.occurrence,XYZ{float(x[0]),float(x[1]),float(x[2])}).second,
             "restored position");
   }
   std::cout<<"V5 saved_tick="<<saved.tick<<" local_tick=0 rows="<<in.pose.size()<<std::endl;

@@ -4,7 +4,12 @@
 from [#639 at d96457c8](https://github.com/Human-Cognome-Project/human-cognome-project/commit/d96457c803b9e0971ad96f250e4ebcf4b8470981)
 · [Runnable check](check-catalogue.sh) · [Trace](catalogue-trace.txt)
 
-**The first failure is acquisition.** The retained operator can
+**Historical result at #640.** See the [live retained entry](LIVE-CATALOGUE.md)
+for the subsequent implementation. The checker now compares a successful
+two-node merge with a full rewalk. The trace below records the earlier
+single-level refusal.
+
+**The first failure was acquisition.** The retained operator can
 save, restore and refold the complete study. The detached comparison
 [Shape](bindings.h) agrees with that operator on every field, source
 and receiver in 12 frames. The live SNode comparison cannot yet

@@ -1,0 +1,158 @@
+[oracle.log]
+roots=2133 paths=7977 pins=3103 nodes=2
+root_pins=2133 max_paths=8 above_eight=0 potential_definition=3039 ordinal=906 organizer=3827 membership=47
+combine projected=2133 fields=2176
+create tick=0 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=1.71988e-07
+tick tick=1 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=4.12769e-08
+expand tick=1 bodies=2135 singleton=2135 zero=2137 fields=2183/0/0/0 sources=13292/0/0/0 reads=13296/0/0/0 contexts=2 packed_demand=39882
+max_component_error=5.53328e-08
+tick tick=2 bodies=2135 singleton=2135 zero=2135 fields=2183/0/0/0 sources=13292/0/0/0 reads=13296/0/0/0 contexts=2 packed_demand=39882
+max_component_error=3.05685e-08
+expand tick=2 bodies=2136 singleton=2134 zero=2135 fields=2185/0/0/0 sources=13363/0/0/0 reads=13369/0/0/0 contexts=4 packed_demand=40099
+max_component_error=2.68432e-08
+tick tick=3 bodies=2136 singleton=2134 zero=2134 fields=2185/0/0/0 sources=13363/0/0/0 reads=13369/0/0/0 contexts=4 packed_demand=40099
+max_component_error=6.25958e-09
+refold tick=3 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=2.57197e-09
+tick tick=4 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=6.38621e-10
+create tick=0 bodies=2136 singleton=2134 zero=2136 fields=2185/0/0/0 sources=13363/0/0/0 reads=13369/0/0/0 contexts=4 packed_demand=40099
+max_component_error=8.12223e-09
+tick tick=1 bodies=2136 singleton=2134 zero=2134 fields=2185/0/0/0 sources=13363/0/0/0 reads=13369/0/0/0 contexts=4 packed_demand=40099
+max_component_error=5.53092e-09
+refold tick=1 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=8.51495e-10
+tick tick=2 bodies=2133 singleton=2134 zero=2134 fields=2176/0/0/0 sources=6656/0/0/0 reads=6656/0/0/0 contexts=0 packed_demand=19968
+max_component_error=4.23835e-10
+
+[conflict.log]
+V5 saved_tick=3 local_tick=0 rows=2136
+retained CPU workers=1 pins=3103 nodes=2
+restart conflict=1,2 gap=-15.9946099
+restart pairs=2280180 overlaps=2280180 minimum=-15.9999231
+snode comparison: overlapping V5 spans
+
+[writer.log]
+retained CPU workers=1 pins=3103 nodes=2
+claims=2133 blocked=2116 passes=1 gap=1.72303771e-09
+frame tick=0 generation=1 entries=2133 paths=7977 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2608452 max_error=9.42548116e-05
+ready
+ready
+claims=2135 blocked=2 passes=1 gap=0
+frame tick=0 generation=2 entries=2133 paths=7977 bodies=2135 shared=2181 local=2 sources=13292 reads=13296 bytes=2767876 max_error=9.42548116e-05
+ready
+ready
+claims=2136 blocked=1 passes=1 gap=0
+frame tick=0 generation=3 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=9.42548116e-05
+ready
+ready
+claims=2136 blocked=2133 passes=1 gap=1.47696966e-09
+verified raw targets=2136
+frame tick=1 generation=3 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=6.13798698e-05
+ready
+ready
+frame tick=1 generation=3 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=6.13798698e-05
+saved tick=1
+ready
+refused uncovered parcel
+frame tick=1 generation=3 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=6.13798698e-05
+ready
+ready
+
+[warm-only/reader.log]
+V5 saved_tick=1 local_tick=0 rows=2136
+retained CPU workers=1 pins=3103 nodes=2
+restart pairs=2280180 overlaps=0 minimum=1.47696966e-09
+claims=2136 blocked=0 passes=1 gap=1.47696966e-09
+frame tick=0 generation=1 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=6.13798698e-05
+ready
+ready
+claims=2136 blocked=2135 passes=1 gap=5.70616976e-09
+verified raw targets=2136
+frame tick=1 generation=1 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=9.71357028e-05
+ready
+ready
+claims=2133 blocked=0 passes=1 gap=5.70616976e-09
+frame tick=1 generation=2 entries=2133 paths=7977 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2608452 max_error=9.71357028e-05
+ready
+ready
+claims=2136 blocked=0 passes=1 gap=5.70616976e-09
+frame tick=1 generation=3 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=9.71357028e-05
+ready
+ready
+claims=2133 blocked=0 passes=1 gap=5.70616976e-09
+frame tick=1 generation=4 entries=2133 paths=7977 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2608452 max_error=9.71357028e-05
+ready
+claims=2133 blocked=2128 passes=1 gap=3.30192051e-09
+verified raw targets=2133
+frame tick=2 generation=4 entries=2133 paths=7977 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2608452 max_error=7.17082581e-05
+ready
+claims=2132 blocked=0 passes=1 gap=3.30192051e-09
+frame tick=2 generation=5 entries=2132 paths=7977 bodies=2132 shared=2175 local=0 sources=6653 reads=6653 bytes=2608364 max_error=7.17082581e-05
+ready
+claims=2133 blocked=1 passes=1 gap=3.30192051e-09
+frame tick=2 generation=6 entries=2133 paths=7977 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2608452 max_error=7.17082581e-05
+ready
+ready
+
+[owner.log]
+snode comparison: bundle owner
+
+[revision.log]
+snode comparison: publication head differs from requested revision
+
+[two.log]
+V5 saved_tick=1 local_tick=0 rows=2136
+retained CPU workers=2 pins=3103 nodes=2
+restart pairs=2280180 overlaps=0 minimum=1.47696966e-09
+claims=2136 blocked=0 passes=1 gap=1.47696966e-09
+frame tick=0 generation=1 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=6.13798698e-05
+ready
+ready
+claims=2136 blocked=2135 passes=1 gap=5.70616976e-09
+verified raw targets=2136
+frame tick=1 generation=1 entries=2133 paths=7977 bodies=2136 shared=2183 local=2 sources=13363 reads=13369 bytes=2769636 max_error=9.71357028e-05
+ready
+ready
+claims=2132 blocked=0 passes=1 gap=5.70616976e-09
+frame tick=1 generation=2 entries=2132 paths=7977 bodies=2132 shared=2175 local=0 sources=6653 reads=6653 bytes=2608364 max_error=9.71357028e-05
+ready
+frame tick=1 generation=2 entries=2132 paths=7977 bodies=2132 shared=2175 local=0 sources=6653 reads=6653 bytes=2608364 max_error=9.71357028e-05
+refused checkpoint roster
+frame tick=1 generation=2 entries=2132 paths=7977 bodies=2132 shared=2175 local=0 sources=6653 reads=6653 bytes=2608364 max_error=9.71357028e-05
+ready
+claims=2133 blocked=1 passes=1 gap=5.70616976e-09
+frame tick=1 generation=3 entries=2133 paths=7977 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2608452 max_error=9.71357028e-05
+ready
+ready
+
+[driver]
+snode comparison: overlapping V5 spans
+refused uncovered parcel
+Retained full-span CPU study, ledger, V5 and roster checks passed.
+snode comparison: bundle owner
+snode comparison: publication head differs from requested revision
+refused checkpoint roster
+CPU 2 restore, continuation and invalid ticket controls passed.
+
+[sha256 of normalized observations]
+6e9ef55dedd46b1fbaaea3e7637de6eec9dfb1ed196eef9da21359561039a932  folded.rows
+a8db08fcbd53dc8652c82fa355ae32c7aa631aeb7f679273cb709d9f73952a14  partial.rows
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  both.rows
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  writer.rows
+9f1990c299058f15f8d12b6551f339661f1bd7a6ba8131958e1bb9bb6e0c443a  writer.poses
+7819ed6488c6503d6f6b59667419ed8f7e5279ae5849939fe4819e14d85e39c2  writer.claims
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  refused.rows
+9f1990c299058f15f8d12b6551f339661f1bd7a6ba8131958e1bb9bb6e0c443a  refused.poses
+7819ed6488c6503d6f6b59667419ed8f7e5279ae5849939fe4819e14d85e39c2  refused.claims
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  warm-only/restored.rows
+9f1990c299058f15f8d12b6551f339661f1bd7a6ba8131958e1bb9bb6e0c443a  warm-only/restored.poses
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  warm-only/continued.rows
+49608e4eb6cc6c904ca81229c458ecc4e9706cd26b1885aafd1ae581d2c0dbf7  warm-only/continued.poses
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  second.rows
+49608e4eb6cc6c904ca81229c458ecc4e9706cd26b1885aafd1ae581d2c0dbf7  second.poses
+6e9ef55dedd46b1fbaaea3e7637de6eec9dfb1ed196eef9da21359561039a932  warm-only/refolded.rows
+63be3913188871e42471a7fcac04f8bfb9163acd41d455c3e704f799006c75a6  warm-only/reopened.rows
+6e9ef55dedd46b1fbaaea3e7637de6eec9dfb1ed196eef9da21359561039a932  warm-only/returned.rows

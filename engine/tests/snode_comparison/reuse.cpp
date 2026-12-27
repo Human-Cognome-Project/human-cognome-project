@@ -4,6 +4,7 @@
 #ifdef HCP_COST
 #include "bindings.h"
 #include "roster.h"
+#include "inventory.h"
 #include <charconv>
 #include <random>
 #include "picosha2.h"

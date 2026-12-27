@@ -1,5 +1,6 @@
 // Detached comparison against a retained operator capture. No study edits.
 #include "bindings.h"
+#include "inventory.h"
 #include "coherence.h"
 #include "shared_manager.h"
 #include "json.hpp"
@@ -82,24 +83,15 @@ void inventory(const Input &in) {
            <<" organizer="<<organizers.size()<<" membership="<<memberships.size()<<'\n';
   Fragments parts;
   HostWork work;
-  try {
-    combine(in,parts,nullptr,&index,work);
-    throw std::runtime_error("review newly supported fragment path");
-  } catch (const std::runtime_error &e) {
-    require(std::string(e.what())=="single-level comparison" && !work.projected,
-            "unexpected fragment outcome");
-    std::cout<<"combine="<<e.what()<<" projected="<<work.projected<<'\n';
-  }
+  auto shape=combine(in,parts,nullptr,&index,work,true);
+  std::map<std::string,int> ranks;
+  for (auto &f:shape.fields) ranks.emplace(f.key,int(ranks.size()));
+  verify_fragments(shape,ranks);
+  std::cout<<"combine projected="<<work.projected<<" fields="<<shape.fields.size()<<'\n';
 }
 
 using Key=std::string;
-using Contribution=std::tuple<Key,Id,unsigned,Count>;
-using Receipt=std::tuple<Key,Id,bool,bool,Count,Count>;
-struct Ledger {
-  std::multiset<Key> fields;
-  std::multiset<Contribution> sources;
-  std::multiset<Receipt> reads;
-};
+
 template<class T> bool compare_rows(const char *label,const std::multiset<T> &ref,
                                    const std::multiset<T> &candidate) {
   std::vector<T> missing,extra;
@@ -110,11 +102,11 @@ template<class T> bool compare_rows(const char *label,const std::multiset<T> &re
   return missing.empty() && extra.empty() && !duplicates;
 }
 
-void check_frame(const Input &in,const Json &event) {
+void check_frame(const Input &in,const Json &event,const Key &output) {
   // Only pins and exposure enter Shape. The native report is an independent
   // witness. Normalize process-local records to occurrence and field identities.
   Shape shape(in);
-  Ledger actual,ref;
+  Inventory actual,ref;
   std::size_t contexts=0,singletons=0;
   for (auto &f:shape.fields) {
     actual.fields.insert(f.key);
@@ -186,6 +178,7 @@ void check_frame(const Input &in,const Json &event) {
   std::cout<<" contexts="<<contexts<<" packed_demand="
            <<2*actual.sources.size()+contexts+actual.reads.size()<<std::endl;
   require(ok,"relationship difference");
+  if (!output.empty()) ref.save(output);
 
   // Keep native XYZ and mass. Supply the independent pinned source rows
   // to the existing FP32 centre audit only after exact ledger comparison.
@@ -199,7 +192,7 @@ void check_frame(const Input &in,const Json &event) {
 }
 
 // #521 and #522 verification inputs only. No field or body counts supplied.
-void check(Input &in,const char *path,bool restore) {
+void check(Input &in,const char *path,bool restore,const Key &prefix={}) {
   auto &b=in.bundle;
   auto use=std::find_if(b.selections.begin(),b.selections.end(),[](auto &s){return s.entry==465;});
   require(use!=b.selections.end() && use->exposure==warm::Exposure::Aggregate,"expected folded root");
@@ -233,7 +226,7 @@ void check(Input &in,const char *path,bool restore) {
       else second();
     }
     if (command=="refold") *use={465,warm::Exposure::Aggregate,{}};
-    check_frame(in,event);
+    check_frame(in,event,prefix.empty() ? "" : prefix+std::to_string(next));
     ++next;
   }
   require(next==commands.size(),"incomplete capture");
@@ -243,10 +236,10 @@ void check(Input &in,const char *path,bool restore) {
 int main(int argc,char **argv) {
   try {
     using namespace comparison::catalogue;
-    comparison::require(argc==3,"expected composed and resumed JSONL captures");
+    comparison::require(argc==3 || argc==4,"expected composed and resumed JSONL captures [reference prefix]");
     auto in=acquire();
     inventory(in);
-    check(in,argv[1],false);
+    check(in,argv[1],false,argc==4 ? argv[3] : "");
     check(in,argv[2],true);
     return 0;
   } catch(const std::exception &e) {

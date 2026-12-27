@@ -476,6 +476,9 @@ struct Session {
   std::vector<Definition> pins;
   Code install,gather,commit,observe,inspect;
   Count tick{};
+  Session(engine::Runtime &r,Cells &c):r(r),c(c),all(true),traceWords(0) {
+    solveSpan=Placement(r,c).solve(true,0,false,false);
+  }
   Session(engine::Runtime &r,Cells &c,bool all,int trace):r(r),c(c),all(all),traceWords(trace),
     install(frontier ? Frontier(r,c).patch() : EmitCover(r,c).install()),
     gather(frontier ? Frontier(r,c).finish_pending() : EmitCover(r,c).gather()),

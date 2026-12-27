@@ -12,6 +12,7 @@ struct RosterCache {
   void resolve(const PublicRoster &,bool stale);
 };
 PublicRoster declarations(const warm::Bundle &);
+Input retained_catalogue(std::shared_ptr<void> &lease);
 Input restore_roster(const std::string &,RosterCache &);
 std::size_t authorized_walks(const PublicRoster &);
 bool branch_enabled();
