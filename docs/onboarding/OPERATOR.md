@@ -9,6 +9,7 @@
 | Open the retained qualification study | Select `--retained` and open the exact recipe offered by the publishing owner. |
 | Run the retained multilingual population | Follow the [CPU operator handoff](#run-the-multilingual-population-on-cpu) for the full catalogue and its saved studies. |
 | Inspect a shared field during live edits in the experimental SNode study | Use the [#644 CPU comparison and its build instructions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/a01d38d881cdde68cd0e65beec9fd8fe0dadc566/engine/tests/snode_comparison/INSPECT.md#try-it) with the dedicated Warm reference and a private working directory. Enter `pair` at the prompt to find two contributors. The same guide covers restart. |
+| Try two live occurrences of one definition | Follow the [#645 CPU instructions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/d958ce8eec1416c90841a30bde1e6d070ac494e4/engine/tests/snode_comparison/DUPLICATE.md#try-it) with the dedicated Warm reference and private output. Use `duplicate SOURCE HOT` with a fresh ID. Enter each ID as unsigned decimal digits only. [Malformed commands can target a different occurrence](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8155496563). Version 1 can save the roster once the extra occurrence has left. |
 
 From the repository root after building the native viewport target, run:
 
