@@ -74,7 +74,7 @@ Input reopen(const Input &pin,const Domain &d,const std::string &path) {
       std::istringstream parts(mode.substr(6));
       while (parts.peek()!=EOF) {
         int t;
-        require(bool(parts>>t) && t>=0 && t<N,"invalid Hot path");
+        require(bool(parts>>t) && t>=0 && std::size_t(t)<d.path.size(),"invalid Hot path");
         auto &id=d.path.at(t);
         require(id.entry==entry && expected.insert(id).second,"unexpected Hot disclosure");
         use.parts.push_back(id);

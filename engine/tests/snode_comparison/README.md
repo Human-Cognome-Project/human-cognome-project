@@ -2,6 +2,8 @@
 
 [Inspect two contributors live](INSPECT.md) in the experimental CPU study.
 Find a shared field, watch a removal and reopen with the survivor in view.
+[Admit a second occurrence](DUPLICATE.md) of a live pinned object under
+an independent Hot ID and test the version 1 save boundary.
 
 [Run the Phase 4 study](RESUME.md#operator-entry-point) to choose a
 public roster after startup, save it and resume in another process.

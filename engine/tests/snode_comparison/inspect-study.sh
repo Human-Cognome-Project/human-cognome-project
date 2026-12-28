@@ -11,6 +11,7 @@ source "$cpu/engine-env.sh"
 cat >&2 <<'HELP'
 At ready, enter pair or pair 2 to find shared contributors.
 Paste the printed watch and select lines, one per ready prompt.
+Use duplicate SOURCE HOT to admit a second folded copy with a fresh numeric ID.
 Use tick, drop ID, add ID, observe, watch off, checkpoint FILE or quit.
 HELP
 exec "$cpu/snode_cost" 1 exchange retained "$@"

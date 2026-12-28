@@ -11,8 +11,8 @@ int narrow(std::size_t n) {
 int bits(float v) { return int(composition::bits(v)); }
 float real(int v) { float x; std::memcpy(&x,&v,sizeof x); return x; }
 
-// One immutable address domain for this configured ticket, including
-// hidden paths. A drop removes participation, not authority to re-admit.
+// All reference addresses stay fixed. Reserve one additional tree as large
+// as the largest declaration. Its identity and pin are bound only on request.
 struct Domain {
   composition::Keys keys;
   Catalog index;
@@ -22,7 +22,10 @@ struct Domain {
   explicit Domain(const Input &in):index(in,nullptr) {
     auto &b=in.bundle;
     require(!b.selections.empty() && b.structural_occurrences.size()<INT_MAX/PathWords,"path count");
-    N=int(b.structural_occurrences.size());
+    std::size_t extra=0;
+    for (auto &[id,rows]:index.records) extra=std::max(extra,rows.size());
+    N=narrow(b.structural_occurrences.size()+extra);
+    require(N<INT_MAX/PathWords,"path capacity");
     std::map<warm::ObjectKey,int> pins;
     std::map<warm::ObjectKey,const warm::Geometry *> geometry;
     std::map<warm::ObjectKey,const warm::Tool *> tools;
@@ -57,7 +60,30 @@ struct Domain {
       h[Pin]=pins.at(path.definition);
       h[ParentPath]=path.id.path.empty() ? N : cell.at(above(path.id));
     }
-    require(narrow(cell.size())==N,"path inventory");
+    require(cell.size()==b.structural_occurrences.size(),"path inventory");
+    for (int t=narrow(path.size());t<N;++t) header[t*PathWords+ParentPath]=N;
+  }
+
+  // Copy only declaration data from the authorised source into the new
+  // address range. No pose, claim, exposure or local offset is inherited.
+  // index.selection stays the original reference table used by add.
+  void bind(Input &in,Count source,Count fresh) {
+    auto &rows=index.records.at(source);
+    require(!index.records.count(fresh) && path.size()+rows.size()<=std::size_t(N),"Hot path capacity");
+    auto &copy=index.records[fresh];
+    for (auto row:rows) {
+      int from=cell.at(row.id)*PathWords;
+      row.id.entry=fresh;
+      int t=narrow(path.size());
+      require(cell.emplace(row.id,t).second,"duplicate Hot path");
+      path.push_back(row.id);
+      auto dest=header.data()+t*PathWords;
+      std::copy_n(header.data()+from,PathWords,dest);
+      dest[ParentPath]=row.id.path.empty() ? N : cell.at(above(row.id));
+      copy.push_back(row);
+      in.bundle.structural_occurrences.push_back(row);
+    }
+    in.bundle.selections.push_back({fresh,warm::Exposure::Aggregate,{}});
   }
 };
 
@@ -129,7 +155,7 @@ struct Layout {
       require(total>0,"missing response");
       book[h+Divisor]=int(total);
     }
-    narrow(book.size()+9*d.cell.size()+8*count);
+    narrow(book.size()+9*std::size_t(N)+8*count);
   }
   float radius(int t) const {return real(book.at(t*PathWords+Radius));}
 };
@@ -274,7 +300,7 @@ struct Native {
   Native(engine::Runtime &r,const Domain &d) {
     tree.program=&r.program();
     auto root=std::make_unique<SNode>(0,SNodeType::root);
-    cells=std::make_unique<Cells>(*root,narrow(d.index.records.size()),narrow(d.keys.size()));
+    cells=std::make_unique<Cells>(*root,narrow(d.index.records.size()+1),narrow(d.keys.size()));
     tree.node=tree.program->add_snode_tree(std::move(root),false);
     r.synchronize();
     session=std::make_unique<Session>(r,*cells);
@@ -285,13 +311,14 @@ struct Native {
   }
 };
 struct Resident {
+  std::shared_ptr<const Domain> binding;
   Layout layout;
   Native &native;
   Ndarray ledger;
   int generation;
   Count tick;
-  Resident(Native &owner,const Domain &d,Input proposed,Resident *old,std::mt19937 &rng):
-      layout(d,std::move(proposed),old ? &old->layout : nullptr,old ? old->generation+1 : 1),
+  Resident(Native &owner,std::shared_ptr<const Domain> domain,Input proposed,Resident *old,std::mt19937 &rng):
+      binding(std::move(domain)),layout(*binding,std::move(proposed),old ? &old->layout : nullptr,old ? old->generation+1 : 1),
       native(owner),ledger(owner.tree.program,PrimitiveType::i32,std::vector<int>{narrow(layout.book.size())}),
       generation(old ? old->generation+1 : 1),tick(old ? old->tick : 0) {
     auto &l=layout;
@@ -315,9 +342,9 @@ struct Resident {
       require(!overlaps,"overlapping V5 spans");
     }
     engine::upload(ledger,l.book.data(),l.book.size()*sizeof(int));
-    std::vector<int> packet;
+    std::vector<int> packet(6*N);
     std::uniform_real_distribution<float> unit(-.5f,.5f);
-    for (auto &[id,t]:d.cell) {
+    for (auto &[id,t]:binding->cell) {
       auto h=t*PathWords;
       XYZ seed{},direction{};
       if (l.book[h+Mode]==2) {
@@ -327,8 +354,10 @@ struct Resident {
           direction[rng()%3]=rng()%2 ? 1.f : -1.f;
         }
       }
-      for (auto x:seed) packet.push_back(bits(x));
-      for (auto x:direction) packet.push_back(bits(x));
+      for (int d=0;d<3;++d) {
+        packet[6*t+d]=bits(seed[d]);
+        packet[6*t+3+d]=bits(direction[d]);
+      }
     }
     auto ctx=native.install.make_context();
     ctx.set_arg_ndarray({0},ledger);
@@ -478,6 +507,7 @@ struct Resident {
     for (auto &id:l.active) {
       int t=l.domain.cell.at(id),h=t*PathWords;
       order<<"B "<<hot::binding(l.domain,t)<<' '<<data[h+Mass]<<' '<<data[h+Divisor]<<'\n';
+      detail<<"A "<<name(id)<<' '<<t<<' '<<data[h+Radius]<<'\n';
       claims<<name(id)<<' '<<data[h+Claim]<<'\n';
       if (native.tickTrace) {
         auto &trace=native.session->placement;
@@ -535,7 +565,7 @@ struct Resident {
       error=std::max(error,std::abs(delta));
     });
     std::cout<<"frame tick="<<tick<<" generation="<<generation<<" entries="<<l.shape.entries.size()
-             <<" paths="<<N<<" bodies="<<state.bodies.size()<<" shared="<<l.shared
+             <<" paths="<<l.domain.path.size()<<" capacity="<<N<<" bodies="<<state.bodies.size()<<" shared="<<l.shared
              <<" local="<<state.fields.size()-l.shared<<" sources="<<l.sources<<" reads="<<l.responses
              <<" bytes="<<native.tree.node->root()->cell_size_bytes+l.book.size()*sizeof(int)<<" max_error="<<error<<std::endl;
     return state;
@@ -556,8 +586,9 @@ int drive(int argc,char **argv) {
   std::cout<<std::setprecision(9);
   std::shared_ptr<void> lease;
   auto pin=retained_catalogue(lease);
-  Domain domain(pin);
-  auto initial=witness ? hot::reopen(pin,domain,argv[5]) :
+  auto domain=std::make_shared<const Domain>(pin);
+  std::set<Count> issued;
+  auto initial=witness ? hot::reopen(pin,*domain,argv[5]) :
                ordinary ? receive_composed(pin,argv[5]) :
                argc==5 ? reopen_study(pin,argv[4]) : pin;
   engine::InstanceSettings settings;
@@ -568,12 +599,12 @@ int drive(int argc,char **argv) {
   std::cout<<"retained CPU workers="<<workers<<" pins="<<pin.bundle.tools.size()
            <<" nodes="<<pin.bundle.nodes.size()<<std::endl;
   std::mt19937 random(137);
-  Native owner(runtime,domain);
+  Native owner(runtime,*domain);
   auto live=std::make_unique<Resident>(owner,domain,std::move(initial),nullptr,random);
   inspect::Watch watch;
   if (auto initialWatch=std::getenv("HCP_RETAINED_WATCH")) {
     std::istringstream args(initialWatch);
-    require(watch.set(domain,args),"expected a shared field and two reference entries");
+    require(watch.set(*domain,args),"expected a shared field and two reference entries");
   }
   watch.show(*live,live->commit_edit());
   auto audit=[&](const std::string &prefix){
@@ -590,7 +621,7 @@ int drive(int argc,char **argv) {
     if (op=="quit") break;
     if (op=="pair") { inspect::suggest(live->layout,stream); continue; }
     if (op=="watch") {
-      if (!watch.set(domain,stream)) std::cout<<"expected watch FIELD LEFT RIGHT or watch off\n";
+      if (!watch.set(*live->binding,stream)) std::cout<<"expected watch FIELD LEFT RIGHT or watch off\n";
       else if (!watch.key.empty()) watch.show(*live,live->observe());
       continue;
     }
@@ -601,6 +632,10 @@ int drive(int argc,char **argv) {
       continue;
     }
     if (op=="hot" || op=="probe-v5") {
+      if (live->binding!=domain) {
+        std::cout<<"refused diagnostic requires reference entries\n";
+        continue;
+      }
       require(bool(stream>>arg) && !std::filesystem::exists(arg),"expected new diagnostic file");
       auto state=live->observe();
       if (op=="hot") hot::capture(arg,live->layout,state);
@@ -619,6 +654,7 @@ int drive(int argc,char **argv) {
     }
     std::unique_ptr<Resident> candidate;
     auto next=random;
+    Count fresh=0;
     try {
       if (op=="checkpoint" || op=="checkpoint-v5") {
         require(bool(stream>>arg) && !std::filesystem::exists(arg),"expected new checkpoint path");
@@ -628,18 +664,38 @@ int drive(int argc,char **argv) {
         continue;
       }
       Input proposed=live->layout.input;
+      auto binding=live->binding;
       auto &uses=proposed.bundle.selections;
       Count entry;
-      require(bool(stream>>entry) && domain.index.selection.count(entry),"unknown entry");
+      require(bool(stream>>entry) && binding->index.records.count(entry),"unknown entry");
       auto it=std::find_if(uses.begin(),uses.end(),[&](auto &s){return s.entry==entry;});
-      if (op=="drop") {
+      if (op=="duplicate") {
+        std::string extra;
+        require(bool(stream>>arg) && !(stream>>extra),"expected duplicate SOURCE HOT");
+        auto end=arg.data()+arg.size();
+        auto id=std::from_chars(arg.data(),end,fresh);
+        require(id.ec==std::errc{} && id.ptr==end && fresh &&
+                !domain->index.records.count(fresh) && !issued.count(fresh),"expected fresh Hot ID");
+        require(it!=uses.end() && domain->index.selection.count(entry),"expected live reference source");
+        require(binding==domain,"additional tree occupied");
+        auto extended=std::make_shared<Domain>(*domain);
+        extended->bind(proposed,entry,fresh);
+        binding=std::move(extended);
+      } else if (op=="drop") {
         require(it!=uses.end(),"absent entry");
         uses.erase(it);
+        if (!domain->index.records.count(entry)) {
+          auto &rows=proposed.bundle.structural_occurrences;
+          rows.erase(std::remove_if(rows.begin(),rows.end(),[&](auto &row){
+            return row.id.entry==entry;
+          }),rows.end());
+          binding=domain;
+        }
       } else if (op=="add") {
         require(it==uses.end(),"already present");
-        uses.push_back(pin.bundle.selections.at(domain.index.selection.at(entry)));
+        uses.push_back(pin.bundle.selections.at(domain->index.selection.at(entry)));
       } else {
-        require(op=="select" && it!=uses.end(),"expected select, drop or add");
+        require(op=="select" && it!=uses.end(),"expected select, duplicate, drop or add");
         it->parts.clear();
         while (stream>>arg) {
           Id id{entry,{}};
@@ -658,13 +714,13 @@ int drive(int argc,char **argv) {
               require(offset<arg.size(),"missing ordinal");
             }
           }
-          require(domain.cell.count(id) && std::find(it->parts.begin(),it->parts.end(),id)==it->parts.end(),
+          require(binding->cell.count(id) && std::find(it->parts.begin(),it->parts.end(),id)==it->parts.end(),
                   "unavailable or duplicate path");
           it->parts.push_back(id);
         }
         it->exposure=it->parts.empty() ? warm::Exposure::Aggregate : warm::Exposure::Parts;
       }
-      candidate=std::make_unique<Resident>(owner,domain,std::move(proposed),live.get(),next);
+      candidate=std::make_unique<Resident>(owner,binding,std::move(proposed),live.get(),next);
     } catch (const std::exception &e) {
       std::cout<<"refused "<<e.what()<<std::endl;
       live->observe();
@@ -672,6 +728,7 @@ int drive(int argc,char **argv) {
     }
     watch.show(*candidate,candidate->commit_edit());
     live.swap(candidate);
+    if (fresh) issued.insert(fresh);
     random=next;
   }
   return 0;

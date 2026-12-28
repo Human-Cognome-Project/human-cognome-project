@@ -54,7 +54,7 @@ struct Watch {
       return true;
     }
     if (!(args>>left>>right) || (args>>extra) || left==right ||
-        !domain.index.selection.count(left) || !domain.index.selection.count(right)) return false;
+        !domain.index.records.count(left) || !domain.index.records.count(right)) return false;
     for (auto &item:domain.keys) if (label(item.first)==field) {
       key=item.first;
       a=left;
@@ -78,6 +78,10 @@ struct Watch {
       std::cout<<'\n';
     }
     for (auto entry:{a,b}) {
+      if (!d.index.records.count(entry)) {
+        std::cout<<"object "<<entry<<" absent\n";
+        continue;
+      }
       auto t=d.cell.at({entry,{}});
       auto &tool=d.index.tools->at(d.header.at(t*PathWords+Pin));
       auto part=l.parts.find(entry);
