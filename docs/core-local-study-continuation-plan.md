@@ -4,15 +4,18 @@
 
 ### Phase 4 of SNode realignment
 
-**[Current assignment on #476 · Protect Hot identity when the original leaves](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8155496563).** Continue Phase 4 from [#645 at `d958ce8e`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/d958ce8eec1416c90841a30bde1e6d070ac494e4) on `codex/snode-hot-occurrence` while open.
+**[Current coding-agent assignment · Protect Hot identity when the original leaves](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8155496563).** Continue Phase 4 from [#645](https://github.com/Human-Cognome-Project/human-cognome-project/pull/645) at [`d958ce8e`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/d958ce8eec1416c90841a30bde1e6d070ac494e4) on `codex/snode-hot-occurrence`. [Review order and earlier branches](history/pr-review-2026-12-29.md)
 
 **Warm is reference only. Hot owns all live study data.** Object composition determines the potential fields. Resolve every exposed field, including local fields and folded contributions. Inspection filters the display. Analyst suppression stays separate. A one-tick difference is immaterial when relationships and full-span clearance remain coherent.
 
-In the [#645 comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/d958ce8eec1416c90841a30bde1e6d070ac494e4/engine/tests/snode_comparison/DUPLICATE.md#try-it), a negative ID can select the maximum unsigned ID and a numeric prefix can remove another entry. [Protect both occurrences](snode-realignment-plan.md#protect-hot-identity-when-the-original-leaves) by checking each complete ID and command before changing state. With both live, show that invalid commands leave the watch, the full audit and the last good save intact. Then remove the original by its exact ID. Keep its source entry available from the pinned reference, expand the copy and tick. Verify the copy’s binding, shares, roles, claims and full spans while the original is absent.
+[Run the identity and survivor checks](snode-realignment-plan.md#protect-hot-identity-when-the-original-leaves). Check complete unsigned IDs and command arguments before an edit. With the maximum 64-bit ID live, `drop -1` must leave both occurrences intact. Reject numeric prefixes and extra arguments too. Then remove the original by its exact ID, expand the copy and advance the [multilingual CPU study](https://github.com/Human-Cognome-Project/human-cognome-project/blob/d958ce8eec1416c90841a30bde1e6d070ac494e4/engine/tests/snode_comparison/DUPLICATE.md#try-it). Verify the copy’s pinned source, field shares, receiving roles, claims and full spans. Confirm that version 1 still refuses a save containing the copy without changing the live state or last good save.
 
-Verify safe refusal of a version 1 save with the new ID still present. The [proposed restart binding](snode-realignment-plan.md#add-a-second-live-occurrence-of-a-pinned-object) is pending review. Keep [minor issues](snode-realignment-plan.md#minor-issues-for-later) deferred. **Return on #476** with the tested commit, runnable commands and before/after evidence, or the smallest failing case and the state that survived. Stop before changing the checkpoint format. Keep this inside the native comparison. Leave production, shared APIs, Warm and legacy V5 unchanged. **No merge, machinery retirement or Phase 5.**
+**Return on #476** with the tested commit, runnable commands, before and after audits or the smallest failing case. Stop before changing the checkpoint format. Keep the comparison isolated from production, shared APIs, Warm and legacy V5. **No merge, machinery retirement or Phase 5.**
 
 **Review handoff.** Whenever a review leaves work open, record the next coding-agent task on the owning issue and update this section, the owning plan and [current state](onboarding/CURRENT-STATE.md#current-state) in the same review. Give the starting revision, the result to verify and the point to return for review. If a decision is pending, prepare the comparison that will inform it and leave the decision open.
+
+<details>
+<summary>Earlier assignments and comparison results</summary>
 
 ## Earlier assignments
 
@@ -265,6 +268,11 @@ The A/B/í catalogue completed an immediate three-root round trip at mass 8. Aft
 **Intended operator workload.** Patrick intends to load at least one live occurrence of every letter object for every language represented in the retained catalogue, together in one running field. The small studies make individual contributions easy to verify. Use the same object admission and tick path for the catalogue, with the selected definitions and occurrences determining the workload. When that study runs, record the catalogue revision, languages covered and live occurrence count so its scale can be checked against the input.
 
 A letter is an ordinary composed object. #438 integrated data-derived endpoint and branch coverage with selective polling, including the changed `abá` witness and the refusal case. #446 integrated the ordered binary64 publication check. Keep the fixed Unicode operator replay as a CPU regression. The same-input GPU trial is separate, and Patrick will examine patterns over ticks before selecting PoC criteria. [Admission evidence](../engine/docs/REPEATED-ENDPOINT-ROLLUP.md#data-driven-admission-correction) · [Numerical review](https://github.com/Human-Cognome-Project/human-cognome-project/pull/446#issuecomment-7176160407) · [GPU trial](https://github.com/Human-Cognome-Project/human-cognome-project/issues/70#issuecomment-7172012834)
+
+</details>
+
+<details>
+<summary>Earlier dated handoffs and validation history</summary>
 
 ## Dated handoffs
 
@@ -2770,3 +2778,5 @@ acceptance gates. Local mirror and orchestration checks pass; hosted qualificati
 remains required. See [evidence and limits](../engine/docs/HOSTED-CI.md#ubuntu-archive-resolution-repair-2026-11-11-awaiting-review).
 Definition/occurrence identity text remains queued after this independent repair;
 no allocation implementation is changed by the infrastructure contribution.
+
+</details>
