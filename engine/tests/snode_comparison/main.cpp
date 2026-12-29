@@ -248,12 +248,23 @@ Trace run(const std::string &label,const Input &input,int threads,const std::vec
 
 int main(int argc,char **argv) try {
   using namespace comparison;
+#ifdef HCP_COST
+  if (argc>3 && std::string(argv[2])=="traversal") return cost::traversal(argc,argv);
+  if (argc>3) return cost::run(argc,argv);
+#endif
   require(argc==2 || argc==3,"supply CPU workers and optional case");
   auto threads=std::stoi(argv[1]);
   std::cout << std::setprecision(9);
   require(threads==1 || threads==2,"expected one or two workers");
   if (argc==3) {
 #ifndef HCP_CONTACT_REFERENCE
+#ifdef HCP_COST
+    cost::cuda=std::string(argv[2])=="reuse-cuda";
+#endif
+    if (cost::cuda || std::string(argv[2])=="reuse" || std::string(argv[2])=="reuse-ir") {
+      reuse(threads,std::string(argv[2])=="reuse-ir");
+      return 0;
+    }
     if (std::string(argv[2])=="live") live(threads);
     else
 #endif

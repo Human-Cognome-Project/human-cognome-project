@@ -49,12 +49,12 @@ Trace reference(const Input &input, const Schedule &schedule,const Study *study)
   auto source = std::make_shared<const assembly::ActiveAssembly>(
       assembly::ActiveAssembly::assemble(input.bundle,owner,false));
 #ifdef HCP_CONTACT_REFERENCE
-  auto request = viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
+  auto request = viewport::retained_population_submission(source,cost::direct ? field::HostPath::CpuDirect : field::HostPath::BulkCopy,0,{},
       field::PreparedMotion::ComposedNeighbourTargets,field::NumericalProfile::retained(),
       {},nullptr,true,input.spans);
 #else
   require(input.spans.empty(),"contact case requires #584 reference");
-  auto request = viewport::retained_population_submission(source,field::HostPath::BulkCopy,0,{},
+  auto request = viewport::retained_population_submission(source,cost::direct ? field::HostPath::CpuDirect : field::HostPath::BulkCopy,0,{},
       field::PreparedMotion::DirectTarget,field::NumericalProfile::retained(),{},nullptr,true);
 #endif
   auto &bindings = request.bindings;
@@ -67,8 +67,11 @@ Trace reference(const Input &input, const Schedule &schedule,const Study *study)
   engine::InstanceSettings settings;
   settings.read_environment = false;
   settings.cpu_threads = schedule.threads;
+  cost::mark("projection");
+  settings.cuda=cost::cuda;
   engine::Runtime runtime(settings);
-  require(!runtime.on_cuda() && runtime.cpu_threads()==schedule.threads,"reference CPU");
+  require(runtime.on_cuda()==cost::cuda && runtime.cpu_threads()==schedule.threads,"reference backend");
+  cost::mark("runtime");
   // The main-branch session API has no tick mode switch. Use its prepared
   // owner directly with the same declared spaces and owned XYZ.
   engine::SNodeTreeOwner layout;
@@ -84,6 +87,7 @@ Trace reference(const Input &input, const Schedule &schedule,const Study *study)
   for (auto *space:spaces)
     if (space->ch.empty()) space->insert_children(SNodeType::place).dt = PrimitiveType::i32;
   layout.node = layout.program->add_snode_tree(std::move(root),false);
+  cost::mark("layout");
   auto &cap = request.capacity;
   field::Harness h(runtime,field::PreparedCapacity(cap.limits(),cap.profile(),cap.hierarchy_mode(),cap.motion(),true),request.path);
   h.set_tick_mode(schedule.all ? field::TickMode::AllLoaded : field::TickMode::Selective);
@@ -95,11 +99,13 @@ Trace reference(const Input &input, const Schedule &schedule,const Study *study)
   auto opened = run.bootstrap(owner,handle,request.placement_work,request.placement_cells,
                               request.hierarchy_work,study && study->fresh ? nullptr : &restart);
   require(opened.status==field::UpdateStatus::Ok,"bootstrap "+std::to_string(int(opened.status)));
+  cost::mark("initialize");
   auto reader = Access::reader(runtime,h);
   Ndarray mask(&runtime.program(),PrimitiveType::i32,{h.particle_capacity()});
   std::map<Id,engine::RecordHandle> claims;
   std::map<std::string,engine::RecordHandle> field_claims;
   auto capture = [&](std::size_t step,bool edit=false) {
+    cost::allocations(true,"observation");
     auto state = viewport::observe(run,owner,handle,{},viewport::ResponseRequest{1000000});
     auto &trace = state.response_trace;
     require(trace.at("status")=="ok" && state.tick==step,"reference observation");
@@ -185,6 +191,8 @@ Trace reference(const Input &input, const Schedule &schedule,const Study *study)
 #endif
     claims.swap(current);
     field_claims.swap(active);
+    cost::allocations(false,"observation");
+    cost::mark("observe");
     if (study) {
       out.generation=run.generation();
       out.tick=step;
@@ -193,9 +201,12 @@ Trace reference(const Input &input, const Schedule &schedule,const Study *study)
         std::cout<<" "<<name(id)<<"@"<<claims.at(id).record<<"="<<b.xyz[0]<<","<<b.xyz[1]<<","<<b.xyz[2];
       std::cout<<std::endl;
     }
+    cost::mark("log");
     return out;
   };
   Trace result{capture(0)};
+  cost::mark("trace");
+  cost::sample(runtime,"start");
   if (study) {
     using Status=field::UpdateStatus;
     std::size_t tick=0;
@@ -204,20 +215,24 @@ Trace reference(const Input &input, const Schedule &schedule,const Study *study)
       const auto generation=run.generation();
       for (auto &[id,x]:action.inject)
         field::testing::PreparedFixtureAccess::inject_position_value(h,claims.at(id).record,x);
+      cost::mark("control");
       if (action.tick) {
         field::Parameters64 params{};
         params.dt=1e-6;
         auto result=run.tick(owner,handle,params);
         require(result.status==field::TickStatus::Ok && result.completed_ticks==++tick,"live tick");
       } else {
-        auto result=run.exchange_composed(owner,handle,{7,generation,action.paths}).publication;
+        auto result=run.exchange_composed(owner,handle,{action.entry ? action.entry : input.bundle.selections.front().entry,generation,action.paths}).publication;
         auto expected=action.expected==Outcome::Applied ? Status::Ok :
                       action.expected==Outcome::Unchanged ? Status::NoChange :
                       action.expected==Outcome::Incomplete ? Status::InvalidInput : Status::InvalidNumerics;
         require(result.status==expected && run.generation()==generation+(expected==Status::Ok),
                 action.label+" prepared edit status "+std::to_string(int(result.status)));
       }
+      cost::mark(action.tick ? "tick" : "edit");
       result.push_back(capture(tick,!action.tick));
+      cost::mark("trace");
+      if (!action.tick) cost::sample(runtime,action.label.c_str());
       if (action.expected!=Outcome::Applied) check_preserved(result.at(result.size()-2),result.back());
     }
   }
@@ -235,6 +250,7 @@ Trace reference(const Input &input, const Schedule &schedule,const Study *study)
     require(tick.status==field::TickStatus::Ok && tick.completed_ticks==step,"reference tick");
     result.push_back(capture(step));
   }
+  cost::sample(runtime,"end");
   return result;
 }
 }  // namespace comparison

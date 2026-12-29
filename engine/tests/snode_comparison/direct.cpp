@@ -43,19 +43,45 @@ struct Layout {
   std::map<std::size_t,Packet> local;
   Packet shared;
   std::vector<Saved> saved;
+  std::vector<bool> indexed;
   std::map<std::string,int> slots;
-  Layout(SNode &r,const Shape &s,int capacity=0) :
+  Layout(SNode &r,const Shape &s,int capacity=0,std::set<std::size_t> local_depths={}) :
       uses(r.pointer(Axis(0),s.entries.size())),work(uses.bitmasked(Axis(1),1)),
       entry(leaf(uses,PrimitiveType::u64)),visited(leaf(uses,PrimitiveType::i32)),
       shared(r.dense(Axis(0),capacity ? capacity : s.fields.size())) {
     leaf(work,PrimitiveType::i32);
+    auto widths=s.widths;
+    if (capacity) for (auto &row:s.input.bundle.structural_occurrences) {
+      const auto &path=row.id.path;
+      if (widths.size()<path.size()) widths.resize(path.size());
+      for (std::size_t i=0;i<path.size();++i) {
+        require(path[i]<INT_MAX,"ordinal exceeds native width");
+        widths[i]=std::max(widths[i],int(path[i])+1);
+      }
+    }
+    for (auto &f:s.fields) if (f.organizer) local_depths.insert(f.organizer->path.size());
+    // A unary edge has ordinal zero. Keep its own leaves, packet and
+    // declared depth, but it needs no additional physical coordinate.
+    int axis=0;
     SNode *node=&uses;
-    for (std::size_t depth=0;depth<=s.widths.size();++depth) {
-      if (depth) node=&node->dense(Axis(depth),s.widths[depth-1]);
+    for (std::size_t depth=0;depth<=widths.size();++depth) {
+      if (depth) {
+        indexed.push_back(!cost::packed || widths[depth-1]!=1);
+        if (indexed.back()) {
+          require(++axis<taichi_max_num_indices,"path exceeds native axes");
+          node=&node->dense(Axis(axis),widths[depth-1]);
+        }
+      }
       cells.emplace_back(*node);
       if (capacity) saved.emplace_back(*node);
-      for (const auto &f:s.fields) if (f.organizer && f.organizer->path.size()==depth)
-        local.try_emplace(depth,*node);
+      if (local_depths.count(depth)) local.try_emplace(depth,*node);
+    }
+    if (capacity) {
+      std::cout<<"layout initial=";
+      for (int w:s.widths) std::cout<<w<<",";
+      std::cout<<" reserved=";
+      for (int w:widths) std::cout<<w<<",";
+      std::cout<<" child_axes="<<axis<<" local_depths="<<local.size()<<" shared_slots="<<capacity<<'\n';
     }
   }
   Cell &cell(const Id &id) { return cells.at(id.path.size()); }
@@ -68,7 +94,8 @@ struct Emit : IRBuilder {
   Emit(const Shape &s,Layout &l) : s(s),l(l) {}
   Index path(const Id &id) {
     Index ix{get_int32(s.lane(id))};
-    for (auto k:id.path) ix.push_back(get_int32(k));
+    for (std::size_t j=0;j<id.path.size();++j)
+      if (l.indexed.at(j)) ix.push_back(get_int32(id.path[j]));
     return ix;
   }
   Stmt *read(SNode *v,const Index &ix) { return create_global_load(create_global_ptr(v,ix)); }
@@ -228,7 +255,7 @@ struct Emit : IRBuilder {
           const auto part=child(id,edge);
           if (!s.branches.count(part)) continue;
           Index next=ix;
-          next.push_back(get_int32(edge.ordinal));
+          if (l.indexed.at(id.path.size())) next.push_back(get_int32(edge.ordinal));
           visit(visit,part,next,shift);
         }
       };
@@ -496,11 +523,11 @@ struct Runner {
   Kernel observe,motion,reduce,publish;
   int width;
   std::unique_ptr<Ndarray> output;
-  Ndarray status;
+  std::unique_ptr<Ndarray> status;
   bool compiled{};
 
   Runner(engine::Runtime &r,const Shape &s,Layout &l)
-      :r(r),s(s),l(l),status(&r.program(),PrimitiveType::i32,{1}) {
+      :r(r),s(s),l(l) {
     Emit read(s,l);
     width=read.observe();
     std::size_t sources=0,readings=0,contexts=0;
@@ -515,16 +542,21 @@ struct Runner {
              <<" readings="<<readings<<" contexts="<<contexts
              <<" readback_bytes="<<width*sizeof(float)<<'\n';
     observe=compile(r,read,"direct_observe",{Param::array(PrimitiveType::f32)});
-    output=std::make_unique<Ndarray>(&r.program(),PrimitiveType::f32,std::vector<int>{width});
+    if (!cost::direct) {
+      output=std::make_unique<Ndarray>(&r.program(),PrimitiveType::f32,std::vector<int>{width});
+      status=std::make_unique<Ndarray>(&r.program(),PrimitiveType::i32,std::vector<int>{1});
+    }
   }
 
   State capture(std::size_t step) {
     auto ctx=observe.make_context();
-    ctx.set_arg_ndarray({0},*output);
+    std::vector<float> data(width);
+    if (cost::direct)
+      ctx.set_arg_external_array_with_shape({0},reinterpret_cast<uintptr_t>(data.data()),width*sizeof(float),{width});
+    else ctx.set_arg_ndarray({0},*output);
     observe.launch(ctx);
     r.synchronize();
-    std::vector<float> data(width);
-    engine::readback(*output,data.data(),sizeof(float)*data.size());
+    if (!cost::direct) engine::readback(*output,data.data(),sizeof(float)*data.size());
     return decode(s,data,step);
   }
 
@@ -552,13 +584,15 @@ struct Runner {
     ctx.set_arg_int({1},step);
     motion.launch(ctx);
     auto field = reduce.make_context();
-    field.set_arg_ndarray({0},status);
+    int valid=0;
+    if (cost::direct)
+      field.set_arg_external_array_with_shape({0},reinterpret_cast<uintptr_t>(&valid),sizeof(valid),{1});
+    else field.set_arg_ndarray({0},*status);
     field.set_arg_int({1},step);
     field.set_arg_int({2},all);
     reduce.launch(field);
     r.synchronize();
-    int valid=0;
-    engine::readback(status,&valid,sizeof(valid));
+    if (!cost::direct) engine::readback(*status,&valid,sizeof(valid));
     return valid==1;
   }
 

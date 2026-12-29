@@ -1,6 +1,7 @@
 #pragma once
 
 #include "warm/values.h"
+#include "cost.h"
 #include <array>
 #include <map>
 #include <stdexcept>
@@ -93,6 +94,7 @@ struct Action {
   std::map<Id,float> inject{};
   bool tick{};
   Roster roster{};
+  Count entry{}; // zero selects the fixture's first entry
 };
 struct Study {
   Input input;
@@ -104,6 +106,7 @@ Input fixture(bool,bool);
 Input role_input();
 void compare(const Trace &,const Trace &,std::size_t,bool);
 void live(int);
+void reuse(int,bool);
 Trace direct_live(const Study &,int,bool,bool);
 void phase_two(const std::string &,int);
 Trace reference(const Input &, const Schedule &,const Study *study=nullptr);

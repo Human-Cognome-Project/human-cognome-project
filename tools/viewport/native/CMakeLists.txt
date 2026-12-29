@@ -191,6 +191,7 @@ set_tests_properties(semantic_repeated_rollup_no_unroll PROPERTIES
 
 # Bounded Warm v3 native tree comparison, independent of the production route.
 add_executable(snode_comparison
+  ../../../engine/tests/snode_comparison/reuse.cpp
   ../../../engine/tests/snode_comparison/cases.cpp
   ../../../engine/tests/snode_comparison/live.cpp
   ../../../engine/tests/snode_comparison/main.cpp
@@ -203,7 +204,7 @@ foreach(workers 1 2)
   add_test(NAME snode_comparison_${workers} COMMAND snode_comparison ${workers})
   set_tests_properties(snode_comparison_${workers} PROPERTIES
     ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 900)
-  foreach(scenario fields omitted large pairs context roles live)
+  foreach(scenario fields omitted large pairs context roles live reuse)
     add_test(NAME snode_${scenario}_${workers} COMMAND snode_comparison ${workers} ${scenario})
     set_tests_properties(snode_${scenario}_${workers} PROPERTIES
       ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 900)
