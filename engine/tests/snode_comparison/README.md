@@ -1,5 +1,8 @@
 # Direct Warm v3 comparison
 
+[Choose multiple live copies](SELECTION.md) from a supplied catalogue.
+Compare two mechanical inputs with just one membership changed.
+
 [Inspect two contributors live](INSPECT.md) in the experimental CPU study.
 Find a shared field, watch a removal and reopen with the survivor in view.
 [Admit a second occurrence](DUPLICATE.md) of a live pinned object under

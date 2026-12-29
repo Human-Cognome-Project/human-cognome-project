@@ -11,8 +11,50 @@ int narrow(std::size_t n) {
 int bits(float v) { return int(composition::bits(v)); }
 float real(int v) { float x; std::memcpy(&x,&v,sizeof x); return x; }
 
-// All reference addresses stay fixed. Reserve one additional tree as large
-// as the largest declaration. Its identity and pin are bound only on request.
+// Read a whole decimal token. Formatted unsigned extraction accepts a
+// leading sign and can leave a suffix to be parsed as another argument.
+bool read_entry(std::istringstream &args,Count &entry) {
+  std::string token;
+  if (!(args>>token)) return false;
+  auto end=token.data()+token.size();
+  auto parsed=std::from_chars(token.data(),end,entry);
+  return parsed.ec==std::errc{} && parsed.ptr==end;
+}
+
+bool end_of_command(std::istringstream &args) {
+  args>>std::ws;
+  return args.eof();
+}
+
+// Reserve physical paths, never IDs or field lists. A source may occur
+// repeatedly in the request. An unconfigured study retains the previous
+// largest-tree allowance for the original operator scripts.
+std::size_t reserve_paths(const Catalog &index) {
+  std::size_t extra=0;
+  auto option=std::getenv("HCP_RETAINED_RESERVE");
+  if (!option) {
+    for (auto &[id,rows]:index.records) extra=std::max(extra,rows.size());
+    return extra;
+  }
+  std::string request=option;
+  if (request=="prompt") {
+    std::cout<<"loaded "<<index.records.size()<<" entries. Enter source IDs to size spare paths, one per requested copy:"<<std::endl;
+    require(bool(std::getline(std::cin,request)),"missing path reservation");
+  }
+  std::istringstream args(request);
+  while (!end_of_command(args)) {
+    Count source;
+    require(read_entry(args,source) && index.selection.count(source),"expected reference IDs for reservation");
+    auto count=index.records.at(source).size();
+    require(count<=INT_MAX/PathWords-extra,"path reservation overflow");
+    extra+=count;
+  }
+  return extra;
+}
+
+// Keep stable addresses for surviving paths, even across holes left
+// by a smaller or larger declaration. Lowest free slots preserve the
+// parent-before-child traversal order within each new occurrence.
 struct Domain {
   composition::Keys keys;
   Catalog index;
@@ -21,11 +63,16 @@ struct Domain {
   std::map<Id,int> cell;
   std::vector<int> header;
   std::vector<Id> path;
+  std::set<int> available;
+  int entryCapacity{};
   explicit Domain(const Input &in):index(in,nullptr) {
     auto &b=in.bundle;
     require(!b.selections.empty() && b.structural_occurrences.size()<INT_MAX/PathWords,"path count");
-    std::size_t extra=0;
-    for (auto &[id,rows]:index.records) extra=std::max(extra,rows.size());
+    auto extra=reserve_paths(index);
+    std::size_t smallest=b.structural_occurrences.size();
+    for (auto &[id,rows]:index.records) smallest=std::min(smallest,rows.size());
+    require(smallest>0,"missing reference paths");
+    entryCapacity=narrow(index.records.size()+extra/smallest);
     N=narrow(b.structural_occurrences.size()+extra);
     require(N<INT_MAX/PathWords,"path capacity");
     std::map<warm::ObjectKey,int> pins;
@@ -63,7 +110,10 @@ struct Domain {
       h[ParentPath]=path.id.path.empty() ? N : cell.at(above(path.id));
     }
     require(cell.size()==b.structural_occurrences.size(),"path inventory");
-    for (int t=narrow(path.size());t<N;++t) header[t*PathWords+ParentPath]=N;
+    for (int t=narrow(path.size());t<N;++t) {
+      header[t*PathWords+ParentPath]=N;
+      available.insert(t);
+    }
   }
 
   // Copy only declaration data from the authorised source into the new
@@ -71,15 +121,19 @@ struct Domain {
   // index.selection stays the original reference table used by add.
   void bind(Input &in,Count source,Count fresh) {
     auto &rows=index.records.at(source);
-    require(!index.records.count(fresh) && path.size()+rows.size()<=std::size_t(N),"Hot path capacity");
+    require(!index.records.count(fresh),"existing Hot ID");
+    require(rows.size()<=available.size(),"Hot path capacity need="+std::to_string(rows.size())+
+            " free="+std::to_string(available.size()));
     origins.emplace(fresh,source);
     auto &copy=index.records[fresh];
     for (auto row:rows) {
       int from=cell.at(row.id)*PathWords;
       row.id.entry=fresh;
-      int t=narrow(path.size());
+      int t=*available.begin();
+      available.erase(available.begin());
       require(cell.emplace(row.id,t).second,"duplicate Hot path");
-      path.push_back(row.id);
+      if (std::size_t(t)==path.size()) path.push_back(row.id);
+      else path.at(t)=row.id;
       auto dest=header.data()+t*PathWords;
       std::copy_n(header.data()+from,PathWords,dest);
       dest[ParentPath]=row.id.path.empty() ? N : cell.at(above(row.id));
@@ -87,6 +141,24 @@ struct Domain {
       in.bundle.structural_occurrences.push_back(row);
     }
     in.bundle.selections.push_back({fresh,warm::Exposure::Aggregate,{}});
+  }
+
+  void release(Input &in,Count entry) {
+    require(origins.erase(entry)==1,"missing Hot source");
+    for (auto &row:index.records.at(entry)) {
+      int t=cell.at(row.id);
+      cell.erase(row.id);
+      path.at(t)={};
+      auto h=header.data()+t*PathWords;
+      std::fill_n(h,PathWords,0);
+      h[ParentPath]=N;
+      available.insert(t);
+    }
+    index.records.erase(entry);
+    auto &rows=in.bundle.structural_occurrences;
+    rows.erase(std::remove_if(rows.begin(),rows.end(),[&](auto &row){
+      return row.id.entry==entry;
+    }),rows.end());
   }
 };
 
@@ -303,7 +375,7 @@ struct Native {
   Native(engine::Runtime &r,const Domain &d) {
     tree.program=&r.program();
     auto root=std::make_unique<SNode>(0,SNodeType::root);
-    cells=std::make_unique<Cells>(*root,narrow(d.index.records.size()+1),narrow(d.keys.size()));
+    cells=std::make_unique<Cells>(*root,d.entryCapacity,narrow(d.keys.size()));
     tree.node=tree.program->add_snode_tree(std::move(root),false);
     r.synchronize();
     session=std::make_unique<Session>(r,*cells);
@@ -581,28 +653,15 @@ struct Resident {
       error=std::max(error,std::abs(delta));
     });
     std::cout<<"frame tick="<<tick<<" generation="<<generation<<" entries="<<l.shape.entries.size()
-             <<" paths="<<l.domain.path.size()<<" capacity="<<N<<" bodies="<<state.bodies.size()<<" shared="<<l.shared
+             <<" paths="<<l.domain.cell.size()<<" capacity="<<N<<" bodies="<<state.bodies.size()<<" shared="<<l.shared
              <<" local="<<state.fields.size()-l.shared<<" sources="<<l.sources<<" reads="<<l.responses
-             <<" bytes="<<native.tree.node->root()->cell_size_bytes+l.book.size()*sizeof(int)<<" max_error="<<error<<std::endl;
+             <<" bytes="<<native.tree.node->root()->cell_size_bytes+l.book.size()*sizeof(int)<<" max_error="<<error
+             <<" free_paths="<<l.domain.available.size()<<" projected="<<l.work.projected
+             <<" layouts="<<events().layouts<<" compiled="<<events().compile<<std::endl;
     return state;
   }
   const Id &path_at(int t) const {return layout.domain.path.at(t);}
 };
-
-// Read a whole decimal token. Formatted unsigned extraction accepts a
-// leading sign and can leave a suffix to be parsed as another argument.
-bool read_entry(std::istringstream &args,Count &entry) {
-  std::string token;
-  if (!(args>>token)) return false;
-  auto end=token.data()+token.size();
-  auto parsed=std::from_chars(token.data(),end,entry);
-  return parsed.ec==std::errc{} && parsed.ptr==end && entry!=0;
-}
-
-bool end_of_command(std::istringstream &args) {
-  args>>std::ws;
-  return args.eof();
-}
 
 #include "inspect.inc"
 
@@ -614,6 +673,7 @@ int drive(int argc,char **argv) {
   require(workers==1 || workers==2,"CPU worker count");
   direct=true;
   localEdit=true;
+  profiling=true;
   std::cout<<std::setprecision(9);
   std::shared_ptr<void> lease;
   auto pin=retained_catalogue(lease);
@@ -697,7 +757,7 @@ int drive(int argc,char **argv) {
       Count entry;
       require(read_entry(stream,entry),"expected unsigned entry ID");
       if (op=="duplicate") {
-        require(read_entry(stream,fresh),"expected fresh Hot ID");
+        require(read_entry(stream,fresh) && fresh!=0,"expected fresh Hot ID");
         require(!domain->index.records.count(fresh) && !issued.count(fresh),"expected fresh Hot ID");
       }
       if (op!="select") require(end_of_command(stream),"unexpected command arguments");
@@ -708,19 +768,16 @@ int drive(int argc,char **argv) {
       auto it=std::find_if(uses.begin(),uses.end(),[&](auto &s){return s.entry==entry;});
       if (op=="duplicate") {
         require(it!=uses.end() && domain->index.selection.count(entry),"expected live reference source");
-        require(binding==domain,"additional tree occupied");
-        auto extended=std::make_shared<Domain>(*domain);
+        auto extended=std::make_shared<Domain>(*binding);
         extended->bind(proposed,entry,fresh);
         binding=std::move(extended);
       } else if (op=="drop") {
         require(it!=uses.end(),"absent entry");
         uses.erase(it);
-        if (!domain->index.records.count(entry)) {
-          auto &rows=proposed.bundle.structural_occurrences;
-          rows.erase(std::remove_if(rows.begin(),rows.end(),[&](auto &row){
-            return row.id.entry==entry;
-          }),rows.end());
-          binding=domain;
+        if (binding->origins.count(entry)) {
+          auto reduced=std::make_shared<Domain>(*binding);
+          reduced->release(proposed,entry);
+          binding=reduced->origins.empty() ? domain : reduced;
         }
       } else if (op=="add") {
         require(it==uses.end(),"already present");

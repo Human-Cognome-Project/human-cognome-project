@@ -51,9 +51,10 @@ ID. `drop 937x` removed 937. After `add 937`, `drop 937 938` removed
 937 again. Formatted extraction into an unsigned integer accepted
 a sign or stopped at a numeric prefix.
 
-The [command handler](retained.inc) and [watch](inspect.inc) now
-parse complete, nonzero unsigned decimal tokens with `from_chars`.
-Both IDs of a duplicate or watch use the same check. Fixed argument
+The [command handler](retained.inc) and [watch](inspect.inc) parse
+complete unsigned decimal tokens with `from_chars`. The original
+#646 check also rejected declared zero. [Live selection](SELECTION.md)
+restricts the nonzero rule to fresh Hot IDs. Fixed argument
 lists must end after the last token. A selection can instead end at
 its ID to fold, or continue with valid declared paths.
 

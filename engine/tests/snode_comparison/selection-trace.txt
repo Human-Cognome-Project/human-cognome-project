@@ -1,0 +1,287 @@
+snode_cost SHA-256 on all three inputs
+b50167cf001057ab4f375a2eefbb638af8e15b7dd0cc9ab104c89698e35474f8
+See SELECTION.md and check-selection.sh for the commands. Selected native frames and their fits follow.
+
+=== selection-checked ===
+retained CPU workers=1 pins=3103 nodes=2
+claims=2133 blocked=2116 passes=1 gap=1.72303771e-09
+frame tick=0 generation=1 entries=2133 paths=7977 capacity=7989 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2611860 max_error=9.42548116e-05 free_paths=12 projected=2133 layouts=1 compiled=5
+claims=2142 blocked=3 passes=1 gap=0
+frame tick=0 generation=6 entries=2136 paths=7989 capacity=7989 bodies=2142 shared=2187 local=4 sources=12639 reads=12651 bytes=2755836 max_error=0.000133270913 free_paths=0 projected=1 layouts=1 compiled=5
+claims=2142 blocked=2138 passes=1 gap=3.97596978e-09
+verified raw targets=2142
+frame tick=1 generation=6 entries=2136 paths=7989 capacity=7989 bodies=2142 shared=2187 local=4 sources=12639 reads=12651 bytes=2755836 max_error=7.18104764e-05 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=1 sources=80 mass=348 centre=-38.8248901,0.0902051926,6.72914791
+refused Hot path capacity need=4 free=0
+refused unknown or empty study membership
+claims=2141 blocked=0 passes=1 gap=0
+frame tick=1 generation=8 entries=2135 paths=7989 capacity=7989 bodies=2141 shared=2187 local=4 sources=12628 reads=12640 bytes=2755572 max_error=7.18104764e-05 free_paths=0 projected=0 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=1 sources=79 mass=344 centre=-38.0413055,0.633553505,7.96994972
+claims=2141 blocked=2140 passes=1 gap=7.44961426e-09
+verified raw targets=2141
+frame tick=2 generation=8 entries=2135 paths=7989 capacity=7989 bodies=2141 shared=2187 local=4 sources=12628 reads=12640 bytes=2755572 max_error=8.93636183e-05 free_paths=0 projected=0 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=2 sources=79 mass=344 centre=-31.7268524,0.4936409,11.1770086
+claims=2137 blocked=0 passes=1 gap=7.44961426e-09
+frame tick=2 generation=9 entries=2134 paths=7985 capacity=7989 bodies=2137 shared=2184 local=2 sources=12557 reads=12563 bytes=2753716 max_error=8.93636183e-05 free_paths=4 projected=0 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=2 sources=77 mass=340 centre=-31.8913116,0.515398026,11.4617949
+claims=2137 blocked=2135 passes=1 gap=1.00685611e-08
+verified raw targets=2137
+frame tick=3 generation=9 entries=2134 paths=7985 capacity=7989 bodies=2137 shared=2184 local=2 sources=12557 reads=12563 bytes=2753716 max_error=6.03612264e-05 free_paths=4 projected=0 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=3 sources=77 mass=340 centre=-31.4284515,-0.415692329,11.4390755
+claims=2141 blocked=3 passes=1 gap=0
+frame tick=3 generation=11 entries=2135 paths=7989 capacity=7989 bodies=2141 shared=2187 local=4 sources=12628 reads=12640 bytes=2755572 max_error=6.03612264e-05 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=3 sources=79 mass=344 centre=-38.4578705,-0.458096504,11.3060627
+claims=2138 blocked=0 passes=1 gap=0
+frame tick=3 generation=12 entries=2135 paths=7989 capacity=7989 bodies=2138 shared=2184 local=2 sources=12557 reads=12563 bytes=2753716 max_error=6.03612264e-05 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=3 sources=78 mass=344 centre=-45.1956329,-0.411660194,11.2166328
+claims=2141 blocked=3 passes=1 gap=0
+frame tick=3 generation=13 entries=2135 paths=7989 capacity=7989 bodies=2141 shared=2187 local=4 sources=12628 reads=12640 bytes=2755572 max_error=6.03612264e-05 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=3 sources=79 mass=344 centre=-45.1956024,-0.271398544,11.1693954
+claims=2141 blocked=2137 passes=1 gap=0
+verified raw targets=2141
+frame tick=4 generation=13 entries=2135 paths=7989 capacity=7989 bodies=2141 shared=2187 local=4 sources=12628 reads=12640 bytes=2755572 max_error=7.16249148e-05 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=4 sources=79 mass=344 centre=-32.9373627,-0.624145508,11.2980404
+claims=2136 blocked=3 passes=1 gap=0
+frame tick=4 generation=18 entries=2133 paths=7977 capacity=7989 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2753412 max_error=7.16249148e-05 free_paths=12 projected=1 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=4 sources=76 mass=336 centre=-23.8049622,-7.95772171,11.462759
+claims=2136 blocked=2133 passes=1 gap=5.86613425e-10
+verified raw targets=2136
+frame tick=5 generation=18 entries=2133 paths=7977 capacity=7989 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2753412 max_error=0.000108756125 free_paths=12 projected=1 layouts=1 compiled=5
+field membership/02.02.00.00.01 tick=5 sources=76 mass=336 centre=-23.5255585,2.78281784,11.4992857
+Reopen
+study version=1 bitmap=267 present=2133 absent=0
+restart pairs=2280180 overlaps=0 minimum=5.86613425e-10
+frame tick=0 generation=1 entries=2133 paths=7977 capacity=7989 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2753412 max_error=0.000108756125 free_paths=12 projected=2133 layouts=1 compiled=5
+Released and reused slots
+5001 7981
+5001/0 7982
+5001/0/0 7983
+5001/0/1 7984
+5003 7981
+5003/0 7982
+5003/0/0 7983
+5003/0/1 7984
+Surviving Hot sources and claims at tick 4
+D 5002 937
+D 5003 938
+D 18446744073709551615 937
+5002 5
+5003 10
+5003/0 11
+5003/0/0 11
+5003/0/1 11
+18446744073709551615 3
+18446744073709551615/0 13
+18446744073709551615/0/0 13
+18446744073709551615/0/1 13
+
+=== checked-rollers/whole ===
+retained CPU workers=1 pins=7 nodes=2
+claims=2 blocked=0 passes=1 gap=2.08138324
+frame tick=0 generation=1 entries=2 paths=7 capacity=18 bodies=2 shared=4 local=0 sources=5 reads=5 bytes=5904 max_error=5.29819064e-08 free_paths=11 projected=2 layouts=1 compiled=5
+claims=10 blocked=2 passes=1 gap=0
+frame tick=0 generation=6 entries=5 paths=18 capacity=18 bodies=10 shared=10 local=2 sources=47 reads=52 bytes=7100 max_error=1.58945719e-07 free_paths=0 projected=1 layouts=1 compiled=5
+claims=10 blocked=8 passes=1 gap=1.27342581e-10
+verified raw targets=10
+frame tick=1 generation=6 entries=5 paths=18 capacity=18 bodies=10 shared=10 local=2 sources=47 reads=52 bytes=7100 max_error=8.94069672e-08 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=1 sources=5 mass=33 centre=1.64028454,0.0773700923,1.02293813
+refused Hot path capacity need=3 free=0
+refused unknown or empty study membership
+claims=9 blocked=0 passes=1 gap=0
+frame tick=1 generation=8 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=39 reads=44 bytes=6908 max_error=1.78813934e-07 free_paths=0 projected=0 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=1 sources=4 mass=22 centre=1.95910347,-0.139285326,0.96919632
+claims=9 blocked=8 passes=1 gap=0
+verified raw targets=9
+frame tick=2 generation=8 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=39 reads=44 bytes=6908 max_error=1.1920929e-07 free_paths=0 projected=0 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=2 sources=4 mass=22 centre=0.958580494,-0.107489824,1.44189775
+claims=6 blocked=0 passes=1 gap=0
+frame tick=2 generation=9 entries=3 paths=15 capacity=18 bodies=6 shared=8 local=1 sources=28 reads=31 bytes=6572 max_error=1.1920929e-07 free_paths=3 projected=0 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=2 sources=4 mass=22 centre=0.958580494,-0.107489824,1.44189775
+claims=6 blocked=5 passes=1 gap=0
+verified raw targets=6
+frame tick=3 generation=9 entries=3 paths=15 capacity=18 bodies=6 shared=8 local=1 sources=28 reads=31 bytes=6572 max_error=1.1920929e-07 free_paths=3 projected=0 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=3 sources=4 mass=22 centre=0.837917686,-0.098053515,1.50895476
+claims=9 blocked=2 passes=1 gap=0
+frame tick=3 generation=11 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=39 reads=44 bytes=6908 max_error=1.1920929e-07 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=3 sources=4 mass=22 centre=0.837917686,-0.098053515,1.50895476
+claims=6 blocked=0 passes=1 gap=0
+frame tick=3 generation=12 entries=4 paths=18 capacity=18 bodies=6 shared=8 local=1 sources=25 reads=27 bytes=6488 max_error=4.47034836e-08 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=3 sources=2 mass=22 centre=1.09650099,-0.00803907961,1.35607874
+claims=9 blocked=3 passes=1 gap=0
+frame tick=3 generation=13 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=39 reads=44 bytes=6908 max_error=1.1920929e-07 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=3 sources=4 mass=22 centre=0.943091869,0.122642741,1.35607874
+claims=9 blocked=8 passes=1 gap=1.00160324e-09
+verified raw targets=9
+frame tick=4 generation=13 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=39 reads=44 bytes=6908 max_error=1.41561031e-07 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=4 sources=4 mass=22 centre=0.899081349,0.124544039,1.36703324
+claims=5 blocked=3 passes=1 gap=0
+frame tick=4 generation=18 entries=2 paths=7 capacity=18 bodies=5 shared=8 local=1 sources=20 reads=23 bytes=6380 max_error=5.96046448e-08 free_paths=11 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=4 sources=3 mass=11 centre=0,0.988636374,-0.919269443
+claims=5 blocked=4 passes=1 gap=1.55431223e-15
+verified raw targets=5
+frame tick=5 generation=18 entries=2 paths=7 capacity=18 bodies=5 shared=8 local=1 sources=20 reads=23 bytes=6380 max_error=7.5860457e-08 free_paths=11 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=5 sources=3 mass=11 centre=0.0741531849,1.30980444,-0.848830104
+Reopen
+study version=1 bitmap=1 present=2 absent=0
+restart pairs=10 overlaps=0 minimum=1.55431223e-15
+frame tick=0 generation=1 entries=2 paths=7 capacity=18 bodies=5 shared=8 local=1 sources=20 reads=23 bytes=6380 max_error=7.5860457e-08 free_paths=11 projected=2 layouts=1 compiled=5
+Released and reused slots
+5001 11
+5001/0 12
+5001/1 13
+5003 11
+5003/0 12
+5003/1 13
+Surviving Hot sources and claims at tick 4
+D 5002 0
+D 5003 99
+D 18446744073709551615 0
+5002 5
+5003 10
+5003/0 11
+5003/1 11
+18446744073709551615 3
+18446744073709551615/0 13
+18446744073709551615/1 13
+18446744073709551615/2 13
+Tick 1. Inspection shares and responses. Public nil scope omitted.
+S membership/00.00.00.00.Z7 0/0 0 3
+S membership/00.00.00.00.Z7 0/1 0 5
+S membership/00.00.00.00.Z7 0/2 0 3
+S membership/00.00.00.00.Z7 5002 0 11
+S membership/00.00.00.00.Z7 18446744073709551615 0 11
+R membership/00.00.00.00.Z7 0 0 1 11 11
+R membership/00.00.00.00.Z7 0/0 0 0 3 3
+R membership/00.00.00.00.Z7 0/1 0 0 5 5
+R membership/00.00.00.00.Z7 0/2 0 0 3 3
+R membership/00.00.00.00.Z7 5002 0 0 11 11
+R membership/00.00.00.00.Z7 18446744073709551615 0 0 11 11
+
+=== checked-rollers/part ===
+retained CPU workers=1 pins=7 nodes=2
+claims=2 blocked=0 passes=1 gap=2.08138324
+frame tick=0 generation=1 entries=2 paths=7 capacity=18 bodies=2 shared=3 local=0 sources=4 reads=4 bytes=5864 max_error=5.29819064e-08 free_paths=11 projected=2 layouts=1 compiled=5
+claims=10 blocked=2 passes=1 gap=0
+frame tick=0 generation=6 entries=5 paths=18 capacity=18 bodies=10 shared=10 local=2 sources=46 reads=50 bytes=7064 max_error=1.58945719e-07 free_paths=0 projected=1 layouts=1 compiled=5
+claims=10 blocked=7 passes=1 gap=4.35219416e-10
+verified raw targets=10
+frame tick=1 generation=6 entries=5 paths=18 capacity=18 bodies=10 shared=10 local=2 sources=46 reads=50 bytes=7064 max_error=7.94728596e-08 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=1 sources=4 mass=18 centre=1.65200639,0.0147705823,1.0102973
+refused Hot path capacity need=3 free=0
+refused unknown or empty study membership
+claims=9 blocked=0 passes=1 gap=0
+frame tick=1 generation=8 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=38 reads=42 bytes=6872 max_error=1.1920929e-07 free_paths=0 projected=0 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=1 sources=3 mass=12 centre=2.06083393,0.277859747,0.971500516
+claims=9 blocked=8 passes=1 gap=0
+verified raw targets=9
+frame tick=2 generation=8 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=38 reads=42 bytes=6872 max_error=1.49011612e-07 free_paths=0 projected=0 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=2 sources=3 mass=12 centre=1.21264791,0.0338418856,1.37738442
+claims=6 blocked=0 passes=1 gap=0
+frame tick=2 generation=9 entries=3 paths=15 capacity=18 bodies=6 shared=8 local=1 sources=27 reads=29 bytes=6536 max_error=1.49011612e-07 free_paths=3 projected=0 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=2 sources=3 mass=12 centre=1.21264791,0.0338418856,1.37738442
+claims=6 blocked=5 passes=1 gap=0
+verified raw targets=6
+frame tick=3 generation=9 entries=3 paths=15 capacity=18 bodies=6 shared=8 local=1 sources=27 reads=29 bytes=6536 max_error=1.1920929e-07 free_paths=3 projected=0 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=3 sources=3 mass=12 centre=1.03196287,0.142659694,1.45918047
+claims=9 blocked=2 passes=1 gap=0
+frame tick=3 generation=11 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=38 reads=42 bytes=6872 max_error=1.1920929e-07 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=3 sources=3 mass=12 centre=1.03196287,0.142659694,1.45918047
+claims=6 blocked=0 passes=1 gap=0
+frame tick=3 generation=12 entries=4 paths=18 capacity=18 bodies=6 shared=7 local=1 sources=23 reads=25 bytes=6424 max_error=1.1920929e-07 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=3 closed
+claims=9 blocked=3 passes=1 gap=0
+frame tick=3 generation=13 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=38 reads=42 bytes=6872 max_error=1.25262886e-07 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=3 sources=3 mass=12 centre=0.814708352,-0.281334788,1.31662321
+claims=9 blocked=8 passes=1 gap=9.9843156e-10
+verified raw targets=9
+frame tick=4 generation=13 entries=4 paths=18 capacity=18 bodies=9 shared=10 local=2 sources=38 reads=42 bytes=6872 max_error=5.96046448e-08 free_paths=0 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=4 sources=3 mass=12 centre=0.775020003,-0.28380841,1.32430673
+claims=5 blocked=3 passes=1 gap=0
+frame tick=4 generation=18 entries=2 paths=7 capacity=18 bodies=5 shared=8 local=1 sources=19 reads=21 bytes=6344 max_error=5.96046448e-08 free_paths=11 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=4 sources=2 mass=6 centre=0,0.5625,-1.19932532
+claims=5 blocked=4 passes=1 gap=4.52970994e-14
+verified raw targets=5
+frame tick=5 generation=18 entries=2 paths=7 capacity=18 bodies=5 shared=8 local=1 sources=19 reads=21 bytes=6344 max_error=8.94069672e-08 free_paths=11 projected=1 layouts=1 compiled=5
+field membership/00.00.00.00.Z7 tick=5 sources=2 mass=6 centre=0.092259638,0.717532814,-1.03439546
+Reopen
+study version=1 bitmap=1 present=2 absent=0
+restart pairs=10 overlaps=0 minimum=4.52970994e-14
+frame tick=0 generation=1 entries=2 paths=7 capacity=18 bodies=5 shared=8 local=1 sources=19 reads=21 bytes=6344 max_error=8.94069672e-08 free_paths=11 projected=2 layouts=1 compiled=5
+Released and reused slots
+5001 11
+5001/0 12
+5001/1 13
+5003 11
+5003/0 12
+5003/1 13
+Surviving Hot sources and claims at tick 4
+D 5002 0
+D 5003 99
+D 18446744073709551615 0
+5002 5
+5003 10
+5003/0 11
+5003/1 11
+18446744073709551615 3
+18446744073709551615/0 13
+18446744073709551615/1 13
+18446744073709551615/2 13
+Tick 1. Inspection shares and responses. Public nil scope omitted.
+S membership/00.00.00.00.Z7 0/0 0 3
+S membership/00.00.00.00.Z7 0/2 0 3
+S membership/00.00.00.00.Z7 5002 0 6
+S membership/00.00.00.00.Z7 18446744073709551615 0 6
+R membership/00.00.00.00.Z7 0/0 0 0 3 3
+R membership/00.00.00.00.Z7 0/2 0 0 3 3
+R membership/00.00.00.00.Z7 5002 0 0 6 11
+R membership/00.00.00.00.Z7 18446744073709551615 0 0 6 11
+
+Control rows identical in both revisions at tick 1. Public nil scope omitted.
+S membership/00.00.00.00.Z6 0/0 0 3
+S membership/00.00.00.00.Z6 0/1 0 5
+S membership/00.00.00.00.Z6 0/2 0 3
+S membership/00.00.00.00.Z6 99 0 7
+S membership/00.00.00.00.Z6 5001/0 0 2
+S membership/00.00.00.00.Z6 5001/1 0 5
+S membership/00.00.00.00.Z6 5002 0 11
+S membership/00.00.00.00.Z6 18446744073709551615 0 11
+R membership/00.00.00.00.Z6 0 0 1 11 11
+R membership/00.00.00.00.Z6 0/0 0 0 3 3
+R membership/00.00.00.00.Z6 0/1 0 0 5 5
+R membership/00.00.00.00.Z6 0/2 0 0 3 3
+R membership/00.00.00.00.Z6 99 0 0 7 7
+R membership/00.00.00.00.Z6 5001 0 1 7 7
+R membership/00.00.00.00.Z6 5001/0 0 0 2 2
+R membership/00.00.00.00.Z6 5001/1 0 0 5 5
+R membership/00.00.00.00.Z6 5002 0 0 11 11
+R membership/00.00.00.00.Z6 18446744073709551615 0 0 11 11
+Repeated roller uses by carriage in native order
+S 0 0 3
+S 0 2 3
+S 5002 0 3
+S 5002 2 3
+S 18446744073709551615 0 3
+S 18446744073709551615 2 3
+
+Prompt run with separated vacancies. A path slot radius_bits
+A 11 10 1065353216
+A 13 7 1065353216
+A 13/0 8 1040187392
+A 13/1 9 1048576000
+A 13/2 14 1040187392
+frame tick=1 generation=8 entries=4 paths=15 capacity=17 bodies=7 shared=8 local=1 sources=36 reads=39 bytes=6496 max_error=6.48821394e-08 free_paths=2 projected=1 layouts=1 compiled=5
+
+Driver results
+catalogue complete. Refusals=10. Stable survivors, released slots reused, saved frame restored.
+Warm reference unchanged, publications=0 lease inserts=2 deletes=2 remaining=0
+whole inspection 5 33 line 8 47 roller ordinals 6 18
+whole complete. Refusals=10. Stable survivors, released slots reused, saved frame restored.
+Warm reference unchanged, publications=0 lease inserts=2 deletes=2 remaining=0
+part inspection 4 18 line 8 47 roller ordinals 6 18
+part complete. Refusals=10. Stable survivors, released slots reused, saved frame restored.
+Warm reference unchanged, publications=0 lease inserts=2 deletes=2 remaining=0
+Same CPU executable and identical control field rows
+malformed=34 watch, full audit, save and manifest unchanged after each refusal
+Version 1 refused without changing the survivor, watch or good save
+Exact ID 18446744073709551615 expanded, folded and removed. Reference 63 re-admitted.
+Warm reference unchanged, publications=0 lease inserts=1 deletes=1 remaining=0
