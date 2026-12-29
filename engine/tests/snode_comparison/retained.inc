@@ -16,6 +16,8 @@ float real(int v) { float x; std::memcpy(&x,&v,sizeof x); return x; }
 struct Domain {
   composition::Keys keys;
   Catalog index;
+  // Hot ID -> reference entry, independent of current roster membership.
+  std::map<Count,Count> origins;
   std::map<Id,int> cell;
   std::vector<int> header;
   std::vector<Id> path;
@@ -70,6 +72,7 @@ struct Domain {
   void bind(Input &in,Count source,Count fresh) {
     auto &rows=index.records.at(source);
     require(!index.records.count(fresh) && path.size()+rows.size()<=std::size_t(N),"Hot path capacity");
+    origins.emplace(fresh,source);
     auto &copy=index.records[fresh];
     for (auto row:rows) {
       int from=cell.at(row.id)*PathWords;
@@ -487,6 +490,19 @@ struct Resident {
     // Full unfiltered centre words and pre-publication requests for
     // checking the operator report against the native audit.
     std::ofstream detail(prefix+".detail");
+    for (auto [entry,source]:l.domain.origins) {
+      // Recheck even folded paths against the original reference records.
+      auto &reference=l.domain.index.records.at(source);
+      auto &copy=l.domain.index.records.at(entry);
+      require(copy.size()==reference.size(),"Hot path count");
+      for (std::size_t i=0;i<copy.size();++i) {
+        auto &row=copy[i];
+        auto &pin=reference[i];
+        require(row.id.entry==entry && row.id.path==pin.id.path &&
+                row.definition==pin.definition && row.node==pin.node,"Hot source binding");
+      }
+      detail<<"D "<<entry<<' '<<source<<'\n';
+    }
     Inventory rows;
     std::ofstream poses(prefix+".poses"),claims(prefix+".claims");
     claims<<tick<<' '<<generation<<'\n';
@@ -573,6 +589,21 @@ struct Resident {
   const Id &path_at(int t) const {return layout.domain.path.at(t);}
 };
 
+// Read a whole decimal token. Formatted unsigned extraction accepts a
+// leading sign and can leave a suffix to be parsed as another argument.
+bool read_entry(std::istringstream &args,Count &entry) {
+  std::string token;
+  if (!(args>>token)) return false;
+  auto end=token.data()+token.size();
+  auto parsed=std::from_chars(token.data(),end,entry);
+  return parsed.ec==std::errc{} && parsed.ptr==end && entry!=0;
+}
+
+bool end_of_command(std::istringstream &args) {
+  args>>std::ws;
+  return args.eof();
+}
+
 #include "inspect.inc"
 
 int drive(int argc,char **argv) {
@@ -621,7 +652,7 @@ int drive(int argc,char **argv) {
     if (op=="quit") break;
     if (op=="pair") { inspect::suggest(live->layout,stream); continue; }
     if (op=="watch") {
-      if (!watch.set(*live->binding,stream)) std::cout<<"expected watch FIELD LEFT RIGHT or watch off\n";
+      if (!watch.set(*live->binding,stream)) std::cout<<"refused expected watch FIELD LEFT RIGHT or watch off\n";
       else if (!watch.key.empty()) watch.show(*live,live->observe());
       continue;
     }
@@ -663,19 +694,19 @@ int drive(int argc,char **argv) {
         std::cout<<"saved tick="<<live->tick<<'\n';
         continue;
       }
-      Input proposed=live->layout.input;
-      auto binding=live->binding;
-      auto &uses=proposed.bundle.selections;
       Count entry;
-      require(bool(stream>>entry) && binding->index.records.count(entry),"unknown entry");
+      require(read_entry(stream,entry),"expected unsigned entry ID");
+      if (op=="duplicate") {
+        require(read_entry(stream,fresh),"expected fresh Hot ID");
+        require(!domain->index.records.count(fresh) && !issued.count(fresh),"expected fresh Hot ID");
+      }
+      if (op!="select") require(end_of_command(stream),"unexpected command arguments");
+      auto binding=live->binding;
+      require(binding->index.records.count(entry),"unknown entry");
+      Input proposed=live->layout.input;
+      auto &uses=proposed.bundle.selections;
       auto it=std::find_if(uses.begin(),uses.end(),[&](auto &s){return s.entry==entry;});
       if (op=="duplicate") {
-        std::string extra;
-        require(bool(stream>>arg) && !(stream>>extra),"expected duplicate SOURCE HOT");
-        auto end=arg.data()+arg.size();
-        auto id=std::from_chars(arg.data(),end,fresh);
-        require(id.ec==std::errc{} && id.ptr==end && fresh &&
-                !domain->index.records.count(fresh) && !issued.count(fresh),"expected fresh Hot ID");
         require(it!=uses.end() && domain->index.selection.count(entry),"expected live reference source");
         require(binding==domain,"additional tree occupied");
         auto extended=std::make_shared<Domain>(*domain);

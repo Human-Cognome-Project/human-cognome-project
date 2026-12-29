@@ -91,6 +91,7 @@ END {
   if (failed) exit 1
   check(seen[a] && seen[b],"missing objects")
   for (line in expected) check(!expected[line],"missing line " line)
-  check((modeA=="absent" ? !totals[a] : totals[a]>0) && totals[b]>0,"missing or stale share")
+  check((modeA=="absent" ? !totals[a] : totals[a]>0) &&
+        (modeB=="absent" ? !totals[b] : totals[b]>0),"missing or stale share")
   print FILENAME,"sources=" sources,"mass=" mass,"left=" totals[a]+0,"right=" totals[b]+0
 }

@@ -1,5 +1,8 @@
 # Two live occurrences of one pinned object
 
+[Remove the original first](IDENTITY.md) to check command refusals and
+follow the surviving copy through expansion and a tick.
+
 [Phase 4 request](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8128302342)
 from [#644 at a01d38d8](https://github.com/Human-Cognome-Project/human-cognome-project/commit/a01d38d881cdde68cd0e65beec9fd8fe0dadc566)
 · [Test driver](check-duplicate.sh) · [Native observations](duplicate-trace.txt)

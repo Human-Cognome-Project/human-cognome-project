@@ -46,14 +46,15 @@ struct Watch {
   std::string key;
   Count a{},b{};
   bool set(const Domain &domain,std::istringstream &args) {
-    std::string field,extra;
+    std::string field;
     Count left,right;
     if (!(args>>field)) return false;
-    if (field=="off" && !(args>>extra)) {
+    if (field=="off") {
+      if (!end_of_command(args)) return false;
       key.clear();
       return true;
     }
-    if (!(args>>left>>right) || (args>>extra) || left==right ||
+    if (!read_entry(args,left) || !read_entry(args,right) || !end_of_command(args) || left==right ||
         !domain.index.records.count(left) || !domain.index.records.count(right)) return false;
     for (auto &item:domain.keys) if (label(item.first)==field) {
       key=item.first;
@@ -94,6 +95,8 @@ struct Watch {
       if (tool.notation && std::none_of(tool.notation->begin(),tool.notation->end(),
                                        [](unsigned char c){return c<32 || c==127;}))
         std::cout<<" notation="<<std::quoted(std::string(*tool.notation));
+      auto origin=d.origins.find(entry);
+      if (origin!=d.origins.end()) std::cout<<" source_entry="<<origin->second;
       std::cout<<'\n';
       if (part==l.parts.end()) continue;
       for (auto &row:d.index.records.at(entry)) {
