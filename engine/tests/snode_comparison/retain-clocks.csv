@@ -1,0 +1,12 @@
+mode,relative_to_pin6_two_ms,timing_end_ms,core_MHz,memory_MHz,gpu_percent,state
+loaded,-287,110,1807,7301,6,P5
+loaded,-130,110,585,810,6,P5
+loaded,26,110,585,810,18,P5
+loaded,201,110,585,810,86,P2
+loaded,366,110,585,810,21,P2
+loaded,530,110,1807,7301,21,P2
+retained,-300,38,1807,7301,7,P2
+retained,-134,38,1807,7301,7,P2
+retained,30,38,1807,7301,6,P2
+retained,194,38,2010,7301,47,P0
+retained,359,38,2010,7301,6,P0

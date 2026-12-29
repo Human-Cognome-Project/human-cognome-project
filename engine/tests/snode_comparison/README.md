@@ -145,4 +145,25 @@ compiler state, traversal lists and pools. The [live comparison](LIVE.md) adds b
 to two definitions advancing together on CPU and CUDA.
 [Live composition](COMPOSITION.md) uses the explicit cost target to
 add new definitions during an active study and trace their first use.
+[Linked compositions](LINKED.md) trace inherited responses to their
+original SNode trees and test the two startup capacity settings.
+[Compiled accesses](COMPILED.md) resolve those reads at definition
+arrival and measure the code, storage and tick costs of sharing patterns.
+[Fixed totals and persistent mass](INVARIANTS.md) moves response totals
+to compilation, checks membership edits and compresses repeated addresses.
+[Occurrence-local moments](MOMENTS.md) combines source rows into one
+weighted XYZ publication per occurrence and participating field.
+[Selective composition](DELTAS.md) follows changes through sleeping
+ancestors, late sources and next-tick receivers. It measures the
+remaining scans and compares the same inputs fully loaded.
+[Retained field moments](RETAINED.md) tests weighted displacement
+updates and native pending lists against that comparison.
+[Membership edits](EDITS.md) reproduces drift on retirement and
+rebuilds only the affected field moments from current participants.
+[Ordinary motion and batched release](MOTION.md) tests fixed-membership
+cancellation, real propagation and one dispatch for 9,799 retirements.
+[Overlapping fields](RELATIONS.md) checks relative responses under
+translation and isolates rounding in motion and edit products.
+[Release validation](RELEASES.md) compares the capacity bitmap with
+sorting a mutable ticket batch.
 Occupancy and production retirement remain open.

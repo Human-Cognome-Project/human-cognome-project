@@ -1,8 +1,11 @@
 # Phase 4 · Adding definitions to a running study
 
+This page records the #603 baseline. See [linked compositions](LINKED.md)
+for the current driver, capacity settings and comparisons.
+
 [Assignment and restart clarification](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7956754538)
 on [#602 at `e22b5b7f`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/e22b5b7f2ed658c57d98ea74a53b8a8d8e57aef4).
-[Experiment](composition.inc) · [build events](composition-builds.csv) ·
+[Experiment at #603](https://github.com/Human-Cognome-Project/human-cognome-project/blob/fba09fd86f3f19fcd8876fd191d6b45fcb93f7b7/engine/tests/snode_comparison/composition.inc) · [build events](composition-builds.csv) ·
 [stage measurements and launch identities](composition-stages.csv).
 
 **New definitions joined the live calculation on CPU and CUDA.** Each
