@@ -1,0 +1,23 @@
+diff --git a/engine/tests/snode_comparison/cover_study.inc b/engine/tests/snode_comparison/cover_study.inc
+index c354d283..f4f6a145 100644
+--- a/engine/tests/snode_comparison/cover_study.inc
++++ b/engine/tests/snode_comparison/cover_study.inc
+@@ -1750,4 +1750,6 @@ int drive(int argc,char **argv) {
+         auto cached=live.pins.size();
+         auto counts=frontier ? dispatch() : decltype(dispatch()){};
++        auto rng=live.random;
++        auto scratch=live.placement;
+         try {
+           if (!refused && !same) measure_phase("edit",[&]{
+@@ -1806,4 +1808,11 @@ int drive(int argc,char **argv) {
+           refused=true;
+         } catch (const Full &) {
++          auto after=events();
++          std::cout<<"failure first="<<counts[0].first<<"/"<<counts[0].second
++                   <<" now="<<dispatch()[0].first<<"/"<<dispatch()[0].second
++                   <<" dispatch_changed="<<(dispatch()!=counts)<<" rng_changed="<<(live.random!=rng)<<" scratch_changed="<<(live.placement!=scratch)
++                   <<" compile="<<after.compile-before.compile<<" launch="<<after.launch-before.launch
++                   <<" sync="<<after.sync-before.sync<<" up="<<after.up-before.up<<" down="<<after.down-before.down<<'\n';
++          snapshot(false,true,false);
+           require(op=="budget" || op=="exhaust" || pressure,"unexpected capacity refusal");
+           std::cout<<"capacity refused\n";

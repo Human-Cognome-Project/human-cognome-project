@@ -3,7 +3,23 @@
 [Run the Phase 4 study](RESUME.md#operator-entry-point) to choose a
 public roster after startup, save it and resume in another process.
 The [full-span comparison](SPAN.md) adds optional clearance checks
-between averaging and publication on the same study.
+between averaging and publication on the same study. The
+[quiet roster study](QUIET.md) follows live additions, removal and
+two ordinary restarts after the device queues empty. The
+[whole group study](QUIET-GROUPS.md) adds a nested occurrence,
+changes its exposure and compares both removal orders. The
+[two-group comparison](QUIET-TWO.md) then removes the occurrence
+used to instantiate a second group. The
+[second definition study](QUIET-BRANCH.md) admits an explicitly
+advertised branch as its own root and reuses a vacated lane.
+The [traversal budget study](QUIET-BUDGET.md) compares four and five
+cached root walks with the same six entry slots. The
+[automatic comparison](QUIET-AUTO.md) sizes queues from the trusted
+catalogues and compiles each walk on first use. The [larger roster
+comparison](QUIET-ROWS.md) measures the rows needed by folded and
+exposed copies at the same five roots and tests recovery on exhaustion.
+The [independent row comparison](QUIET-FIELDS.md) holds entry capacity
+fixed and checks recovery at the separate 32-field limit.
 
 [Phase 1](../../../docs/snode-realignment-plan.md#1-establish-direct-execution)
 and [Phase 2](../../../docs/snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply)

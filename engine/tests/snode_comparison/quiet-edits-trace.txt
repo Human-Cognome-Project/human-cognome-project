@@ -1,0 +1,165 @@
+# Bulk CPU 1, local selective. Selected lines from independent processes.
+
+# Parent 3b5cbbbe, drop, exit 1
+V5 saved_tick=1 local_tick=0 rows=7
+request drop 17
+surface minimum=1.38240186e-06
+phase edit ms=0.468568 compile=0 compile_us=0 launch=4 sync=4 up=3508 down=1736
+request_ms=0.483381 refused=0
+state tick=0 generation=2 7=parts 9=fold 11=fold 13=fold
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=11 centre=10.6723738,0.639450848,0 7:0x4 7/0:0x1 9:0x5 11:0x1
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=11.1341858,0.678431928,0 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+shared mass=11 sources=4 late_divisor=0
+snode comparison: unused walk
+
+# Parent 3b5cbbbe, add, exit 1
+V5 saved_tick=1 local_tick=0 rows=7
+request add 16
+claim 17 slot=32 stationary=1 request=16.0397949,0.943897963,0 accepted=16.0397949,0.943897963,0
+claim 16 slot=40 stationary=0 request=16,1,0 accepted=16,1,-0.240351677 blocker=17 hits=1 direction=0,0,-1
+surface minimum=6.03824896e-09
+phase edit ms=0.616901 compile=0 compile_us=0 launch=4 sync=4 up=3832 down=1736
+request_ms=9.848122 refused=0
+state tick=0 generation=2 7=parts 9=fold 11=fold 13=fold 17=fold 16=fold
+pose 16 16,1,-0.240351677
+pose 17 16.0397949,0.943897963,0
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=523 centre=15.9074259,0.964955688,-0.117648236 7:0x4 7/0:0x1 9:0x5 11:0x1 16:0x256 17:0x256
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=11.1341858,0.678431928,0 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+shared mass=523 sources=6 late_divisor=512
+snode comparison: admission seed
+
+# reuse
+exchange bulk workers=1 selective restore
+V5 saved_tick=1 local_tick=0 rows=7
+claim 17 slot=32 stationary=0 request=16.0397949,0.943897963,0 accepted=16.0397949,0.943897963,0
+surface minimum=1.38240186e-06
+phase initial ms=197.254621 compile=4 compile_us=123623.588 launch=4 sync=4 up=4856 down=1736
+pose 17 16.0397949,0.943897963,0
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=267 centre=15.8186646,0.931355178,0 7:0x4 7/0:0x1 9:0x5 11:0x1 17:0x256
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=11.1341858,0.678431928,0 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+walks users=2,1,1,1
+roster tick=0 generation=1 mU=267 mV=5 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17 idle=0 q1=7,9 q2=11 q3=13 q4=17
+request drop 17
+surface minimum=1.38240186e-06
+phase edit ms=0.552251 compile=0 compile_us=0 launch=4 sync=4 up=3508 down=1736
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=11 centre=10.6723738,0.639450848,0 7:0x4 7/0:0x1 9:0x5 11:0x1
+retired 17 owner=1
+walks users=2,1,1,0
+roster tick=0 generation=2 mU=11 mV=5 pins=4 notices=7,7/0,9,11 evaluated=- pending=7,7/0,7/0/1,9,11,13 idle=0 q1=7,9 q2=11 q3=13 q4=-
+request tick
+surface minimum=3.10155492e-07
+phase tick ms=32.413578 compile=0 compile_us=0 launch=6 sync=6 up=0 down=1736
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=11 centre=10.5876007,0.636427164,0 7:0x4 7/0:0x1 9:0x5 11:0x1
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=10.6475344,0.64558965,0 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+visited lanes=4 paths=14 responses=29 sources=27 vectors=17 local=2 scatter=28 commits=5
+negative stale dispatch rejected pin=4
+walks users=2,1,1,0 launches=1,1,1,0
+roster tick=1 generation=2 mU=11 mV=5 pins=4 notices=- evaluated=7,7/0,7/0/1,9,11,13 pending=7,7/0,7/0/1,9,11 idle=0 q1=7,9 q2=11 q3=- q4=-
+request add 23
+claim 23 slot=32 stationary=0 request=23,1,0 accepted=23,1,0
+surface minimum=3.10155492e-07
+phase edit ms=0.68517 compile=0 compile_us=0 launch=4 sync=4 up=3556 down=1736
+pose 23 23,1,0
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=267 centre=22.4886284,0.985021353,0 7:0x4 7/0:0x1 9:0x5 11:0x1 23:0x256
+admitted 23 lane=4 pin=4 owner=3 blocked=0
+walks users=2,1,1,1
+roster tick=1 generation=3 mU=267 mV=5 pins=4 notices=7,7/0,9,11,23 evaluated=- pending=7,7/0,7/0/1,9,11,23 idle=0 q1=7,9 q2=11 q3=- q4=23
+request tick
+claim 23 slot=32 stationary=0 request=22.7443142,0.992510676,0 accepted=22.7443161,0.992510676,0
+surface minimum=5.81590973e-07
+phase tick ms=7.887294 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+pose 23 22.7443161,0.992510676,0
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=267 centre=22.3435421,0.980572522,0 7:0x4 7/0:0x1 9:0x5 11:0x1 23:0x256
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=13.4315052,0.714466035,0 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+visited lanes=4 paths=14 responses=30 sources=28 vectors=19 local=2 scatter=30 commits=6
+walks users=2,1,1,1 launches=1,1,1,1
+roster tick=2 generation=3 mU=267 mV=5 pins=4 notices=- evaluated=7,7/0,7/0/1,9,11,23 pending=7,7/0,7/0/1,9,11,23 idle=0 q1=7,9 q2=11 q3=- q4=23
+request checkpoint
+assembly reused=0 entries=5 roots=4 tools=10 declarations=15
+checkpoint saves=1 refused=0
+completed tick=2 pins=4 cell=18424
+# frontier_trace boundary before input
+1,0,0,-1,0,-1,0,0,3.814697269e-07,6.500701328e-07,0,0,0,0
+
+# reused
+exchange bulk workers=1 selective restore
+V5 saved_tick=2 local_tick=0 rows=7
+claim 23 slot=32 stationary=0 request=22.7443161,0.992510676,0 accepted=22.7443161,0.992510676,0
+surface minimum=5.81590973e-07
+phase initial ms=197.880298 compile=4 compile_us=126967.54 launch=4 sync=4 up=4856 down=1736
+pose 23 22.7443161,0.992510676,0
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=267 centre=22.3435421,0.980572462,0 7:0x4 7/0:0x1 9:0x5 11:0x1 23:0x256
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=13.4315052,0.714466035,0 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+walks users=2,1,1,1
+roster tick=0 generation=1 mU=267 mV=5 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,23 idle=0 q1=7,9 q2=11 q3=13 q4=23
+request tick
+claim 23 slot=32 stationary=0 request=22.5439301,0.986541569,0 accepted=22.5439301,0.98654151,0
+surface minimum=1.08284437e-08
+phase tick ms=39.615936 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+pose 23 22.5439301,0.98654151,0
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=267 centre=22.2402725,0.977426767,0 7:0x4 7/0:0x1 9:0x5 11:0x1 23:0x256
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=15.6329155,0.779761195,0 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+visited lanes=5 paths=15 responses=31 sources=29 vectors=19 local=2 scatter=30 commits=6
+walks users=2,1,1,1 launches=1,1,1,1
+roster tick=1 generation=1 mU=267 mV=5 pins=4 notices=- evaluated=7,7/0,7/0/1,9,11,13,23 pending=7,7/0,7/0/1,9,11,23 idle=0 q1=7,9 q2=11 q3=- q4=23
+completed tick=1 pins=4 cell=18424
+# frontier_trace boundary before input
+1,0,0,-1,0,-1,0,0,3.814697269e-07,3.814697269e-07,0,0,0,0
+
+# blocked
+exchange bulk workers=1 selective restore
+V5 saved_tick=1 local_tick=0 rows=7
+claim 17 slot=32 stationary=0 request=16.0397949,0.943897963,0 accepted=16.0397949,0.943897963,0
+surface minimum=1.38240186e-06
+phase initial ms=198.519557 compile=4 compile_us=127817.719 launch=4 sync=4 up=4856 down=1736
+pose 17 16.0397949,0.943897963,0
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=267 centre=15.8186646,0.931355178,0 7:0x4 7/0:0x1 9:0x5 11:0x1 17:0x256
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=11.1341858,0.678431928,0 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+walks users=2,1,1,1
+roster tick=0 generation=1 mU=267 mV=5 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17 idle=0 q1=7,9 q2=11 q3=13 q4=17
+request add 16
+claim 17 slot=32 stationary=1 request=16.0397949,0.943897963,0 accepted=16.0397949,0.943897963,0
+claim 16 slot=40 stationary=0 request=16,1,0 accepted=16,1,-0.240351677 blocker=17 hits=1 direction=0,0,-1
+surface minimum=6.03824896e-09
+phase edit ms=0.624228 compile=0 compile_us=0 launch=4 sync=4 up=3832 down=1736
+pose 16 16,1,-0.240351677
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=523 centre=15.9074259,0.964955688,-0.117648236 7:0x4 7/0:0x1 9:0x5 11:0x1 16:0x256 17:0x256
+negative unfitted publication rejected entry=16
+admitted 16 lane=5 pin=4 owner=2 blocked=1
+walks users=2,1,1,2
+roster tick=0 generation=2 mU=523 mV=5 pins=4 notices=7,7/0,9,11,16,17 evaluated=- pending=7,7/0,7/0/1,9,11,13,16,17 idle=0 q1=7,9 q2=11 q3=13 q4=17,16
+request checkpoint
+assembly reused=0 entries=6 roots=4 tools=10 declarations=16
+checkpoint saves=1 refused=0
+completed tick=0 pins=4 cell=18424
+# frontier_trace boundary before input
+1,0,0,-1,0,-1,0,0,3.814697269e-07,6.500701328e-07,0,0,0,0
+
+# fitted
+exchange bulk workers=1 selective restore
+V5 saved_tick=0 local_tick=0 rows=8
+claim 16 slot=32 stationary=0 request=16,1,-0.240351677 accepted=16,1,-0.240351677
+claim 17 slot=40 stationary=0 request=16.0397949,0.943897963,0 accepted=16.0397949,0.943897963,0
+surface minimum=6.03824896e-09
+phase initial ms=198.074288 compile=4 compile_us=128409.109 launch=4 sync=4 up=5044 down=1736
+pose 16 16,1,-0.240351677
+pose 17 16.0397949,0.943897963,0
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=523 centre=15.9074259,0.964955688,-0.117648236 7:0x4 7/0:0x1 9:0x5 11:0x1 16:0x256 17:0x256
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=11.1341858,0.678431928,0 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+walks users=2,1,1,2
+roster tick=0 generation=1 mU=523 mV=5 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,16,17 idle=0 q1=7,9 q2=11 q3=13 q4=16,17
+request tick
+claim 16 slot=32 stationary=0 request=15.9636612,0.968452334,-0.118912041 accepted=15.9636612,0.968452334,-0.118912041
+claim 17 slot=40 stationary=0 request=15.9636612,0.968452334,-0.118912041 accepted=16.0964699,0.925619602,0.0885184705 blocker=16 hits=4
+surface minimum=4.14057936e-07
+phase tick ms=39.217428 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+pose 16 15.9636612,0.968452334,-0.118912041
+pose 17 16.0964699,0.925619602,0.0885184705
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mU mass=523 centre=15.9421787,0.94215858,-0.0154122394 7:0x4 7/0:0x1 9:0x5 11:0x1 16:0x256 17:0x256
+point membership/00000000-0000-0000-0000-000000000000/00.00.00.00.mV mass=5 centre=12.2065468,0.748871505,-0.0308584087 7/0:0x1 7/0/1:0x1 9:0x2 11:0x1
+visited lanes=6 paths=16 responses=33 sources=31 vectors=21 local=2 scatter=32 commits=7
+walks users=2,1,1,2 launches=1,1,1,1
+roster tick=1 generation=1 mU=523 mV=5 pins=4 notices=- evaluated=7,7/0,7/0/1,9,11,13,16,17 pending=7,7/0,7/0/1,9,11,16,17 idle=0 q1=7,9 q2=11 q3=- q4=16,17
+completed tick=1 pins=4 cell=18424
+# frontier_trace boundary before input
+1,0,-1,-1,0,-1,0,0,3.814697269e-07,3.814697269e-07,0,0,0,0

@@ -1,6 +1,34 @@
 namespace cover {
 #include "span_native.inc"
 struct Full {};
+struct StudyBudget : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+// F also marks the last send in a group. Count the complete active
+// key set before assigning new ranks, without widening that encoding.
+void check_fields(std::size_t required) {
+  if (required>F && std::getenv("HCP_QUIET_ROSTER"))
+    throw StudyBudget("field budget required="+std::to_string(required)+
+                      " available="+std::to_string(F));
+}
+void check_rows(int required) {
+  if (required>totals-rows)
+    throw StudyBudget("row budget required="+std::to_string(required)+
+                      " available="+std::to_string(totals-rows));
+}
+// Packed lists contain one send for every field source, one receiver
+// per contextual relationship and a response for each body reading.
+struct RowUse {
+  int sources{},contexts{},responses{};
+  explicit RowUse(const Shape &shape) {
+    for (auto &f:shape.fields) {
+      sources+=int(f.sources.size());
+      contexts+=int(f.contextual.size());
+    }
+    for (auto &[id,reads]:shape.reads) responses+=int(reads.size());
+  }
+  int size() const { return 2*sources+contexts+responses; }
+};
 struct WidthChange : std::runtime_error {
   Count contribution;
   explicit WidthChange(Count n):std::runtime_error("wider rows required"),contribution(n) {}
@@ -135,6 +163,7 @@ struct Plan {
     }
     work.index=std::chrono::duration<double,std::milli>(Timer::now()-begin).count();
     begin=Timer::now();
+    check_fields(shape.fields.size());
     if (localEdit) {
       require(input.bundle.focal_fields.empty(),"local exchange needs unrestricted fields");
       for (auto &[e,f]:parts) link(e,*f,true);
@@ -433,12 +462,16 @@ struct EditHeap {
 };
 
 #include "centre_study.inc"
+#include "quiet_roster.inc"
 
 struct Session {
   engine::Runtime &r;
   Cells &c;
   bool all;
   int traceWords;
+  bool quietRoster{};
+  WalkCounts launched{};
+  std::set<int> notices;
   std::unique_ptr<Plan> plan;
   std::vector<Definition> pins;
   Code install,gather,commit,observe,inspect;
@@ -535,6 +568,7 @@ struct Session {
       require(trial.payload==edit.payload && trial.repacked,"different repair input");
     }
     if (fit) preflight(edit.p,&edit);
+    if (quietRoster) notices=roster_notices(edit.packet);
     transport(install,edit.packet,true,int(edit.packet.size()));
     launch(gather,{1,int(tick+edit.generation)});
     if (!edit.selecting() && plan) edit.p.words=std::move(plan->words);
@@ -571,6 +605,21 @@ struct Session {
     edit.project(action);
     publish(edit,probe,&action);
   }
+  // Count the union of cached and requested roots. Idle code still
+  // occupies its slot. Check the whole batch before staging any users.
+  void check_walk_budget(const Plan &next) const {
+    std::array<const warm::ToolRef *,maxWalks> roots{};
+    int n=0;
+    for (auto &p:pins) roots.at(n++)=&p.pin;
+    for (auto &[entry,lane]:next.lanes) {
+      auto &ref=next.shape.branches.at({entry,{}})->ref;
+      int j=0;
+      while (j<n && !(*roots[j]==ref)) ++j;
+      if (j<n) continue;
+      if (n==pinLimit) throw StudyBudget("definition budget");
+      roots.at(n++)=&ref;
+    }
+  }
   double publish_ms{};
   void edit(Input in,bool selection=false) {
     EditHeap probe(frontier && selection);
@@ -597,6 +646,11 @@ struct Session {
         throw WidthChange{largest};
       }
     }
+    if (frontier) check_walk_budget(*next);
+    // Check the complete proposal before staging users, compiling a
+    // walk or consuming a placement direction. Local selection checks
+    // its changed lists against the retained bank in Local::allocate.
+    if (quietRoster) check_rows(RowUse(next->shape).size());
     auto initial=pins.size();
     auto calls=events();
     auto compile=milliseconds([&]{
@@ -620,7 +674,7 @@ struct Session {
         int h=0;
         while (h<int(pins.size()) && !(pins[h].pin==tool->ref)) ++h;
         if (h==int(pins.size())) {
-          require(!frontier || h<pinLimit,"definition budget");
+          require(!frontier || h<pinLimit,"walk preflight mismatch");
           std::vector<int> parents;
           if (frontier) for (auto &[id,t]:next->cell) if (id.entry==e)
             parents.push_back(id.path.empty() ? -1 : next->cell.at(above(id))%width);
@@ -661,6 +715,7 @@ struct Session {
              <<" flat_capacity="<<flat<<" packet_capacity="<<delta.capacity()*sizeof(int)<<'\n';
       std::cout<<"transfer bytes="<<delta.size()*sizeof(int)<<" patch_ms="<<patch_ms<<'\n';
       probe.finish();
+      if (quietRoster) notices=roster_notices(delta);
       transport(install,delta,true,int(delta.size()));
       launch(gather,{1,int(tick+next->generation)});
       if (next->index && plan) {
@@ -684,8 +739,10 @@ struct Session {
     auto before=events();
     if (frontier) {
       int start=0,stamp=int(tick+plan->generation+1);
+      if (quietRoster) launched.fill(0);
       for (auto &d:pins) if (d.live) {
         launch(d.walk,{all,start,d.live,stamp});
+        if (quietRoster) ++launched.at(&d-pins.data());
         start+=d.live;
       }
       if (fit) {
@@ -847,6 +904,7 @@ struct Session {
       require(expected.empty(),"missing work");
     }
     if (studyCentre) study_centres(*plan,s,v,previous);
+    else if (quietRoster) roster_centres(*plan,s,previous!=nullptr);
     else coherence::centres(s);
     return s;
   }
@@ -944,8 +1002,15 @@ void check_edit(const State &old,const State &s) {
     }
     return x;
   };
-  for (auto &[id,x]:old.saved) if (!s.bodies.count(id))
-    require(s.saved.at(id)==x,"lost dormant edge");
+  // A hidden child retains its local edge only while the occurrence
+  // still has a live cover. The root itself need not be exposed.
+  auto retained=[&](Count entry) {
+    auto first=s.bodies.lower_bound({entry,{}});
+    return first!=s.bodies.end() && first->first.entry==entry;
+  };
+  for (auto &[id,x]:s.saved) require(retained(id.entry),"retired dormant edge");
+  for (auto &[id,x]:old.saved) if (retained(id.entry) && !s.bodies.count(id))
+    require(s.saved.count(id) && s.saved.at(id)==x,"lost dormant edge "+name(id));
   for (auto &[id,b]:s.bodies) {
     require(!s.saved.count(id),"active dormant edge");
     if (old.bodies.count(id)) {
@@ -962,7 +1027,8 @@ void check_edit(const State &old,const State &s) {
       require(row.offset==expected,"edit history");
     }
   }
-  for (auto &[id,b]:old.bodies) if (!id.path.empty() && !s.bodies.count(id)) {
+  for (auto &[id,b]:old.bodies) if (!id.path.empty() && retained(id.entry) && !s.bodies.count(id)) {
+    require(s.saved.count(id),"missing folded edge "+name(id));
     auto base=origin(origin,above(id));
     for (int d=0;d<3;++d) require(b.xyz[d]-base[d]==s.saved.at(id)[d],"folded edge");
   }
@@ -971,6 +1037,26 @@ void check_edit(const State &old,const State &s) {
     if (same) require(old.fields_claimed.at(key)==s.fields_claimed.at(key),"field claim");
     require(p.dirty==(!same || old.fields.at(key).ordered!=p.ordered),"edit invalidation");
   }
+}
+
+// Detached controls use the same edit checker. Never restore offsets
+// to a released lane, even when an obsolete offset has value zero.
+void check_group_edit(const Plan &plan,const State &old,const State &s) {
+  auto reject=[&](const Id &id) {
+    State stale=s;
+    stale.saved[id]={};
+    try { check_edit(old,stale); }
+    catch (const std::runtime_error &e) {
+      if (std::string(e.what())!="retired dormant edge") throw;
+      std::cout<<"negative retired offset rejected "<<name(id)<<'\n';
+      return;
+    }
+    throw std::runtime_error("accepted retired offset");
+  };
+  for (auto &[id,b]:old.bodies)
+    if (!id.path.empty() && !plan.lanes.count(id.entry)) { reject(id); return; }
+  for (auto &[id,x]:old.saved)
+    if (!plan.lanes.count(id.entry)) { reject(id); return; }
 }
 
 template<class F> void measure_phase(std::string stage,F fn) {
@@ -1032,6 +1118,17 @@ void select(Input &in,Count entry,const Paths &paths) {
     return;
   }
   throw std::runtime_error("unknown occurrence");
+}
+
+// Re-key only the validated declaration tree. Tools and geometry already
+// belong to the pinned bundle. Admission supplies a new root seed.
+void admit_group(Input &in,const std::vector<warm::StructuralOccurrence> &rows,Count entry) {
+  for (auto row:rows) {
+    row.id.entry=entry;
+    in.bundle.structural_occurrences.push_back(row);
+  }
+  in.bundle.selections.push_back({entry,warm::Exposure::Aggregate,{}});
+  in.pose[{entry,{}}]={float(entry),1,0};
 }
 
 // The second acquired recipe supplies a new root definition. These
@@ -1168,12 +1265,31 @@ void weight_case(Input &start,std::string variant) {
 
 // Reject malformed operator input before any part of a batch can be
 // applied. The regression driver also has deliberate faults and probes.
-bool allowed(const Plan &p,const std::string &command,bool writable) {
+bool allowed(const Plan &p,const std::string &command,bool writable,bool quiet) {
   std::istringstream in(command);
   std::string op,token;
   in>>op;
   if (op=="tick" || op=="observe" || op=="quit" || (op=="checkpoint" && writable))
     return !(in>>token);
+  auto group=[&](Count e) {
+    return p.lanes.count(e) && p.index && p.index->records.at(e).size()>1;
+  };
+  if (op=="branch" && quiet && branch_enabled()) {
+    Count entry;
+    std::string id;
+    if (!(in>>id) || in>>token) return false;
+    std::istringstream number(id);
+    return number>>entry && entry && std::to_string(entry)==id && !p.lanes.count(entry) &&
+           p.lanes.size()<std::size_t(slots);
+  }
+  if (op=="group" && quiet) {
+    Count source,entry;
+    std::string a,b;
+    if (!(in>>a>>b) || in>>token) return false;
+    std::istringstream ids(a+" "+b);
+    return ids>>source>>entry && std::to_string(source)==a && std::to_string(entry)==b &&
+           group(source) && entry && !p.lanes.count(entry) && p.lanes.size()<std::size_t(slots);
+  }
   if (op!="add" && op!="related" && op!="drop" && op!="select") return false;
   std::set<Count> entries;
   while (in>>token) {
@@ -1181,10 +1297,13 @@ bool allowed(const Plan &p,const std::string &command,bool writable) {
     std::istringstream number(token);
     if (!(number>>e) || !e || std::to_string(e)!=token || !entries.insert(e).second) return false;
     if (op=="select") {
-      if (e!=7 && e!=9) return false;
+      if (quiet ? !group(e) : (e!=7 && e!=9)) return false;
       auto proposed=p.input;
       std::ostringstream text;
-      const std::set<std::string> choices{".","0","0/0","0/1","1","2"};
+      std::set<std::string> choices{"."};
+      for (auto &row:proposed.bundle.structural_occurrences)
+        if (row.id.entry==e && !row.id.path.empty())
+          choices.insert(name(row.id).substr(std::to_string(e).size()+1));
       while (in>>token) {
         if (!choices.count(token)) return false;
         text<<token<<' ';
@@ -1231,8 +1350,23 @@ int drive(int argc,char **argv) {
   require(!(shared || demand) || (frontier && schedule=="full" && !std::getenv("HCP_NESTED_START") &&
           !std::getenv("HCP_RESPONSE_CASE")),"shared fixture mode");
   fit=std::getenv("HCP_SPAN");
-  require(!fit || (demand && stableRows && !parallelFinish && slots==6 && std::getenv("HCP_WIDE_ROWS")
+  auto quiet=std::getenv("HCP_QUIET_ROSTER");
+  auto automatic=std::getenv("HCP_AUTO_WALKS");
+  require(!fit || (demand && stableRows && !parallelFinish && (slots==6 || (quiet && automatic)) &&
+                   std::getenv("HCP_WIDE_ROWS")
                    && !experiment),"span comparison requires ordinary V5, wide stable or local layout");
+  if (quiet) {
+    auto child=std::getenv("HCP_SPAN_CHILD"),first=std::getenv("HCP_SPAN_FIRST");
+    require(std::string(quiet)=="observe" && fit && interactive &&
+            !std::getenv("HCP_SPAN_RETAIN") && !std::getenv("HCP_SPAN_REPLACE") &&
+            !std::getenv("HCP_CENTRE_STUDY") && !std::getenv("HCP_SPAN_PROBES") &&
+            !std::getenv("HCP_RIGID_CONTROL") &&
+            (restore ? !child && !first : child && std::string(child)=="changed" &&
+                                           first && std::string(first)=="9"),
+            "expected default quiet roster start or ordinary restore");
+  }
+  require(!automatic || (quiet && std::string(automatic)=="1" && !std::getenv("HCP_FIVE_WALKS")),
+          "automatic walks require the quiet comparison without a manual override");
   RosterCache cache;
   if (demand && restore) measure_phase("restore",[&]{start=restore_roster(path,cache);});
   else {
@@ -1241,6 +1375,26 @@ int drive(int argc,char **argv) {
     else start=pin;
     if (demand) cache={pin.bundle,lease};
   }
+  if (quiet) {
+    measure_phase("capacity",[&]{
+      auto requested=declarations(start.bundle);
+      if (automatic) {
+        auto count=authorized_walks(requested);
+        require(count && count<=maxWalks,"authorized roots exceed comparison audit storage");
+        pinLimit=int(count);
+      } else {
+        // A fixed control needs room only for the current frame.
+        std::set<warm::ObjectKey> roots;
+        for (auto &[id,ref]:requested) if (id.path.empty()) roots.insert(ref.object);
+        require(roots.size()<=std::size_t(pinLimit),"definition budget: required="+
+                std::to_string(roots.size())+" available="+std::to_string(pinLimit));
+      }
+    });
+  }
+  queueAudit=frontier ? pinLimit*(slots+1) : 0;
+  if (quiet)
+    std::cout<<"walk_slots="<<pinLimit<<" queue_bytes="<<sizeof(int)*(queueAudit+1)
+             <<" queue_audit_bytes="<<sizeof(float)*queueAudit<<'\n';
   // First-tick claim controls use the base exposure and real response
   // rows. Assign positions by identity before varying lane order.
   int traceWords=0;
@@ -1255,7 +1409,7 @@ int drive(int argc,char **argv) {
     if (blocker!=blockers.end() || replay) traceWords=blockerWords;
     if (transition=="alternate") traceWords=passWords;
     bool nearby=transition=="nearby";
-    require(fit && !restore && !interactive && (moves || transition=="holds" || traceWords || nearby),
+    require(fit && !restore && (!interactive || quiet) && (moves || transition=="holds" || traceWords || nearby),
             "expected a fresh span child control");
     if (replay) {
       float x=transition=="changed" ? .5f : .5f+0x1p-23f;
@@ -1314,6 +1468,9 @@ int drive(int argc,char **argv) {
   weightsBase=limit;
   if (wide) limit+=totals-rows;
   momentBase=diagnostic+3*F+limit+queueAudit;
+  if (quiet)
+    std::cout<<"capacity rows="<<totals-rows<<" row_bytes="<<2*sizeof(int)*(totals-rows)
+             <<" fields="<<F<<'\n';
   std::cout<<"weight_column="<<(limit-weightsBase)*sizeof(int)<<'\n';
   Study study;
   study.input=start;
@@ -1341,6 +1498,7 @@ int drive(int argc,char **argv) {
     measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all,traceWords);});
     auto &live=*session;
     live.restoring=restore;
+    live.quietRoster=quiet!=nullptr;
     if (fit && std::getenv("HCP_SPAN_PROBES")) live.span_probes();
     measure_phase("initial",[&]{live.edit(start);});
     if (fit && std::getenv("HCP_RIGID_CONTROL")) {
@@ -1383,6 +1541,10 @@ int drive(int argc,char **argv) {
       if (fit && !refused && !final) {
         for (auto &[id,b]:state.bodies) {
           auto t=live.plan->cell.at(id);
+          if (quiet && !advance && !previous.bodies.empty() && id.path.empty() &&
+              live.plan->lanes.at(id.entry).id==state.generation)
+            roster_admission(*live.plan,previous,id,live.result(t,6),live.result(t),b.xyz,
+                             int(live.placement.at(2+claimWords*t+2)),int(live.placement.at(2+claimWords*t+1)));
           require(b.xyz==live.result(t),"accepted span publication");
           if (advance && b.evaluated) {
             require(b.target==live.result(t,6),"raw span request");
@@ -1392,7 +1554,7 @@ int drive(int argc,char **argv) {
           }
         }
       }
-      if (shared || (demand && !interactive)) check_shared(live.plan->input.bundle,state);
+      if (shared || (demand && !interactive) || quiet) check_shared(live.plan->input.bundle,state);
       if (localEdit && std::getenv("HCP_RANGE_AUDIT")) auditRanges.observe(*live.plan,diagnostics);
       if (!last.empty()) {
         if (refused || final) {
@@ -1401,7 +1563,7 @@ int drive(int argc,char **argv) {
           require(last.size()==diagnostics.size() &&
                   std::memcmp(last.data(),diagnostics.data(),last.size()*sizeof(float))==0,
                   "refusal or observation wrote state");
-          if (traceWords && refused) {
+          if ((traceWords || quiet) && refused) {
             require(previous.tick==state.tick && previous.generation==state.generation &&
                     previous.bodies_claimed==state.bodies_claimed &&
                     previous.fields_claimed==state.fields_claimed,"refusal changed ownership");
@@ -1415,7 +1577,10 @@ int drive(int argc,char **argv) {
           check_tick(previous,state,all);
           if (frontier) live.report_work(previous,state,diagnostics);
         }
-        else check_edit(previous,state);
+        else {
+          check_edit(previous,state);
+          if (quiet) check_group_edit(*live.plan,previous,state);
+        }
       } else if (!thin) {
         continuity.check(state);
         require(!state.tick && state.bodies.size()==start.pose.size(),"fresh operating frame");
@@ -1424,7 +1589,11 @@ int drive(int argc,char **argv) {
         }
       }
       if (weights && !nested) std::cout<<"response9="<<state.bodies.at({9,{}}).divisor<<'\n';
-      if (live.tick && !interactive) {
+      if (quiet && !final && !refused) {
+        check_shared(live.plan->input.bundle,state,3007);
+        roster_frame(*live.plan,state,previous,advance,live.notices,diagnostics,live.pins,live.launched);
+      }
+      if (live.tick && (!interactive || quiet)) {
         auto &isolated=state.bodies.at({13,{}});
         require(!isolated.pending && (!advance || isolated.evaluated==(live.tick==1 || all)),"unrelated wake");
       }
@@ -1456,7 +1625,7 @@ int drive(int argc,char **argv) {
       std::istringstream line(command);
       std::string op;
       if (!(line>>op)) continue;
-      if (interactive && !allowed(*live.plan,command,(!restore || argc==9) && std::getenv("HCP_ROSTER_WRITER"))) {
+      if (interactive && !allowed(*live.plan,command,(!restore || argc==9) && std::getenv("HCP_ROSTER_WRITER"),live.quietRoster)) {
         std::cout<<"refused command or capacity, state unchanged"<<std::endl;
         continue;
       }
@@ -1550,7 +1719,17 @@ int drive(int argc,char **argv) {
           if (!localEdit) select(candidate,action.entry,action.paths);
         } else {
           require(!control,"roster outside paired control");
-          if (op=="add" || op=="related" || op=="mix" || op=="budget") {
+          if (op=="group" && quiet) {
+            Count source,entry;
+            require(bool(line>>source>>entry),"group source and entry");
+            admit_group(candidate,live.plan->index->records.at(source),entry);
+          } else if (op=="branch" && quiet && branch_enabled()) {
+            Count entry;
+            require(bool(line>>entry),"branch entry");
+            measure_phase("catalogue",[&]{
+              admit_group(candidate,branch_tree(declarations(candidate.bundle),entry),entry);
+            });
+          } else if (op=="add" || op=="related" || op=="mix" || op=="budget") {
             if (!late) measure_phase("late",[&]{late=acquire_live(Publication::Late,late_lease);});
             for (Count e;line>>e;) admit(candidate,*late,e,op=="related" || (op=="mix" && e%2));
           } else if (op=="drop" || op=="stale" || op=="duplicate") {
@@ -1572,6 +1751,17 @@ int drive(int argc,char **argv) {
             if (!refused) released=lastTicket;
           } else throw std::runtime_error("unknown command");
         }
+        auto dispatch=[&]{
+          std::array<std::pair<int,int>,maxWalks> counts{};
+          for (std::size_t j=0;j<live.pins.size();++j)
+            counts.at(j)={live.pins[j].live,live.pins[j].proposed};
+          return counts;
+        };
+        auto before=events();
+        auto cached=live.pins.size();
+        auto counts=frontier ? dispatch() : decltype(dispatch()){};
+        std::optional<std::mt19937> directions;
+        if (quiet) directions=live.random;
         try {
           if (!refused && !same) measure_phase("edit",[&]{
             if (localEdit && selection) live.expose(action);
@@ -1601,7 +1791,26 @@ int drive(int argc,char **argv) {
                 refused=restart=true;
               }
             } else live.edit(std::move(candidate),selection);
+            if (quiet && released) require(!live.current(*released),"released ticket still current");
           });
+        } catch (const StudyBudget &limitReached) {
+          if (!interactive) throw;
+          auto after=events();
+          require(after.compile==before.compile && after.launch==before.launch &&
+                  after.sync==before.sync && after.up==before.up && after.down==before.down &&
+                  live.pins.size()==cached && dispatch()==counts,"budget refusal changed dispatch");
+          if (directions) {
+            require(*directions==live.random,"budget refusal consumed placement direction");
+            std::cout<<"placement direction unchanged\n";
+          }
+          std::cout<<"budget cached="<<cached<<" live/proposed=";
+          for (std::size_t j=0;j<cached;++j)
+            std::cout<<(j ? "," : "")<<counts[j].first<<'/'<<counts[j].second;
+          std::cout<<" saves="<<saves<<" compile=0 launch=0 sync=0 up=0 down=0 request_ms="
+                   <<std::chrono::duration<double,std::milli>(Timer::now()-begin).count()<<'\n';
+          snapshot(false,true,false);
+          std::cout<<"refused "<<limitReached.what()<<std::endl;
+          continue;
         } catch (const Session::Blocked &) {
           snapshot(false,true,false);
           std::cout<<"refused edit tick="<<live.tick<<std::endl;

@@ -1,0 +1,547 @@
+# Local selective bulk CPU 1. Selected lines in emission order.
+# The driver compared each restart by identity before sending input.
+# auto-before is unchanged #636. Both four-slot attempts and the
+# unadvertised restore exited 1. The 1018-byte save compared equal.
+
+# auto-before/four
+walk_slots=4 queue_bytes=116 queue_audit_bytes=112
+V5 saved_tick=1 local_tick=0 rows=9
+phase restore ms=52.992369 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+phase runtime ms=79.442079 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+phase tree ms=1.677969 compile=0 compile_us=0 launch=0 sync=1 up=0 down=0
+phase common ms=593.275358 compile=7 compile_us=592093.643 launch=0 sync=0 up=0 down=0
+snode comparison: definition budget
+
+# auto-before/five
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+V5 saved_tick=1 local_tick=0 rows=9
+phase restore ms=14.441478 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+phase runtime ms=73.95542 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+phase tree ms=2.248711 compile=0 compile_us=0 launch=0 sync=1 up=0 down=0
+phase common ms=598.124137 compile=7 compile_us=596944.359 launch=0 sync=0 up=0 down=0
+phase initial ms=226.316789 compile=5 compile_us=160467.839 launch=4 sync=4 up=5548 down=1736
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1 23=5/5/1
+walks users=2,1,1,1,1
+roster tick=0 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17,23,23/1 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=23
+phase tick ms=47.304502 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,17,23,23/1 pending=7,7/0,7/0/1,9,11,17,23,23/1 idle=0 q1=7,9 q2=11 q3=- q4=17 q5=23
+completed tick=1 pins=5 cell=18456
+
+# auto-controls/four
+V5 saved_tick=1 local_tick=0 rows=9
+phase restore ms=14.258203 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+snode comparison: definition budget: required=5 available=4
+
+# auto-controls/unadvertised
+V5 saved_tick=1 local_tick=0 rows=9
+phase restore ms=14.025835 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+manager capacity_base ms=16.649124
+manager capacity_leaf ms=8.753498
+snode comparison: unadvertised declaration
+
+# auto-controls/five
+V5 saved_tick=1 local_tick=0 rows=9
+phase restore ms=13.771445 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+phase capacity ms=0.014988 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+phase runtime ms=72.499331 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+phase tree ms=1.583256 compile=0 compile_us=0 launch=0 sync=1 up=0 down=0
+phase common ms=561.487782 compile=7 compile_us=560424.499 launch=0 sync=0 up=0 down=0
+phase initial ms=240.836118 compile=5 compile_us=168221.652 launch=4 sync=4 up=5548 down=1736
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1 23=5/5/1
+walks users=2,1,1,1,1
+roster tick=0 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17,23,23/1 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=23
+phase tick ms=48.142083 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,17,23,23/1 pending=7,7/0,7/0/1,9,11,17,23,23/1 idle=0 q1=7,9 q2=11 q3=- q4=17 q5=23
+completed tick=1 pins=5 cell=18456
+
+# auto-controls/base
+manager capacity_base ms=13.131231
+manager capacity_leaf ms=7.875577
+catalogues=2 authorized=4 starting=3 declarations=14
+manager capacity_check ms=0.155076
+phase capacity ms=23.325423 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=4 queue_bytes=116 queue_audit_bytes=112
+phase runtime ms=72.10256 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+phase tree ms=1.649935 compile=0 compile_us=0 launch=0 sync=1 up=0 down=0
+phase common ms=610.892437 compile=7 compile_us=609750.919 launch=0 sync=0 up=0 down=0
+phase initial ms=163.381693 compile=3 compile_us=90401.008 launch=4 sync=4 up=4616 down=3848
+entries count=4 declarations=14 7=1/1/1 9=0/1/1 11=2/2/1 13=3/3/1
+walks users=2,1,1
+roster tick=0 generation=1 mU=11 mV=5 pins=3 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13 idle=0 q1=7,9 q2=11 q3=13 q4=-
+phase tick ms=32.466066 compile=0 compile_us=0 launch=6 sync=6 up=0 down=3848
+walks users=2,1,1 launches=1,1,1
+roster tick=1 generation=1 mU=11 mV=5 pins=3 notices=- evaluated=7,7/0,7/0/1,9,11,13 pending=7,7/0,7/0/1,9,11 idle=0 q1=7,9 q2=11 q3=- q4=-
+completed tick=1 pins=3 cell=18424
+
+# auto-controls/extended
+manager capacity_base ms=13.34819
+manager capacity_leaf ms=8.712035
+catalogues=3 authorized=5 starting=3 declarations=14
+manager capacity_check ms=0.289254
+phase capacity ms=25.109505 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+phase runtime ms=76.605304 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+phase tree ms=2.771232 compile=0 compile_us=0 launch=0 sync=1 up=0 down=0
+phase common ms=622.454351 compile=7 compile_us=621211.825 launch=0 sync=0 up=0 down=0
+phase initial ms=158.41022 compile=3 compile_us=91981.674 launch=4 sync=4 up=4616 down=3848
+entries count=4 declarations=14 7=1/1/1 9=0/1/1 11=2/2/1 13=3/3/1
+walks users=2,1,1
+roster tick=0 generation=1 mU=11 mV=5 pins=3 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13 idle=0 q1=7,9 q2=11 q3=13 q4=- q5=-
+phase tick ms=30.395886 compile=0 compile_us=0 launch=6 sync=6 up=0 down=3848
+walks users=2,1,1 launches=1,1,1
+roster tick=1 generation=1 mU=11 mV=5 pins=3 notices=- evaluated=7,7/0,7/0/1,9,11,13 pending=7,7/0,7/0/1,9,11 idle=0 q1=7,9 q2=11 q3=- q4=- q5=-
+completed tick=1 pins=3 cell=18456
+
+# Separate manager controls
+negative branch rejected unadvertised declaration
+negative branch rejected public occurrence paths or revisions
+negative branch rejected dependency revision mismatch
+
+# base
+V5 saved_tick=0 local_tick=0 rows=6
+manager capacity_base ms=13.815593
+manager capacity_leaf ms=7.963443
+catalogues=2 authorized=4 starting=3 declarations=14
+manager capacity_check ms=0.163724
+phase capacity ms=24.012121 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=4 queue_bytes=116 queue_audit_bytes=112
+fit ms=22.271428 passes=1 claims=6 self_hits=0
+surface minimum=6.05864988e-08
+phase initial ms=170.014604 compile=3 compile_us=99013.633 launch=4 sync=4 up=4632 down=1736
+entries count=4 declarations=14 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1
+walks users=2,1,1
+roster tick=0 generation=1 mU=11 mV=5 pins=3 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13 idle=0 q1=7,9 q2=11 q3=13 q4=-
+request add 17
+phase late ms=9.013941 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+fit ms=0.070893 passes=1 claims=7 self_hits=0
+surface minimum=6.05864988e-08
+phase edit ms=31.466779 compile=1 compile_us=30643.645 launch=4 sync=4 up=3508 down=1736
+request_ms=40.529133 refused=0
+admitted 17 lane=4 pin=4 owner=2 blocked=0
+entries count=5 declarations=15 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/2
+walks users=2,1,1,1
+roster tick=0 generation=2 mU=267 mV=5 pins=4 notices=7,7/0,9,11,17 evaluated=- pending=7,7/0,7/0/1,9,11,13,17 idle=0 q1=7,9 q2=11 q3=13 q4=17
+request tick
+fit ms=0.069392 passes=1 claims=7 self_hits=0
+surface minimum=6.52270015e-07
+phase tick ms=37.188105 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+visited lanes=5 paths=15 responses=31 sources=29 vectors=19 local=2 scatter=30 commits=6
+walks users=2,1,1,1 launches=1,1,1,1
+roster tick=1 generation=2 mU=267 mV=5 pins=4 notices=- evaluated=7,7/0,7/0/1,9,11,13,17 pending=7,7/0,7/0/1,9,11,17 idle=0 q1=7,9 q2=11 q3=- q4=17
+completed tick=1 pins=4 cell=18424
+
+# extended
+V5 saved_tick=0 local_tick=0 rows=6
+manager capacity_base ms=13.43823
+manager capacity_leaf ms=7.934207
+catalogues=3 authorized=5 starting=3 declarations=14
+manager capacity_check ms=0.304635
+phase capacity ms=23.914313 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=20.78567 passes=1 claims=6 self_hits=0
+surface minimum=6.05864988e-08
+phase initial ms=167.221156 compile=3 compile_us=98887.174 launch=4 sync=4 up=4632 down=1736
+entries count=4 declarations=14 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1
+walks users=2,1,1
+roster tick=0 generation=1 mU=11 mV=5 pins=3 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13 idle=0 q1=7,9 q2=11 q3=13 q4=- q5=-
+request add 17
+phase late ms=9.837248 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+fit ms=0.068045 passes=1 claims=7 self_hits=0
+surface minimum=6.05864988e-08
+phase edit ms=30.179928 compile=1 compile_us=29394.682 launch=4 sync=4 up=3508 down=1736
+request_ms=40.052711 refused=0
+admitted 17 lane=4 pin=4 owner=2 blocked=0
+entries count=5 declarations=15 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/2
+walks users=2,1,1,1
+roster tick=0 generation=2 mU=267 mV=5 pins=4 notices=7,7/0,9,11,17 evaluated=- pending=7,7/0,7/0/1,9,11,13,17 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=-
+request tick
+fit ms=0.070659 passes=1 claims=7 self_hits=0
+surface minimum=6.52270015e-07
+phase tick ms=36.952225 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+visited lanes=5 paths=15 responses=31 sources=29 vectors=19 local=2 scatter=30 commits=6
+walks users=2,1,1,1 launches=1,1,1,1
+roster tick=1 generation=2 mU=267 mV=5 pins=4 notices=- evaluated=7,7/0,7/0/1,9,11,13,17 pending=7,7/0,7/0/1,9,11,17 idle=0 q1=7,9 q2=11 q3=- q4=17 q5=-
+completed tick=1 pins=4 cell=18456
+
+# siblings-direct-five
+V5 saved_tick=1 local_tick=0 rows=9
+manager capacity_base ms=12.174115
+manager capacity_leaf ms=7.865168
+catalogues=3 authorized=5 starting=5 declarations=18
+manager capacity_check ms=0.307899
+phase capacity ms=22.469053 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=21.708824 passes=1 claims=9 self_hits=0
+surface minimum=3.7104741e-07
+phase initial ms=234.874748 compile=5 compile_us=165805.12 launch=4 sync=4 up=5548 down=1736
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1 23=5/5/1
+walks users=2,1,1,1,1
+roster tick=0 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17,23,23/1 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=23
+request tick
+fit ms=0.097772 passes=1 claims=9 self_hits=0
+surface minimum=3.64647416e-08
+phase tick ms=49.395173 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+visited lanes=6 paths=18 responses=42 sources=39 vectors=25 local=3 scatter=41 commits=8
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,17,23,23/1 pending=7,7/0,7/0/1,9,11,17,23,23/1 idle=0 q1=7,9 q2=11 q3=- q4=17 q5=23
+completed tick=1 pins=5 cell=18456
+
+# siblings-direct-reuse
+V5 saved_tick=3 local_tick=0 rows=9
+manager capacity_base ms=13.512606
+manager capacity_leaf ms=7.49476
+catalogues=3 authorized=5 starting=5 declarations=18
+manager capacity_check ms=0.304097
+phase capacity ms=23.313916 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=21.366693 passes=1 claims=9 self_hits=0
+surface minimum=7.53035531e-07
+phase initial ms=232.482369 compile=5 compile_us=163547.455 launch=4 sync=4 up=5548 down=1736
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 23=4/4/1 27=5/5/1
+walks users=2,1,1,1,1
+roster tick=0 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,23,23/1,27 idle=0 q1=7,9 q2=11 q3=13 q4=23 q5=27
+request tick
+fit ms=0.139801 passes=1 claims=9 self_hits=0
+surface minimum=1.76261816e-06
+phase tick ms=49.551973 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+visited lanes=6 paths=18 responses=42 sources=39 vectors=25 local=3 scatter=41 commits=8
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,23,23/1,27 pending=7,7/0,7/0/1,9,11,23,23/1,27 idle=0 q1=7,9 q2=11 q3=- q4=23 q5=27
+completed tick=1 pins=5 cell=18456
+
+# siblings-five
+V5 saved_tick=2 local_tick=0 rows=8
+manager capacity_base ms=12.192141
+manager capacity_leaf ms=7.539125
+catalogues=3 authorized=5 starting=4 declarations=17
+manager capacity_check ms=0.333397
+phase capacity ms=22.169584 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=21.439425 passes=1 claims=8 self_hits=0
+surface minimum=6.05864988e-08
+phase initial ms=209.237753 compile=4 compile_us=139749.119 launch=4 sync=4 up=5324 down=1736
+entries count=5 declarations=17 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 23=4/4/1
+walks users=2,1,1,1
+roster tick=0 generation=1 mU=12 mV=7 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,23,23/1 idle=0 q1=7,9 q2=11 q3=13 q4=23 q5=-
+request add 17
+phase late ms=8.606262 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+fit ms=0.057374 passes=1 claims=9 self_hits=0
+surface minimum=6.05864988e-08
+phase edit ms=31.619383 compile=1 compile_us=30646.024 launch=4 sync=4 up=3752 down=1736
+request_ms=40.267954 refused=0
+admitted 17 lane=5 pin=5 owner=2 blocked=0
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=5/5/2 23=4/4/1
+walks users=2,1,1,1,1
+roster tick=0 generation=2 mU=268 mV=7 pins=5 notices=7,7/0,9,11,17,23 evaluated=- pending=7,7/0,7/0/1,9,11,13,17,23,23/1 idle=0 q1=7,9 q2=11 q3=13 q4=23 q5=17
+request tick
+fit ms=0.080068 passes=1 claims=9 self_hits=0
+surface minimum=3.7104741e-07
+phase tick ms=48.547343 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+visited lanes=6 paths=18 responses=42 sources=39 vectors=25 local=3 scatter=41 commits=8
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=2 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,17,23,23/1 pending=7,7/0,7/0/1,9,11,17,23,23/1 idle=0 q1=7,9 q2=11 q3=- q4=23 q5=17
+request checkpoint
+assembly reused=0 entries=6 roots=5 tools=10 declarations=18
+checkpoint saves=1 refused=0
+completed tick=1 pins=5 cell=18456
+
+# siblings-reuse
+V5 saved_tick=1 local_tick=0 rows=9
+manager capacity_base ms=11.779987
+manager capacity_leaf ms=7.810855
+catalogues=3 authorized=5 starting=5 declarations=18
+manager capacity_check ms=0.311965
+phase capacity ms=22.023053 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=21.60887 passes=1 claims=9 self_hits=0
+surface minimum=3.7104741e-07
+phase initial ms=234.264314 compile=5 compile_us=166052.057 launch=4 sync=4 up=5548 down=1736
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1 23=5/5/1
+walks users=2,1,1,1,1
+roster tick=0 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17,23,23/1 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=23
+request tick
+fit ms=0.082242 passes=1 claims=9 self_hits=0
+surface minimum=3.64647416e-08
+phase tick ms=50.123814 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+visited lanes=6 paths=18 responses=42 sources=39 vectors=25 local=3 scatter=41 commits=8
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,17,23,23/1 pending=7,7/0,7/0/1,9,11,17,23,23/1 idle=0 q1=7,9 q2=11 q3=- q4=17 q5=23
+request drop 17
+fit ms=0.047128 passes=1 claims=8 self_hits=0
+surface minimum=3.64647416e-08
+phase edit ms=0.560891 compile=0 compile_us=0 launch=4 sync=4 up=3848 down=1736
+request_ms=0.620272 refused=0
+retired 17 owner=1
+entries count=5 declarations=17 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 23=5/5/1
+walks users=2,1,1,0,1
+roster tick=1 generation=2 mU=12 mV=7 pins=5 notices=7,7/0,9,11,23 evaluated=- pending=7,7/0,7/0/1,9,11,23,23/1 idle=0 q1=7,9 q2=11 q3=- q4=- q5=23
+request tick
+fit ms=0.050481 passes=1 claims=8 self_hits=0
+surface minimum=3.7654441e-08
+phase tick ms=0.260476 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+visited lanes=4 paths=16 responses=39 sources=36 vectors=23 local=3 scatter=39 commits=7
+negative stale dispatch rejected pin=4
+walks users=2,1,1,0,1 launches=1,1,1,0,1
+roster tick=2 generation=2 mU=12 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,23,23/1 pending=7,7/0,7/0/1,9,11,23,23/1 idle=0 q1=7,9 q2=11 q3=- q4=- q5=23
+request add 27
+phase late ms=8.701917 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+fit ms=0.113892 passes=1 claims=9 self_hits=0
+surface minimum=3.7654441e-08
+phase edit ms=0.727432 compile=0 compile_us=0 launch=4 sync=4 up=3896 down=1736
+request_ms=9.466828 refused=0
+admitted 27 lane=4 pin=4 owner=3 blocked=0
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 23=5/5/1 27=4/4/3
+walks users=2,1,1,1,1
+roster tick=2 generation=3 mU=268 mV=7 pins=5 notices=7,7/0,9,11,23,27 evaluated=- pending=7,7/0,7/0/1,9,11,23,23/1,27 idle=0 q1=7,9 q2=11 q3=- q4=27 q5=23
+request tick
+fit ms=0.046549 passes=1 claims=9 self_hits=0
+surface minimum=7.53035531e-07
+phase tick ms=0.277306 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+visited lanes=5 paths=17 responses=41 sources=38 vectors=25 local=3 scatter=41 commits=8
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=3 generation=3 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,23,23/1,27 pending=7,7/0,7/0/1,9,11,23,23/1,27 idle=0 q1=7,9 q2=11 q3=- q4=27 q5=23
+request checkpoint
+assembly reused=0 entries=6 roots=5 tools=10 declarations=18
+checkpoint saves=1 refused=0
+completed tick=3 pins=5 cell=18456
+
+# siblings-reuse-check
+V5 saved_tick=3 local_tick=0 rows=9
+manager capacity_base ms=11.992941
+manager capacity_leaf ms=7.269656
+catalogues=3 authorized=5 starting=5 declarations=18
+manager capacity_check ms=0.302831
+phase capacity ms=21.604051 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=20.866146 passes=1 claims=9 self_hits=0
+surface minimum=7.53035531e-07
+phase initial ms=236.620372 compile=5 compile_us=165078.114 launch=4 sync=4 up=5548 down=1736
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 23=4/4/1 27=5/5/1
+walks users=2,1,1,1,1
+roster tick=0 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,23,23/1,27 idle=0 q1=7,9 q2=11 q3=13 q4=23 q5=27
+request tick
+fit ms=0.116261 passes=1 claims=9 self_hits=0
+surface minimum=1.76261816e-06
+phase tick ms=57.221948 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+visited lanes=6 paths=18 responses=42 sources=39 vectors=25 local=3 scatter=41 commits=8
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,23,23/1,27 pending=7,7/0,7/0/1,9,11,23,23/1,27 idle=0 q1=7,9 q2=11 q3=- q4=23 q5=27
+completed tick=1 pins=5 cell=18456
+
+# siblings-idle
+V5 saved_tick=2 local_tick=0 rows=8
+manager capacity_base ms=13.079302
+manager capacity_leaf ms=7.501915
+catalogues=3 authorized=5 starting=4 declarations=17
+manager capacity_check ms=0.319213
+phase capacity ms=23.075833 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=21.816217 passes=1 claims=8 self_hits=0
+surface minimum=6.05864988e-08
+phase initial ms=210.362135 compile=4 compile_us=140740.516 launch=4 sync=4 up=5324 down=1736
+entries count=5 declarations=17 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 23=4/4/1
+walks users=2,1,1,1
+roster tick=0 generation=1 mU=12 mV=7 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,23,23/1 idle=0 q1=7,9 q2=11 q3=13 q4=23 q5=-
+request drop 23
+fit ms=0.072828 passes=1 claims=6 self_hits=0
+surface minimum=6.05864988e-08
+phase edit ms=0.59775 compile=0 compile_us=0 launch=4 sync=4 up=3620 down=1736
+request_ms=0.630763 refused=0
+negative retired offset rejected 23/1
+retired 23 owner=1
+retired 23/1 owner=1
+entries count=4 declarations=14 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1
+walks users=2,1,1,0
+roster tick=0 generation=2 mU=11 mV=5 pins=4 notices=7,7/0,7/0/1,9,11 evaluated=- pending=7,7/0,7/0/1,9,11,13 idle=0 q1=7,9 q2=11 q3=13 q4=- q5=-
+request add 17
+phase late ms=8.371055 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+fit ms=0.065573 passes=1 claims=7 self_hits=0
+surface minimum=6.05864988e-08
+phase edit ms=31.469605 compile=1 compile_us=30702.697 launch=4 sync=4 up=3580 down=1736
+request_ms=39.887477 refused=0
+admitted 17 lane=4 pin=5 owner=3 blocked=0
+entries count=5 declarations=15 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/5/3
+walks users=2,1,1,0,1
+roster tick=0 generation=3 mU=267 mV=5 pins=5 notices=7,7/0,9,11,17 evaluated=- pending=7,7/0,7/0/1,9,11,13,17 idle=0 q1=7,9 q2=11 q3=13 q4=- q5=17
+request tick
+fit ms=0.072366 passes=1 claims=7 self_hits=0
+surface minimum=6.52270015e-07
+phase tick ms=37.894609 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+visited lanes=5 paths=15 responses=31 sources=29 vectors=19 local=2 scatter=30 commits=6
+negative stale dispatch rejected pin=4
+walks users=2,1,1,0,1 launches=1,1,1,0,1
+roster tick=1 generation=3 mU=267 mV=5 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,17 pending=7,7/0,7/0/1,9,11,17 idle=0 q1=7,9 q2=11 q3=- q4=- q5=17
+request checkpoint
+assembly reused=0 entries=5 roots=4 tools=10 declarations=15
+checkpoint saves=1 refused=0
+completed tick=1 pins=5 cell=18456
+
+# siblings-idle-check
+V5 saved_tick=1 local_tick=0 rows=7
+manager capacity_base ms=12.828116
+manager capacity_leaf ms=7.09754
+catalogues=3 authorized=5 starting=4 declarations=15
+manager capacity_check ms=0.301602
+phase capacity ms=22.379626 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=22.156163 passes=1 claims=7 self_hits=0
+surface minimum=6.52270015e-07
+phase initial ms=195.343507 compile=4 compile_us=124245.358 launch=4 sync=4 up=4856 down=1736
+entries count=5 declarations=15 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1
+walks users=2,1,1,1
+roster tick=0 generation=1 mU=267 mV=5 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=-
+request tick
+fit ms=0.063889 passes=1 claims=7 self_hits=0
+surface minimum=6.48170166e-07
+phase tick ms=37.780211 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+visited lanes=5 paths=15 responses=31 sources=29 vectors=19 local=2 scatter=30 commits=6
+walks users=2,1,1,1 launches=1,1,1,1
+roster tick=1 generation=1 mU=267 mV=5 pins=4 notices=- evaluated=7,7/0,7/0/1,9,11,13,17 pending=7,7/0,7/0/1,9,11,17 idle=0 q1=7,9 q2=11 q3=- q4=17 q5=-
+completed tick=1 pins=4 cell=18456
+
+# reverse
+V5 saved_tick=1 local_tick=0 rows=7
+manager capacity_base ms=12.318071
+manager capacity_leaf ms=7.073233
+catalogues=3 authorized=5 starting=4 declarations=15
+manager capacity_check ms=0.282237
+phase capacity ms=21.800356 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=19.441559 passes=1 claims=7 self_hits=0
+surface minimum=1.38240186e-06
+phase initial ms=182.24887 compile=4 compile_us=118406.691 launch=4 sync=4 up=4856 down=1736
+entries count=5 declarations=15 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1
+walks users=2,1,1,1
+roster tick=0 generation=1 mU=267 mV=5 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=-
+request branch 21
+phase catalogue ms=21.640422 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+fit ms=0.071895 passes=1 claims=8 self_hits=0
+surface minimum=1.38240186e-06
+phase edit ms=38.978755 compile=1 compile_us=38084.794 launch=4 sync=4 up=4236 down=1736
+request_ms=60.646632 refused=0
+admitted 21 lane=5 pin=5 owner=2 blocked=0
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1 21=5/5/2
+walks users=2,1,1,1,1
+roster tick=0 generation=2 mU=268 mV=7 pins=5 notices=7,7/0,7/0/1,9,11,17,21 evaluated=- pending=7,7/0,7/0/1,9,11,13,17,21 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=21
+request select 21 . 0 1
+fit ms=0.043992 passes=1 claims=10 self_hits=0
+surface minimum=0
+phase edit ms=0.423856 compile=0 compile_us=0 launch=4 sync=4 up=3312 down=1736
+request_ms=0.429773 refused=0
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1 21=5/5/2
+walks users=2,1,1,1,1
+roster tick=0 generation=3 mU=268 mV=7 pins=5 notices=7,7/0,7/0/1,9,11,17,21,21/0,21/1 evaluated=- pending=7,7/0,7/0/1,9,11,13,17,21,21/0,21/1 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=21
+request tick
+fit ms=0.060066 passes=1 claims=10 self_hits=0
+surface minimum=1.31617456e-06
+phase tick ms=45.26518 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+visited lanes=6 paths=18 responses=44 sources=40 vectors=25 local=4 scatter=43 commits=9
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=3 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,17,21,21/0,21/1 pending=7,7/0,7/0/1,9,11,17,21,21/0,21/1 idle=0 q1=7,9 q2=11 q3=- q4=17 q5=21
+request checkpoint
+assembly reused=0 entries=6 roots=5 tools=10 declarations=18
+checkpoint saves=1 refused=0
+completed tick=1 pins=5 cell=18456
+
+# reverse-check
+V5 saved_tick=1 local_tick=0 rows=10
+manager capacity_base ms=11.403504
+manager capacity_leaf ms=6.70331
+catalogues=3 authorized=5 starting=5 declarations=18
+manager capacity_check ms=0.281971
+phase capacity ms=20.354629 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=19.68388 passes=1 claims=10 self_hits=0
+surface minimum=1.31617456e-06
+phase initial ms=214.912016 compile=5 compile_us=152173.331 launch=4 sync=4 up=5632 down=1736
+entries count=6 declarations=18 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1 21=5/5/1
+walks users=2,1,1,1,1
+roster tick=0 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17,21,21/0,21/1 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=21
+request tick
+fit ms=0.061075 passes=1 claims=10 self_hits=0
+surface minimum=2.31688271e-07
+phase tick ms=45.713377 compile=0 compile_us=0 launch=8 sync=8 up=0 down=1736
+visited lanes=6 paths=18 responses=44 sources=40 vectors=25 local=4 scatter=43 commits=9
+walks users=2,1,1,1,1 launches=1,1,1,1,1
+roster tick=1 generation=1 mU=268 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,17,21,21/0,21/1 pending=7,7/0,7/0/1,9,11,17,21,21/0,21/1 idle=0 q1=7,9 q2=11 q3=- q4=17 q5=21
+completed tick=1 pins=5 cell=18456
+
+# reverse-idle
+V5 saved_tick=1 local_tick=0 rows=7
+manager capacity_base ms=10.785928
+manager capacity_leaf ms=6.749913
+catalogues=3 authorized=5 starting=4 declarations=15
+manager capacity_check ms=0.280544
+phase capacity ms=20.066611 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=20.369505 passes=1 claims=7 self_hits=0
+surface minimum=1.38240186e-06
+phase initial ms=179.868198 compile=4 compile_us=116416.89 launch=4 sync=4 up=4856 down=1736
+entries count=5 declarations=15 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 17=4/4/1
+walks users=2,1,1,1
+roster tick=0 generation=1 mU=267 mV=5 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,17 idle=0 q1=7,9 q2=11 q3=13 q4=17 q5=-
+request drop 17
+fit ms=0.060136 passes=1 claims=6 self_hits=0
+surface minimum=1.38240186e-06
+phase edit ms=0.524104 compile=0 compile_us=0 launch=4 sync=4 up=3508 down=1736
+request_ms=0.555104 refused=0
+retired 17 owner=1
+entries count=4 declarations=14 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1
+walks users=2,1,1,0
+roster tick=0 generation=2 mU=11 mV=5 pins=4 notices=7,7/0,9,11 evaluated=- pending=7,7/0,7/0/1,9,11,13 idle=0 q1=7,9 q2=11 q3=13 q4=- q5=-
+request branch 21
+phase catalogue ms=22.291099 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+fit ms=0.064242 passes=1 claims=7 self_hits=0
+surface minimum=1.38240186e-06
+phase edit ms=37.777316 compile=1 compile_us=36840.469 launch=4 sync=4 up=4024 down=1736
+request_ms=60.103752 refused=0
+admitted 21 lane=4 pin=5 owner=3 blocked=0
+entries count=5 declarations=17 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 21=4/5/3
+walks users=2,1,1,0,1
+roster tick=0 generation=3 mU=12 mV=7 pins=5 notices=7,7/0,7/0/1,9,11,21 evaluated=- pending=7,7/0,7/0/1,9,11,13,21 idle=0 q1=7,9 q2=11 q3=13 q4=- q5=21
+request select 21 . 0 1
+fit ms=0.051776 passes=1 claims=9 self_hits=0
+surface minimum=0
+phase edit ms=0.417058 compile=0 compile_us=0 launch=4 sync=4 up=3308 down=1736
+request_ms=0.422658 refused=0
+entries count=5 declarations=17 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 21=4/5/3
+walks users=2,1,1,0,1
+roster tick=0 generation=4 mU=12 mV=7 pins=5 notices=7,7/0,7/0/1,9,11,21,21/0,21/1 evaluated=- pending=7,7/0,7/0/1,9,11,13,21,21/0,21/1 idle=0 q1=7,9 q2=11 q3=13 q4=- q5=21
+request tick
+fit ms=0.066396 passes=1 claims=9 self_hits=0
+surface minimum=1.59563768e-06
+phase tick ms=40.243564 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+visited lanes=5 paths=17 responses=42 sources=38 vectors=23 local=4 scatter=41 commits=8
+negative stale dispatch rejected pin=4
+walks users=2,1,1,0,1 launches=1,1,1,0,1
+roster tick=1 generation=4 mU=12 mV=7 pins=5 notices=- evaluated=7,7/0,7/0/1,9,11,13,21,21/0,21/1 pending=7,7/0,7/0/1,9,11,21,21/0,21/1 idle=0 q1=7,9 q2=11 q3=- q4=- q5=21
+request checkpoint
+assembly reused=0 entries=5 roots=4 tools=9 declarations=17
+checkpoint saves=1 refused=0
+completed tick=1 pins=5 cell=18456
+
+# reverse-idle-check
+V5 saved_tick=1 local_tick=0 rows=9
+manager capacity_base ms=11.807903
+manager capacity_leaf ms=7.554532
+catalogues=3 authorized=5 starting=4 declarations=17
+manager capacity_check ms=0.284712
+phase capacity ms=22.188753 compile=0 compile_us=0 launch=0 sync=0 up=0 down=0
+walk_slots=5 queue_bytes=144 queue_audit_bytes=140
+fit ms=19.994809 passes=1 claims=9 self_hits=0
+surface minimum=1.59563768e-06
+phase initial ms=189.337358 compile=4 compile_us=125495.039 launch=4 sync=4 up=5408 down=1736
+entries count=5 declarations=17 7=0/1/1 9=1/1/1 11=2/2/1 13=3/3/1 21=4/4/1
+walks users=2,1,1,1
+roster tick=0 generation=1 mU=12 mV=7 pins=4 notices=- evaluated=- pending=7,7/0,7/0/1,9,11,13,21,21/0,21/1 idle=0 q1=7,9 q2=11 q3=13 q4=21 q5=-
+request tick
+fit ms=0.073195 passes=1 claims=9 self_hits=0
+surface minimum=2.44427417e-08
+phase tick ms=41.238552 compile=0 compile_us=0 launch=7 sync=7 up=0 down=1736
+visited lanes=5 paths=17 responses=42 sources=38 vectors=23 local=4 scatter=41 commits=8
+walks users=2,1,1,1 launches=1,1,1,1
+roster tick=1 generation=1 mU=12 mV=7 pins=4 notices=- evaluated=7,7/0,7/0/1,9,11,13,21,21/0,21/1 pending=7,7/0,7/0/1,9,11,21,21/0,21/1 idle=0 q1=7,9 q2=11 q3=- q4=21 q5=-
+completed tick=1 pins=4 cell=18456
