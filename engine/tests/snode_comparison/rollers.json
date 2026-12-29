@@ -1,0 +1,18 @@
+{
+  "units": [1, 4],
+  "tools": [
+    {"name":"carriage", "key":"00.00.00.00.Z1", "mass":11, "radius":0.25, "node":1,
+     "parts":["roller","hub","roller"], "groups":["line","inspection"]},
+    {"name":"bracket", "key":"00.00.00.00.Z2", "mass":7, "radius":0.125, "node":1,
+     "parts":["bolt","hub"], "groups":["line"]},
+    {"name":"roller", "key":"00.00.00.00.Z3", "mass":3, "radius":0.125, "node":0,
+     "parts":[], "groups":[]},
+    {"name":"hub", "key":"00.00.00.00.Z4", "mass":5, "radius":0.25, "node":0,
+     "parts":[], "groups":[]},
+    {"name":"bolt", "key":"00.00.00.00.Z5", "mass":2, "radius":0.0625, "node":0,
+     "parts":[], "groups":[]},
+    {"name":"line", "key":"00.00.00.00.Z6", "mass":18, "parts":[], "groups":[]},
+    {"name":"inspection", "key":"00.00.00.00.Z7", "mass":11, "parts":[], "groups":[]}
+  ],
+  "roots":[[0,"carriage"],[99,"bracket"]]
+}

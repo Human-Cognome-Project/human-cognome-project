@@ -11,7 +11,9 @@ source "$cpu/engine-env.sh"
 cat >&2 <<'HELP'
 At ready, enter pair or pair 2 to find shared contributors.
 Paste the printed watch and select lines, one per ready prompt.
-Use duplicate SOURCE HOT to admit a second folded copy with a fresh numeric ID.
+Use duplicate SOURCE HOT for each folded copy with a fresh nonzero unsigned ID.
+To size spare paths, set HCP_RETAINED_RESERVE=prompt before launch and list
+one reference ID per desired copy when asked. Repeated IDs are allowed.
 Use tick, drop ID, add ID, observe, watch off, checkpoint FILE or quit.
 HELP
 exec "$cpu/snode_cost" 1 exchange retained "$@"

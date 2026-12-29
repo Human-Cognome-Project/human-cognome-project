@@ -77,7 +77,8 @@ ID and remaps parents. The new root enters folded through ordinary
 full-span placement. Its positions, claim generations and hidden offsets
 are independent. The spare becomes available again on removal. The
 session remembers issued IDs. `add` continues to re-admit reference
-entries only. This experimental owner supports one additional live tree.
+entries only. This run used one additional tree.
+[Live selection](SELECTION.md) extends the same operator to multiple copies.
 
 | Event | Watched sources / mass | Local fields in full study | Bodies |
 |---|---:|---:|---:|
