@@ -1,115 +1,13 @@
-// Test-only, single-scale lowering. No assembly, projection or Harness input.
-#include "comparison.h"
+// Test-only lowering from Warm pins and exposure, before assembly.
+#include "bindings.h"
 #include "engine/snode_tree_owner.h"
 #include "engine/transfer.h"
-#include "field/numeric_ir.h"
-#include <algorithm>
-#include <optional>
-#include <set>
+#include "field/physical_pair_target.h"
+#include <iostream>
 
 namespace comparison {
 namespace {
 using namespace taichi::lang;
-using Pins = std::map<warm::ObjectKey,const warm::Tool *>;
-struct Field {
-  std::string key;
-  std::optional<Id> organizer;
-  std::map<Id,Count> sources;
-};
-Id child(Id id, const warm::Parent &edge) {
-  id.path.push_back(edge.ordinal);
-  return id;
-}
-
-// Specialize at admission. For this shape every terminal parcel is listed,
-// ordinary, and on the same analytical level. No exposure edits in this test.
-struct Shape {
-  const Input &input;
-  Pins pins;
-  const warm::Tool *root{}, *connector{};
-  std::vector<Count> entries;
-  std::map<Id,Count> masses;
-  std::vector<Field> fields;
-  const warm::Tool &resolve(const warm::ToolRef &ref) const {
-    auto &tool = *pins.at(ref.object);
-    require(tool.ref==ref,"stale child");
-    return tool;
-  }
-  int lane(const Id &id) const {
-    auto at = std::find(entries.begin(),entries.end(),id.entry);
-    require(at!=entries.end(),"unknown lane");
-    return int(at-entries.begin());
-  }
-  explicit Shape(const Input &in) : input(in) {
-    const auto &b = in.bundle;
-    require(b.recipe_version==3 && b.nodes.size()==1 && b.nodes.front().units==1 &&
-            b.contacts.empty() && b.selections.size()==2,"comparison profile");
-    for (auto &t : b.tools) pins.emplace(t.ref.object,&t);
-    std::map<Id,warm::ObjectKey> declared;
-    for (auto &r : b.structural_occurrences) declared.emplace(r.id,r.definition);
-    std::set<warm::ObjectKey> definitions, memberships;
-    std::map<Id,std::map<Id,Count>> members;
-    for (auto &use : b.selections) {
-      Id p{use.entry,{}};
-      entries.push_back(p.entry);
-      auto tool = pins.at(declared.at(p));
-      require((!root || root==tool) && tool->parents.size()==1,"incompatible root");
-      root = tool;
-      connector = &resolve(root->parents.front().target);
-      require(connector->parents.size()==2,"expected two ordered parts");
-      auto c = child(p,root->parents.front());
-      require(declared.at(c)==connector->ref.object,"connector pin");
-      auto present = [&](const Id &id) {
-        return use.exposure==warm::Exposure::Aggregate ? id.path.empty() :
-            std::find(use.parts.begin(),use.parts.end(),id)!=use.parts.end();
-      };
-      require(present(p),"root absent");
-      masses[p] = *root->mass;
-      if (present(c)) {
-        members[p][c] = masses[c] = *connector->mass;
-      }
-      for (auto &edge : connector->parents) {
-        auto part = child(c,edge);
-        auto &leaf = resolve(edge.target);
-        require(leaf.parents.empty() && declared.at(part)==leaf.ref.object &&
-                *leaf.mass==edge.contribution,"part pin");
-        Id cover = present(c) ? c : p;
-        if (present(part)) {
-          members[cover][part] = masses[part] = edge.contribution;
-          cover = part;
-          for (auto &ref : leaf.member_of) memberships.insert(resolve(ref).ref.object);
-        }
-        definitions.insert(declared.at(cover));
-      }
-    }
-    // Production response order: definition keys, local member points in
-    // occurrence order, then memberships. A covered parcel supplies each
-    // open definition along its path at the finest exposed position.
-    auto bind = [&](const warm::ObjectKey &key, bool membership) {
-      Field f{warm::key(key),{},{}};
-      for (auto entry : entries) {
-        Id p{entry,{}};
-        auto c = child(p,root->parents.front());
-        for (auto &edge : connector->parents) {
-          auto part = child(c,edge);
-          const auto &t = resolve(edge.target);
-          bool supplies = root->ref.object==key || connector->ref.object==key || t.ref.object==key;
-          if (membership)
-            supplies = std::any_of(t.member_of.begin(),t.member_of.end(),
-                [&](const auto &ref){ return resolve(ref).ref.object==key; });
-          auto cover = masses.count(part) ? part : masses.count(c) ? c : p;
-          if (supplies) f.sources[cover] += edge.contribution;
-        }
-      }
-      fields.push_back(std::move(f));
-    };
-    for (auto &key : definitions) bind(key,false);
-    for (auto &[id,sources] : members) fields.push_back({"members/"+name(id),id,sources});
-    require(memberships.size()==1 && *memberships.begin()==b.focal_fields.at(0).object,"shared F");
-    bind(*memberships.begin(),true);
-  }
-};
-
 using Vec = std::array<Stmt *,3>;
 using Index = std::vector<Stmt *>;
 using Leaves = std::array<SNode *,3>;
@@ -126,22 +24,42 @@ struct Cell {
   explicit Cell(SNode &n) : x(triple(n)),trial(triple(n)),carry(triple(n)),target(triple(n)),
       pending(leaf(n,PrimitiveType::i32)),evaluated(leaf(n,PrimitiveType::i32)) {}
 };
-struct Layout {
-  SNode &uses, &connectors, &parts, &work, &points;
-  Cell p,c,part;
+struct Packet {
   Leaves centre,next,change,delta;
-  SNode *mass,*next_mass,*entry;
-  Layout(SNode &r, const Shape &s) :
-      uses(r.pointer(Axis(0),s.entries.size())),
-      connectors(uses.dense(Axis(1),s.root->parents.size())),
-      parts(connectors.dense(Axis(2),s.connector->parents.size())),
-      work(uses.bitmasked(Axis(1),1)),points(r.dense(Axis(0),s.fields.size())),
-      p(uses),c(connectors),part(parts),centre(triple(points)),next(triple(points)),
-      change(triple(points)),delta(triple(points)),mass(leaf(points)),next_mass(leaf(points)),
-      entry(leaf(uses,PrimitiveType::u64)) {
+  SNode *mass,*next_mass,*dirty,*scattered;
+  explicit Packet(SNode &node) : centre(triple(node)),next(triple(node)),
+      change(triple(node)),delta(triple(node)),mass(leaf(node)),next_mass(leaf(node)),
+      dirty(leaf(node,PrimitiveType::i32)),scattered(leaf(node,PrimitiveType::i32)) {}
+};
+struct Saved {
+  Leaves offset;
+  SNode *valid;
+  explicit Saved(SNode &n):offset(triple(n)),valid(leaf(n,PrimitiveType::i32)) {}
+};
+struct Layout {
+  SNode &uses, &work;
+  SNode *entry,*visited;
+  std::vector<Cell> cells;
+  std::map<std::size_t,Packet> local;
+  Packet shared;
+  std::vector<Saved> saved;
+  std::map<std::string,int> slots;
+  Layout(SNode &r,const Shape &s,int capacity=0) :
+      uses(r.pointer(Axis(0),s.entries.size())),work(uses.bitmasked(Axis(1),1)),
+      entry(leaf(uses,PrimitiveType::u64)),visited(leaf(uses,PrimitiveType::i32)),
+      shared(r.dense(Axis(0),capacity ? capacity : s.fields.size())) {
     leaf(work,PrimitiveType::i32);
+    SNode *node=&uses;
+    for (std::size_t depth=0;depth<=s.widths.size();++depth) {
+      if (depth) node=&node->dense(Axis(depth),s.widths[depth-1]);
+      cells.emplace_back(*node);
+      if (capacity) saved.emplace_back(*node);
+      for (const auto &f:s.fields) if (f.organizer && f.organizer->path.size()==depth)
+        local.try_emplace(depth,*node);
+    }
   }
-  Cell &cell(const Id &id) { return id.path.empty() ? p : id.path.size()==1 ? c : part; }
+  Cell &cell(const Id &id) { return cells.at(id.path.size()); }
+  Packet &packet(const Field &f) { return f.organizer ? local.at(f.organizer->path.size()) : shared; }
 };
 
 struct Emit : IRBuilder {
@@ -186,16 +104,26 @@ struct Emit : IRBuilder {
     for (auto entry:s.entries) {
       Id p{entry,{}};
       write(l.entry,path(p),get_uint64(entry));
-      auto c = child(p,s.root->parents.front());
-      if (!s.masses.count(c) && s.input.pose.count(c))
-        for (int a=0;a<3;++a)
-          write(l.c.x[a],path(c),get_float32(s.input.pose.at(c)[a]-s.input.pose.at(p)[a]));
+    }
+    offsets([&](SNode *v,Index ix,Stmt *value){ write(v,ix,value); });
+  }
+  template<class F> void offsets(F emit) {
+    if (!l.saved.empty()) return;
+    for (const auto &[id,x]:s.input.pose) {
+      if (s.masses.count(id) || !s.branches.count(id)) continue;
+      Id parent=id;
+      do { parent.path.pop_back(); } while (!s.masses.count(parent));
+      for (int a=0;a<3;++a)
+        emit(l.cell(id).x[a],path(id),get_float32(x[a]-s.input.pose.at(parent)[a]));
     }
   }
 
   void prepare(Stmt *refresh) {
+    for (std::size_t j=0;j<s.fields.size();++j)
+      write(l.packet(s.fields[j]).dirty,coordinate(j),get_int32(0));
     for (auto entry : s.entries) {
       Stmt *selected = refresh;
+      write(l.visited,{get_int32(s.lane({entry,{}}))},get_int32(0));
       for (auto &[id,mass] : s.masses) if (id.entry==entry) {
         auto &cell = l.cell(id);
         write(cell.evaluated,path(id),get_int32(0));
@@ -205,9 +133,35 @@ struct Emit : IRBuilder {
     }
   }
 
-  Stmt *operand(std::size_t j,const Id &id,const Index &ix,int axis) {
-    if (s.fields[j].organizer==id) return read(l.change[axis],{get_int32(j)});
-    return create_sub(read(l.centre[axis],{get_int32(j)}),read(l.cell(id).x[axis],ix));
+  Index coordinate(std::size_t j) {
+    const auto &f=s.fields[j];
+    return f.organizer ? path(*f.organizer) : Index{get_int32(l.slots.empty() ? int(j) : l.slots.at(f.key))};
+  }
+  field::detail::PhysicalPairTarget pair_values(const Field &f,bool trial) {
+    const auto &[left,i,m]=f.sources.at(0);
+    const auto &[right,k,n]=f.sources.at(1);
+    Vec a{},b{};
+    for (int axis=0;axis<3;++axis) {
+      a[axis]=position(left,axis,trial);
+      b[axis]=position(right,axis,trial);
+    }
+    return field::detail::physical_pair_target(*this,a,b,get_uint64(m),get_uint64(n),get_float32(f.span));
+  }
+  Vec pair_target(const Field &f,const Id &id) {
+    const auto pair=pair_values(f,false);
+    return std::get<0>(f.sources.front())==id ? pair.first : pair.second;
+  }
+  Vec operand(std::size_t j,const Id &id,const Index &ix) {
+    const auto &f=s.fields[j];
+    auto &p=l.packet(f);
+    auto at=coordinate(j);
+    Vec result{};
+    if (f.span) result=pair_target(f,id);
+    for (int a=0;a<3;++a) {
+      if (f.organizer==id) result[a]=read(p.change[a],at);
+      else result[a]=create_sub(f.span ? result[a] : read(p.centre[a],at),read(l.cell(id).x[a],ix));
+    }
+    return result;
   }
 
   // Only the enclosing invocation can write these values. Hidden connectors
@@ -225,17 +179,14 @@ struct Emit : IRBuilder {
       write(cell.evaluated,ix,get_int32(1));
       auto sum = zero();
       Stmt *divisor = get_float32(0);
-      for (std::size_t j=0;j<s.fields.size();++j) {
-        auto &f = s.fields[j];
-        bool self = f.organizer==id;
-        if (!self && !f.sources.count(id)) continue;
-        auto w = weight(self ? s.masses.at(id) : f.sources.at(id));
-        divisor = create_add(divisor,w);
-        for (int a=0;a<3;++a) {
-          auto offset = operand(j,id,ix,a);
-          sum[a] = create_add(sum[a],create_mul(w,offset));
-        }
+      for (const auto &row:s.reads.at(id)) {
+        auto w=weight(row.weight);
+        divisor=create_add(divisor,w);
+        const auto offsets=operand(row.field,id,ix);
+        for (int a=0;a<3;++a) sum[a]=create_add(sum[a],create_mul(w,offsets[a]));
       }
+      if (!s.mixed_targets.empty())
+        divisor=create_mul(weight(s.masses.at(id)),get_float32(s.mixed_targets.at(id)));
       for (int a=0;a<3;++a) {
         Stmt *local = create_div(sum[a],divisor);
         if (supplied) local = get_float32(a ? 0 : id.path.empty() ? 4 : id.path.size()==1 ? *supplied : 0);
@@ -248,6 +199,15 @@ struct Emit : IRBuilder {
         write(cell.trial[a],ix,next);
         create_local_store(result[a],create_sub(next,x));
       }
+      // Only moved sources invalidate their active points. Contextual
+      // recipients have no source edge. Several lanes can invalidate F.
+      auto moved_here=get_if_guard(create_if(any({create_local_load(result[0]),
+          create_local_load(result[1]),create_local_load(result[2])})),true);
+      std::set<std::size_t> marked;
+      for (const auto &row:s.reads.at(id)) if (!row.contextual && marked.insert(row.field).second) {
+        auto &packet=l.packet(s.fields[row.field]);
+        create_atomic_or(create_global_ptr(packet.dirty,coordinate(row.field)),get_int32(1));
+      }
     }
     return {create_local_load(result[0]),create_local_load(result[1]),create_local_load(result[2])};
   }
@@ -256,22 +216,23 @@ struct Emit : IRBuilder {
     auto loop = create_struct_for(&l.work,false,threads);
     auto scope = get_loop_guard(loop);
     auto i = get_loop_index(loop,0);
+    write(l.visited,{i},get_int32(1));
     for (auto entry : s.entries) {
       Id p{entry,{}};
       auto lane = get_if_guard(create_if(create_cmp_eq(i,get_int32(s.lane(p)))),true);
-      auto shift = move(p,{i},zero(),all,advance,supplied);
-      auto c = child(p,s.root->parents.front());
-      auto j = get_int32(c.path.back());
-      if (s.masses.count(c)) shift = move(c,{i,j},shift,all,advance,supplied);
-      auto parts = create_range_for(get_int32(0),get_int32(s.connector->parents.size()),false,1,0,true);
-      auto ordinal = get_loop_guard(parts);
-      auto k = get_loop_index(parts);
-      for (auto &edge : s.connector->parents) {
-        auto part = child(c,edge);
-        if (!s.masses.count(part)) continue;
-        auto selected = get_if_guard(create_if(create_cmp_eq(k,get_int32(edge.ordinal))),true);
-        move(part,{i,j,k},shift,all,advance,supplied);
-      }
+      // Unroll only the selected ordinal paths. The displacement is a
+      // local value in this invocation, including through hidden nodes.
+      auto walk = [&](auto &&visit,const Id &id,Index ix,Vec shift) -> void {
+        if (s.masses.count(id)) shift=move(id,ix,shift,all,advance,supplied);
+        for (const auto &edge:s.branches.at(id)->parents) {
+          const auto part=child(id,edge);
+          if (!s.branches.count(part)) continue;
+          Index next=ix;
+          next.push_back(get_int32(edge.ordinal));
+          visit(visit,part,next,shift);
+        }
+      };
+      walk(walk,p,{i},zero());
     }
   }
 
@@ -293,43 +254,45 @@ struct Emit : IRBuilder {
       auto v = position(id,a,trial);
       return local ? create_sub(v,position(*f.organizer,a,trial)) : v;
     };
-    auto anchor = coordinate(f.sources.begin()->first);
+    auto anchor = coordinate(std::get<0>(f.sources.front()));
     Stmt *sum = get_float32(0);
-    for (auto &[id,w] : f.sources)
+    for (auto &[id,ordinal,w] : f.sources)
       sum = create_add(sum,create_mul(weight(w),create_sub(coordinate(id),anchor)));
     return create_add(anchor,create_div(sum,mass));
   }
   void reduce(bool initial,Stmt *advance,Stmt *all) {
     for (std::size_t j=0;j<s.fields.size();++j) {
       auto &f = s.fields[j];
-      Index ix{get_int32(j)};
-      Stmt *mass = get_float32(0), *dirty = all;
-      for (auto &[id,n] : f.sources) {
+      auto &packet=l.packet(s.fields[j]);
+      auto ix=coordinate(j);
+      Stmt *mass = initial ? get_float32(0) : read(packet.mass,ix);
+      if (initial) for (auto &[id,ordinal,n] : f.sources)
         mass = create_add(mass,weight(n));
-        if (!initial) dirty = create_logical_or(dirty,moved(id));
-      }
+      Stmt *dirty = get_int32(0);
+      if (!initial) dirty=create_logical_or(all,flag(packet.dirty,ix));
       if (!initial && f.organizer) {
-        dirty = create_logical_or(dirty,moved(*f.organizer));
-        for (auto change:l.change) dirty = create_logical_or(dirty,nonzero(read(change,ix)));
+        for (auto change:packet.change)
+          dirty = create_logical_or(dirty,create_logical_and(advance,nonzero(read(change,ix))));
       }
-      write(initial ? l.mass : l.next_mass,ix,mass);
+      write(initial ? packet.mass : packet.next_mass,ix,mass);
       for (int a=0;a<3;++a) {
         if (initial) {
-          write(l.centre[a],ix,mean(f,a,mass,false,false));
-          write(l.change[a],ix,get_float32(0));
+          write(packet.centre[a],ix,mean(f,a,mass,false,false));
+          write(packet.change[a],ix,get_float32(0));
         } else {
-          write(l.next[a],ix,read(l.centre[a],ix));
-          write(l.delta[a],ix,read(l.change[a],ix));
+          write(packet.next[a],ix,read(packet.centre[a],ix));
+          write(packet.delta[a],ix,read(packet.change[a],ix));
         }
       }
+      bit(packet.dirty,ix,dirty);
       if (initial) continue;
       auto update = get_if_guard(create_if(dirty),true);
       for (int a=0;a<3;++a) {
-        write(l.next[a],ix,mean(f,a,mass,false,true));
+        write(packet.next[a],ix,mean(f,a,mass,false,true));
         if (f.organizer) {
           auto advancing = get_if_guard(create_if(advance),true);
           auto delta = create_sub(mean(f,a,mass,true,true),mean(f,a,mass,true,false));
-          write(l.delta[a],ix,delta);
+          write(packet.delta[a],ix,delta);
         }
       }
     }
@@ -351,24 +314,29 @@ struct Emit : IRBuilder {
     }
     for (std::size_t j=0;j<s.fields.size();++j) {
       auto &f = s.fields[j];
-      Index ix{get_int32(j)};
-      auto changed = create_cmp_ne(read(l.mass,ix),read(l.next_mass,ix));
+      auto &packet=l.packet(s.fields[j]);
+      auto ix=coordinate(j);
+      auto changed = create_cmp_ne(read(packet.mass,ix),read(packet.next_mass,ix));
       Stmt *wake = changed;
-      write(l.mass,ix,read(l.next_mass,ix));
+      write(packet.mass,ix,read(packet.next_mass,ix));
       for (int a=0;a<3;++a) {
-        auto next = read(l.next[a],ix);
-        changed = create_logical_or(changed,create_cmp_ne(read(l.centre[a],ix),next));
-        write(l.centre[a],ix,next);
-        auto d = read(l.delta[a],ix);
-        wake = create_logical_or(wake,create_logical_or(nonzero(read(l.change[a],ix)),nonzero(d)));
-        write(l.change[a],ix,d);
+        auto next = read(packet.next[a],ix);
+        changed = create_logical_or(changed,create_cmp_ne(read(packet.centre[a],ix),next));
+        write(packet.centre[a],ix,next);
+        auto d = read(packet.delta[a],ix);
+        wake = create_logical_or(wake,create_logical_or(nonzero(read(packet.change[a],ix)),nonzero(d)));
+        write(packet.change[a],ix,d);
       }
       if (f.organizer) {
         auto owner = get_if_guard(create_if(create_logical_or(changed,create_logical_and(advance,wake))),true);
         write(l.cell(*f.organizer).pending,path(*f.organizer),get_int32(1));
       }
+      if (f.span) changed=create_logical_or(changed,flag(packet.dirty,ix));
+      write(packet.scattered,ix,get_int32(0));
       auto scatter = get_if_guard(create_if(changed),true);
-      for (auto &[id,n] : f.sources) write(l.cell(id).pending,path(id),get_int32(1));
+      for (const auto &id:f.contextual) write(l.cell(id).pending,path(id),get_int32(1));
+      for (auto &[id,ordinal,n] : f.sources) write(l.cell(id).pending,path(id),get_int32(1));
+      write(packet.scattered,ix,get_int32(1));
     }
   }
 
@@ -378,13 +346,10 @@ struct Emit : IRBuilder {
     for (auto entry:s.entries) {
       Id p{entry,{}};
       ok = create_logical_and(ok,create_cmp_eq(read(l.entry,path(p)),get_uint64(entry)));
-      auto c = child(p,s.root->parents.front());
-      if (!s.masses.count(c) && s.input.pose.count(c))
-        for (int a=0;a<3;++a) {
-          auto offset = get_float32(s.input.pose.at(c)[a]-s.input.pose.at(p)[a]);
-          ok = create_logical_and(ok,create_cmp_eq(read(l.c.x[a],path(c)),offset));
-        }
     }
+    offsets([&](SNode *v,Index ix,Stmt *value) {
+      ok=create_logical_and(ok,create_cmp_eq(read(v,ix),value));
+    });
     auto check = [&](Stmt *v) {
       ok = create_logical_and(ok,field::detail::supported_real(*this,v,false));
     };
@@ -397,10 +362,13 @@ struct Emit : IRBuilder {
       }
     }
     for (std::size_t j=0;j<s.fields.size();++j) {
-      Index ix{get_int32(j)};
-      for (auto v : l.next) check(read(v,ix));
-      for (auto d : l.delta) check(read(d,ix));
-      check(read(l.next_mass,ix));
+      auto &packet=l.packet(s.fields[j]);
+      auto ix=coordinate(j);
+      if (s.fields[j].span) for (bool trial:{false,true})
+        ok=create_logical_and(ok,pair_values(s.fields[j],trial).valid);
+      for (auto v : packet.next) check(read(v,ix));
+      for (auto d : packet.delta) check(read(d,ix));
+      check(read(packet.next_mass,ix));
     }
     create_global_store(create_external_ptr(status,{get_int32(0)}),create_select(ok,get_int32(1),get_int32(0)));
   }
@@ -408,30 +376,46 @@ struct Emit : IRBuilder {
     auto out = create_ndarray_arg_load({0},PrimitiveType::f32,1,0);
     int n=0;
     auto put = [&](Stmt *v){ create_global_store(create_external_ptr(out,{get_int32(n++)}),v); };
+    for (auto entry:s.entries)
+      put(create_cast(read(l.visited,path({entry,{}})),PrimitiveType::f32));
     for (auto &[id,mass] : s.masses) {
       auto &cell = l.cell(id);
       auto ix = path(id);
       for (auto leaves : {cell.x,cell.carry,cell.target})
         for (auto v : leaves) put(read(v,ix));
       for (auto v : {cell.evaluated,cell.pending}) put(create_cast(read(v,ix),PrimitiveType::f32));
-      for (std::size_t j=0;j<s.fields.size();++j)
-        if (s.fields[j].organizer==id || s.fields[j].sources.count(id))
-          for (int a=0;a<3;++a) put(operand(j,id,ix,a));
+      for (const auto &row:s.reads.at(id)) {
+        for (auto *v:operand(row.field,id,ix)) put(v);
+        if (s.fields[row.field].span) for (auto *v:pair_target(s.fields[row.field],id)) put(v);
+      }
     }
     for (std::size_t j=0;j<s.fields.size();++j) {
-      Index ix{get_int32(j)};
-      for (auto v : l.centre) put(read(v,ix));
-      put(read(l.mass,ix));
-
+      auto &packet=l.packet(s.fields[j]);
+      auto ix=coordinate(j);
+      for (auto v : packet.centre) put(read(v,ix));
+      put(read(packet.mass,ix));
+      put(create_cast(read(packet.dirty,ix),PrimitiveType::f32));
+      put(create_cast(read(packet.scattered,ix),PrimitiveType::f32));
+    }
+    // Test-only audit. Read valid offsets separately from active responses.
+    if (!l.saved.empty()) for (const auto &row:s.input.bundle.structural_occurrences) {
+      if (row.id.path.empty()) continue;
+      auto &saved=l.saved.at(row.id.path.size());
+      auto ix=path(row.id);
+      put(create_cast(read(saved.valid,ix),PrimitiveType::f32));
+      for (auto *v:saved.offset) put(read(v,ix));
     }
     return n;
   }
 };
 
-State decode(const Shape &s,const std::vector<float> &data) {
+State decode(const Shape &s,const std::vector<float> &data,std::size_t step) {
   State state;
   std::size_t n=0;
   auto xyz = [&]{ return XYZ{data.at(n++),data.at(n++),data.at(n++)}; };
+  std::set<Count> visited;
+  for (auto entry:s.entries) if (data.at(n++)) visited.insert(entry);
+  std::size_t evaluated=0,responses=0,dirty=0,sources=0,sleeping=0,skipped=0;
   for (auto &[id,mass] : s.masses) {
     auto &body = state.bodies[id];
     body.xyz = xyz();
@@ -439,21 +423,156 @@ State decode(const Shape &s,const std::vector<float> &data) {
     body.target = xyz();
     body.evaluated = data.at(n++)!=0;
     body.pending = data.at(n++)!=0;
-    for (const auto &f:s.fields) {
-      if (f.organizer==id) body.rows.push_back({f.key,mass,mass,xyz(),true});
-      else if (f.sources.count(id))
-        body.rows.push_back({f.key,f.sources.at(id),mass,xyz(),false});
+    if (body.evaluated) {
+      require(visited.count(id.entry),"evaluation outside selected lane");
+      ++evaluated;
+      responses+=s.reads.at(id).size();
+    } else if (visited.count(id.entry)) ++skipped;
+    for (const auto &row:s.reads.at(id)) {
+      const auto &f=s.fields[row.field];
+      body.rows.push_back({f.key,row.weight,mass,xyz(),row.self,row.contextual,f.span ? xyz() : XYZ{}});
+      body.divisor+=float(row.weight);
     }
+    if (!s.mixed_targets.empty()) body.divisor=float(mass)*float(s.mixed_targets.at(id));
   }
   for (auto &f : s.fields) {
+    require(!state.fields.count(f.key),"duplicate direct field "+f.key);
     auto &p = state.fields[f.key];
     p.xyz = xyz();
     p.mass = data.at(n++);
-    p.sources = f.sources;
+    p.dirty = data.at(n++)!=0;
+    p.scattered = data.at(n++)!=0;
+    p.ordered = f.sources;
+    dirty+=p.dirty;
+    for (const auto &[id,ordinal,count]:f.sources) {
+      p.sources[id]+=count;
+      if (p.dirty) {
+        ++sources;
+        sleeping+=!state.bodies.at(id).evaluated;
+      }
+    }
+  }
+  if (n<data.size()) for (const auto &row:s.input.bundle.structural_occurrences) {
+    if (row.id.path.empty()) continue;
+    auto valid=data.at(n++);
+    auto offset=xyz();
+    if (valid) {
+      require(!s.masses.count(row.id),"active offset "+name(row.id)+" flag "+std::to_string(valid));
+      state.saved.emplace(row.id,offset);
+    }
   }
   require(n==data.size(),"observation width");
+  if (step) std::cout<<"visits tick="<<step<<" lanes="<<visited.size()
+      <<" dormant="<<s.entries.size()-visited.size()<<" skipped_in_lane="<<skipped
+      <<" evaluated="<<evaluated<<" responses="<<responses<<" dirty="<<dirty
+      <<" source_rows="<<sources<<" sleeping_sources="<<sleeping<<'\n';
   return state;
 }
+
+using engine::Param;
+using Kernel=engine::CompiledKernel;
+Kernel compile(engine::Runtime &r,Emit &e,const char *label,std::vector<Param> args={}) {
+  // Multiple specializations coexist in one CPU Program.
+  static unsigned serial=0;
+  return Kernel(r,std::string(label)+"_"+std::to_string(++serial),e.extract_ir(),args,engine::MathMode::Strict);
+}
+
+void initialize(engine::Runtime &r,const Shape &s,Layout &l,bool supplied) {
+  Emit start(s,l);
+  start.seed(supplied);
+  start.reduce(true,nullptr,nullptr);
+  auto init=compile(r,start,"direct_init");
+  auto ctx=init.make_context();
+  init.launch(ctx);
+  r.synchronize();
+}
+
+// A specialization borrows the same tree throughout its lifetime. Compile
+// motion only for selections on which the caller actually requests a tick.
+struct Runner {
+  engine::Runtime &r;
+  const Shape &s;
+  Layout &l;
+  Kernel observe,motion,reduce,publish;
+  int width;
+  std::unique_ptr<Ndarray> output;
+  Ndarray status;
+  bool compiled{};
+
+  Runner(engine::Runtime &r,const Shape &s,Layout &l)
+      :r(r),s(s),l(l),status(&r.program(),PrimitiveType::i32,{1}) {
+    Emit read(s,l);
+    width=read.observe();
+    std::size_t sources=0,readings=0,contexts=0;
+    for (const auto &f:s.fields) {
+      sources+=f.sources.size();
+      contexts+=f.contextual.size();
+    }
+    for (const auto &[id,rows]:s.reads) readings+=rows.size();
+    std::cout<<"selection lanes="<<s.entries.size()<<" parcels_per_walk="<<s.parcels
+             <<" unlisted="<<s.unlisted<<" exposed="<<s.masses.size()
+             <<" active_fields="<<s.fields.size()<<" sources="<<sources
+             <<" readings="<<readings<<" contexts="<<contexts
+             <<" readback_bytes="<<width*sizeof(float)<<'\n';
+    observe=compile(r,read,"direct_observe",{Param::array(PrimitiveType::f32)});
+    output=std::make_unique<Ndarray>(&r.program(),PrimitiveType::f32,std::vector<int>{width});
+  }
+
+  State capture(std::size_t step) {
+    auto ctx=observe.make_context();
+    ctx.set_arg_ndarray({0},*output);
+    observe.launch(ctx);
+    r.synchronize();
+    std::vector<float> data(width);
+    engine::readback(*output,data.data(),sizeof(float)*data.size());
+    return decode(s,data,step);
+  }
+
+  void prepare(std::optional<float> supplied) {
+    const auto integer=Param::scalar(PrimitiveType::i32);
+    Emit move(s,l),gather(s,l),commit(s,l);
+    auto force = move.create_arg_load({0},PrimitiveType::i32,false,0);
+    auto advance = move.create_arg_load({1},PrimitiveType::i32,false,0);
+    move.prepare(force);
+    move.descend(r.cpu_threads(),force,advance,supplied);
+    motion = compile(r,move,"direct_descent",{integer,integer});
+    gather.reduce(false,gather.create_arg_load({1},PrimitiveType::i32,false,0),
+                  gather.create_arg_load({2},PrimitiveType::i32,false,0));
+    gather.validate();
+    reduce = compile(r,gather,"direct_field",{Param::array(PrimitiveType::i32),integer,integer});
+    commit.publish(commit.create_arg_load({0},PrimitiveType::i32,false,0));
+    publish = compile(r,commit,"direct_commit",{integer});
+    compiled=true;
+  }
+
+  bool stage(bool force,bool step,bool all) {
+    if (!compiled) prepare({});
+    auto ctx = motion.make_context();
+    ctx.set_arg_int({0},force);
+    ctx.set_arg_int({1},step);
+    motion.launch(ctx);
+    auto field = reduce.make_context();
+    field.set_arg_ndarray({0},status);
+    field.set_arg_int({1},step);
+    field.set_arg_int({2},all);
+    reduce.launch(field);
+    r.synchronize();
+    int valid=0;
+    engine::readback(status,&valid,sizeof(valid));
+    return valid==1;
+  }
+
+  void commit(bool step) {
+    auto apply=publish.make_context();
+    apply.set_arg_int({0},step);
+    publish.launch(apply);
+    r.synchronize();
+  }
+};
+
+#ifndef HCP_CONTACT_REFERENCE
+#include "live_tree.inc"
+#endif
 
 Trace execute(const Input &input,const Schedule &schedule,std::optional<float> supplied) {
   Shape s(input);
@@ -467,78 +586,40 @@ Trace execute(const Input &input,const Schedule &schedule,std::optional<float> s
   engine::SNodeTreeOwner tree;
   tree.program = &r.program();
   tree.node = r.program().add_snode_tree(std::move(root),false);
-  using engine::Param;
-  auto compile = [&](Emit &e,const char *label,std::vector<Param> args={}) {
-    return engine::CompiledKernel(r,label,e.extract_ir(),args,engine::MathMode::Strict);
-  };
-  const auto integer = Param::scalar(PrimitiveType::i32);
-  Emit start(s,l),move(s,l),gather(s,l),commit(s,l),read(s,l);
-  start.seed(supplied.has_value());
-  start.reduce(true,nullptr,nullptr);
-  auto init = compile(start,"direct_init");
-  auto force = move.create_arg_load({0},PrimitiveType::i32,false,0);
-  auto advance = move.create_arg_load({1},PrimitiveType::i32,false,0);
-  move.prepare(force);
-  move.descend(r.cpu_threads(),force,advance,supplied);
-  auto motion = compile(move,"direct_descent",{integer,integer});
-  gather.reduce(false,gather.create_arg_load({1},PrimitiveType::i32,false,0),
-                gather.create_arg_load({2},PrimitiveType::i32,false,0));
-  gather.validate();
-  auto reduce = compile(gather,"direct_field",{Param::array(PrimitiveType::i32),integer,integer});
-  commit.publish(commit.create_arg_load({0},PrimitiveType::i32,false,0));
-  auto publish = compile(commit,"direct_commit",{integer});
-  int width = read.observe();
-  auto observe = compile(read,"direct_observe",{Param::array(PrimitiveType::f32)});
-  Ndarray output(&r.program(),PrimitiveType::f32,{width}), status(&r.program(),PrimitiveType::i32,{1});
+  Runner run(r,s,l);
   engine::SNodeTreeOwner::Drain drain(tree);
-  auto launch = [](engine::CompiledKernel &kernel) {
-    auto ctx = kernel.make_context();
-    kernel.launch(ctx);
-  };
-  Trace trace;
-  auto capture = [&] {
-    auto ctx = observe.make_context();
-    ctx.set_arg_ndarray({0},output);
-    observe.launch(ctx);
-    r.synchronize();
-    std::vector<float> data(width);
-    engine::readback(output,data.data(),sizeof(float)*data.size());
-    return decode(s,data);
-  };
-  launch(init);
-  trace.push_back(capture());
-  bool advancing = true;
-  auto stage = [&](bool step) {
-    auto ctx = motion.make_context();
-    ctx.set_arg_int({0},schedule.all || step!=advancing);
-    ctx.set_arg_int({1},step);
-    motion.launch(ctx);
-    auto field = reduce.make_context();
-    field.set_arg_ndarray({0},status);
-    field.set_arg_int({1},step);
-    field.set_arg_int({2},schedule.all);
-    reduce.launch(field);
-    r.synchronize();
-    int valid=0;
-    engine::readback(status,&valid,sizeof(valid));
-    require(valid==1,"invalid trial");
+  initialize(r,s,l,supplied.has_value());
+  run.prepare(supplied);
+  Trace trace{run.capture(0)};
+  bool advancing=true;
+  auto stage=[&](bool step) {
+    require(run.stage(schedule.all || step!=advancing,step,schedule.all)!=schedule.refuse_pair,
+            "unexpected trial validity");
   };
   for (bool step : schedule.advance) {
     if (schedule.retry_second && trace.size()==2) {
       // Discard a staged recheck before commit, then run it again.
       stage(step);
-      check_preserved(trace.back(),capture());
+      check_preserved(trace.back(),run.capture(0));
     }
     stage(step);
-    auto apply = publish.make_context();
-    apply.set_arg_int({0},step);
-    publish.launch(apply);
-    trace.push_back(capture());
+    if (schedule.refuse_pair) {
+      check_preserved(trace.back(),run.capture(0));
+      return trace;
+    }
+    run.commit(step);
+    trace.push_back(run.capture(trace.size()));
     advancing = step;
   }
   return trace;
 }
 }  // namespace
+
+#ifndef HCP_CONTACT_REFERENCE
+Trace direct_live(const Study &study,int workers,bool all,bool retry) {
+  return replay(study,workers,all,retry);
+}
+#endif
 
 Trace direct(const Input &input,const Schedule &schedule) {
   return execute(input,schedule,std::nullopt);
@@ -549,7 +630,7 @@ void corrections(const Input &input,int threads,float local,float expected) {
   auto &end = trace.back();
   auto id = input.bundle.selections.front().parts.back();
   auto &child = end.bodies.at(id);
-  auto &point = end.fields.at(warm::key(input.bundle.focal_fields.front().object));
+  auto &point = end.fields.at(membership(input.bundle.focal_fields.front().object));
   if (end.bodies.count({7,{0}}))
     require(end.bodies.at({7,{0}}).xyz[0]==16+local,"supplied connector");
   require(child.xyz[0]==expected && child.evaluated==(expected!=15) &&
