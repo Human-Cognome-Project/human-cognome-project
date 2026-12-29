@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-The [current PoC assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) adds a shared classification
+The [current design review](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) concerns a shared classification
 layer between the encoded endpoint and the way it is used. The retained
 letter seed below is the baseline. Preserve its Core identities, ordered
 construction, original spelling, linguistic addresses and source evidence.
@@ -30,6 +30,51 @@ use belongs to which context. For every endpoint in use, be able to recover
 its classification in that context. Conversely, a shared role should let us
 find the contributing presentations across languages without giving all of
 them membership in every participating language.
+
+**Discussion point for Patrick and the maintainer.** The purpose of this layer
+is to give every element the fullest definition the evidence supports.
+An ordinary form with a single unambiguous use benefits from every
+available relationship. More unusual uses help check the design.
+No representation or insertion procedure has been selected.
+
+### Start with an ordinary element
+
+I matched all 2,707 entries to their retained addresses and checked
+their ordered Core references against the source inventory. They use
+913 distinct written forms, 322 of which occur in several languages.
+All entries have an inventory and language association. Applying the
+[#545 membership map](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df06212ae381088764f08a618c57fe0e8f4c6892/tools/linguistics/bootstrap-groups.json)
+also gives each language a branch and family. These are source checks.
+A source inventory alone does not establish the full classification.
+
+| Existing evidence | English A | French A |
+| --- | --- | --- |
+| Core endpoint | `U+0041` at `00.00.00.00.23` | Same endpoint |
+| [Linguistics address](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/letter-seed-ledger.json) | `02.00.00.00.03` | `02.01.00.00.03` |
+| Inventory and language | English alphabet, English | French alphabet, French |
+| Branch and family under #545 | Germanic, Indo-European | Romance, Indo-European |
+
+The [source reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/unicode_values.py#L102-L109) has access
+to name, category, script and script extensions. The [manifest](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/manifest.py#L193-L208)
+retains scalar metadata during preparation. The [writer](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/populate.py#L169-L189)
+emits the surface form, mass, ordered construction and declared memberships.
+Which available facts about the form, such as Latin script and uppercase,
+and which facts about its use as a letter should become shared definitions
+or relationships? How should each be followed in a particular presentation?
+
+### What to trace through the cache manager
+
+| Stage | Current evidence | Decision for discussion |
+| --- | --- | --- |
+| Cold lookup | The [reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/kernels/database/warm/cold_reader.cpp#L26-L54) reads notation, mass, ordered parents and memberships. | Which existing facts can be reused and what needs insertion or adjustment when the form is known but the use is new? |
+| Cold relationships | [Reciprocal memberships](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/kernels/database/schema/schema.sql#L231-L268) are distinct from ordered construction. | What identifies the association between endpoint, class and context in both directions? How does a repeat encounter find the same association? |
+| Warm assembly | The cache manager composes reusable definitions across levels. | Which shared and context-specific relationships belong to the assembled reference? What reference changes when new evidence arrives? |
+| Hot exposure | The [comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/engine/tests/snode_comparison/bindings.h#L65-L74) follows reachable groups. | How does the declared presentation expose the applicable relationships without importing unrelated uses, duplicating mass or suppressing fields? |
+
+Cold stores geometry only for an essential relationship that cannot be
+derived, and then only for a definition’s direct members. Warm assembles
+larger references. Hot owns live positions and resolves every exposed field.
+[One-level geometry](../engine/docs/REUSABLE-STARTING-GEOMETRY.md#derive-the-start)
 
 ### Inspection of the existing data
 

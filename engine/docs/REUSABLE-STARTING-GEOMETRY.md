@@ -99,8 +99,8 @@ on the two backends.
    a live study.
    [Restore guidance](../../docs/onboarding/OPERATOR.md#save-and-reload-a-retained-cpu-study)
 
-The [current comparison](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) first checks the
-[existing Cold data](https://github.com/Human-Cognome-Project/human-cognome-project/issues/568) in isolated fixtures.
+The [current review](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) starts with the
+[existing Cold data](https://github.com/Human-Cognome-Project/human-cognome-project/issues/568).
 A missing coordinate row is expected when the data already determines
 a usable start. Record the specific gap if a required relationship or
 span cannot be recovered. This review makes no storage format change.
