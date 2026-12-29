@@ -5,6 +5,14 @@
 #include "shared_manager.h"
 #include "signal_guard.h"
 #include "live_restart.h"
+#include <fstream>
+#include <filesystem>
+#include <set>
+#include <chrono>
+#include "letter_projection_fixture.h"
+#include "roster.h"
+#include "live_pin.inc"
+#include "roster.inc"
 #endif
 
 namespace comparison {

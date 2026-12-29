@@ -1,5 +1,8 @@
 # Direct Warm v3 comparison
 
+[Run the Phase 4 study](RESUME.md#operator-entry-point) to choose a
+public roster after startup, save it and resume in another process.
+
 [Phase 1](../../../docs/snode-realignment-plan.md#1-establish-direct-execution)
 and [Phase 2](../../../docs/snode-realignment-plan.md#2-resolve-the-relationships-the-path-cannot-supply)
 start from a validated bundle, exposure, study-coordinate pose and schedule.
@@ -166,4 +169,22 @@ cancellation, real propagation and one dispatch for 9,799 retirements.
 translation and isolates rounding in motion and edit products.
 [Release validation](RELEASES.md) compares the capacity bitmap with
 sorting a mutable ticket batch.
+[Live Warm exchange](EXCHANGE.md) changes arbitrary declared covers on
+reusable walks and continues from the candidate's own V5 checkpoint.
+[Exposure costs](FRONTIER.md) separates compiled structure, live cover
+edits and pending motion with retained shared moments.
+[Publication study](PUBLICATION.md) measures shared host state, variable row
+ranges and the barrier between field completion and pose commit.
+[Local exposure edits](LOCAL.md) checks packed capacity, removes the body
+header table and measures affected relationships.
+[Response weights and placement](PLACEMENT.md) tests combined shares,
+temporary donor data and reopening at the live row limit.
+[Individual contributions and crowded edits](PRESSURE.md) checks larger
+weights and measures when unchanged relationships need to move.
+[Wide responses and admission](WIDTH.md) reconciles movement against installed
+rows and retries a late definition in a fresh wide receiver through V5.
+[Shared-field restart](SHARED.md) keeps a separately admitted member
+through a committed save, fresh acquisition and later retirement.
+[On-demand assembly](DEMAND.md) publishes a public roster chosen after
+startup and restores repeated occurrences through two checkpoints.
 Occupancy and production retirement remain open.
