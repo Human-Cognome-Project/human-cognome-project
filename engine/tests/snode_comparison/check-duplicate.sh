@@ -6,6 +6,22 @@ hot=${4:-4294967297}
 # shellcheck source=roster-check.sh
 source "$here/roster-check.sh"
 
+# Only newly exposed paths can obtain new claims. The remaining
+# paths retain their exact positions and first claims across each edit.
+preserved() {
+  local suffix
+  for suffix in poses claims; do
+    gawk -v skip="$3" -v suffix="$suffix" '
+      suffix=="claims" && FNR==1 {next}
+      ARGIND==1 && (!skip || ($1!=skip && index($1,skip "/")!=1)) {expected[$1]=$0}
+      ARGIND==2 && ($1 in expected) {
+        if ($0!=expected[$1]) exit 1
+        delete expected[$1]
+      }
+      END {if (length(expected)) exit 1}
+    ' "$1.$suffix" "$2.$suffix"
+  done
+}
 send 'audit initial'
 send 'checkpoint good.study'
 cp good.study original
@@ -30,6 +46,11 @@ send "watch $field $hot $source_id"
 send 'audit mixed'
 send tick
 send 'audit moved'
+if [[ ${5:-} == original-first ]]; then
+  # shellcheck source=check-identity.sh
+  source "$here/check-identity.sh"
+  exit 0
+fi
 send "select $hot $paths"
 send 'audit both'
 send tick
@@ -53,22 +74,6 @@ grep '^refused ' writer.log | cmp - <(printf '%s\n' 'refused expected fresh Hot 
   'refused expected fresh Hot ID' 'refused unknown or empty study membership')
 cmp good.study original
 cmp "${manifest[0]}" original.manifest
-# Only newly exposed paths can obtain new claims. The remaining
-# paths retain their exact positions and first claims across each edit.
-preserved() {
-  local suffix
-  for suffix in poses claims; do
-    gawk -v skip="$3" -v suffix="$suffix" '
-      suffix=="claims" && FNR==1 {next}
-      ARGIND==1 && (!skip || ($1!=skip && index($1,skip "/")!=1)) {expected[$1]=$0}
-      ARGIND==2 && ($1 in expected) {
-        if ($0!=expected[$1]) exit 1
-        delete expected[$1]
-      }
-      END {if (length(expected)) exit 1}
-    ' "$1.$suffix" "$2.$suffix"
-  done
-}
 preserved single mixed ""
 preserved moved both ""
 preserved advanced survivor "$hot"
