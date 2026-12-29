@@ -2,6 +2,7 @@
 // or private inputs. Keep clock and declaration checks separate from drift.
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -48,12 +49,26 @@ struct Frame {
       if (tag=="state") {
         // Across a fresh process, generation and local claims restart.
         // Preserve exposure and the relative clock checked below.
-        ledger.push_back(retry ? line.substr(line.find(' ',line.find("generation="))) : line);
+        if (!retry) ledger.push_back(line);
+        else {
+          std::string generation,token;
+          row>>generation;
+          std::map<std::uint64_t,std::string> exposure;
+          while (row>>token) {
+            auto pos=token.find('=');
+            auto entry=std::stoull(token.substr(0,pos));
+            if (!entry || token.substr(0,pos)!=std::to_string(entry) || pos==std::string::npos ||
+                !exposure.emplace(entry,token.substr(pos)).second)
+              throw std::runtime_error("invalid or duplicate exposure ID");
+          }
+          if (exposure.empty()) throw std::runtime_error("missing exposures");
+          for (auto &[entry,mode]:exposure) ledger.push_back(std::to_string(entry)+mode);
+        }
         tick=std::stoi(key.substr(5));
       } else if (tag=="pose") {
         std::string xyz;
         row>>xyz;
-        poses.emplace(key,parse(xyz));
+        if (!poses.emplace(key,parse(xyz)).second) throw std::runtime_error("duplicate pose ID");
       } else if (tag=="audit") {
         std::string claim,work,wake,text;
         row>>claim>>work>>wake;

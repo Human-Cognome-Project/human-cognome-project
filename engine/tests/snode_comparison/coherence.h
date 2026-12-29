@@ -12,7 +12,8 @@ namespace comparison::coherence {
 // All masses and products in this bounded family have small integer
 // weights. Accumulate in double on the observed poses, including sleepers.
 // Allow for either direct sums or subtracting and restoring an anchor.
-inline void centres(const State &state) {
+template<class Visit>
+inline void inspect_centres(const State &state,Visit visit) {
   for (auto &[key,p]:state.fields) {
     Count mass=0;
     std::array<double,3> sum{},largest{};
@@ -27,9 +28,16 @@ inline void centres(const State &state) {
     require(mass && mass==p.mass,key+" mass");
     for (int a=0;a<3;++a) {
       auto bound=(p.ordered.size()+4)*std::numeric_limits<float>::epsilon()*largest[a];
-      require(std::abs(p.xyz[a]-sum[a]/mass)<=bound,key+" weighted centre");
+      double mean=sum[a]/mass;
+      visit(key,a,sum[a],mean,p.xyz[a]-mean,bound);
     }
   }
+}
+
+inline void centres(const State &state) {
+  inspect_centres(state,[](const std::string &key,int,double,double,double error,double bound) {
+    require(std::abs(error)<=bound,key+" weighted centre");
+  });
 }
 
 // Compare logical identities and multiplicities, retaining the ordered

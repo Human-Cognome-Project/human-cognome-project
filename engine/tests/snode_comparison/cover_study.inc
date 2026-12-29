@@ -1,4 +1,5 @@
 namespace cover {
+#include "span_native.inc"
 struct Full {};
 struct WidthChange : std::runtime_error {
   Count contribution;
@@ -431,19 +432,27 @@ struct EditHeap {
   ~EditHeap() { finish(); }
 };
 
+#include "centre_study.inc"
+
 struct Session {
   engine::Runtime &r;
   Cells &c;
   bool all;
+  int traceWords;
   std::unique_ptr<Plan> plan;
   std::vector<Definition> pins;
   Code install,gather,commit,observe,inspect;
   Count tick{};
-  Session(engine::Runtime &r,Cells &c,bool all):r(r),c(c),all(all),
+  Session(engine::Runtime &r,Cells &c,bool all,int trace):r(r),c(c),all(all),traceWords(trace),
     install(frontier ? Frontier(r,c).patch() : EmitCover(r,c).install()),
     gather(frontier ? Frontier(r,c).finish_pending() : EmitCover(r,c).gather()),
     observe(EmitCover(r,c).observe(false)),inspect(EmitCover(r,c).observe(true)) {
     if (!frontier) commit=EmitCover(r,c).commit();
+    if (fit) {
+      stageSpan=Placement(r,c).stage();
+      solveSpan=Placement(r,c).solve(all,traceWords,retainChild,replaceChild);
+      acceptSpan=Placement(r,c).accept();
+    }
   }
   void launch(Code &code,std::initializer_list<int> args) {
     auto ctx=code.make_context();
@@ -452,7 +461,7 @@ struct Session {
     code.launch(ctx);
     r.synchronize();
   }
-  template<class T> void transport(Code &code,std::vector<T> &data,bool send,int length) {
+  template<class T> void transport(Code &code,std::vector<T> &data,bool send,int length,int traceSlot=-1) {
     int n=int(data.size());
     auto bytes=n*sizeof(T);
     auto ctx=code.make_context();
@@ -465,10 +474,12 @@ struct Session {
       ctx.set_arg_ndarray({0},*buffer);
     }
     if (length) ctx.set_arg_int({1},length);
+    if (traceSlot>=0) ctx.set_arg_int({2},traceSlot);
     code.launch(ctx);
     r.synchronize();
     if (!direct && !send) engine::readback(*buffer,data.data(),bytes);
   }
+#include "span_session.inc"
   bool current(Ticket h) const {
     if (plan->index) {
       auto it=plan->occupants.find(h.address);
@@ -523,6 +534,7 @@ struct Session {
       trial.prepare(int(pins.size()),true);
       require(trial.payload==edit.payload && trial.repacked,"different repair input");
     }
+    if (fit) preflight(edit.p,&edit);
     transport(install,edit.packet,true,int(edit.packet.size()));
     launch(gather,{1,int(tick+edit.generation)});
     if (!edit.selecting() && plan) edit.p.words=std::move(plan->words);
@@ -629,6 +641,7 @@ struct Session {
     } else if (frontier) {
       std::vector<int> delta;
       auto flat=next->words.capacity()*sizeof(int);
+      if (fit) preflight(*next);
       auto patch_ms=milliseconds([&]{delta=next->patch(plan.get(),int(pins.size()));});
       if (verifyPatch) {
         Plan replay(next->input,plan.get(),false,false);
@@ -667,13 +680,19 @@ struct Session {
              <<" fields="<<plan->ranks.size()<<" affected="<<plan->affected
              <<" bytes="<<plan->words.size()*4<<" pins="<<pins.size()<<'\n';
   }
-  void advance() {
+  void advance(bool confined=false) {
     auto before=events();
     if (frontier) {
       int start=0,stamp=int(tick+plan->generation+1);
       for (auto &d:pins) if (d.live) {
         launch(d.walk,{all,start,d.live,stamp});
         start+=d.live;
+      }
+      if (fit) {
+        Roster active;
+        for (auto &[id,m]:plan->shape.masses) active.emplace(plan->cell.at(id),id);
+        solve(confined ? 3 : 2,active);
+        launch(acceptSpan,{all,stamp});
       }
       publish_ms=milliseconds([&]{launch(gather,{0,stamp});});
     } else {
@@ -682,13 +701,16 @@ struct Session {
       launch(commit,{});
     }
     auto after=events();
-    require(after.compile==before.compile && after.up==before.up && after.down==before.down,
+    require(after.compile==before.compile && after.up==before.up && (fit || after.down==before.down),
             "unexpected tick compile or transfer");
     ++tick;
+    if (fit && installedSlot>=0)
+      std::cout<<"replacement committed tick="<<tick<<" slot="<<installedSlot<<'\n';
   }
   std::vector<float> read(bool check) {
     int n=check ? int(plan->words.size()) : 0;
     std::vector<float> data(check ? diagnostic+F*3+n+queueAudit : ordinary);
+    if (check && studyCentre) data.resize(momentBase+3*F);
     transport(check ? inspect : observe,data,false,n);
     return data;
   }
@@ -738,7 +760,7 @@ struct Session {
              <<" sources="<<rows_read<<" vectors="<<vectors<<" local="<<local
              <<" scatter="<<scatter<<" commits="<<commit_rows<<'\n';
   }
-  State capture(const std::vector<float> &v,bool check) const {
+  State capture(const std::vector<float> &v,bool check,const State *previous=nullptr) const {
     auto xyz=[&](int j){return XYZ{v.at(j),v.at(j+1),v.at(j+2)};};
     State s;
     s.tick=tick;
@@ -824,7 +846,8 @@ struct Session {
       }
       require(expected.empty(),"missing work");
     }
-    coherence::centres(s);
+    if (studyCentre) study_centres(*plan,s,v,previous);
+    else coherence::centres(s);
     return s;
   }
 };
@@ -865,7 +888,7 @@ void check_tick(const State &before,const State &after,bool all) {
         float sum=0;
         for (auto &r:old.rows) sum+=float(r.numerator)*r.offset[d];
         float raw=old.xyz[d]+(sum/old.divisor+carry[d]);
-        require(raw==b.target[d] && coherence::publish(raw)==b.xyz[d],name(id)+" motion");
+        require(raw==b.target[d] && (fit || coherence::publish(raw)==b.xyz[d]),name(id)+" motion");
       }
     } else require(!moved,"sleeper moved");
     int j=0;
@@ -931,7 +954,7 @@ void check_edit(const State &old,const State &s) {
     } else require(b.pending,"new receiver asleep");
     auto first=old.bodies.lower_bound({id.entry,{}});
     bool newEntry=id.path.empty() && (first==old.bodies.end() || first->first.entry!=id.entry);
-    if (!newEntry) require(b.xyz==origin(origin,id),name(id)+" edit origin");
+    if (!newEntry && (!fit || old.bodies.count(id))) require(b.xyz==origin(origin,id),name(id)+" edit origin");
     for (auto &row:b.rows) if (row.self) {
       XYZ expected{};
       if (old.fields.count(row.field) && old.fields.at(row.field).ordered==s.fields.at(row.field).ordered)
@@ -1207,6 +1230,9 @@ int drive(int argc,char **argv) {
   Input pin,start;
   require(!(shared || demand) || (frontier && schedule=="full" && !std::getenv("HCP_NESTED_START") &&
           !std::getenv("HCP_RESPONSE_CASE")),"shared fixture mode");
+  fit=std::getenv("HCP_SPAN");
+  require(!fit || (demand && stableRows && !parallelFinish && slots==6 && std::getenv("HCP_WIDE_ROWS")
+                   && !experiment),"span comparison requires ordinary V5, wide stable or local layout");
   RosterCache cache;
   if (demand && restore) measure_phase("restore",[&]{start=restore_roster(path,cache);});
   else {
@@ -1214,6 +1240,51 @@ int drive(int argc,char **argv) {
     if (restore) measure_phase("restore",[&]{start=restore_live(pin,path);});
     else start=pin;
     if (demand) cache={pin.bundle,lease};
+  }
+  // First-tick claim controls use the base exposure and real response
+  // rows. Assign positions by identity before varying lane order.
+  int traceWords=0;
+  if (auto test=std::getenv("HCP_SPAN_CHILD")) {
+    std::string transition=test;
+    bool moves=transition=="moves";
+    const std::map<std::string,float> blockers{
+      {"second",.75f},{"lower",.75f-0x1p-23f},{"upper",.75f+0x1p-23f},
+      {"middle",.8125f},{"touch",.875f}};
+    auto blocker=blockers.find(transition);
+    bool replay=transition=="changed" || transition=="adjacent";
+    if (blocker!=blockers.end() || replay) traceWords=blockerWords;
+    if (transition=="alternate") traceWords=passWords;
+    bool nearby=transition=="nearby";
+    require(fit && !restore && !interactive && (moves || transition=="holds" || traceWords || nearby),
+            "expected a fresh span child control");
+    if (replay) {
+      float x=transition=="changed" ? .5f : .5f+0x1p-23f;
+      start.pose={{{7,{}},{0,0,0}},{{7,{0}},{.875f,0,0}},{{7,{0,1}},{-23.375f,0,0}},
+                  {{9,{}},{7.5f,0,0}},{{11,{}},{-30.125f,0,0}},{{13,{}},{x,0,0}}};
+      if (auto order=std::getenv("HCP_SPAN_FIRST")) {
+        std::string first=order;
+        require(first=="7" || first=="9" || first=="11","expected first entry 7, 9 or 11");
+        auto &uses=start.bundle.selections;
+        auto it=std::find_if(uses.begin(),uses.end(),[&](auto &use){return std::to_string(use.entry)==first;});
+        require(it!=uses.end(),"missing first entry");
+        std::rotate(uses.begin(),it,it+1);
+      }
+    } else if (blocker!=blockers.end())
+      start.pose={{{7,{}},{0,0,0}},{{7,{0}},{1.125f,0,0}},{{7,{0,1}},{-14.625f,0,0}},
+                  {{9,{}},{6.5f,0,0}},{{11,{}},{-30.875f,0,0}},{{13,{}},{blocker->second,0,0}}};
+    else if (traceWords || nearby)
+      start.pose={{{7,{}},{0,0,0}},{{7,{0}},{1,0,0}},{{7,{0,1}},{-19,0,0}},
+                  {{9,{}},{7,0,0}},{{11,{}},{nearby ? -30.25f : -30.5f,0,0}},{{13,{}},{80,0,0}}};
+    else start.pose={{{7,{}},{0,0,0}},{{7,{0}},{2,0,0}},{{7,{0,1}},{16,0,0}},
+                {{9,{}},{moves ? 3.f : 2.5f,0,0}},{{11,{}},{moves ? -33.5f : -25.5f,0,0}},
+                {{13,{}},{1,0,0}}};
+  }
+  if (auto option=std::getenv("HCP_CENTRE_STUDY")) {
+    auto child=std::getenv("HCP_SPAN_CHILD");
+    require(std::string(option)=="observe" && child &&
+            (std::string(child)=="changed" || std::string(child)=="adjacent"),
+            "centre observation requires a fresh six-body replay");
+    studyCentre=true;
   }
   // Native admission fixture. The extra nested entries are part of the
   // initial recipe, never a late leaf admission or a V5 publication.
@@ -1242,6 +1313,7 @@ int drive(int argc,char **argv) {
   std::cout<<"recipe_wide="<<recipeWide<<" configured_wide="<<wide<<'\n';
   weightsBase=limit;
   if (wide) limit+=totals-rows;
+  momentBase=diagnostic+3*F+limit+queueAudit;
   std::cout<<"weight_column="<<(limit-weightsBase)*sizeof(int)<<'\n';
   Study study;
   study.input=start;
@@ -1266,9 +1338,31 @@ int drive(int argc,char **argv) {
     });
     engine::SNodeTreeOwner::Drain drain(tree);
     std::unique_ptr<Session> session;
-    measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all);});
+    measure_phase("common",[&]{session=std::make_unique<Session>(r,c,all,traceWords);});
     auto &live=*session;
+    live.restoring=restore;
+    if (fit && std::getenv("HCP_SPAN_PROBES")) live.span_probes();
     measure_phase("initial",[&]{live.edit(start);});
+    if (fit && std::getenv("HCP_RIGID_CONTROL")) {
+      require(!restore && !interactive,"standalone translation control");
+      auto before=live.capture(live.read(true),true);
+      auto code=Placement(r,c).translation();
+      for (auto &row:before.bodies.at({7,{}}).rows) if (row.self) {
+        int k=live.plan->ranks.at(row.field);
+        live.launch(code,{k});
+        // Only this test packet has been reduced. Read its candidate
+        // before commit, independently of the unchanged active frame.
+        auto candidate=live.read(true);
+        for (int d=0;d<3;++d) {
+          require(candidate.at(4*k+d)==before.fields.at(row.field).xyz[d]+(d==0),
+                  "common displacement");
+          require(candidate.at(diagnostic+3*k+d)==0,"rigid local change");
+        }
+        std::cout<<"rigid centre_shift=1 self_change=0"<<std::endl;
+        return 0;
+      }
+      throw std::runtime_error("missing organizer");
+    }
     if (restore && (continuity.offsets || continuity.history)) measure_phase("owner_restore",[&]{
       auto fresh=live.capture(live.read(true),true);
       Continuity("v5").check(fresh);
@@ -1285,15 +1379,39 @@ int drive(int argc,char **argv) {
       display(view,*live.plan);
       measure_phase("audit",[&]{diagnostics=live.read(true);});
       require(std::equal(data.begin(),data.end(),diagnostics.begin()),"read-only observation");
-      auto state=live.capture(diagnostics,true);
+      auto state=live.capture(diagnostics,true,final || refused ? nullptr : &previous);
+      if (fit && !refused && !final) {
+        for (auto &[id,b]:state.bodies) {
+          auto t=live.plan->cell.at(id);
+          require(b.xyz==live.result(t),"accepted span publication");
+          if (advance && b.evaluated) {
+            require(b.target==live.result(t,6),"raw span request");
+            std::cout<<"carry "<<name(id)<<' ';
+            Session::vector(std::cout,b.carry);
+            std::cout<<'\n';
+          }
+        }
+      }
       if (shared || (demand && !interactive)) check_shared(live.plan->input.bundle,state);
       if (localEdit && std::getenv("HCP_RANGE_AUDIT")) auditRanges.observe(*live.plan,diagnostics);
       if (!last.empty()) {
-        if (refused || final)
+        if (refused || final) {
+          // The audit includes pending bits, local history, queue lengths
+          // and every queue entry. Ownership and clocks live on the host.
           require(last.size()==diagnostics.size() &&
                   std::memcmp(last.data(),diagnostics.data(),last.size()*sizeof(float))==0,
                   "refusal or observation wrote state");
-        else if (advance) {
+          if (traceWords && refused) {
+            require(previous.tick==state.tick && previous.generation==state.generation &&
+                    previous.bodies_claimed==state.bodies_claimed &&
+                    previous.fields_claimed==state.fields_claimed,"refusal changed ownership");
+            int queued=0;
+            for (int j=0;j<pinLimit;++j) queued+=int(diagnostics.at(diagnostic+3*F+limit+j));
+            std::cout<<"preserved tick="<<state.tick<<" generation="<<state.generation
+                     <<" bodies="<<state.bodies_claimed.size()<<" fields="<<state.fields_claimed.size()
+                     <<" queued="<<queued<<" audit_bytes="<<diagnostics.size()*sizeof(float)<<'\n';
+          }
+        } else if (advance) {
           check_tick(previous,state,all);
           if (frontier) live.report_work(previous,state,diagnostics);
         }
@@ -1343,6 +1461,7 @@ int drive(int argc,char **argv) {
         continue;
       }
       if (op=="quit") break;
+      if (studyCentre) require(op=="tick" || op=="observe","centre observation commands");
       if (op=="observe") { snapshot(false,true,false); continue; }
       std::cout<<"request "<<command<<std::endl;
       auto begin=Timer::now();
@@ -1380,8 +1499,34 @@ int drive(int argc,char **argv) {
         std::cout<<"checkpoint saves="<<saves<<" refused="<<refused<<std::endl;
         continue;
       }
-      if (advance) {
-        measure_phase("tick",[&]{live.advance();});
+      if (fit && !interactive && op=="zero-self") {
+        // Detached diagnostic command. Replace only the specified
+        // organizer's pending displacement before the next walk.
+        Count entry;
+        require(bool(line>>entry),"zero-self entry");
+        bool found=false;
+        for (auto &row:previous.bodies.at({entry,{}}).rows) if (row.self) {
+          std::vector<int> packet{N+live.plan->ranks.at(row.field),0,0,0};
+          auto code=InstallState(live.r,live.c).compile();
+          live.transport(code,packet,true,1);
+          std::cout<<"removed self="<<row.offset[0]<<" weight="<<row.numerator
+                   <<" divisor="<<previous.bodies.at({entry,{}}).divisor<<'\n';
+          found=true;
+        }
+        require(found,"missing self");
+        last=live.read(true);
+        previous=live.capture(last,true);
+        continue;
+      }
+      if (advance || (fit && op=="confined")) {
+        try {
+          measure_phase("tick",[&]{live.advance(!advance);});
+          advance=true;
+        } catch (const Session::Blocked &) {
+          snapshot(false,true,false);
+          std::cout<<"refused tick="<<live.tick<<std::endl;
+          continue;
+        }
         if (frontier) std::cout<<"publish_ms="<<live.publish_ms<<'\n';
       }
       else {
@@ -1457,6 +1602,10 @@ int drive(int argc,char **argv) {
               }
             } else live.edit(std::move(candidate),selection);
           });
+        } catch (const Session::Blocked &) {
+          snapshot(false,true,false);
+          std::cout<<"refused edit tick="<<live.tick<<std::endl;
+          continue;
         } catch (const warm::Error &) {
           require(op=="invalid","unexpected Warm refusal");
           refused=true;

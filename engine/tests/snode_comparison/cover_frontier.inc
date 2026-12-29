@@ -90,6 +90,9 @@ struct Frontier:EmitCover {
         dirty(k);
       });
     });
+    if (fit) loop(i(0),i(N),[&](V t){
+      write(c.fitCells.active,t,read(c.fitCells.mode,t));
+    });
     return build("frontier_patch",{Param::array(PrimitiveType::i32),integer()});
   }
 
@@ -133,12 +136,14 @@ struct Frontier:EmitCover {
     require(!leaf || tool.parents.empty(),"missing paths");
     auto size=create_local_var(PrimitiveType::i32);
     create_local_store(size,create_select(arg(0),arg(2),read(c.length,i(pin))));
-    write(c.length,i(pin),i(0));
+    if (!fit) write(c.length,i(pin),i(0));
     loop(i(0),create_local_load(size),[&](V index) {
       auto lane=create_select(arg(0),word(plus(index,arg(1)),members),
                               read(c.queue,plus(index,i((pin-1)*slots))));
-      write(a.members,lane,i(0));
-      write(a.base,lane,arg(3)); // visit stamp, never a motion input
+      if (!fit) {
+        write(a.members,lane,i(0));
+        write(a.base,lane,arg(3));
+      } // visit stamp, never a motion input
       auto base=mul(lane,i(width));
       // The constituent offsets and repeated parent pattern survive
       // every cover. Decide once per lane which connectors carry.
@@ -153,12 +158,19 @@ struct Frontier:EmitCover {
           V p=i(N);
           for (int j=1;j<count;++j)
             p=create_select(create_cmp_eq(t,plus(base,i(j))),nearest.at(parents[j]),p);
+          // On the fitted path, stage a local response. Do not consume
+          // the queue or enter any displacement before all claims fit.
+          if (fit) {
+            write(c.fitCells.parent,t,p);
+            write(c.fitCells.visited,t,i(1));
+          }
           Vec carry{};
           V awake=either(arg(0),flag(a.pending,t));
           for (int d=0;d<3;++d) {
             carry[d]=leaf ? get_float32(0) : minus(read(a.trial[d],p),read(a.x[d],p));
             awake=either(awake,nonzero(carry[d]));
           }
+          if (fit) awake=either(either(arg(0),flag(a.pending,t)),create_cmp_ne(p,i(N)));
           when(awake,[&] {
             Acc sum{fresh_sum(),fresh_sum(),fresh_sum()};
             auto owner=create_local_var(PrimitiveType::i32);
@@ -195,6 +207,10 @@ struct Frontier:EmitCover {
             for (int d=0;d<3;++d) {
               auto x=read(a.x[d],t);
               auto delta=create_div(create_local_load(sum[d]),divisor);
+              if (fit) {
+                write(c.fitCells.delta[d],t,delta);
+                continue;
+              }
               auto raw=plus(x,plus(delta,carry[d]));
               auto y=field::detail::publish_retained_float(*this,raw);
               write(a.trial[d],t,y);
@@ -202,6 +218,10 @@ struct Frontier:EmitCover {
               write(a.carry[d],t,carry[d]);
               moved=either(moved,create_cmp_ne(x,y));
               sent=either(sent,nonzero(carry[d]));
+            }
+            if (fit) {
+              write(c.fitCells.organizer,t,create_local_load(owner));
+              return;
             }
             auto k=create_local_load(owner);
             if (!leaf) when(create_cmp_ge(k,i(0)),[&]{
@@ -215,7 +235,7 @@ struct Frontier:EmitCover {
           });
         });
       });
-      send(lane);
+      if (!fit) send(lane);
     });
     return build("frontier_walk_"+std::to_string(pin),{integer(),integer(),integer(),integer()});
   }

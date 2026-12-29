@@ -30,6 +30,12 @@ void seed_live() {
     b.geometry.push_back({object,{},{{{},0.125}}});
     return object;
   };
+  if (std::getenv("HCP_SEED_MV")) {
+    require(std::getenv("HCP_DEMAND"),"extra group requires demand fixture");
+    auto group=letter_fixture::object(letter_fixture::floor_address(3007));
+    b.tools.push_back({{group,new_uuid()},epoch,"live-cover",{},2,{},{},author});
+    for (int j:{3,4}) b.tools.at(j).member_of.push_back(b.tools.back().ref);
+  }
   auto isolated=leaf(3010);
   // A repeated higher ordinal. Both uses share one nested definition.
   auto &root=b.tools[0];
