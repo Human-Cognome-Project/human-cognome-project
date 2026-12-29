@@ -17,6 +17,64 @@ links. #136 completed retained language-letter population and paired export vali
 landed through #149 and coordinate-free v2 recipes in #171. Installation into a
 particular user's stores is separate; engine-owned admission remains under #156.
 
+## Glyph classification by use
+
+The [current PoC assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) adds a shared classification
+layer between the encoded endpoint and the way it is used. The retained
+letter seed below is the baseline. Preserve its Core identities, ordered
+construction, original spelling, linguistic addresses and source evidence.
+
+An endpoint can have a role in a language, a family, a particular written
+presentation or a computational structure. The relation must tell us which
+use belongs to which context. For every endpoint in use, be able to recover
+its classification in that context. Conversely, a shared role should let us
+find the contributing presentations across languages without giving all of
+them membership in every participating language.
+
+### Inspection of the existing data
+
+The [20-language inventory](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/previews/bootstrap-20/inventories.json) contains 2,707 language-specific
+endpoints. Its 2,133 alphabet entries and 575 punctuation entries overlap at
+[Hebrew U+05F4](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/previews/bootstrap-20/inventories.json#L21374-L21401). There are no decimal digits in
+the endpoint forms. An inventory label records the source list. The
+[validator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/manifest.py#L94-L104) currently rejects any additional
+direct group on an endpoint. The [writer](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/populate.py#L169-L189)
+already handles ordered parents separately from reciprocal memberships.
+
+The [English comma](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/previews/bootstrap-20/inventories.json#L37936-L37952) and
+[German comma](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/previews/bootstrap-20/inventories.json#L30416-L30432) both reference
+`U+002C` at `00.00.00.00.1i`. Each carries structural mass 2. The
+[CLDR number symbols](https://unicode.org/cldr/charts/48/by_type/numbers.symbols.html) provide examples of distinct numeric
+uses. Verify the locale and numbering system from the selected source.
+
+| Presentation | Use to distinguish |
+| --- | --- |
+| English number `1,234` | Digit grouping |
+| German number `1,234` | Decimal separator |
+| A call `f(a,b)` in a grammar using commas between arguments | Argument separator |
+| Ordinary prose in either language | Punctuation |
+
+The two numeric uses distinguish roles even if they share a broad class.
+A different test should show different characters sharing a role. Verify the
+data supplies each connection. The engine can resolve ordinary exposed
+fields without knowing the characters, language names or grammar.
+
+### Class vocabulary for review
+
+Letter, Numeral, Punctuation, Mark and Symbol are candidates. The
+[Unicode character database](https://www.unicode.org/reports/tr44/tr44-36.html#General_Category_Values) uses Number and also includes
+Separator and Other. Its categories apply to individual code points.
+Use this information alongside evidence for the language and presentation.
+Preserve control characters, combining marks and multi-scalar endpoints.
+Keep the set of classes open and report uses lacking evidence.
+
+[Issue #138](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138) tracks the proposed mapping and its evidence.
+Verify the identity of the endpoint, the active role and the receiving
+groups in each direction. A classification supplies a relationship.
+An additional structural parent would alter mass. Preserve each applicable
+share once per exposed field. No change to the stored ledger or schema is
+part of this comparison.
+
 ## Intended result
 
 Shared core character values retain one identity. Each language's letter or
