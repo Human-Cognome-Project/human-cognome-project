@@ -1,4 +1,4 @@
-// Per-occurrence projection cache for the single-level exchange fixture.
+// Per-occurrence projection cache for the exchange comparisons.
 // A fragment includes potential contributions even for closed keys. Its
 // lifetime includes the tool storage referenced by its Shape.
 using Tools=decltype(warm::Bundle::tools);
@@ -57,8 +57,9 @@ struct Fragment {
 };
 using Fragments=std::map<Count,std::shared_ptr<const Fragment>>;
 
-Shape combine(const Input &in,Fragments &parts,const Fragments *old,const Catalog *index,HostWork &work) {
-  require(in.bundle.nodes.size()==1 && in.bundle.contacts.empty(),"single-level comparison");
+Shape combine(const Input &in,Fragments &parts,const Fragments *old,const Catalog *index,HostWork &work,
+              bool retained=false) {
+  require((retained || in.bundle.nodes.size()==1) && in.bundle.contacts.empty(),"unsupported fragment layout");
   Shape s(in,Shape::Empty{});
   std::set<std::string> active;
   auto begin=Timer::now();

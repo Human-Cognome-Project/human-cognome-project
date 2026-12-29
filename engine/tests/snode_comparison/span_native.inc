@@ -125,7 +125,7 @@ struct Placement:Frontier {
       ray[d]=d64(read(z.direction[d],t));
     }
     auto norm=dot(ray,ray);
-    auto distance2=real(4.*spanRadius*spanRadius);
+    auto fixedDistance=real(4.*spanRadius*spanRadius);
     auto time=var(real(0),PrimitiveType::f64);
     auto search=get_loop_guard(create_while_true());
     Vec y{},exact{};
@@ -149,6 +149,11 @@ struct Placement:Frontier {
           auto c=d64(read(z.answer[d],j));
           delta[d]=minus(exact[d],c);
           rounded[d]=minus(d64(y[d]),c);
+        }
+        V distance2=fixedDistance;
+        if (c.radius) {
+          auto distance=plus(d64(read(c.radius,t)),d64(read(c.radius,j)));
+          distance2=mul(distance,distance);
         }
         auto inside=less(dot(delta,delta),distance2);
         auto overlaps=less(dot(rounded,rounded),distance2);

@@ -1,0 +1,317 @@
+Writer, pair 2000
+retained CPU workers=1 pins=3103 nodes=2
+claims=2133 blocked=2116 passes=1 gap=1.72303771e-09
+frame tick=0 generation=1 entries=2133 paths=7977 capacity=7985 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2610628 max_error=9.42548116e-05
+frame tick=0 generation=1 entries=2133 paths=7977 capacity=7985 bodies=2133 shared=2176 local=0 sources=6656 reads=6656 bytes=2610628 max_error=9.42548116e-05
+study version=1 bitmap=267 present=2133
+saved tick=0
+pair 2000 of expandable contributors, try pair 2001
+watch membership/02.02.00.00.01 937 938
+select 937 . 0 0/0 0/1
+select 938 . 0 0/0 0/1
+claims=2136 blocked=3 passes=1 gap=0
+frame tick=0 generation=2 entries=2133 paths=7977 capacity=7985 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2752180 max_error=9.97690054e-05
+refused expected fresh Hot ID
+frame tick=0 generation=2 entries=2133 paths=7977 capacity=7985 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2752180 max_error=9.97690054e-05
+refused expected fresh Hot ID
+frame tick=0 generation=2 entries=2133 paths=7977 capacity=7985 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2752180 max_error=9.97690054e-05
+claims=2137 blocked=1 passes=1 gap=0
+frame tick=0 generation=3 entries=2134 paths=7981 capacity=7985 bodies=2137 shared=2184 local=2 sources=12557 reads=12563 bytes=2752484 max_error=0.000106313954
+frame tick=0 generation=3 entries=2134 paths=7981 capacity=7985 bodies=2137 shared=2184 local=2 sources=12557 reads=12563 bytes=2752484 max_error=0.000106313954
+field membership/02.02.00.00.01 tick=0 sources=77 mass=340 centre=-31.157959,-3.13665104,13.5022717
+object 4294967297 folded pin=02.02.00.00.11 notation="ц"
+  pose 4294967297 xyz=-610.294189,0,0
+  read 4294967297 source weight=4 body_mass=4
+  share 4294967297 ordinal=0 weight=4
+object 937 expanded pin=02.02.00.00.11 notation="ц"
+  pose 937 xyz=-9.59163094,3.13015366,223.951111
+  read 937 context weight=4 body_mass=4
+  pose 937/0 xyz=-9.59163094,45.2789917,223.951111
+  pose 937/0/0 xyz=-9.59163094,3.13015366,215.826111
+  read 937/0/0 source weight=2 body_mass=2
+  pose 937/0/1 xyz=-9.59163094,11.2551537,223.951111
+  read 937/0/1 source weight=2 body_mass=2
+  share 937/0/0 ordinal=0 weight=2
+  share 937/0/1 ordinal=0 weight=2
+claims=2137 blocked=2133 passes=1 gap=3.51292329e-11
+verified raw targets=2137
+frame tick=1 generation=3 entries=2134 paths=7981 capacity=7985 bodies=2137 shared=2184 local=2 sources=12557 reads=12563 bytes=2752484 max_error=0.00013465186
+field membership/02.02.00.00.01 tick=1 sources=77 mass=340 centre=-31.5388489,-2.29301357,9.01193905
+object 4294967297 folded pin=02.02.00.00.11 notation="ц"
+  pose 4294967297 xyz=-609.772095,-0.00415029749,0.0314034075 requested=-57.8803101,-4.39126205,33.2266693 hits=78
+  read 4294967297 source weight=4 body_mass=4
+  share 4294967297 ordinal=0 weight=4
+object 937 expanded pin=02.02.00.00.11 notation="ц"
+  pose 937 xyz=-10.0104675,3.00844717,219.864014 requested=-23.9691849,-1.04771614,83.651886 hits=20
+  read 937 context weight=4 body_mass=4
+  pose 937/0 xyz=-63.5546875,10.0269356,93.9759216 requested=-63.5546875,10.0269356,93.9759216 hits=0
+  pose 937/0/0 xyz=-68.7963104,-39.0830765,-93.0040894 requested=-68.7963104,-39.0830765,-93.0040894 hits=0
+  read 937/0/0 source weight=2 body_mass=2
+  pose 937/0/1 xyz=-75.2095947,-37.522789,-85.8115234 requested=-75.2095947,-37.522789,-85.8115234 hits=0
+  read 937/0/1 source weight=2 body_mass=2
+  share 937/0/0 ordinal=0 weight=2
+  share 937/0/1 ordinal=0 weight=2
+claims=2140 blocked=3 passes=1 gap=0
+frame tick=1 generation=4 entries=2134 paths=7981 capacity=7985 bodies=2140 shared=2183 local=4 sources=12563 reads=12575 bytes=2752716 max_error=0.00013465186
+field membership/02.02.00.00.01 tick=1 sources=78 mass=340 centre=-31.5866394,-2.29301357,8.87002754
+object 4294967297 expanded pin=02.02.00.00.11 notation="ц"
+  pose 4294967297 xyz=-609.772095,-0.00415029749,0.0314034075
+  read 4294967297 context weight=4 body_mass=4
+  pose 4294967297/0 xyz=-609.772095,-0.00415029749,-15.9685974
+  pose 4294967297/0/0 xyz=-617.897095,-0.00415029749,0.0314034075
+  read 4294967297/0/0 source weight=2 body_mass=2
+  pose 4294967297/0/1 xyz=-609.772095,-0.00415029749,-24.0935974
+  read 4294967297/0/1 source weight=2 body_mass=2
+  share 4294967297/0/0 ordinal=0 weight=2
+  share 4294967297/0/1 ordinal=0 weight=2
+object 937 expanded pin=02.02.00.00.11 notation="ц"
+  pose 937 xyz=-10.0104675,3.00844717,219.864014
+  read 937 context weight=4 body_mass=4
+  pose 937/0 xyz=-63.5546875,10.0269356,93.9759216
+  pose 937/0/0 xyz=-68.7963104,-39.0830765,-93.0040894
+  read 937/0/0 source weight=2 body_mass=2
+  pose 937/0/1 xyz=-75.2095947,-37.522789,-85.8115234
+  read 937/0/1 source weight=2 body_mass=2
+  share 937/0/0 ordinal=0 weight=2
+  share 937/0/1 ordinal=0 weight=2
+claims=2140 blocked=2136 passes=1 gap=6.18349816e-10
+verified raw targets=2140
+frame tick=2 generation=4 entries=2134 paths=7981 capacity=7985 bodies=2140 shared=2183 local=4 sources=12563 reads=12575 bytes=2752716 max_error=0.000109191711
+field membership/02.02.00.00.01 tick=2 sources=78 mass=340 centre=-24.738678,-3.14394474,9.57338428
+object 4294967297 expanded pin=02.02.00.00.11 notation="ц"
+  pose 4294967297 xyz=-609.887939,-0.00369203929,0.0296340436 requested=-224.315155,-1.5300591,5.92381954 hits=295
+  read 4294967297 context weight=4 body_mass=4
+  pose 4294967297/0 xyz=-583.307373,-0.623749256,-14.1692924 requested=-224.134247,-9.00234032,10.1678982 hits=58
+  pose 4294967297/0/0 xyz=-84.8989716,-5.53926849,4.13760757 requested=-74.5221558,-5.63996696,4.18486595 hits=1
+  read 4294967297/0/0 source weight=2 body_mass=2
+  pose 4294967297/0/1 xyz=-81.2174072,-4.15427399,9.77680969 requested=-81.2174072,-4.15427399,9.77680969 hits=0
+  read 4294967297/0/1 source weight=2 body_mass=2
+  share 4294967297/0/0 ordinal=0 weight=2
+  share 4294967297/0/1 ordinal=0 weight=2
+object 937 expanded pin=02.02.00.00.11 notation="ц"
+  pose 937 xyz=-9.95282364,3.02261114,220.427734 requested=-24.3945808,-0.525860071,79.201355 hits=19
+  read 937 context weight=4 body_mass=4
+  pose 937/0 xyz=-41.8882675,-5.64493942,47.3815613 requested=-41.8882675,-5.64493942,47.3815613 hits=0
+  pose 937/0/0 xyz=-1.91590118,-26.1634979,-55.262619 requested=-1.91590118,-26.1634979,-55.262619 hits=0
+  read 937/0/0 source weight=2 body_mass=2
+  pose 937/0/1 xyz=-11.7703667,-26.6828308,-55.4878006 requested=-8.6111908,-24.677803,-49.6706696 hits=2
+  read 937/0/1 source weight=2 body_mass=2
+  share 937/0/0 ordinal=0 weight=2
+  share 937/0/1 ordinal=0 weight=2
+frame tick=2 generation=4 entries=2134 paths=7981 capacity=7985 bodies=2140 shared=2183 local=4 sources=12563 reads=12575 bytes=2752716 max_error=0.000109191711
+refused unknown or empty study membership
+frame tick=2 generation=4 entries=2134 paths=7981 capacity=7985 bodies=2140 shared=2183 local=4 sources=12563 reads=12575 bytes=2752716 max_error=0.000109191711
+claims=2136 blocked=0 passes=1 gap=6.18349816e-10
+frame tick=2 generation=5 entries=2133 paths=7977 capacity=7985 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2752180 max_error=0.000109191711
+field membership/02.02.00.00.01 tick=2 sources=76 mass=336 centre=-24.0444031,-3.12367439,9.60452843
+object 4294967297 absent
+object 937 expanded pin=02.02.00.00.11 notation="ц"
+  pose 937 xyz=-9.95282364,3.02261114,220.427734
+  read 937 context weight=4 body_mass=4
+  pose 937/0 xyz=-41.8882675,-5.64493942,47.3815613
+  pose 937/0/0 xyz=-1.91590118,-26.1634979,-55.262619
+  read 937/0/0 source weight=2 body_mass=2
+  pose 937/0/1 xyz=-11.7703667,-26.6828308,-55.4878006
+  read 937/0/1 source weight=2 body_mass=2
+  share 937/0/0 ordinal=0 weight=2
+  share 937/0/1 ordinal=0 weight=2
+claims=2136 blocked=2133 passes=1 gap=1.47184664e-09
+verified raw targets=2136
+frame tick=3 generation=5 entries=2133 paths=7977 capacity=7985 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2752180 max_error=7.10586707e-05
+field membership/02.02.00.00.01 tick=3 sources=76 mass=336 centre=-23.89505,-3.05737972,11.5107899
+object 4294967297 absent
+object 937 expanded pin=02.02.00.00.11 notation="ц"
+  pose 937 xyz=-9.94926453,3.02416325,220.480988 requested=-19.3472099,-1.07491255,79.8789215 hits=22
+  read 937 context weight=4 body_mass=4
+  pose 937/0 xyz=-41.5823898,-5.71416855,47.2999115 requested=-9.47843933,-13.2305737,32.9744415 hits=9
+  pose 937/0/0 xyz=-10.7013988,-9.20422935,-3.52482986 requested=-10.7013988,-9.20422935,-3.52482986 hits=0
+  read 937/0/0 source weight=2 body_mass=2
+  pose 937/0/1 xyz=-15.3210163,-7.67257118,2.48946762 requested=-15.3210163,-7.67257118,2.48946762 hits=0
+  read 937/0/1 source weight=2 body_mass=2
+  share 937/0/0 ordinal=0 weight=2
+  share 937/0/1 ordinal=0 weight=2
+frame tick=3 generation=5 entries=2133 paths=7977 capacity=7985 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2752180 max_error=7.10586707e-05
+study version=1 bitmap=267 present=2133
+saved tick=3
+
+Fresh receiver, before input
+V5 saved_tick=3 local_tick=0 rows=2136
+study version=1 bitmap=267 present=2133 absent=0
+retained CPU workers=1 pins=3103 nodes=2
+restart pairs=2280180 overlaps=0 minimum=1.47184664e-09
+claims=2136 blocked=0 passes=1 gap=1.47184664e-09
+frame tick=0 generation=1 entries=2133 paths=7977 capacity=7985 bodies=2136 shared=2183 local=2 sources=12545 reads=12551 bytes=2752180 max_error=7.10586707e-05
+field membership/02.02.00.00.01 tick=0 sources=76 mass=336 centre=-23.89505,-3.05737972,11.5107899
+object 938 folded pin=02.02.00.00.12 notation="ч"
+  pose 938 xyz=12.2530479,-169.080963,-26.9016342
+  read 938 source weight=4 body_mass=4
+  share 938 ordinal=0 weight=4
+object 937 expanded pin=02.02.00.00.11 notation="ц"
+  pose 937 xyz=-9.94926453,3.02416325,220.480988
+  read 937 context weight=4 body_mass=4
+  pose 937/0 xyz=-41.5823898,-5.71416855,47.2999115
+  pose 937/0/0 xyz=-10.7013988,-9.20422935,-3.52482986
+  read 937/0/0 source weight=2 body_mass=2
+  pose 937/0/1 xyz=-15.3210163,-7.67257118,2.48946762
+  read 937/0/1 source weight=2 body_mass=2
+  share 937/0/0 ordinal=0 weight=2
+  share 937/0/1 ordinal=0 weight=2
+ready
+
+Audit comparisons
+mixed.report sources=77 mass=340 left=4 right=4
+moved.report sources=77 mass=340 left=4 right=4
+both.report sources=78 mass=340 left=4 right=4
+advanced.report sources=78 mass=340 left=4 right=4
+survivor.report sources=76 mass=336 left=0 right=4
+final.report sources=76 mass=336 left=0 right=4
+fresh/resume.report sources=76 mass=336 left=4 right=4
+source row 1 937/0/0 ordinal=0 weight=2
+source row 2 937/0/1 ordinal=0 weight=2
+source row 3 4294967297/0/0 ordinal=0 weight=2
+source row 4 4294967297/0/1 ordinal=0 weight=2
+937/0 slot=3035 first_claim=2 radius=8
+4294967297/0 slot=7978 first_claim=4 radius=8
+4294967297/0/0 slot=7979 first_claim=4 radius=0.125
+4294967297/0/1 slot=7980 first_claim=4 radius=0.125
+937/0/0 slot=3036 first_claim=2 radius=0.125
+4294967297 slot=7977 first_claim=3 radius=8
+937/0/1 slot=3037 first_claim=2 radius=0.125
+937 slot=3034 first_claim=1 radius=8
+V1 refused, original save, manifest and live frame unchanged
+Survivor 937 restored before input, Hot ID 4294967297 absent
+Warm reference unchanged, publications=0 lease inserts=2 deletes=2 remaining=0
+
+Second run, pair 190
+claims=2133 blocked=2116 passes=1 gap=1.72303771e-09
+study version=1 bitmap=267 present=2133
+saved tick=0
+pair 190 of expandable contributors, try pair 191
+watch membership/02.00.00.00.01 63 64
+select 63 . 0 0/0 0/1
+select 64 . 0 0/0 0/1
+claims=2136 blocked=3 passes=1 gap=0
+refused expected fresh Hot ID
+refused expected fresh Hot ID
+claims=2137 blocked=1 passes=1 gap=0
+field membership/02.00.00.00.01 tick=0 sources=130 mass=412 centre=-7.58220291,-0.940300226,2.58264351
+object 18446744073709551615 folded pin=02.00.00.00.13 notation="Ê"
+  read 18446744073709551615 source weight=4 body_mass=4
+  share 18446744073709551615 ordinal=0 weight=4
+object 63 expanded pin=02.00.00.00.13 notation="Ê"
+  read 63 context weight=4 body_mass=4
+  read 63/0/0 source weight=2 body_mass=2
+  read 63/0/1 source weight=2 body_mass=2
+  share 63/0/0 ordinal=0 weight=2
+  share 63/0/1 ordinal=0 weight=2
+claims=2137 blocked=2133 passes=1 gap=4.08022061e-09
+verified raw targets=2137
+field membership/02.00.00.00.01 tick=1 sources=130 mass=412 centre=-7.97822571,-3.15127873,2.36311865
+object 18446744073709551615 folded pin=02.00.00.00.13 notation="Ê"
+  read 18446744073709551615 source weight=4 body_mass=4
+  share 18446744073709551615 ordinal=0 weight=4
+object 63 expanded pin=02.00.00.00.13 notation="Ê"
+  read 63 context weight=4 body_mass=4
+  read 63/0/0 source weight=2 body_mass=2
+  read 63/0/1 source weight=2 body_mass=2
+  share 63/0/0 ordinal=0 weight=2
+  share 63/0/1 ordinal=0 weight=2
+claims=2140 blocked=3 passes=1 gap=0
+field membership/02.00.00.00.01 tick=1 sources=131 mass=412 centre=-8.01766777,-3.15127873,2.24600673
+object 18446744073709551615 expanded pin=02.00.00.00.13 notation="Ê"
+  read 18446744073709551615 context weight=4 body_mass=4
+  read 18446744073709551615/0/0 source weight=2 body_mass=2
+  read 18446744073709551615/0/1 source weight=2 body_mass=2
+  share 18446744073709551615/0/0 ordinal=0 weight=2
+  share 18446744073709551615/0/1 ordinal=0 weight=2
+object 63 expanded pin=02.00.00.00.13 notation="Ê"
+  read 63 context weight=4 body_mass=4
+  read 63/0/0 source weight=2 body_mass=2
+  read 63/0/1 source weight=2 body_mass=2
+  share 63/0/0 ordinal=0 weight=2
+  share 63/0/1 ordinal=0 weight=2
+claims=2140 blocked=2136 passes=1 gap=1.32934019e-09
+verified raw targets=2140
+field membership/02.00.00.00.01 tick=2 sources=131 mass=412 centre=-2.0384016,-1.88090849,2.48726797
+object 18446744073709551615 expanded pin=02.00.00.00.13 notation="Ê"
+  read 18446744073709551615 context weight=4 body_mass=4
+  read 18446744073709551615/0/0 source weight=2 body_mass=2
+  read 18446744073709551615/0/1 source weight=2 body_mass=2
+  share 18446744073709551615/0/0 ordinal=0 weight=2
+  share 18446744073709551615/0/1 ordinal=0 weight=2
+object 63 expanded pin=02.00.00.00.13 notation="Ê"
+  read 63 context weight=4 body_mass=4
+  read 63/0/0 source weight=2 body_mass=2
+  read 63/0/1 source weight=2 body_mass=2
+  share 63/0/0 ordinal=0 weight=2
+  share 63/0/1 ordinal=0 weight=2
+refused unknown or empty study membership
+claims=2136 blocked=0 passes=1 gap=1.32934019e-09
+field membership/02.00.00.00.01 tick=2 sources=129 mass=408 centre=-1.68059635,-1.84990072,2.48886752
+object 18446744073709551615 absent
+object 63 expanded pin=02.00.00.00.13 notation="Ê"
+  read 63 context weight=4 body_mass=4
+  read 63/0/0 source weight=2 body_mass=2
+  read 63/0/1 source weight=2 body_mass=2
+  share 63/0/0 ordinal=0 weight=2
+  share 63/0/1 ordinal=0 weight=2
+claims=2136 blocked=2133 passes=1 gap=6.38203801e-09
+verified raw targets=2136
+field membership/02.00.00.00.01 tick=3 sources=129 mass=408 centre=-1.66375089,-0.663590431,2.49604726
+object 18446744073709551615 absent
+object 63 expanded pin=02.00.00.00.13 notation="Ê"
+  read 63 context weight=4 body_mass=4
+  read 63/0/0 source weight=2 body_mass=2
+  read 63/0/1 source weight=2 body_mass=2
+  share 63/0/0 ordinal=0 weight=2
+  share 63/0/1 ordinal=0 weight=2
+study version=1 bitmap=267 present=2133
+saved tick=3
+
+Fresh receiver, before input
+V5 saved_tick=3 local_tick=0 rows=2136
+study version=1 bitmap=267 present=2133 absent=0
+retained CPU workers=1 pins=3103 nodes=2
+restart pairs=2280180 overlaps=0 minimum=6.38203801e-09
+claims=2136 blocked=0 passes=1 gap=6.38203801e-09
+frame tick=0 generation=1 entries=2133 paths=7977 capacity=7985 bodies=2136 shared=2183 local=2 sources=13342 reads=13350 bytes=2771332 max_error=4.60515788e-05
+field membership/02.00.00.00.01 tick=0 sources=129 mass=408 centre=-1.66375089,-0.663590431,2.49604726
+object 64 folded pin=02.00.00.00.14 notation="Ë"
+  pose 64 xyz=23.4914856,-19.5538292,58.3654938
+  read 64 source weight=4 body_mass=4
+  share 64 ordinal=0 weight=4
+object 63 expanded pin=02.00.00.00.13 notation="Ê"
+  pose 63 xyz=-26.4231453,-44.8878784,-9.93586159
+  read 63 context weight=4 body_mass=4
+  pose 63/0 xyz=-35.2622528,41.0590363,5.47598648
+  pose 63/0/0 xyz=-1.83285522,-19.1623764,3.33162928
+  read 63/0/0 source weight=2 body_mass=2
+  pose 63/0/1 xyz=1.06843758,-22.2303848,4.31921196
+  read 63/0/1 source weight=2 body_mass=2
+  share 63/0/0 ordinal=0 weight=2
+  share 63/0/1 ordinal=0 weight=2
+ready
+
+Audit comparisons
+mixed.report sources=130 mass=412 left=4 right=4
+moved.report sources=130 mass=412 left=4 right=4
+both.report sources=131 mass=412 left=4 right=4
+advanced.report sources=131 mass=412 left=4 right=4
+survivor.report sources=129 mass=408 left=0 right=4
+final.report sources=129 mass=408 left=0 right=4
+fresh/resume.report sources=129 mass=408 left=4 right=4
+source row 1 63/0/0 ordinal=0 weight=2
+source row 2 63/0/1 ordinal=0 weight=2
+source row 3 18446744073709551615/0/0 ordinal=0 weight=2
+source row 4 18446744073709551615/0/1 ordinal=0 weight=2
+63/0 slot=145 first_claim=2 radius=8
+18446744073709551615/0/0 slot=7979 first_claim=4 radius=0.125
+18446744073709551615/0/1 slot=7980 first_claim=4 radius=0.125
+63/0/0 slot=146 first_claim=2 radius=0.125
+63/0/1 slot=147 first_claim=2 radius=0.125
+18446744073709551615/0 slot=7978 first_claim=4 radius=8
+18446744073709551615 slot=7977 first_claim=3 radius=8
+63 slot=144 first_claim=1 radius=8
+V1 refused, original save, manifest and live frame unchanged
+Survivor 63 restored before input, Hot ID 18446744073709551615 absent
+Warm reference unchanged, publications=0 lease inserts=2 deletes=2 remaining=0

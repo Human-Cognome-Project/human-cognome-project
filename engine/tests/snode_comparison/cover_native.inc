@@ -112,7 +112,16 @@ struct FitCells {
 };
 struct Cells:composition::Arena {
   FitCells fitCells;
-  SNode *book,*valid;
+  SNode *book,*valid,*radius{};
+  // The retained layout uses declaration addresses and variable ranges.
+  // No fixed field ranks or per-definition fixture queues.
+  Cells(SNode &root,int entries,int shared):Arena(root,entries,N+1,shared,true),book(nullptr) {
+    fitCells.allocate(root);
+    auto &b=root.dense(Axis(0),N+1);
+    radius=place(b);
+    valid=composition::number(b);
+    offset=triple(b);
+  }
   Triple offset;
   SNode *queue{},*length{},*changedKeys{},*commits{},*counts{};
   Triple sum{},low{},error{},anchor{};
