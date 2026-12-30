@@ -67,6 +67,23 @@ Confirm the vendor and model on each machine during setup. On each laptop,
 compare host detection with container access, try each available GPU path
 and record which device actually executes the study.
 
+### Device detection and study execution
+
+**[Integrated-GPU release question](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8229537313).** For the first Ubuntu bundle I recommend shipping every standard build and offering a local device test wherever possible. If HCP cannot select that backend for the study, say **Study unavailable** and explain why. Keep **Untested** for builds without hardware evidence. A device test alone cannot establish that HCP executed a study tick. Record the actual device and backend for that separately. CPU fallback counts as CPU. Keep packaging separate from the current data work.
+
+The [Taichi build options](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/taichi/cmake/TaichiCore.cmake#L1-L10)
+include AMDGPU, Vulkan and OpenGL. At [#654](https://github.com/Human-Cognome-Project/human-cognome-project/pull/654) the [HCP selector](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/engine/runtime.cpp#L44-L46)
+chooses x64 or CUDA. The [ordinary composed operator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/letter_capture.cpp#L183-L186)
+and [owner](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/assembly/composed_snode.cpp#L203-L206) both exclude CUDA.
+The [frame writer](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/composed_study.cpp#L53-L58) currently assigns
+`native_cpu` directly. For a new execution path, report the [runtime architecture](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/engine/runtime.h#L47-L59) and actual device.
+
+Record the binary target and build result, host and container visibility,
+device probe result and completed study tick separately. For example, a laptop
+may expose a GPU to a container and pass its device test while the selected
+study runs on CPU. Show both results. Keep missing hardware, failed tests
+and a missing HCP execution path distinct.
+
 ### Ubuntu image targets
 
 Ship at least one runnable application image. Prefer two Ubuntu builds.

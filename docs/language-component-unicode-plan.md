@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [Current data task](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** [#653](https://github.com/Human-Cognome-Project/human-cognome-project/pull/653) demonstrated the [two primary object scopes](#membership-on-an-exposed-endpoint) in an isolated CPU study. Next, [assemble the selected symbols](#selected-symbols-and-shared-endpoints) and compare the proposed hierarchy on the same roster. Use the [coding assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent). The retained seed is unchanged.
+**30 December 2026 · [Current data task](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** The [#654 result](#selected-catalogue-review) covers independent selection and the separate ancestry comparison. The [next study](#shared-decimal-digit-functions) adds shared digit functions on a fresh isolated copy. See the [coding assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent). The retained seed remains unchanged.
 
 ### Endpoint participation in the isolated seed
 
@@ -68,7 +68,7 @@ The last case changes which body supplies the contribution. These placements are
 
 ### Selected symbols and shared endpoints
 
-The [trial profile](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df030eb828df97e1c89f60c6bd50dc1c06645b2e/tools/linguistics/endpoint-study.json) mounts endpoint roots for comparison. They deliberately contribute in that study. Making them compulsory changes the population in any study that asks for symbols alone. These refusals occur in the [trial assembly](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df030eb828df97e1c89f60c6bd50dc1c06645b2e/tools/linguistics/endpoint_study.cpp#L86-L141) before execution.
+The [trial profile](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df030eb828df97e1c89f60c6bd50dc1c06645b2e/tools/linguistics/endpoint-study.json) mounts endpoint roots for comparison. They deliberately contribute in that study. Making them compulsory changes the population in any study that asks for symbols alone. Before #654 these refusals occurred in the [trial assembly](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df030eb828df97e1c89f60c6bd50dc1c06645b2e/tools/linguistics/endpoint_study.cpp#L86-L141) before execution.
 
 | Change to the request | Observed refusal | Diagnostic with the same Cold records |
 |---|---|---|
@@ -90,7 +90,33 @@ In each diagnostic the unchanged Warm validator, logical assembly, composed sele
 
 The ancestry change added 11 group identities and 27 reciprocal membership pairs. Every prior field, source and receiver row remained. Each of 2,547 presentations outside English gained two sources, adding 5,094 across the roster. Opening that one entry also gave the symbol two additional contextual reads in the ancestry comparison. The [earlier 4,010 prediction](snode-realignment-plan.md#run-the-cold-hierarchy-through-the-live-study) applies to the 2,133 alphabet entries alone. Derive the comparisons from the records. The counts here are checks on these particular inputs.
 
-Use the [current assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) to verify the result on the ordinary CPU owner. Keep [numeral coverage](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138#shared-numeral-functions-across-languages) visible as a separate data gap.
+### Selected catalogue review
+
+**[#654](https://github.com/Human-Cognome-Project/human-cognome-project/pull/654) · Provisional acceptance for the demonstrated CPU study.** The [coding agent](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8229380771) ran all 2,707 presentations, including punctuation and 33 multi-scalar forms. Their 2,741 ordered inputs share 890 Core endpoints. No separate endpoint roots were needed. Repeated occurrences keep independent claims. The [ordinary and guarded runs](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/SELECTED-SYMBOLS.md#live-checks) report `composed_snode` through exposure, V5 restore in a fresh process and another tick, with unchanged Warm references and no leases left.
+
+**Independent review.** I used the [producer](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/endpoint_study.cpp#L122-L201) with reconstructed records in a C++ host test. All four catalogue row digests matched, as did the six #653 controls. The [hierarchy comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/tests/compare-function-hierarchy.mjs) preserved every existing field, source and receiver row. The 11 groups and 27 reciprocal membership pairs added 5,094 sources. The [native runs and database evidence](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/symbol-trace.txt) are the contributor’s.
+
+**What changed.** The [producer](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/endpoint_study.cpp#L134-L201) prepares each shared definition and its geometry once and keeps occurrence paths independent. My checks used GCC 14.2 with a substitute in-memory reader for the isolated data. I exercised the projection and edit sequence, Warm validation, logical assembly and the host declaration walk. I also ran the three function seed tests. All six edited studies returned to their original rows on refold. In the [copy and standalone controls](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/symbol-studies.json), the standalone Core A supplied no linguistic vote. In the Bulgarian partial opening the two shares were 4 and 4 with reads 4/4 and 4/8. These checks do not exercise native Taichi execution or the PostgreSQL publication and lease path.
+
+**What the hierarchy adds.** The [isolated hierarchy pass](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/function_hierarchy.py#L23-L64) changed 65 rows and then zero on a repeat, according to the [report](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/symbol-trace.txt#L99-L133). The 2,547 affected presentations each gained two sources. All 13 affected fields matched the expected per-field differences in both views. Eleven were new. Germanic and Indo-European already existed. Opening the Arabic inventory entry added two contextual reads, one each in Semitic and Afro-Asiatic. The fixed #653 control still matches. [Reproduction](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/SELECTED-SYMBOLS.md#replay).
+
+### Shared decimal-digit functions
+
+**Preserve provisional IDs when extending the seed.** The [trial allocator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/function_seed.py#L100-L110) assigns addresses in sorted input order. In an isolated generator check I inserted a single Arabic-locale U+0030 presentation with a new numeral group. Regenerating from scratch changed the function IDs associated with 2,700 of 2,707 existing presentations. English A moved from function `CU` to `CW`. This is an extension risk. The #654 run and retained data are unchanged. Keep the prior mapping and extend it. The [original inventory validator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/linguistics/manifest.py#L99-L104) limits the October input to its evidenced groupings. Preserve that check on its original inputs and validate the new relationships separately.
+
+**Host comparison for the next trial.** I supplied temporary records for the 200 default digit uses identified on [#138](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138#shared-numeral-functions-across-languages) alongside the 2,707 presentations with ancestry. With the same 2,907 roots in every comparison, the [host declaration walk](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/tests/snode_comparison/bindings.h) retained every earlier row as each new field was added. The system fields received 190 sources of total weight 380 for `latn` and 10 of weight 40 for `arabext`. The shared decimal-digit field received all 200 with weight 420. These are predictions for the isolated seed and native run.
+
+I reused the locale defaults and digit sequences from the earlier [#138 source check](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138#shared-numeral-functions-across-languages). These temporary inputs used a separate address range and explicit records for the presentation, function, language and ordered Core input. No additional endpoints were mounted as roots.
+
+| Folded diagnostic with the same 2,907 presentations | Fields | Sources | Reads |
+|---|---:|---:|---:|
+| With ancestry and distinct digit uses | 5,895 | 19,920 | 19,920 |
+| Add the two numbering systems | 5,897 | 20,120 | 20,120 |
+| Add a shared decimal-digit function | 5,898 | 20,320 | 20,320 |
+
+The diagnostic used no extra classification fields. Use differences for the specified memberships when the seed supplies additional relationships. Opening one `latn` digit moved its contribution to the exposed endpoint, with one additional contextual read on the symbol in each of the system and decimal fields. Refolding restored the original rows. Membership leaves literal mass unchanged. A common field for decimal use implies no equality of digit values.
+
+The [current assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) asks for the isolated record changes, reciprocal validation and ordinary live run. Keep the definitions independent of notation and avoid assigning arithmetic meaning to the Core endpoint.
 
 ### One presentation and several functions
 
@@ -242,7 +268,7 @@ are separate work.
 
 ### First modification and return for review
 
-The [original assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) below is the baseline for [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650). For the follow-up use the [endpoint check](#endpoint-participation-in-the-isolated-seed).
+The [original assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) below is the baseline for [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650). For the current follow-up see [shared decimal-digit functions](#shared-decimal-digit-functions).
 
 This is bulk data seeding. Python or another suitable script may inspect, transform, populate and validate the isolated data, including both sides of every changed relationship. Operational cache lookup, assembly and field resolution remain native C++. Keep the script out of the runtime path. The existing [bulk seed tools](../tools/linguistics/README.md) are a starting point.
 
