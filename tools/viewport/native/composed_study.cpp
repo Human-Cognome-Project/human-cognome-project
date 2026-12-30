@@ -133,6 +133,14 @@ int run_composed_snode(const LiveStudyInput &input,const Active &source,
   assembly::ComposedPose poses;
   if (saved) poses=decode(source,*saved,uses);
   auto active=std::make_unique<Active>(source.select_composed(uses));
+  try {
+    active->require_complete_composed_cover();
+  } catch (const warm::Error &) {
+    if (saved) throw;
+    write_live_event(input,Json{{"command","create"},{"status","invalid_input"},
+                                {"requested_roots",uses.size()}});
+    return 1;
+  }
   assembly::ComposedSNode owner(input.settings,source.owner(),*active,saved?&poses:nullptr);
   assembly::ExecutionHandle handle{warm::new_uuid(),source.study(),source.generation()};
   auto dt=input.dt.value_or(field::Parameters64{}.dt);
@@ -185,16 +193,22 @@ int run_composed_snode(const LiveStudyInput &input,const Active &source,
     Json event{{"command",command},{"status","ok"}};
     try {
       if (command=="expand" || command=="refold") {
+        event["native_claims"]={{"sampled",false}};
         auto next=uses;
         auto &s=entry(next,parse_count("entry",arg,0,UINT64_MAX));
         s.parts.clear();
         s.exposure=command=="expand"?warm::Exposure::Parts:warm::Exposure::Aggregate;
         while (words>>extra) s.parts.push_back({s.entry,composed_path(extra)});
         if (s.parts.empty()!=(command=="refold")) throw UsageError("expected expand ENTRY PATH ... or refold ENTRY");
-        auto candidate=std::make_unique<Active>(source.select_composed(next));
-        owner.select(*candidate);
-        active.swap(candidate);
-        uses.swap(next);
+        auto &old=entry(uses,s.entry);
+        if (old.exposure==s.exposure && old.parts==s.parts) {
+          event["status"]="no_change";
+        } else {
+          auto candidate=std::make_unique<Active>(source.select_composed(next));
+          owner.select(*candidate);
+          active.swap(candidate);
+          uses.swap(next);
+        }
       } else if (words>>extra) throw UsageError("unexpected argument");
       else if (command=="tick") {
         auto ticks=arg.empty()?1:parse_count("tick",arg,1,1000000);

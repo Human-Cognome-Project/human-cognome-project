@@ -60,7 +60,7 @@ struct Builder:IRBuilder {
   Code install() {
     auto data=create_ndarray_arg_load({0},PrimitiveType::i32,1,0);
     int offset=0;
-    for (auto bank:{a.paths,a.defs,a.edges,a.groups}) {
+    for (auto bank:{a.paths,a.defs,a.edges,a.groups,a.addresses}) {
       int size=bank.width*bank.rows;
       if (size) loop(i(0),i(size),[&](V j){
         create_global_store(create_global_ptr(bank.words,{j}),
@@ -92,14 +92,39 @@ struct Builder:IRBuilder {
   Code stage() {
     auto data=create_ndarray_arg_load({0},PrimitiveType::i32,1,0);
     loop(i(0),i(1),[&](V){
+      // Recover the outgoing cover bottom up before replacing any claim.
+      // An active ancestor already owns its pose. Otherwise its same-level
+      // parts propose the incoming centre, subject to the usual span fit.
+      loop(i(0),i(N),[&](V t){
+        set(a.paths,t,CoverMass,i(0));
+        for (int d=0;d<3;++d) put(a.paths,t,Origin+d,get_float32(0));
+      });
+      loop(i(0),i(N),[&](V j){
+        auto t=minus(i(N-1),j),p=path(t,Parent);
+        auto total=path(t,CoverMass);
+        auto weight=create_select(flag(t,Active),mass(t),total);
+        set(a.paths,t,CoverMass,weight);
+        when(different(weight,i(0)),[&]{
+          for (int d=0;d<3;++d) {
+            auto mean=create_div(xyz(t,Origin+d),f(weight));
+            put(a.paths,t,Origin+d,create_select(flag(t,Active),xyz(t,X+d),mean));
+          }
+          when(both(different(p,i(N)),equal(path(t,Level),path(p,Level))),[&]{
+            set(a.paths,p,CoverMass,plus(path(p,CoverMass),weight));
+            for (int d=0;d<3;++d)
+              put(a.paths,p,Origin+d,plus(xyz(p,Origin+d),mul(f(weight),xyz(t,Origin+d))));
+          });
+        });
+      });
       loop(i(0),i(N),[&](V t){
         auto word=[&](int d){return create_global_load(create_external_ptr(data,{at(t,7,d)}));};
         auto mode=word(0);
         set(a.paths,t,Mode,mode);
         auto p=path(t,Parent);
         for (int d=0;d<3;++d) {
-          auto start=create_select(either(equal(p,i(N)),arg(1)),word(1+d),path(p,Origin+d));
-          set(a.paths,t,Origin+d,create_select(equal(mode,i(1)),path(t,X+d),start));
+          auto start=create_select(equal(p,i(N)),word(1+d),path(p,Origin+d));
+          auto proposal=create_select(flag(t,CoverMass),path(t,Origin+d),start);
+          set(a.paths,t,Origin+d,create_select(arg(1),word(1+d),proposal));
           set(a.paths,t,Direction+d,word(4+d));
         }
       });
@@ -193,7 +218,7 @@ struct Builder:IRBuilder {
   }
 
   Vec request(V t,V edit) {
-    auto p=path(t,Parent);
+    auto p=path(t,Up);
     Vec q{};
     for (int d=0;d<3;++d) {
       auto x=xyz(t,X+d);
@@ -218,6 +243,9 @@ struct Builder:IRBuilder {
       auto failure=var(i(0)),again=var(i(1)),passes=var(i(0));
       loop(i(0),i(N),[&](V t){
         when(equal(edit,i(0)),[&]{set(a.paths,t,Mode,path(t,Active));});
+        auto p=path(t,Parent);
+        set(a.paths,t,Up,create_select(equal(p,i(N)),i(N),
+            create_select(flag(p,Mode),p,path(p,Up))));
         when(flag(t,Mode),[&]{
           auto q=request(t,edit);
           for (int d=0;d<3;++d) put(a.paths,t,Answer+d,q[d]);
@@ -267,12 +295,6 @@ struct Builder:IRBuilder {
       visit(at(get(a.groups,j),3,2));
     });
   }
-  template<class F> void children(V t,V pin,F visit) {
-    loop(i(0),get(a.defs,pin,Width),[&](V ordinal){
-      auto edge=plus(get(a.defs,pin,First),ordinal);
-      visit(plus(path(t,Children),ordinal),get(a.edges,edge),ordinal);
-    });
-  }
   template<class F> void each(V t,F visit) {
     auto cursor=var(path(t,Head));
     auto chain=get_loop_guard(create_while_true());
@@ -305,6 +327,88 @@ struct Builder:IRBuilder {
       });
     });
   }
+  // Walk a terminal share outwards. Each exposed level owns its
+  // deepest representative on this branch. Hidden detail and groups
+  // follow the finest disclosed occurrence across levels.
+  void parcel(V depth,V leaf,V pass,V serial) {
+    auto finest=var(i(N));
+    loop(i(0),plus(depth,i(1)),[&](V d){
+      auto slot=get(a.stack,d,Slot);
+      when(flag(slot,Mode),[&]{create_local_store(finest,slot);});
+    });
+    auto weight=get(a.defs,leaf,Mass);
+    loop(i(0),plus(depth,i(1)),[&](V step){
+      auto d=minus(depth,step);
+      auto pin=get(a.stack,d,DefinitionPin),slot=get(a.stack,d,Slot);
+      auto representative=var(load(finest));
+      when(flag(slot,Mode),[&]{
+        loop(d,plus(depth,i(1)),[&](V j){
+          auto other=get(a.stack,j,Slot);
+          when(both(flag(other,Mode),equal(path(slot,Level),path(other,Level))),[&]{
+            create_local_store(representative,other);
+          });
+        });
+      });
+      auto primary=both(flag(slot,Mode),equal(slot,load(representative)));
+      auto credit=[&](V field,V open,V body,V ordinal) {
+        when(both(equal(pass,i(0)),open),[&]{set(a.fields,field,Open,i(1));});
+        when(both(equal(pass,i(1)),different(get(a.fields,field,LastLeaf),serial)),[&]{
+          set(a.fields,field,LastLeaf,serial);
+          link(body,field,ordinal,weight,ReadRole::Source);
+        });
+      };
+      credit(at(pin,3),primary,load(representative),i(0));
+      when(different(d,depth),[&]{
+        auto child=plus(d,i(1));
+        auto target=get(a.stack,child,DefinitionPin);
+        credit(at(target,3,1),both(primary,flag(get(a.stack,child,Slot),Mode)),
+               load(representative),minus(get(a.stack,d,Cursor),i(1)));
+      });
+      groups(pin,[&](V k){credit(k,primary,load(finest),i(0));});
+    });
+  }
+
+  // Pass zero discovers every open field before pass one binds shares,
+  // including earlier folded occurrences. Cursor is one past the ordinal
+  // on the stack. Missing slots keep traversing the same definition DAG.
+  void walk(V pass) {
+    auto serial=var(i(0));
+    loop(i(0),i(a.roots),[&](V root){
+      auto depth=var(i(0));
+      set(a.stack,i(0),Slot,root);
+      set(a.stack,i(0),DefinitionPin,path(root,Pin));
+      set(a.stack,i(0),Cursor,i(0));
+      auto scope=get_loop_guard(create_while_true());
+      auto d=load(depth);
+      when(less(d,i(0)),[&]{create_break();});
+      auto pin=get(a.stack,d,DefinitionPin),ordinal=get(a.stack,d,Cursor);
+      auto width=get(a.defs,pin,Width);
+      auto descend=less(ordinal,width);
+      when(descend,[&]{
+        auto edge=plus(get(a.defs,pin,First),ordinal);
+        auto next=plus(d,i(1)),slot=get(a.stack,d,Slot);
+        set(a.stack,d,Cursor,plus(ordinal,i(1)));
+        set(a.stack,next,DefinitionPin,get(a.edges,edge));
+        set(a.stack,next,Cursor,i(0));
+        set(a.stack,next,Slot,i(N));
+        when(different(slot,i(N)),[&]{
+          set(a.stack,next,Slot,get(a.addresses,plus(path(slot,Children),ordinal)));
+        });
+        create_local_store(depth,next);
+        when(equal(pass,i(1)),[&]{
+          set(a.counters,i(Visits),0,plus(get(a.counters,i(Visits)),i(1)));
+        });
+      });
+      when(equal(ordinal,width),[&]{
+        when(equal(width,i(0)),[&]{
+          parcel(d,pin,pass,load(serial));
+          create_local_store(serial,plus(load(serial),i(1)));
+        });
+        create_local_store(depth,minus(d,i(1)));
+      });
+    });
+  }
+
   // A serial outer task preserves parent order and exact repeated shares.
   // Each publish regenerates the relationship graph from the native tree.
   Code traverse() {
@@ -323,44 +427,14 @@ struct Builder:IRBuilder {
         }
       });
       loop(i(0),i(N),[&](V t){
-        auto pin=path(t,Pin);
         set(a.paths,t,Head,i(-1));
-        set(a.paths,t,Cover,create_select(flag(t,Mode),t,path(path(t,Parent),Cover)));
-        when(flag(t,Mode),[&]{
-          set(a.fields,at(pin,3),Open,i(1));
-          groups(pin,[&](V k){set(a.fields,k,Open,i(1));});
-        });
-        children(t,pin,[&](V part,V target,V){
-          set(a.paths,part,Pin,target);
-          set(a.counters,i(Visits),0,plus(get(a.counters,i(Visits)),i(1)));
-          when(flag(part,Mode),[&]{
-            set(a.fields,at(target,3,1),Open,i(1));
-            set(a.fields,local(t),Open,i(1));
-          });
-        });
       });
+      loop(i(0),i(2),[&](V pass){walk(pass);});
       loop(i(0),i(N),[&](V t){
-        auto pin=path(t,Pin),owner=path(t,Cover);
-        link(owner,at(pin,3),i(0),mass(t),ReadRole::Source);
-        children(t,pin,[&](V part,V target,V ordinal){
-          auto share=get(a.defs,target,Mass);
-          link(owner,at(target,3,1),ordinal,share,ReadRole::Source);
-          when(flag(part,Mode),[&]{link(part,local(t),ordinal,share,ReadRole::Source);});
-        });
-        // Each leaf credits a group once even across multiple ancestry
-        // paths. Only an exposed definition can open that group's field.
-        when(equal(get(a.defs,pin,Width),i(0)),[&]{
-          auto cursor=var(t);
-          auto walk=get_loop_guard(create_while_true());
-          when(equal(load(cursor),i(N)),[&]{create_break();});
-          auto p=load(cursor);
-          groups(path(p,Pin),[&](V k){
-            when(different(get(a.fields,k,LastLeaf),t),[&]{
-              set(a.fields,k,LastLeaf,t);
-              link(owner,k,i(0),mass(t),ReadRole::Source);
-            });
-          });
-          create_local_store(cursor,path(p,Parent));
+        auto parent=path(t,Up);
+        when(both(flag(t,Mode),different(parent,i(N))),[&]{
+          set(a.fields,local(parent),Open,i(1));
+          link(t,local(parent),path(t,Incoming),mass(t),ReadRole::Source);
         });
       });
       loop(i(0),i(N),[&](V t){

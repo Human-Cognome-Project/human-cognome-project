@@ -59,10 +59,39 @@ struct Tree:Banks {
     std::map<Id,const warm::StructuralOccurrence *> declared;
     for (auto &row:b.structural_occurrences) declared.emplace(row.id,&row);
     for (auto &s:b.selections) ids.push_back({s.entry,{}});
-    std::vector<int> data;
+    std::vector<int> levels;
+    for (auto &node:b.nodes)
+      levels.push_back(node.role==warm::ScaleRole::Root || node.role==warm::ScaleRole::PrimaryStep
+                       ? index_of(levels.size()) : levels.at(node.parent));
+
+    // Warm validates the construction DAG. Count worst-case parcel visits
+    // once per definition, including the undeclared suffixes. No leaf
+    // binding, field list or expanded occurrence tree is uploaded.
+    struct Bound { std::size_t leaves{},links{}; int depth{}; };
+    std::vector<Bound> bounds(pins.size());
+    auto measure=[&](auto &&visit,int pin)->Bound {
+      auto &r=bounds.at(pin);
+      if (r.depth) return r;
+      auto d=definitions.data()+DefWords*pin;
+      require(d[Mass]>0 && d[Mass]<=1<<24,"non-physical constituent mass");
+      r.leaves=d[Width]?0:1;
+      for (int j=0;j<d[Width];++j) {
+        auto part=visit(visit,targets.at(d[First]+j));
+        r.leaves+=part.leaves;
+        r.links+=part.links;
+        index_of(r.links);
+        r.depth=std::max(r.depth,part.depth);
+      }
+      r.links+=r.leaves*(2u+d[End]-d[Groups]);
+      index_of(r.links);
+      ++r.depth;
+      return r;
+    };
+    roots=index_of(ids.size());
+    int depth=0;
+    std::vector<int> data,addresses;
     std::size_t capacity=0;
     std::uint64_t mass=0;
-    std::vector<std::size_t> inherited;
     for (std::size_t j=0;j<ids.size();++j) {
       auto id=ids[j];
       slots.emplace(id,index_of(j));
@@ -79,21 +108,30 @@ struct Tree:Banks {
         parent=slots.at(p);
       }
       auto k=definitions.data()+DefWords*pin;
-      auto count=k[End]-k[Groups];
-      inherited.push_back(count+(id.path.empty()?0:inherited.at(parent)));
-      // Definition, incoming ordinal, local child, local self, contextual
-      // memberships and every possible inherited group on each leaf.
-      capacity+=4+count+(t.parents.empty()?inherited.back():0);
+      if (id.path.empty()) {
+        auto bound=measure(measure,pin);
+        depth=std::max(depth,bound.depth);
+        capacity+=bound.links;
+      }
+      // At most one local donation, self read and closure per live slot.
+      capacity+=2+k[End]-k[Groups];
       index_of(capacity);
       auto radius=radii.at(row.definition)*b.nodes.at(row.node).units.value();
       require(radius>0 && std::isfinite(radius) && float(radius)==radius,"unsupported sphere radius");
       data.resize((j+1)*PathWords);
       int *p=data.data()+j*PathWords;
-      p[Pin]=id.path.empty()?pin:-1;
-      p[Children]=index_of(ids.size());
+      p[Pin]=pin;
+      p[Level]=levels.at(row.node);
+      p[Incoming]=id.path.empty()?0:index_of(id.path.back());
+      p[Children]=index_of(addresses.size());
       p[Parent]=parent;
       p[Radius]=bits(float(radius));
-      for (auto &edge:t.parents) ids.push_back(child(id,edge.ordinal));
+      for (auto &edge:t.parents) {
+        auto next=child(id,edge.ordinal);
+        bool present=declared.count(next);
+        addresses.push_back(index_of(present?ids.size():declared.size()));
+        if (present) ids.push_back(std::move(next));
+      }
     }
     require(ids.size()==declared.size(),"incomplete tree");
     auto n=index_of(ids.size());
@@ -101,6 +139,8 @@ struct Tree:Banks {
     defs.allocate(root,DefWords,index_of(b.tools.size()));
     edges.allocate(root,1,index_of(targets.size()));
     groups.allocate(root,1,index_of(members.size()));
+    Banks::addresses.allocate(root,1,index_of(addresses.size()));
+    stack.allocate(root,StepWords,depth);
     paths.allocate(root,PathWords,n+1); // sentinel for root carry
     fields.allocate(root,FieldWords,index_of(std::size_t(local)+n));
     links.allocate(root,LinkWords,index_of(capacity));
@@ -109,6 +149,7 @@ struct Tree:Banks {
     data.insert(data.end(),definitions.begin(),definitions.end());
     data.insert(data.end(),targets.begin(),targets.end());
     data.insert(data.end(),members.begin(),members.end());
+    data.insert(data.end(),addresses.begin(),addresses.end());
     index_of(data.size());
     return data;
   }
@@ -125,24 +166,12 @@ bool ComposedSNode::supports(const warm::Bundle &b) {
   for (auto &g:b.geometry)
     if (zero(g.centroid) && g.spheres.size()==1 && zero(g.spheres.front().centre))
       spheres.insert(g.object);
-  std::map<Id,int> nodes;
-  for (auto &o:b.structural_occurrences) nodes.emplace(o.id,o.node);
-  // One conceptual layer per parent step. Same-level residuals,
-  // unlisted branches and point-only declarations keep their own route.
+  // A missing child row reserves no physical slot. Traversal still
+  // visits that edge, using its target and share from the validated pin.
   bool composed=false;
   for (auto &o:b.structural_occurrences) {
     if (!spheres.count(o.definition)) return false;
-    auto &node=b.nodes.at(o.node);
-    auto &tool=*tools.at(o.definition);
-    unsigned ordinal=0;
-    for (auto &edge:tool.parents) {
-      if (edge.ordinal!=ordinal++) return false;
-      auto found=nodes.find(child(o.id,edge.ordinal));
-      if (node.role!=warm::ScaleRole::PrimaryStep || found==nodes.end() ||
-          found->second!=node.parent || tools.at(edge.target.object)->mass!=edge.contribution)
-        return false;
-      composed=true;
-    }
+    composed|=!tools.at(o.definition)->parents.empty();
   }
   return composed;
 }
@@ -255,7 +284,7 @@ void ComposedSNode::select(const ActiveAssembly &source,const ComposedPose *rest
       require(restore->count(id),"V5 missing active pose");
       for (int d=0;d<3;++d) p[1+d]=bits(restore->at(id)[d]);
     } else if (p[0]==2) {
-      if (id.path.empty()) for (int d=0;d<3;++d) {
+      if (!s.generation && id.path.empty()) for (int d=0;d<3;++d) {
         float x=unit(rng)*float(o.composition->units);
         auto word=unsigned(bits(x));
         p[1+d]=int((word+((word>>1)&1u))&~1u);
@@ -264,14 +293,6 @@ void ComposedSNode::select(const ActiveAssembly &source,const ComposedPose *rest
     }
   }
   require(!restore || active.size()==restore->size(),"V5 has inactive poses");
-  for (auto &id:s.a.ids) {
-    if (id.path.empty()) require(active.count(id),"SNode exposure requires its root");
-    else if (active.count(id)) {
-      auto p=id;
-      p.path.pop_back();
-      require(active.count(p),"SNode exposure requires its parent");
-    }
-  }
   s.launch(s.kernels.stage,&packet,{restore!=nullptr});
   s.commit(true);
   s.live=std::move(active);
