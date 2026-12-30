@@ -1,0 +1,32 @@
+{
+  "single": {
+    "presentations": ["02.00.00.00.2G"],
+    "uses": [],
+    "endpoints": [],
+    "edits": [{"entry": 0, "ordinals": [0]}]
+  },
+  "copies": {
+    "presentations": ["02.00.00.00.2G", "02.00.00.00.2G", "02.00.00.00.03", "02.01.00.00.03"],
+    "uses": ["02.ZZ.ZZ.00.CJ", "02.ZZ.ZZ.00.CJ"],
+    "endpoints": [],
+    "edits": [{"entry": 0, "ordinals": [0]}, {"entry": 1, "ordinals": [0]}, {"entry": 0, "ordinals": []}, {"entry": 2, "ordinals": [0]}, {"entry": 3, "ordinals": [0]}]
+  },
+  "neutral": {
+    "presentations": ["02.00.00.00.03", "02.00.00.00.03", "02.01.00.00.03"],
+    "uses": [],
+    "endpoints": ["00.00.00.00.23"],
+    "edits": [{"entry": 0, "ordinals": [0]}, {"entry": 1, "ordinals": [0]}, {"entry": 0, "ordinals": []}, {"entry": 2, "ordinals": [0]}]
+  },
+  "partial": {
+    "presentations": ["02.02.20.00.0d"],
+    "uses": [],
+    "endpoints": [],
+    "edits": [{"entry": 0, "ordinals": [0]}]
+  },
+  "inventory": {
+    "presentations": "inventory",
+    "uses": [],
+    "endpoints": [],
+    "edits": [{"entry": 0, "ordinals": [0]}]
+  }
+}

@@ -4,7 +4,9 @@
 revision of the paired October seed. Its provisional addresses stay
 outside the retained ledger and the initial population writer. The
 [ordinary CPU trial](ENDPOINTS.md) compares both symbol definitions
-using the same isolated inputs.
+using the same isolated inputs. The [selected-symbol replay](SELECTED-SYMBOLS.md)
+checks the full presentation inventory and isolates the effect of adding
+language branches and families.
 
 **BUILT:** pinned Unicode/CLDR acquisition, ICU UnicodeSet parsing and locale
 casing, source inheritance/aliases, distinct linguistic endpoint candidates,
