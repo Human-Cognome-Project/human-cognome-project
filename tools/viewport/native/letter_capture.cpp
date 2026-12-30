@@ -4,6 +4,7 @@
 #include "prepared_letter_profile.h"
 #include "live_study.h"
 #include "live_restart.h"
+#include "assembly/composed_snode.h"
 
 #include <algorithm>
 #include <chrono>
@@ -163,22 +164,6 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
           saved ? saved->study : Uuid{},
           initial_exposure ? assembly::MembershipBasis::ExposedAndOwning : assembly::MembershipBasis::OwningLetter);
       if (input.composed_surface) logical=bind_composed_surface(logical,*input.composed_surface);
-      auto request = [&] {
-        if (saved)
-          return viewport::retained_restart_submission(
-              std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),*saved,input.path,
-              field::PreparedMotion::DirectTarget);
-        if (initial_exposure || composed) {
-          const std::vector<std::uint64_t> live = point_selection ? std::vector{*chosen}
-                                                                : std::vector<std::uint64_t>{};
-          return viewport::retained_population_submission(
-              std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
-              input.insertion_slots,initial_exposure,field::PreparedMotion::DirectTarget,
-              field::NumericalProfile::retained(),{},point_selection ? &live : nullptr,composed);
-        }
-        auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
-        return viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);
-      }();
       auto live_input=input;
       if (saved && !live_input.dt) live_input.dt=saved->dt;
       if (saved && saved->population) live_input.insertion_slots=saved->population->insertion_slots;
@@ -195,8 +180,29 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
         offer_catalogue(input,catalogue,*warm_offer);
         warm_offer.reset();
       }
-      code = viewport::run_live_study(live_input,std::move(request),"Retained catalogue",metadata,
-          {},{},saved ? std::optional(saved->tick) : std::nullopt);
+      if (composed && !input.composed_surface && assembly::ComposedSNode::supports(logical.shared_recipe())) {
+        if (input.settings.cuda) throw viewport::UsageError("composed SNode execution requires CPU");
+        code=viewport::run_composed_snode(live_input,logical,saved,metadata);
+      } else {
+        auto request = [&] {
+          if (saved)
+            return viewport::retained_restart_submission(
+                std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),*saved,input.path,
+                field::PreparedMotion::DirectTarget);
+          if (initial_exposure || composed) {
+            const std::vector<std::uint64_t> live = point_selection ? std::vector{*chosen}
+                                                                  : std::vector<std::uint64_t>{};
+            return viewport::retained_population_submission(
+                std::make_shared<const assembly::ActiveAssembly>(std::move(logical)),input.path,
+                input.insertion_slots,initial_exposure,field::PreparedMotion::DirectTarget,
+                field::NumericalProfile::retained(),{},point_selection ? &live : nullptr,composed);
+          }
+          auto aggregate = std::make_shared<const assembly::ActiveAssembly>(logical.expose_all(Exposure::Aggregate));
+          return viewport::editable_retained_catalogue_submission(std::move(aggregate),*chosen,input.path);
+        }();
+        code = viewport::run_live_study(live_input,std::move(request),"Retained catalogue",metadata,
+            {},{},saved ? std::optional(saved->tick) : std::nullopt);
+      }
     }
   } catch (const field::CapacityError &e) {
     if (!initial_exposure && !composed) failure=std::current_exception();
@@ -662,6 +668,9 @@ static int run_capture(const viewport::Options &options, const viewport::LiveStu
   } catch (const viewport::LiveOutputStopped &) {
     return 0;
   } catch (const viewport::LiveOutputError &e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+  } catch (const assembly::ComposedRefusal &e) {
     std::cerr << e.what() << '\n';
     return 1;
   } catch (const viewport::PreparedLetterProfileError &e) {

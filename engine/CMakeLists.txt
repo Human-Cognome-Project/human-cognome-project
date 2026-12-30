@@ -29,7 +29,7 @@ target_compile_options(engine_support PRIVATE -Wall -Wextra -Wno-unused-paramete
 # The field model: one law, the tick that runs it, and the state it runs on.
 # A separate target, linking the engine rather than living inside it.
 add_library(field_core STATIC src/field/field.cpp src/field/activity.cpp
-    src/field/numerical_kernels.cpp
+    src/field/numerical_kernels.cpp src/field/composed_kernels.cpp
     src/field/native_selection.cpp
   src/field/tick_execution.cpp
     src/field/placement.cpp
@@ -46,6 +46,10 @@ add_library(study_assembly STATIC src/assembly/study.cpp)
 target_include_directories(study_assembly PUBLIC src)
 target_link_libraries(study_assembly PUBLIC field_core)
 target_compile_options(study_assembly PRIVATE -Wall -Wextra -Wno-unused-parameter)
+
+add_library(composed_snode STATIC EXCLUDE_FROM_ALL src/assembly/composed_snode.cpp)
+target_link_libraries(composed_snode PUBLIC active_assembly field_core)
+target_compile_options(composed_snode PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
 
 add_library(active_workbench STATIC src/assembly/active_session.cpp)
 add_library(exchange_coordination STATIC src/assembly/exchange_bindings.cpp
