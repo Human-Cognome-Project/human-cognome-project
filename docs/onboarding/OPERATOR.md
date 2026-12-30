@@ -1,6 +1,6 @@
 # Examine a study
 
-**Which engine runs?** The ordinary live CLI submits a prepared study. `--direct` selects CPU transfers. The [SNode comparison](../snode-realignment-plan.md#snode-integration-status) has a separate build and entry point.
+**Which engine runs?** On main, the ordinary live CLI submits a prepared study. `--direct` selects CPU transfers. The [SNode comparison](../snode-realignment-plan.md#snode-integration-status) has a separate entry point. The [ordinary operator conversion](../snode-realignment-plan.md#ordinary-operator-integration) is the next coding assignment.
 
 | I want to | Route |
 |---|---|

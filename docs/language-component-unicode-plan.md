@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [Current task](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) · [Data review](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650) returned the isolated seed. The October seed remains the retained comparison. Preserve the shared endpoint when the presentation offers several functions. Geometry storage follows separately.
+**30 December 2026 · [Data follow-up](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** The [ordinary SNode operator](snode-realignment-plan.md#ordinary-operator-integration) takes priority. Preserve [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650) on its own branch. The isolated seed and the endpoint check below are ready to resume once the ordinary route is demonstrated. The retained October seed stays unchanged. Geometry storage follows separately.
 
 ### Endpoint participation in the isolated seed
 
@@ -42,7 +42,7 @@ I reproduced the three new seed tests, both [change digests](https://github.com/
 
 **What to preserve.** Verify the common ordered input across the alternatives from the records. Account for that structure once per occurrence without choosing a function. Preserve any repeated positions and the entire chain to the next defined object. Keep every applicable role available at the presentation. In a higher construction each use carries its full mass through its own function once. The in-memory control tested this distinction only. It gives no authority to add a permanent shortcut around the function layer.
 
-[Return the live result or the first blocking operation](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent). Check the [existing physical inputs](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/engine/tests/snode_comparison/retained.inc#L86-L111) before running. Report any missing derivation or unit explicitly. Keep the geometry schema unchanged.
+**When data work resumes**, repeat the [original correction and live checks](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ce62412335aabed11791918fbed8c4ea96e1c714/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) through the [integrated operator](snode-realignment-plan.md#ordinary-operator-integration). Reuse the [existing physical inputs](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/engine/tests/snode_comparison/retained.inc#L86-L111) where available. Report missing derivations or units explicitly and keep the geometry schema unchanged.
 
 ### One presentation and several functions
 
