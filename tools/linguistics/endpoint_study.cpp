@@ -59,7 +59,8 @@ void publish(Assembly &reader,const Input &input,const std::string &label) {
   }
   std::cout<<label<<" acquired roots="<<pinned.bundle.selections.size()
            <<" paths="<<pinned.bundle.structural_occurrences.size()
-           <<" tools="<<pinned.bundle.tools.size()<<" children="<<pinned.lists.children.size()
+           <<" tools="<<pinned.bundle.tools.size()<<" geometry="<<pinned.bundle.geometry.size()
+           <<" children="<<pinned.lists.children.size()
            <<" memberships="<<pinned.lists.members.size()<<" fields="<<expected.fields.size()
            <<" sources="<<expected.sources.size()<<" reads="<<expected.reads.size()<<"\n";
   Input actual{std::move(pinned.bundle),{},{}};
@@ -72,12 +73,57 @@ void publish(Assembly &reader,const Input &input,const std::string &label) {
   require(bool(context),"write context");
 }
 
+// Each edit is a replacement of one occurrence's disclosure, independent
+// of other occurrences using the same pin. An empty list refolds it.
+void sequence(Input &input,const Json &edits) {
+  std::ofstream live("live"),resume("resume");
+  live<<"open\ntick 1\n";
+  auto &b=input.bundle;
+  size_t index=0;
+  for (const auto &edit:edits) {
+    auto entry=edit.at("entry").get<Count>();
+    auto parts=edit.at("ordinals").get<std::vector<unsigned>>();
+    auto &s=b.selections.at(entry);
+    if (parts.empty()) {
+      s={entry,Exposure::Aggregate,{}};
+      live<<"refold "<<entry;
+    } else {
+      s={entry,Exposure::Parts,{{entry,{}}}};
+      live<<"expand "<<entry<<" .";
+      for (auto ordinal:parts) {
+        s.parts.push_back({entry,{ordinal}});
+        live<<" "<<ordinal;
+      }
+    }
+    validate(b);
+    inventory(input).save("state-"+std::to_string(++index)+".rows");
+    live<<"\ntick 1\nobserve\n";
+  }
+  require(!edits.empty() && !edits.back().at("ordinals").empty(),"save an expanded study");
+  live<<"save expanded.v5\n";
+  resume<<"tick 1\n";
+  for (auto &s:b.selections) if (s.exposure==Exposure::Parts) {
+    live<<"refold "<<s.entry<<"\n";
+    resume<<"refold "<<s.entry<<"\n";
+    s={s.entry,Exposure::Aggregate,{}};
+    inventory(input).save("state-"+std::to_string(++index)+".rows");
+  }
+  for (auto *stream:{&live,&resume}) {
+    *stream<<"tick 1\nquit\n";
+    stream->close();
+    require(bool(*stream),"write study sequence");
+  }
+}
+
 int main(int argc,char **argv) try {
   require(argc==7,"expected trial, study, selection, Warm database and both snapshot hashes");
   std::string db="dbname="+std::string(argv[1]), conn="dbname="+std::string(argv[4]);
   auto study=Json::parse(std::ifstream(argv[2]));
   auto request=Json::parse(std::ifstream(argv[3]));
-  auto symbols=request.at("presentations").get<Addresses>();
+  Addresses symbols;
+  if (request.at("presentations")=="inventory") {
+    for (auto &row:study.at("roots")) symbols.push_back(row.at("glyph"));
+  } else symbols=request.at("presentations").get<Addresses>();
   auto uses=request.at("uses").get<Addresses>();
   auto endpoints=request.at("endpoints").get<Addresses>();
   auto roots=symbols;
@@ -85,13 +131,23 @@ int main(int argc,char **argv) try {
   roots.insert(roots.end(),endpoints.begin(),endpoints.end());
 
   Assembly reader(db+"_core",db+"_ling",conn);
-  auto before=reader.assemble(roots);
+  // Follow public dependencies once. Only requested roots allocate
+  // selections. The study projects paths after it resolves the symbols.
+  Input before;
   auto &base=before.bundle;
+  base.ref={new_uuid(),new_uuid()};
+  base.owner=reader.owner;
+  base.creator=reader.actor;
+  base.recipe_version=3;
+  for (auto &root:roots) {
+    reader.follow(root);
+    base.selections.push_back({base.selections.size(),Exposure::Aggregate,{}});
+  }
+  for (auto &item:reader.tools) base.tools.push_back(item.second);
   double low=request.at("endpoint_units"),high=request.at("symbol_units");
   double diameter=request.at("nibble_diameter");
   require(low>0 && high>low && diameter>0,"invalid profile");
   base.nodes={{-1,ScaleRole::Root,low},{0,ScaleRole::PrimaryStep,high}};
-  base.structural_occurrences.clear();
   for (size_t i=0;i<roots.size();++i)
     base.structural_occurrences.push_back({{i,{}},object(roots[i]),i<symbols.size()+uses.size()?1:0});
 
@@ -103,7 +159,7 @@ int main(int argc,char **argv) try {
   for (auto &row:study.at("roots"))
     expected.emplace(row.at("glyph"),row.at("roles").get<std::set<Address>>());
   auto projected=reader.tools;
-  for (auto &id:symbols) {
+  for (const auto &id:std::set<Address>(symbols.begin(),symbols.end())) {
     auto &glyph=projected.at(id);
     std::set<Address> available;
     for (auto &ref:glyph.member_of)
@@ -112,19 +168,24 @@ int main(int argc,char **argv) try {
     glyph.parents=common_input(glyph,reader.tools,functions);
     glyph.ref.revision=new_uuid();
     glyph.recipe="function-symbol-boundary";
-    for (auto &edge:glyph.parents)
+    if (!request.contains("edits")) for (auto &edge:glyph.parents)
       std::cout<<"study "<<id<<" ["<<edge.ordinal<<"] "<<address(edge.target)
                <<" mass="<<edge.contribution<<"\n";
   }
   // Same physical envelope in both arms, including the baseline glyphs
   // whose structural path is missing. No live position is supplied.
   Spans spans{diameter*low,projected,{}};
-  for (auto &row:base.structural_occurrences) {
-    auto &tool=projected.at(address_text(row.definition.address));
-    auto r=spans.radius(tool)/base.nodes.at(row.node).units.value();
+  std::map<ObjectKey,int> placed;
+  auto place=[&](Bundle &recipe,const ObjectKey &key,int node) {
+    auto [found,fresh]=placed.emplace(key,node);
+    require(found->second==node,"incompatible geometry scales for one definition");
+    if (!fresh) return;
+    auto &tool=projected.at(address_text(key.address));
+    auto r=spans.radius(tool)/recipe.nodes.at(node).units.value();
     require(r>0 && std::isfinite(r) && float(r)==r,"unrepresentable local span");
-    base.geometry.push_back({row.definition,{},{{{},r}}});
-  }
+    recipe.geometry.push_back({key,{},{{{},r}}});
+  };
+  for (auto &row:base.structural_occurrences) place(base,row.definition,row.node);
   validate(base);
   auto after=before;
   auto &b=after.bundle;
@@ -133,8 +194,7 @@ int main(int argc,char **argv) try {
   for (Count i=0;i<symbols.size();++i) {
     auto &symbol=projected.at(symbols[i]);
     for (auto &edge:symbol.parents) {
-      require(std::find(endpoints.begin(),endpoints.end(),address(edge.target))!=endpoints.end(),
-              "unmounted endpoint");
+      place(b,edge.target.object,0);
       b.structural_occurrences.push_back({child({i,{}},edge),edge.target.object,0});
     }
   }
@@ -143,8 +203,12 @@ int main(int argc,char **argv) try {
     {object("00"),BindingKind::Shared,reader.epoch,new_uuid(),"trial-core",argv[5],{reader.actor}},
     {object("02"),BindingKind::Shared,reader.epoch,new_uuid(),"trial-ling",argv[6],{reader.actor}}
   },Administrator::Setup::Fresh);
-  publish(reader,before,"before");
+  if (!request.contains("edits")) publish(reader,before,"before");
   publish(reader,after,"after");
+  if (request.contains("edits")) {
+    sequence(after,request.at("edits"));
+    return 0;
+  }
   std::ofstream commands("live");
   commands<<"open\ntick 1\n";
   for (Count i=0;i<symbols.size();++i) {

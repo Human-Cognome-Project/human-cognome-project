@@ -22,14 +22,28 @@ createdb "$db"
 psql -Xq -v ON_ERROR_STOP=1 -d "$db" -f "$warm/schema.sql" \
   -f "$warm/migrations/002-structural-recipes.sql" -f "$warm/migrations/003-composed-recipes.sql"
 cd "$out"
+profile="$repo/$t/endpoint-study.json"
+leases=6
+checker=check-function-endpoints.mjs
+if [[ -n ${4:-} ]]; then
+  jq -es --arg name "$4" '.[0] + (.[1][$name] // error("unknown study"))' \
+    "$profile" "$repo/$t/symbol-studies.json" > profile.json
+  profile="$out/profile.json"
+  leases=4
+  checker=check-selected-symbols.mjs
+fi
 # Bind each source to its seed digest and the exact committed changes.
 fingerprint() {
-  { echo "$1"; cat "$seed/added.json" "$seed/removed.json"; } | sha256sum | cut -d' ' -f1
+  {
+    echo "$1"
+    cat "$seed/added.json" "$seed/removed.json"
+    if [[ -f "$seed/hierarchy.json" ]]; then cat "$seed/hierarchy.json"; fi
+  } | sha256sum | cut -d' ' -f1
 }
-"$out/publish" "$trial" "$seed/study.json" "$repo/tools/linguistics/endpoint-study.json" "$db" \
+"$out/publish" "$trial" "$seed/study.json" "$profile" "$db" \
   "$(fingerprint f8019624a617a84410c0fd927b4947ed87955b48280016af8fb40b35eb8ac121)" \
   "$(fingerprint 9784ed93d361de61bfb169d13a6e2fd9d2a58eb4dd1ac889b9dc6e0d09e32296)"
-cmp before.rows before.acquired
+if [[ -z ${4:-} ]]; then cmp before.rows before.acquired; fi
 cmp after.rows after.acquired
 export HCP_WARM_TEST_CONNINFO="dbname=$db"
 # shellcheck disable=SC1091
@@ -41,8 +55,10 @@ status=0
 "$out/guarded" --paused </dev/null > trap.log 2>&1 || status=$?
 test "$status" = 97
 echo "Prepared control intercepted $status"
-printf '%s\n' open 'tick 1' quit > baseline
-printf '%s\n' 'tick 1' 'refold 3' 'tick 1' quit > resume
+if [[ -z ${4:-} ]]; then
+  printf '%s\n' open 'tick 1' quit > baseline
+  printf '%s\n' 'tick 1' 'refold 3' 'tick 1' quit > resume
+fi
 snapshot start
 args=(--retained --paused --threads 2 --direct --dt 0.000001)
 for kind in ordinary guarded; do
@@ -51,15 +67,16 @@ for kind in ordinary guarded; do
   exe="$build/$binary"
   if [[ "$kind" == guarded ]]; then exe="$out/guarded"; fi
   echo "$kind"
-  HCP_RETAINED_WARM_CONTEXT=$(cat ../before.context)
   export HCP_RETAINED_WARM_CONTEXT
-  "$exe" "${args[@]}" --commands ../baseline > before.jsonl
+  if [[ -f ../baseline ]]; then
+    HCP_RETAINED_WARM_CONTEXT=$(cat ../before.context)
+    "$exe" "${args[@]}" --commands ../baseline > before.jsonl
+  fi
   HCP_RETAINED_WARM_CONTEXT=$(cat ../after.context)
   "$exe" "${args[@]}" --commands ../live > live.jsonl
   mkdir fresh
   cp expanded.v5 hcp-template-*.json fresh/
   (cd fresh && "$exe" "${args[@]}" --load expanded.v5 --commands ../../resume > restart.jsonl)
-  node "$repo/tools/viewport/tests/check-function-endpoints.mjs" "$seed/study.json" "$repo/$t/endpoint-study.json"
   cd ..
 done
 snapshot finish
@@ -67,6 +84,9 @@ cmp start.reference finish.reference
 read -r x y z < start.leases
 read -r a b c < finish.leases
 test "$y" = "$b"
-test "$((a-x))" = 6
-test "$((c-z))" = 6
-echo "Warm unchanged, lease inserts=6 releases=6 remaining=0"
+test "$((a-x))" = "$leases"
+test "$((c-z))" = "$leases"
+echo "Warm unchanged, lease inserts=$leases releases=$leases remaining=0"
+for kind in ordinary guarded; do
+  (cd "$kind-run" && node "$repo/tools/viewport/tests/$checker" "$seed/study.json" "$profile")
+done

@@ -1,0 +1,133 @@
+single
+after acquired roots=1 paths=2 tools=15 geometry=2 children=6 memberships=19 fields=9 sources=9 reads=9
+Prepared control intercepted 97
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 1 9 9 9
+state-1 bodies/fields/sources/reads 2 14 14 23
+state-2 bodies/fields/sources/reads 1 9 9 9
+composed_snode open, restore and advance, frames 12 minimum gap 0
+after bodies/fields/sources/reads 1 9 9 9
+state-1 bodies/fields/sources/reads 2 14 14 23
+state-2 bodies/fields/sources/reads 1 9 9 9
+composed_snode open, restore and advance, frames 12 minimum gap 0
+
+copies
+after acquired roots=6 paths=10 tools=27 geometry=6 children=13 memberships=35 fields=18 sources=44 reads=44
+Prepared control intercepted 97
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 6 18 44 44
+state-1 bodies/fields/sources/reads 7 23 65 74
+state-2 bodies/fields/sources/reads 8 24 66 84
+state-3 bodies/fields/sources/reads 7 23 65 74
+state-4 bodies/fields/sources/reads 8 26 70 86
+state-5 bodies/fields/sources/reads 9 27 71 92
+state-6 bodies/fields/sources/reads 8 24 62 74
+state-7 bodies/fields/sources/reads 7 23 61 66
+state-8 bodies/fields/sources/reads 6 18 44 44
+composed_snode open, restore and advance, frames 28 minimum gap 0
+after bodies/fields/sources/reads 6 18 44 44
+state-1 bodies/fields/sources/reads 7 23 65 74
+state-2 bodies/fields/sources/reads 8 24 66 84
+state-3 bodies/fields/sources/reads 7 23 65 74
+state-4 bodies/fields/sources/reads 8 26 70 86
+state-5 bodies/fields/sources/reads 9 27 71 92
+state-6 bodies/fields/sources/reads 8 24 62 74
+state-7 bodies/fields/sources/reads 7 23 61 66
+state-8 bodies/fields/sources/reads 6 18 44 44
+composed_snode open, restore and advance, frames 28 minimum gap 0
+
+neutral
+after acquired roots=4 paths=7 tools=17 geometry=3 children=6 memberships=19 fields=14 sources=31 reads=31
+Prepared control intercepted 97
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 4 14 31 31
+state-1 bodies/fields/sources/reads 5 16 35 42
+state-2 bodies/fields/sources/reads 6 17 36 50
+state-3 bodies/fields/sources/reads 5 16 35 42
+state-4 bodies/fields/sources/reads 6 17 36 48
+state-5 bodies/fields/sources/reads 5 16 35 40
+state-6 bodies/fields/sources/reads 4 14 31 31
+composed_snode open, restore and advance, frames 23 minimum gap 0
+after bodies/fields/sources/reads 4 14 31 31
+state-1 bodies/fields/sources/reads 5 16 35 42
+state-2 bodies/fields/sources/reads 6 17 36 50
+state-3 bodies/fields/sources/reads 5 16 35 42
+state-4 bodies/fields/sources/reads 6 17 36 48
+state-5 bodies/fields/sources/reads 5 16 35 40
+state-6 bodies/fields/sources/reads 4 14 31 31
+composed_snode open, restore and advance, frames 23 minimum gap 0
+
+partial
+after acquired roots=1 paths=3 tools=19 geometry=3 children=15 memberships=19 fields=4 sources=4 reads=4
+Prepared control intercepted 97
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 1 4 4 4
+state-1 bodies/fields/sources/reads 2 9 14 15
+state-2 bodies/fields/sources/reads 1 4 4 4
+composed_snode open, restore and advance, frames 12 minimum gap 0
+after bodies/fields/sources/reads 1 4 4 4
+state-1 bodies/fields/sources/reads 2 9 14 15
+state-2 bodies/fields/sources/reads 1 4 4 4
+composed_snode open, restore and advance, frames 12 minimum gap 0
+
+inventory
+after acquired roots=2707 paths=5448 tools=6481 geometry=3597 children=7722 memberships=14550 fields=5484 sources=13826 reads=13826
+Prepared control intercepted 97
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 2707 5484 13826 13826
+state-1 bodies/fields/sources/reads 2708 5489 19279 19284
+state-2 bodies/fields/sources/reads 2707 5484 13826 13826
+composed_snode open, restore and advance, frames 12 minimum gap 0
+after bodies/fields/sources/reads 2707 5484 13826 13826
+state-1 bodies/fields/sources/reads 2708 5489 19279 19284
+state-2 bodies/fields/sources/reads 2707 5484 13826 13826
+composed_snode open, restore and advance, frames 12 minimum gap 0
+
+ancestry
+after acquired roots=2707 paths=5448 tools=6492 geometry=3597 children=7722 memberships=14577 fields=5495 sources=18920 reads=18920
+Prepared control intercepted 97
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 2707 5495 18920 18920
+state-1 bodies/fields/sources/reads 2708 5500 24373 24380
+state-2 bodies/fields/sources/reads 2707 5495 18920 18920
+composed_snode open, restore and advance, frames 12 minimum gap 0
+after bodies/fields/sources/reads 2707 5495 18920 18920
+state-1 bodies/fields/sources/reads 2708 5500 24373 24380
+state-2 bodies/fields/sources/reads 2707 5495 18920 18920
+composed_snode open, restore and advance, frames 12 minimum gap 0
+
+hierarchy pass 1 changes 65
+hierarchy pass 2 changes 0
+added groups 11 reciprocal pairs 27
+after.rows all prior rows preserved, additional sources mass reads contextual
+02.00.zz.00.00 existing 310 1002 310 0
+02.01.zz.00.00 family:romance 632 2048 632 0
+02.02.zz.00.00 family:slavic 602 2326 602 0
+02.03.zz.00.00 family:hellenic 206 1028 206 0
+02.04.zz.00.00 family:indo-iranian 192 764 192 0
+02.05.zz.00.00 family:armenian 89 350 89 0
+02.0z.zz.00.00 existing 2031 7518 2031 0
+02.10.zz.00.00 family:semitic 150 582 150 0
+02.1z.zz.00.00 family:afro-asiatic 150 582 150 0
+02.20.zz.00.00 family:oghuz 167 554 167 0
+02.2z.zz.00.00 family:turkic 167 554 167 0
+02.30.zz.00.00 family:georgian 199 1112 199 0
+02.3z.zz.00.00 family:kartvelian 199 1112 199 0
+state-1.rows all prior rows preserved, additional sources mass reads contextual
+02.00.zz.00.00 existing 310 1002 310 0
+02.01.zz.00.00 family:romance 632 2048 632 0
+02.02.zz.00.00 family:slavic 602 2326 602 0
+02.03.zz.00.00 family:hellenic 206 1028 206 0
+02.04.zz.00.00 family:indo-iranian 192 764 192 0
+02.05.zz.00.00 family:armenian 89 350 89 0
+02.0z.zz.00.00 existing 2031 7518 2031 0
+02.10.zz.00.00 family:semitic 150 582 151 1
+02.1z.zz.00.00 family:afro-asiatic 150 582 151 1
+02.20.zz.00.00 family:oghuz 167 554 167 0
+02.2z.zz.00.00 family:turkic 167 554 167 0
+02.30.zz.00.00 family:georgian 199 1112 199 0
+02.3z.zz.00.00 family:kartvelian 199 1112 199 0
+7d8f60d2c1b9e49750b66de23911e92d0ad80bd7c44b5beaeda3585fbb0e9e43  inventory/after.rows
+51cb43294e1dd12f7717d04da900fba404dd95187a5680ce003345cf6b720f51  inventory/state-1.rows
+ca579ad67d2bc2daaefcedaec086f2356f233b22a56ba013c57d984b6d0a99b8  ancestry/after.rows
+7df72bcd06c57778caf89568ef850228c83e33057fc41fc6f60fcd5740394842  ancestry/state-1.rows

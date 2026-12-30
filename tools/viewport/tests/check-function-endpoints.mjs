@@ -1,34 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {frames,path,rows} from './function-rows.mjs';
 import {pointFrame} from './check-composed-point-frame.mjs';
 
 const read = file => readFileSync(file,'utf8').trim();
 const study = JSON.parse(read(process.argv[2]));
 const profile = JSON.parse(read(process.argv[3]));
 const symbols = profile.presentations.map(id => study.roots.find(row => row.glyph===id));
-const path = id => id.split('/').slice(1).join('/');
-const key = f => ['definition','ordinal','membership'][f.kind]+'/' +
-  (f.organizer ? 'owner/'+path(f.organizer)+'/' : '') + f.object;
-function frames(file) {
-  const log = read(file).split('\n').map(line => JSON.parse(line));
-  assert.equal(log.at(-1).command,'recipe_release');
-  assert.equal(log.at(-1).acquisitions,1);
-  assert.equal(log.at(-1).releases,1);
-  return log.filter(e => e.observation);
-}
-
-// Match every native row against the independent C++ declaration walk.
-// Preserve multiplicity, ordinal, read type and unreduced numerator/denominator.
-function rows(e) {
-  const fields = new Map(e.live_fields.map(f => [f.record,key(f)]));
-  return [
-    ...e.live_fields.map(f => 'F '+key(f)),
-    ...e.participation.map(s => ['S',fields.get(s.field_record),path(s.occurrence),
-      s.ordinal,s.exact_count].join(' ')),
-    ...e.receivers.map(r => ['R',fields.get(r.field_record),path(r.occurrence),
-      Number(r.role==='preferred'),Number(r.role==='context'),r.numerator,r.denominator].join(' ')),
-  ].sort();
-}
 let gap = Infinity;
 function inspect(e,label) {
   const o = pointFrame(e);

@@ -1,5 +1,9 @@
 # Two primary objects from the isolated function seed
 
+The original twelve-root control remains available. The
+[selected-symbol study](SELECTED-SYMBOLS.md) extends this producer
+to independent occurrences and the full inventory without extra roots.
+
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/blob/a6494f9d4610cbeb57d3b1d53217b19bc08d46ec/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent)
 · [Seed control](FUNCTION-SEED.md) · [Replay](check-endpoints.sh)
 · [Run output and relationship digests](endpoint-trace.txt)
