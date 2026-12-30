@@ -12,12 +12,13 @@ form has several uses and different forms share a function. Let the data
 supply those relationships. Show what changes as fields overlap and which
 relationships persist when an object opens or folds.
 
-The [digit comparison](../language-component-unicode-plan.md#decimal-study-review)
-kept the same occurrences and added the numbering systems, then the common
-decimal function. It established what each occurrence contributes and receives.
-For the demonstration, show those relationships alongside the resulting
-positions. How much each addition changes relative placement remains open,
-as do the interface and visual treatment. The [Cold role correction](../glyph-function-seed-review.md) precedes the [planned comparison](../language-component-unicode-plan.md#from-field-membership-to-relative-placement).
+The [matched CPU comparison](../language-component-unicode-plan.md#placement-review-for-659) distinguishes
+the first requested positions from the positions the full spans could occupy.
+For the PoC, show the shared Number and decimal relationships of English `7`
+and Persian `۷` alongside French `²` and `A`. Show a request and its actual
+placement together. The [order check](../language-component-unicode-plan.md#how-much-does-claim-order-matter) explains
+why the final distance alone can be misleading. The interface and visual
+treatment remain open.
 
 Judge coherence by the relationships, shares and full spans the data constrains.
 Equivalent arrangements can differ in position, timing and motion. A prescribed

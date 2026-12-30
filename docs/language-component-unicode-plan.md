@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [#658 reviewed](glyph-function-seed-review.md#review-of-658).** All 1,011 single-scalar AS definitions in the extended trial have the expected class and reciprocal link. The [current task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) measures [relative placement](#from-field-membership-to-relative-placement). The retained seed is unchanged. Earlier counts and addresses below describe their respective trials.
+**30 December 2026 · [#659 reviewed](#placement-review-for-659).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies the corrected data. The [next comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) checks how claim order affects what is visible. The retained seed is unchanged.
 
 ### Endpoint participation in the isolated seed
 
@@ -141,9 +141,48 @@ The source check used the [CLDR pin](https://github.com/Human-Cognome-Project/hu
 
 The [#656 round trip](snode-realignment-plan.md#shared-study-and-portability-check) preserved these relationships on the tested CPU and CUDA path. Category membership conveys no arithmetic equivalence.
 
+### Placement review for #659
+
+**30 December 2026 · [#659 at `385e03e1`](https://github.com/Human-Cognome-Project/human-cognome-project/pull/659) passes the matched comparison.** The added Number relationship changed every new participant’s requested position. All 235 Number participants encountered occupied space. Show the request and the achieved position together. Use English `7` and Persian `۷` to illustrate two different scripts sharing Number and decimal digit. French `²` shares only Number of those two fields. French `A` reads neither. These are examples selected from the data. The display design remains open.
+
+[Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/blob/126ff21941bedcc05fa4894f113f98e1755bf22d/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) · [Agent response](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8235694613) · [Report and commands](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/tools/linguistics/NUMBER-PLACEMENT.md) · [Measured trace](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/tools/linguistics/placement-trace.txt#L24-L77) · [Hosted inventory, 75 tests passed](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52846693531)
+
+The comparison uses the same 235 contributors and their weights in each study. For each frame the centre follows those contributors. The request column uses their reconstructed targets. The placement column uses their achieved positions. Each entry is the mean distance of the listed group to that frame’s centre, in endpoint units.
+
+| Number participation | Count | Requested, #657 → #658 | Placed at tick 1, #657 → #658 |
+| --- | ---: | ---: | ---: |
+| Gained a read | 220 | 5.266 → 4.601 | 25.113 → 25.157 |
+| Read the previous centre | 15 | 10.604 → 10.171 | 38.948 → 40.094 |
+| No direct read | 2,930 | 6.983 → 6.986 | 27.765 → 27.775 |
+
+All 220 new readers requested a point closer to the matched centre. Of those, 116 landed closer. The median difference between each new reader’s two achieved positions was 0.064. All 2,930 outside requests were unchanged. Fourteen landed differently because earlier claims changed. French `A` kept its first position in both studies, yet its distance changed as the reference centre moved.
+
+The [separate #655 control](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/tools/linguistics/placement-trace.txt#L92-L139) kept 2,907 presentations fixed. The 200 digits’ first placed mean distance was 26.168 with distinct uses, 25.300 with numbering systems and 24.975 with the common decimal function. The two systems behaved differently. Keep the results within that roster.
+
+**Independent review.** I reconstructed the five folded inventories from the published seed, AS registry, [ancestry](https://github.com/Human-Cognome-Project/human-cognome-project/commit/df06212ae381088764f08a618c57fe0e8f4c6892) and pinned CLDR inputs. Local ICU4C 76.1 expansion matched the source evidence digest. All five folded row hashes matched. A separate C++ calculation with GCC 14.2 and floating-point contraction off reproduced the first-tick group means to six decimals, the reported examples and blocked counts. I used the [comparison functions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/tools/linguistics/compare-placement.mjs) on these reconstructed inputs to check the requests and contact steps for all 235 direct participants and the 14 indirect changes in both extended runs.
+
+The [130 native frames](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/tools/linguistics/placement-trace.txt#L6-L21), including the openings, separate V5 recoveries, advance and refolding, are the contributor’s local evidence. I did not have those private captures. The original comparison uses the first tick before exposure changes. The later branches have different histories. The hosted inventory tests cover the seed.
+
+#### How much does claim order matter?
+
+All 235 Number participants follow the first 2,707 entries. The [publisher](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/tools/linguistics/endpoint_study.cpp#L123-L153) visits the inventory in order. The [native owner](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/assembly/composed_snode.cpp#L57-L63) assigns slots from the selections. After stationary claims, moving objects [reserve available spans in slot order](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/field/composed_kernels.cpp#L244-L284). This can make catalogue order visible even when the field inputs are correct.
+
+I tested that possibility offline. In the corrected study, the first requested mean distance of the 220 new readers was **4.601** in every order. The following are host calculations with the catalogue kept folded for ten ticks. They are separate from the native replay that opens objects.
+
+| Order of moving claims | #657 tick 1 | #658 tick 1 | #658 tick 10 |
+| --- | ---: | ---: | ---: |
+| Catalogue order | 25.113 | 25.157 | 25.506 |
+| Reverse | 11.699 | 11.639 | 13.483 |
+| Fixed shuffle, seed 17 | 20.810 | 20.698 | 21.709 |
+| Fixed shuffle, seed 41 | 19.475 | 19.239 | 19.808 |
+
+**Reproduction.** Begin with the same [initial poses](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/assembly/composed_snode.cpp#L274-L301) by occurrence after admission. Keep the [field traversal, centres and weighted requests](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/field/composed_kernels.cpp#L450-L513) in their original order. Reserve stationary spans first. Vary only the visit order of movers in the [full-span fit](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/field/composed_kernels.cpp#L135-L220). For each shuffled run, shuffle ascending entry indices once with libstdc++ 14 `std::shuffle` and `std::mt19937` using the listed seed. Hold that order fixed. Feed each achieved frame into the next tick. Recompute the mass-weighted centre of the same 235 contributors each time. All eight folded runs maintained full clearance.
+
+The effect of order on this distance was much larger than the first-tick effect of adding the Number memberships. This is a limitation of using distance alone as evidence of organization. The [occupancy rule](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7913664941) is working as specified in the reconstruction. The [next native comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) checks which relationships are visible across orders. No change to the rule is proposed here.
+
 ### From field membership to relative placement
 
-**Current comparison on [#658](glyph-function-seed-review.md#review-of-658).** The two [extended studies](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/tools/linguistics/SHARED-AS.md#scalar-class-correction-after-657) use the same 3,165 presentations. Only the Number field membership changed. I paired every folded receiver by path and checked its weight and source membership. The field grew from 15 to 235 sources with total weight increasing from 60 to 540. The decimal-digit field remained at 233 sources of weight 532. The same constituent can participate in both fields without gaining structural mass.
+**Inputs from [#658](glyph-function-seed-review.md#review-of-658).** The two [extended studies](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/tools/linguistics/SHARED-AS.md#scalar-class-correction-after-657) use the same 3,165 presentations. Only the Number field membership changed. I paired every folded receiver by path and checked its weight and source membership. The field grew from 15 to 235 sources with total weight increasing from 60 to 540. The decimal-digit field remained at 233 sources of weight 532. The same constituent can participate in both fields without gaining structural mass.
 
 | Number participation | Presentations | Example | Total folded read weight, #657 → #658 |
 | --- | ---: | --- | ---: |
@@ -155,7 +194,7 @@ The [#656 round trip](snode-realignment-plan.md#shared-study-and-portability-che
 
 In the folded declarations each of the 220 newly participating digits gains one of eight equally weighted reads. At a common starting pose the extra read shifts its [weighted request](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/engine/src/field/composed_kernels.cpp#L494-L513) one eighth of the way from its old target to the new Number centre. The 15 prior members keep their read counts and can respond to the changed centre. The other 2,930 may move indirectly through occupancy and later changes to shared fields.
 
-Those fractions describe the first request. [Full-span placement](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/engine/src/field/composed_kernels.cpp#L220-L289) and subsequent ticks determine the result. The [assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) asks for observed relative distances and a recommendation for the PoC. Derive all participants and shares from each study. No result depends on reproducing a particular orientation or trajectory.
+Those fractions describe the first request. [Full-span placement](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/engine/src/field/composed_kernels.cpp#L220-L289) and subsequent ticks determine the result. The [placement review](#placement-review-for-659) reports both results. Derive all participants and shares from each study. No result depends on reproducing a particular orientation or trajectory.
 
 #### Original #655 comparison
 

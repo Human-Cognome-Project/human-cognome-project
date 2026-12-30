@@ -2,7 +2,7 @@
 
 **Human Cognome Project · NAPIER · 21 December 2026**
 
-**30 December 2026 · [#658](https://github.com/Human-Cognome-Project/human-cognome-project/pull/658) completes the [Number correction](glyph-function-seed-review.md#review-of-658) on the isolated 20-locale catalogue.** The [next task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) measures relative placement using the existing composed CPU studies. Main still uses prepared execution.
+**30 December 2026 · [#659](https://github.com/Human-Cognome-Project/human-cognome-project/pull/659) reports [requested and achieved positions](language-component-unicode-plan.md#placement-review-for-659) for the corrected multilingual study.** The [next task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) checks the effect of claim order on the native CPU path. Main still uses prepared execution.
 
 ## SNode integration status
 
@@ -20,7 +20,7 @@
 
 **[Native evidence](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385c5adce5ccd0f75588129dd71fe4eafbdb2d96/tools/linguistics/decimal-trace.txt#L64-L140).** The contributor reports three ordinary and three guarded CPU runs on `composed_snode`, 22 frames each. The expanded V5 saves reopened in fresh processes, advanced and refolded. The minimum surface gap was zero, Warm references stayed unchanged and all 12 leases closed.
 
-The [independent comparison](language-component-unicode-plan.md#decimal-study-review) matched the declared field changes. The trial shows how the data supplies overlapping fields. It leaves open how much each extra field changes relative placement. No particular cluster, trajectory or tick count is required.
+The [independent comparison](language-component-unicode-plan.md#decimal-study-review) matched the declared field changes. The trial shows how the data supplies overlapping fields. The later [placement comparison](language-component-unicode-plan.md#placement-review-for-659) measures those changes. No particular cluster, trajectory or tick count is required.
 
 **[#656](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656) · Provisional acceptance for CPU and the tested RTX 3060.** The [agent’s local run](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8232856900) resumed the expanded #655 CPU save on CUDA, advanced one tick and saved again. A fresh CPU process loaded that result, advanced, folded the three sevens and advanced again. The V5 file and shared template travelled together. All processes used the [same Warm selection and revision](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/tests/snode_comparison/COMPOSED-CUDA.md#what-ran). No Cold rebuild was needed.
 
@@ -36,7 +36,7 @@ I used Node 24, the model and the Ajv validator from the checked-in [viewport bu
 
 **[Review scope](https://github.com/Human-Cognome-Project/human-cognome-project/commit/5cb60c93f58e1405221268ae94613ff1110cfd41).** The [repository smoke tests](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52828079435) and [offline viewport](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52828079551) passed. See the [hosted CPU workflow](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52828079530) for build, database, compiler and regression status. CUDA execution is local evidence. Other GPUs, performance and Docker remain separate. Main still runs the prepared route.
 
-**[Shared roles](glyph-function-seed-review.md#review-of-658).** [#657](glyph-function-seed-review.md#shared-as-review) demonstrated shared AS identities and reciprocal Cold continuations. [#658](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/tools/linguistics/as-class-trace.txt#L30-L49) repeated the ordinary and guarded CPU recovery with complete scalar classes. The [placement comparison](language-component-unicode-plan.md#from-field-membership-to-relative-placement) uses the same 3,165 presentations in both studies. The cross-device result above covers the #655 data only.
+**[Shared roles](glyph-function-seed-review.md#review-of-658).** [#657](glyph-function-seed-review.md#shared-as-review) demonstrated shared AS identities and reciprocal Cold continuations. [#658](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/tools/linguistics/as-class-trace.txt#L30-L49) repeated the ordinary and guarded CPU recovery with complete scalar classes. The [#659 trace](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/tools/linguistics/placement-trace.txt#L48-L77) compares the same 3,165 presentations in both studies. All 235 Number participants encountered occupied spans. A separate [host check](language-component-unicode-plan.md#how-much-does-claim-order-matter) held the starting poses and field declarations fixed and varied only the order of moving claims. The cross-device result above covers the #655 data only.
 
 ### Selected multilingual study
 
