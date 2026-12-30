@@ -181,7 +181,6 @@ int run_selected_catalogue(const viewport::LiveStudyInput &input, warm::SharedMa
         warm_offer.reset();
       }
       if (composed && !input.composed_surface && assembly::ComposedSNode::supports(logical.shared_recipe())) {
-        if (input.settings.cuda) throw viewport::UsageError("composed SNode execution requires CPU");
         code=viewport::run_composed_snode(live_input,logical,saved,metadata);
       } else {
         auto request = [&] {

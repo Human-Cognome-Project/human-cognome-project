@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {pointFrame} from './check-composed-point-frame.mjs';
+import {composedFieldKey,pointFrame} from './check-composed-point-frame.mjs';
 import {frames,path,rows} from './function-rows.mjs';
 
 const read = file => readFileSync(file,'utf8').trim();
 const study = JSON.parse(read(process.argv[2]));
 const request = JSON.parse(read(process.argv[3]));
+const roundTrip = process.argv[4]==='--cuda-roundtrip';
+assert.equal(process.argv.length,roundTrip?5:4);
 const catalogue = new Map(study.roots.map(s => [s.glyph,s]));
 const symbols = request.presentations==='inventory' ? study.roots :
   request.presentations.map(id => catalogue.get(id));
@@ -22,11 +24,23 @@ const revisions = new Map();
 const expected = new Map();
 let minimum = Infinity;
 
-function inspect(e,state) {
+function inspect(e,state,backend) {
   const o = pointFrame(e);
   assert.equal(e.status,'ok');
   assert.equal(o.source.owner,'composed_snode');
-  assert.equal(o.execution.backend,'native_cpu');
+  assert.equal(o.execution.backend,backend);
+  assert.equal(e.actual_backend,backend);
+  if (roundTrip && e.command==='create') {
+    if (backend==='native_cuda') {
+      assert.equal(e.host_path,'bulk');
+      assert(e.device.name && e.device.total_bytes>0 && e.device.visible_index>=0);
+      assert(e.device.compute_capability[0]>0);
+      console.log(backend,e.device.name,e.device.visible_index,e.device.compute_capability,e.device.total_bytes);
+    } else {
+      assert.equal(e.host_path,'direct');
+      assert.equal(e.device,undefined);
+    }
+  }
   assert.equal(o.execution.prepared_generation,null);
   for (const k of ['selection','revision']) assert.equal(o.source[k],pin[k]);
   assert.equal(e.native_work.paths,paths);
@@ -125,6 +139,7 @@ function survivors(a,b) {
 }
 
 const live = frames('live.jsonl'), fresh = frames('fresh/restart.jsonl');
+const cuda = roundTrip ? frames('cuda/restart.jsonl') : null;
 let index=0, tick=0, state=0;
 function accept(log,command) {
   const e=log[index++];
@@ -135,7 +150,7 @@ function accept(log,command) {
     survivors(log[index-2],e);
   }
   assert.equal(e.completed_tick,tick);
-  inspect(e,state);
+  inspect(e,state,log===cuda?'native_cuda':'native_cpu');
   return e;
 }
 assert.equal(accept(live,'create').live_occurrences.length,roots.length);
@@ -160,13 +175,38 @@ function close(log) {
   assert.equal(index,log.length);
 }
 close(live);
-state=savedState;
-index=tick=0;
-const restored=accept(fresh,'create');
-assert.equal(restored.saved_tick,saved.saved_tick);
-assert.notEqual(restored.observation.capture.session,saved.observation.capture.session);
-assert.deepEqual(restored.observation.particles,saved.observation.particles);
-assert.deepEqual(restored.live_fields,saved.live_fields);
-accept(fresh,'tick');
+// Slots and comparison records are local to a process. Match poses by
+// occurrence and fields by their logical key, including the organizer.
+function restore(log,checkpoint) {
+  state=savedState;
+  index=tick=0;
+  const e=accept(log,'create');
+  assert.equal(e.saved_tick,checkpoint.saved_tick);
+  assert.notEqual(e.observation.capture.session,checkpoint.observation.capture.session);
+  const poses = event => new Map(event.observation.particles.map(({slot,...p}) => [p.id,p]));
+  const fields = event => new Map(event.live_fields.map(({record,comparison,...f}) => [composedFieldKey(f),f]));
+  assert.deepEqual(poses(e),poses(checkpoint));
+  assert.deepEqual(fields(e),fields(checkpoint));
+  assert.deepEqual(rows(e),rows(checkpoint));
+  if (roundTrip) assert.deepEqual(accept(log,'observe').observation,e.observation);
+  const stepped=accept(log,'tick');
+  assert.equal(stepped.ticks,1);
+  const previous=poses(e);
+  const moved=stepped.observation.particles.filter(p =>
+    p.position.some((x,d) => x!==previous.get(p.id).position[d])).length;
+  console.log('restored',e.actual_backend,'saved tick',e.saved_tick,'poses',previous.size,
+    'fields',e.live_fields.length,'advanced to',stepped.completed_tick,'changed positions',moved);
+  return stepped;
+}
+let checkpoint=saved;
+if (cuda) {
+  const stepped=restore(cuda,saved);
+  checkpoint=accept(cuda,'save');
+  assert.equal(checkpoint.saved_tick,tick);
+  assert.deepEqual(checkpoint.observation,stepped.observation);
+  assert.equal(index,cuda.length);
+}
+restore(fresh,checkpoint);
 close(fresh);
-console.log('composed_snode open, restore and advance, frames',live.length+fresh.length,'minimum gap',minimum);
+console.log('composed_snode open, restore and advance, frames',
+  live.length+fresh.length+(cuda?.length ?? 0),'minimum gap',minimum);
