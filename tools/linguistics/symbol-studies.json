@@ -23,6 +23,16 @@
     "endpoints": [],
     "edits": [{"entry": 0, "ordinals": [0]}]
   },
+  "digits": {
+    "presentations": "inventory",
+    "uses": [],
+    "endpoints": [],
+    "edits": [
+      {"key": "linguistics:en:0037", "ordinals": [0]},
+      {"key": "linguistics:fr:0037", "ordinals": [0]},
+      {"key": "linguistics:fa:06F7", "ordinals": [0]}
+    ]
+  },
   "inventory": {
     "presentations": "inventory",
     "uses": [],

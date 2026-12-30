@@ -26,7 +26,13 @@ profile="$repo/$t/endpoint-study.json"
 leases=6
 checker=check-function-endpoints.mjs
 if [[ -n ${4:-} ]]; then
-  jq -es --arg name "$4" '.[0] + (.[1][$name] // error("unknown study"))' \
+  jq -es --arg name "$4" --slurpfile study "$seed/study.json" '
+    .[0] + (.[1][$name] // error("unknown study"))
+    | .edits |= map(if has("key") then
+        .key as $key | [$study[0].roots | to_entries[] | select(.value.key == $key) | .key] as $entries
+        | if ($entries | length) != 1 then error("missing or ambiguous symbol " + $key)
+          else .entry = $entries[0] | del(.key) end
+      else . end)' \
     "$profile" "$repo/$t/symbol-studies.json" > profile.json
   profile="$out/profile.json"
   leases=4

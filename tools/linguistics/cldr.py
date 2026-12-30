@@ -55,7 +55,10 @@ def alias_path(base, expression):
 
 
 class Cldr:
-    def __init__(self, files):
+    def __init__(self, files, *, numbering=False):
+        self.sections = {'identity', 'alias', 'characters'}
+        if numbering:
+            self.sections.add('numbers')
         self.files, self.docs, self.used = files, {}, {}
         supplemental = 'common/supplemental/supplementalData.xml'
         root = ET.fromstring(files[supplemental])
@@ -86,7 +89,7 @@ class Cldr:
             doc = ET.fromstring(self.files[filename])
             # Keep only the relevant sections; full CLDR locale docs are large.
             for child in list(doc):
-                if child.tag not in ('identity', 'alias', 'characters'):
+                if child.tag not in self.sections:
                     doc.remove(child)
             self.docs[locale] = doc
         return self.docs[locale]
@@ -97,6 +100,13 @@ class Cldr:
             return {}
         return {child.tag: child.attrib.get('type') for child in doc.findall('./identity/*')
                 if child.tag in ('language', 'script', 'territory', 'variant')}
+
+    def numbering_system(self, locale, *, native=False):
+        if 'numbers' not in self.sections:
+            raise ValueError('Numbering data was not requested')
+        tags = ('otherNumberingSystems', 'native') if native else ('defaultNumberingSystem',)
+        path = tuple((tag, ()) for tag in ('numbers', *tags))
+        return self._resolve(locale, path, set(), [])
 
     def resolve(self, locale, role):
         if role not in ROLES:

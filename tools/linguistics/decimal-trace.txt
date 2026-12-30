@@ -1,0 +1,147 @@
+Isolated decimal comparison. See DECIMAL-FUNCTIONS.md for the source pins and commands.
+cross counts Core child additions. The digest on each increment covers changes.json in canonical form.
+
+CLDR 11299982335beb974c1c63c45265184e759c0f41 source evidence 82a7476a4702a19536aa2d79f91ce25279284dee7c3e61f00d5cd3723a862b4e
+ar default root latn 0123456789
+ar native ar arab ٠١٢٣٤٥٦٧٨٩
+bg default root latn 0123456789
+bg native root latn 0123456789
+cs default root latn 0123456789
+cs native root latn 0123456789
+de default root latn 0123456789
+de native root latn 0123456789
+el default root latn 0123456789
+el native root latn 0123456789
+en default root latn 0123456789
+en native root latn 0123456789
+es default root latn 0123456789
+es native root latn 0123456789
+fa default fa arabext ۰۱۲۳۴۵۶۷۸۹
+fa native fa arabext ۰۱۲۳۴۵۶۷۸۹
+fr default root latn 0123456789
+fr native root latn 0123456789
+he default root latn 0123456789
+he native root latn 0123456789
+hy default root latn 0123456789
+hy native root latn 0123456789
+it default root latn 0123456789
+it native root latn 0123456789
+ka default root latn 0123456789
+ka native root latn 0123456789
+nl default root latn 0123456789
+nl native root latn 0123456789
+pt default root latn 0123456789
+pt native root latn 0123456789
+ru default root latn 0123456789
+ru native root latn 0123456789
+sr default root latn 0123456789
+sr native root latn 0123456789
+tr default root latn 0123456789
+tr native root latn 0123456789
+uk default root latn 0123456789
+uk native root latn 0123456789
+ur default root latn 0123456789
+ur native ur arabext ۰۱۲۳۴۵۶۷۸۹
+one pass 1 changes 10 fresh read OK
+one pass 2 changes 0 fresh read OK
+one roles 2711 preserved 2710 reassigned 0 roots 2708
+one {'token': 2, 'token_parent': 2, 'token_child': 1, 'members': 2, 'member_of': 2, 'cross': 1} ac19c6ec4d6ae9d0a5c0c250b1abe5f5a460d2eb9d6fbb658dd2cd885a18e436
+uses pass 1 changes 1990 fresh read OK
+uses pass 2 changes 0 fresh read OK
+uses roles 2910 preserved 2710 reassigned 0 roots 2907
+uses {'token': 398, 'token_parent': 398, 'token_child': 199, 'members': 398, 'member_of': 398, 'cross': 199} 3d598075d109e3cc57cf1fc86cfad8524f3807e9ccc16c9226b8b73296581986
+systems pass 1 changes 402 fresh read OK
+systems pass 2 changes 0 fresh read OK
+systems roles 2910 preserved 2710 reassigned 0 roots 2907
+systems {'token': 2, 'token_parent': 0, 'token_child': 0, 'members': 200, 'member_of': 200, 'cross': 0} 687d781bc20704dc4b2eda1bee211ba42c399f862ab978dd7677ceabc2fee170
+shared pass 1 changes 401 fresh read OK
+shared pass 2 changes 0 fresh read OK
+shared roles 2910 preserved 2710 reassigned 0 roots 2907
+shared {'token': 1, 'token_parent': 0, 'token_child': 0, 'members': 200, 'member_of': 200, 'cross': 0} 3af89251277febe32044df7faeac0bbcc2e10e6455092a79327de575b1794fc9
+Original hierarchy unchanged
+All 17 source, mapping and delta files byte-identical
+
+Uses. The verifier ran separately on both captures after restoring the locked Node dependencies.
+after acquired roots=2907 paths=5848 tools=6912 geometry=3817 children=8161 memberships=14997 fields=5895 sources=19920 reads=19920
+Prepared control intercepted 97
+ordinary
+guarded
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 2907 5895 19920 19920
+state-1 bodies/fields/sources/reads 2908 5900 25773 25778
+state-2 bodies/fields/sources/reads 2909 5901 25774 25784
+state-3 bodies/fields/sources/reads 2910 5905 27225 27240
+state-4 bodies/fields/sources/reads 2909 5904 27224 27234
+state-5 bodies/fields/sources/reads 2908 5900 25773 25778
+state-6 bodies/fields/sources/reads 2907 5895 19920 19920
+composed_snode open, restore and advance, frames 22 minimum gap 0
+after bodies/fields/sources/reads 2907 5895 19920 19920
+state-1 bodies/fields/sources/reads 2908 5900 25773 25778
+state-2 bodies/fields/sources/reads 2909 5901 25774 25784
+state-3 bodies/fields/sources/reads 2910 5905 27225 27240
+state-4 bodies/fields/sources/reads 2909 5904 27224 27234
+state-5 bodies/fields/sources/reads 2908 5900 25773 25778
+state-6 bodies/fields/sources/reads 2907 5895 19920 19920
+composed_snode open, restore and advance, frames 22 minimum gap 0
+
+Systems
+after acquired roots=2907 paths=5848 tools=6914 geometry=3817 children=8161 memberships=15197 fields=5897 sources=20120 reads=20120
+Prepared control intercepted 97
+ordinary
+guarded
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 2907 5897 20120 20120
+state-1 bodies/fields/sources/reads 2908 5902 25973 25979
+state-2 bodies/fields/sources/reads 2909 5903 25974 25986
+state-3 bodies/fields/sources/reads 2910 5907 27425 27443
+state-4 bodies/fields/sources/reads 2909 5906 27424 27436
+state-5 bodies/fields/sources/reads 2908 5902 25973 25979
+state-6 bodies/fields/sources/reads 2907 5897 20120 20120
+composed_snode open, restore and advance, frames 22 minimum gap 0
+after bodies/fields/sources/reads 2907 5897 20120 20120
+state-1 bodies/fields/sources/reads 2908 5902 25973 25979
+state-2 bodies/fields/sources/reads 2909 5903 25974 25986
+state-3 bodies/fields/sources/reads 2910 5907 27425 27443
+state-4 bodies/fields/sources/reads 2909 5906 27424 27436
+state-5 bodies/fields/sources/reads 2908 5902 25973 25979
+state-6 bodies/fields/sources/reads 2907 5897 20120 20120
+composed_snode open, restore and advance, frames 22 minimum gap 0
+
+Shared
+after acquired roots=2907 paths=5848 tools=6915 geometry=3817 children=8161 memberships=15397 fields=5898 sources=20320 reads=20320
+Prepared control intercepted 97
+ordinary
+guarded
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 2907 5898 20320 20320
+state-1 bodies/fields/sources/reads 2908 5903 26173 26180
+state-2 bodies/fields/sources/reads 2909 5904 26174 26188
+state-3 bodies/fields/sources/reads 2910 5908 27625 27646
+state-4 bodies/fields/sources/reads 2909 5907 27624 27638
+state-5 bodies/fields/sources/reads 2908 5903 26173 26180
+state-6 bodies/fields/sources/reads 2907 5898 20320 20320
+composed_snode open, restore and advance, frames 22 minimum gap 0
+after bodies/fields/sources/reads 2907 5898 20320 20320
+state-1 bodies/fields/sources/reads 2908 5903 26173 26180
+state-2 bodies/fields/sources/reads 2909 5904 26174 26188
+state-3 bodies/fields/sources/reads 2910 5908 27625 27646
+state-4 bodies/fields/sources/reads 2909 5907 27624 27638
+state-5 bodies/fields/sources/reads 2908 5903 26173 26180
+state-6 bodies/fields/sources/reads 2907 5898 20320 20320
+composed_snode open, restore and advance, frames 22 minimum gap 0
+
+All #654 folded rows preserved. Added definitions, roles, languages and ancestors checked.
+after.rows prior rows preserved, sources/mass/context latn/190/380/0 arabext/10/40/0 decimal-digit/200/420/0
+state-1.rows prior rows preserved, sources/mass/context latn/190/380/1 arabext/10/40/0 decimal-digit/200/420/1
+state-2.rows prior rows preserved, sources/mass/context latn/190/380/2 arabext/10/40/0 decimal-digit/200/420/2
+state-3.rows prior rows preserved, sources/mass/context latn/190/380/2 arabext/10/40/1 decimal-digit/200/420/3
+state-4.rows prior rows preserved, sources/mass/context latn/190/380/1 arabext/10/40/1 decimal-digit/200/420/2
+state-5.rows prior rows preserved, sources/mass/context latn/190/380/1 arabext/10/40/0 decimal-digit/200/420/1
+state-6.rows prior rows preserved, sources/mass/context latn/190/380/0 arabext/10/40/0 decimal-digit/200/420/0
+
+5037301ccbc803f3344d12b0a716bd5d81e330e6edcbf7706847ad324b38d136  uses-run/after.rows
+2f0480d7e74fb3b90a16e2b7270b9a5605ded6effedb1dbc8c805a0176b8c8bc  uses-run/state-3.rows
+b28721e2d1259e86b62c2367b1c03573111262733899410bcf70042f677a6268  systems-run/after.rows
+185360e4ba83e416a0864bb3c411a90a105850b865972d78ccefc20479d525fe  systems-run/state-3.rows
+87d294d003b0b9d3b7ad0084800955461886899fd36823ba5ddb287903c10343  shared-run/after.rows
+a268289f8af07abccf47d36b229c35d7c29df182f1a7273ffb600a6a3b832806  shared-run/state-3.rows
