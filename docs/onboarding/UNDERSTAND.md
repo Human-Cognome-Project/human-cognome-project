@@ -36,7 +36,12 @@ illustrates how these comparisons overlap.
 | French `7` | U+0037 | `latn` | Decimal digit |
 | Persian `۷` | U+06F7 | `arabext` | Decimal digit |
 
-The first two share a structural endpoint. All three share a function.
+English and French `7` use the same structural endpoint. Under the
+[Cold identity rule](../glyph-function-seed-review.md#shared-as-field)
+they also reference the same U+0037-as-digit token. Its ID identifies
+the field even when the role has no separate body. Persian `۷` has
+a different endpoint and its own specific role token. All three share
+the broader decimal-digit field.
 Each keeps its own language relationship. French `A` and French `7`
 share a language field. Only the latter participates in the digit field.
 

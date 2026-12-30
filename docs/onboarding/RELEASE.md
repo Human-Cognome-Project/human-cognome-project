@@ -17,7 +17,7 @@ kept the same occurrences and added the numbering systems, then the common
 decimal function. It established what each occurrence contributes and receives.
 For the demonstration, show those relationships alongside the resulting
 positions. How much each addition changes relative placement remains open,
-as do the interface and visual treatment. See the [planned comparison](../language-component-unicode-plan.md#from-field-membership-to-relative-placement).
+as do the interface and visual treatment. The [Cold role correction](../glyph-function-seed-review.md) precedes the [planned comparison](../language-component-unicode-plan.md#from-field-membership-to-relative-placement).
 
 Judge coherence by the relationships, shares and full spans the data constrains.
 Equivalent arrangements can differ in position, timing and motion. A prescribed

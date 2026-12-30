@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [Decimal study reviewed](#decimal-study-review).** [#655](https://github.com/Human-Cognome-Project/human-cognome-project/pull/655) extends the [#654 catalogue](#selected-catalogue-review) on isolated copies. [#656](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656) resumed the shared study across devices. The [next comparison](#from-field-membership-to-relative-placement) measures what the added fields change. The retained seed remains unchanged.
+**30 December 2026 · [Shared AS field and missing glyphs](glyph-function-seed-review.md).** The [#655 decimal study](#decimal-study-review) and [#656 restart](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656) used the provisional per-presentation role IDs. The [current task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) corrects them and fills the [coverage gaps](glyph-function-seed-review.md#coverage-by-language) in isolated copies. Older counts and addresses below describe those trials. Retained data stays unchanged.
 
 ### Endpoint participation in the isolated seed
 
@@ -156,16 +156,20 @@ These are sums of receiver weights for each occurrence. Its structural mass stay
 
 **How to read the folded comparison.** In a common starting frame, let T be a digit’s weighted target before the extra read and C the centre it gains. The new target shifts from T towards C by the new read’s share of the total weight. The [motion kernel](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/field/composed_kernels.cpp#L494-L513) gives the numbering system one sixth in the second study and the common function one seventh in the third for these data. Both shares follow from the [receiver rows](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/compare-decimals.mjs#L83-L116). They describe the request before rounding and [full-span placement](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/field/composed_kernels.cpp#L220-L289).
 
-**Decision for the PoC.** Compare the same contributors in all three publications. Separate the change in the requested position from the position actually reached. French `A` reads neither new field. Changes in occupancy or later shifts of its own fields can still move it. Equivalent placements are acceptable. The [coding assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) calls for measured examples before choosing a presentation.
+**After correcting the Cold roles.** Compare the same contributors in all three publications. Separate the change in the requested position from the position actually reached. French `A` reads neither new field. Changes in occupancy or later shifts of its own fields can still move it. Equivalent placements are acceptable. The [deferred comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c042bbcf431cb4354eb8a7837a4f9b6e58586c5c/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) calls for measured examples before choosing a presentation.
 
 ### One presentation and several functions
 
 | Level | What the data identifies |
 | --- | --- |
 | Structural endpoint | The exact ordered construction. A Core endpoint has no direct linguistic affiliation. Preserve the bytes, nibbles, order, repetitions and mass. |
-| Function | Give each distinct defining position a token ID. A convenient gloss is `endpoint AS function`. Keep all supported relationships, including ordinary single uses and positions within or across languages and computational structures. |
+| Function | The same ordered input in the same defining role references one Cold `AS` token across languages. Its ID identifies the field. A distinct use gets a distinct ID. |
 | Linguistic glyph | Reconnect the existing presentation above the applicable function tokens. Keep its identity and direct language. Preserve the association between each function and its context. |
 | Higher construction | Its relationship at a particular position identifies the current function. Different occurrences can use the same glyph differently at the same time. |
+
+**The AS token ID defines the field.** A neutral endpoint enters linguistic space through its use. English and French A share that specific role and retain separate presentations. A broad Letter category also includes B. Subsuming the role into a linguistic symbol carries its field and contribution forward without another body. A constituent contributes its full mass once to its selected role, which can be a partial share of a larger object.
+
+See [the field and host controls](glyph-function-seed-review.md#shared-as-field) for the difference between the current provisional addresses and the intended shared identity.
 
 A token can identify a grouping for which there is no convenient word.
 `notation` helps people and LLMs inspect it. Use identity and relationships
@@ -275,8 +279,8 @@ retains scalar metadata during preparation. The [writer](https://github.com/Huma
 emits the surface form, mass, ordered construction and declared memberships.
 Preserve these observations with their provenance. Follow each language
 presentation through the inserted function layer to the same ordered Core
-input. Test that both use the common Letter classification while each
-retains its own language. Use [#545](https://github.com/Human-Cognome-Project/human-cognome-project/pull/545) as a separate ancestry check.
+input. Verify the same specific A-as-letter ID, the broader Letter
+classification and each presentation’s own language. Use [#545](https://github.com/Human-Cognome-Project/human-cognome-project/pull/545) as a separate ancestry check.
 
 ### What to trace through the cache manager
 
@@ -308,7 +312,7 @@ are separate work.
 
 ### First modification and return for review
 
-The [original assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) below is the baseline for [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650). For the current follow-up see [shared decimal-digit functions](#shared-decimal-digit-functions).
+The [original assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) below is the baseline for [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650). For the current follow-up see [the Cold role correction](glyph-function-seed-review.md).
 
 This is bulk data seeding. Python or another suitable script may inspect, transform, populate and validate the isolated data, including both sides of every changed relationship. Operational cache lookup, assembly and field resolution remain native C++. Keep the script out of the runtime path. The existing [bulk seed tools](../tools/linguistics/README.md) are a starting point.
 
