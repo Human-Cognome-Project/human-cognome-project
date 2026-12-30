@@ -1,6 +1,105 @@
 # The AS token defines the field
 
-**30 December 2026 · [Data notes on #138](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138#identities-and-uses) · [Coding assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) · [Reviewed baseline](https://github.com/Human-Cognome-Project/human-cognome-project/commit/5cb60c93f58e1405221268ae94613ff1110cfd41).** This is a Cold data change. The corrected records below have been tried in memory. The retained stores are unchanged. The [#656](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656) study still uses the provisional identities.
+**30 December 2026 · [Review of #657](https://github.com/Human-Cognome-Project/human-cognome-project/pull/657) · [Agent result](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8234061502) · [Next assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) · [Source and replay](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/SHARED-AS.md) · [Hosted inventory passed](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52835984354)**
+
+## Shared AS review
+
+**[#657](https://github.com/Human-Cognome-Project/human-cognome-project/pull/657) · Keep the isolated AS representation for the PoC.** The [trial](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as_links.py#L9-L29) records the possible AS inputs of a multi-role glyph without an ordinal or mass. Each has a reciprocal child link. The five former stops now pass. The extended study completed 3,393 paths and counted each shared construction once per occurrence. The native reader follows ordered inputs and memberships. The extra table supports the Cold check. Defer permanent storage and stream ingestion.
+
+The [registry](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as-registry.tsv) maps the 2,910 old role addresses to 937 shared definitions and keeps 1,973 addresses reserved. The original 2,907 presentation IDs survive. English and French A reference the same A-as-letter ID. The nine A presentations together contribute 18. English B, Cyrillic А and bare U+0041 have zero share in that specific field. Direct language and inventory relationships stay with the appropriate presentations and uses.
+
+The [coverage increment](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as-trace.txt#L105-L125) adds 258 presentations across 20 locales. It adds 184 role links to 174 existing presentations and 265 links to the new ones. The result has 3,165 presentations, 1,037 AS identities and 3,359 presentation-to-role pairs. The 258 include 160 punctuation or symbol pairs, 33 digits, 17 other numeric exemplars and 48 explicit currency pairs. [Formatting and unresolved sources](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/SHARED-AS.md#coverage-and-open-source-decisions) remain separate. Additional symbol sources remain open.
+
+### Cold continuations and the assembled study
+
+* **Cold.** [Fresh reads](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as-trace.txt#L1-L28) completed 2,944 paths before coverage and 3,393 after. All five missing presentation links for `-` and Hebrew `״` are present. The [checks](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as_links.py#L32-L77) start at both Core and AS, stop at the first unlisted ID and preserve repeated positions. The expanded seed contains 377 unordered alternative pairs for 183 presentations. The trial records both the alternative input and its child link. A second write reported zero changes at each stage.
+* **Assembly.** A Cold child describes a possible continuation. It adds no occurrence to the engine. The [reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/kernels/database/warm/cold_reader.cpp#L35-L54) still loads ordered parents and memberships. The [two-scope assembly](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/function_assembly.h#L114-L144) checks the common input and exposes applicable roles. The selected comma controls have distinct grouping and decimal separator IDs and a common punctuation role. Each chosen use contributes 2 to its own role. The hyphen-minus and Hebrew mark keep structural masses 2 and 4.
+* **Decision.** Keep the trial representation on isolated copies. It demonstrates complete Cold continuations without changing the solver or counting alternatives as extra parts. The new relation is checked during seeding. The live reader does not traverse it as a stream. Before any permanent schema decision, settle how the Cold writer and reader will maintain the reciprocal alternatives alongside ordered construction. Keep the [longer-term stream design](#stream-assembly-from-any-token) outside the current task.
+
+**Independent review.** I reconstructed the two candidates with the pinned CLDR XML. My local check used ICU4C 76.1 and Python scalar categories in place of the contributor’s pinned Java and Unicode tools. The source evidence digest, all eight change digests and all six preview files matched. The seven AS test methods passed on the reconstructed records. A C++ host run with an in-memory reader matched each of the [five folded row hashes](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as-trace.txt#L99-L104), all 44,565 normalized #655 rows and all 20 per-locale summaries. The offline nibble check covered all 256 bytes and the two sets of 910 and 953 endpoints. The [fresh PostgreSQL and ordinary and guarded CPU runs](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as-trace.txt#L58-L97), including V5 restart, are the coding agent’s evidence. Those runs predate the correction below.
+
+## Number field correction
+
+**[One correction before the PoC](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as_coverage.py#L210-L227).** The extension adds the broad Unicode class only when it creates an AS token. Twenty existing digit definitions miss Number, affecting 200 Latin-digit and 20 extended Arabic-Indic presentations. The decimal-digit field still includes all 233 uses. This changes which relationships act on the symbols.
+
+The [older digits](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/decimal_seed.py#L78-L106) already have an AS, numbering system and decimal function. The [new seed](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as_coverage.py#L210-L227) attaches scalar class inside the new-role branch. Reusing a Latin or extended Arabic-Indic digit therefore skips its class, while the newly allocated Arabic-Indic digits receive it. The [replay checker](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/check_as.py#L45-L75) tracks roles, local memberships, digit systems and decimal function. It omits broad scalar classes, which is why the reported checks can pass.
+
+| Covered study, folded | #657 | In-memory correction |
+| --- | ---: | ---: |
+| Single-scalar AS to class pairs | 991 | 1,011 |
+| Number sources | 15 | 235 |
+| Number weight | 60 | 540 |
+| Decimal-digit sources | 233 | 233 |
+| Decimal-digit weight | 532 | 532 |
+| Logical fields | 4,285 | 4,285 |
+| Sources and reads, each | 22,114 | 22,334 |
+
+**Why the distinction matters.** In the [digit registry](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as-registry.tsv#L25), Latin `7` uses `02.ZZ.ZZ.00.iB`. Persian and Urdu `۷` use [`02.ZZ.ZZ.00.kR`](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as-registry.tsv#L638). Neither links to [Number](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as-extension.tsv#L19-L22). Newly introduced Arabic `٧` does. French superscripts `²` and `³` belong to Number without being decimal digits here. A comparison of the broader field would currently reflect the import order.
+
+**Bounded check.** I added the missing 20 `member_of` and 20 `members` rows in memory. Every original field row remained. Only the Number field gained rows across the 11 states of the covered catalogue. When English, French and Persian sevens were all open, Number still had 235 sources and gained three contextual parent reads. All 3,393 Cold paths passed. The folded row SHA-256 in this host experiment was `396932412b1dcdd0deaf721868c5e48e59aa6a273f3b2bf0206c89fa3d17770d`. Compare the relationships and their weights. The trajectories can vary.
+
+<details>
+<summary>Read-only reproduction on the #657 replay outputs</summary>
+
+From the repository root, set `a` to the private directory produced by the [replay](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/SHARED-AS.md#reproduce). This check reads the cumulative changes and folded sources. It derives required classes from source metadata separately from the generated role memberships.
+
+```bash
+PYTHONPATH=tools/linguistics python3 - "$a" <<'PY'
+import json
+import sys
+from pathlib import Path
+from collections import Counter
+from manifest import component_key
+
+trial = Path(sys.argv[1])
+def read(name):
+    return json.loads((trial / "covered" / name).read_text())
+
+study = read("study.json")
+source = {component_key(r["locale"], r["form"]): r["categories"]
+          for r in read("evidence.json")["uses"]}
+number = study["classes"]["N"]
+decimal = next(a[-1] for a in study["additions"] if a[:2] == ["shared", "decimal-digit"])
+parents = set(map(tuple, read("added.json")["member_of"]))
+members = set(map(tuple, read("added.json")["members"]))
+required, expected = set(), Counter()
+for i, r in enumerate(study["roots"]):
+    if len(r["inputs"]) != 1:
+        continue
+    cats = source.get(r["key"])
+    if cats is None:
+        cats = [item["category"] for item in study["provenance"][r["key"]]]
+    assert len(cats) == 1
+    group = study["classes"][cats[0][0]]
+    for role in r["roles"]:
+        required.add((role, group))
+    if group == number:
+        expected[str(i), r["mass"]] += 1
+
+missing = required - parents
+assert missing == {(a, b) for a, b in required if (b, a) not in members}
+print("single-scalar pairs required", len(required), "missing", len(missing))
+print("missing by class", Counter(b for a, b in missing))
+votes = {number: Counter(), decimal: Counter()}
+for line in (trial / "covered-catalogue/after.rows").read_text().splitlines():
+    tag, field, *rest = line.split()
+    group = field.rsplit("/", 1)[-1]
+    if tag == "S" and field.startswith("membership/") and group in votes:
+        votes[group][rest[0], int(rest[2])] += 1
+for name, counts in [("Number", votes[number]), ("expected", expected), ("decimal", votes[decimal])]:
+    print(name, sum(counts.values()), sum(m * n for (_, m), n in counts.items()))
+print("missing sources", sum((expected - votes[number]).values()),
+      "unexpected sources", sum((votes[number] - expected).values()))
+PY
+```
+
+</details>
+
+**Next task.** Follow the [focused assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent). Correct reused and new definitions with the same source rule and demonstrate fresh read-back, live exposure and restoration. Preserve #657’s original corrected stage for comparison. Leave the [relative placement measurement](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c042bbcf431cb4354eb8a7837a4f9b6e58586c5c/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) until the extended catalogue is coherent.
+
+---
+
+**Earlier evidence through #656.** The counts and omissions in the preview below describe the original trials. The [#657 review](#shared-as-review) above supersedes the earlier handoff.
 
 ## Shared AS field
 
@@ -15,7 +114,7 @@ The first linguistic definition above the neutral Core endpoint is its use. **Th
 
 The primary study has two working scopes. One composes nibbles through the structural endpoint. The other composes the linguistic symbol down to that boundary, including its function and direct language. Warm retains the reference to the defining token. Hot resolves its exposed share with the other fields. The ID survives when the function has no separate body. A local solver index may change between runs. A new grouping token or a third physical level is unnecessary.
 
-### Why the current trial falls short
+### Why the original trial fell short
 
 The [trace](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function-trace.txt#L20-L30) has English `02.ZZ.ZZ.00.CU` and French `02.ZZ.ZZ.00.J9` for the same letter. They share Core and the broader `L` class, which also includes B. The [first seed](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function_seed.py#L93-L164) keys a function by presentation and local position. The [decimal extension](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/decimal_seed.py#L49-L106) allocates a fresh role for each new local digit. Its common decimal and numbering-system relationships are useful, independent dimensions. English and French `7` also need the same U+0037 digit token. Persian `۷` has a different input and can still participate in the broader decimal field.
 
@@ -166,7 +265,7 @@ PY
 
 </details>
 
-**Next check.** In a fresh isolated read, start at a Core endpoint, follow the stored AS and linguistic child lists, then recover the reciprocal defining inputs. Verify the five presentation links separately from selected uses and memberships, including a glyph acquiring a second use. Then start at one mounted symbol and trace its engine children and AS fields. Show the common input once per occurrence, every applicable field and the full selected share. Keep real repetitions. If the writer or reader still conflates the two directions, show the first conflicting records and the smallest correction at that boundary. No solver change follows from this distinction.
+**Check assigned before #657.** In a fresh isolated read, start at a Core endpoint, follow the stored AS and linguistic child lists, then recover the reciprocal defining inputs. Verify the five presentation links separately from selected uses and memberships, including a glyph acquiring a second use. Then start at one mounted symbol and trace its engine children and AS fields. Show the common input once per occurrence, every applicable field and the full selected share. Keep real repetitions. If the writer or reader still conflates the two directions, show the first conflicting records and the smallest correction at that boundary. No solver change follows from this distinction.
 
 <details>
 <summary>Reproduce the child, membership and continuation checks</summary>
@@ -395,6 +494,8 @@ PY
 </details>
 
 ## Next implementation and review
+
+**Historical assignment for [#657](https://github.com/Human-Cognome-Project/human-cognome-project/pull/657).** For the current task see the [Number field correction](#number-field-correction).
 
 Package a bulk seed script with tests in the coding branch. Use a reviewed registry of ordered inputs and defining functions, including the evidence for each use. The preview's two example purposes and its input digests are test fixtures. Keep them out of the general importer and engine.
 

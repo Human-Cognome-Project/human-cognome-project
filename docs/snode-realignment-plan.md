@@ -2,7 +2,7 @@
 
 **Human Cognome Project · NAPIER · 21 December 2026**
 
-**30 December 2026 · [#656](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656) resumed the expanded [#655 study](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/DECIMAL-FUNCTIONS.md#native-results) on an RTX 3060 and returned it to CPU.** The [next assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) corrects the [Cold definition shared by equivalent uses](glyph-function-seed-review.md#shared-as-field) before comparing placement. Main still uses prepared execution.
+**30 December 2026 · [#657](https://github.com/Human-Cognome-Project/human-cognome-project/pull/657) demonstrates shared AS identities, the corrected Cold continuations and five isolated composed CPU studies.** [One data correction](glyph-function-seed-review.md#number-field-correction) remains before measuring placement. Main still uses prepared execution.
 
 ## SNode integration status
 
@@ -36,7 +36,7 @@ I used Node 24, the model and the Ajv validator from the checked-in [viewport bu
 
 **[Review scope](https://github.com/Human-Cognome-Project/human-cognome-project/commit/5cb60c93f58e1405221268ae94613ff1110cfd41).** The [repository smoke tests](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52828079435) and [offline viewport](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52828079551) passed. See the [hosted CPU workflow](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52828079530) for build, database, compiler and regression status. CUDA execution is local evidence. Other GPUs, performance and Docker remain separate. Main still runs the prepared route.
 
-**Next review.** The [original definitions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function-trace.txt#L20-L30) split the same A-as-letter field by locale. The [isolated check](glyph-function-seed-review.md#what-the-offline-check-demonstrated) used a single Cold token ID for that field, including when folded. The [assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) calls for the bulk correction, coverage audit and native demonstration. Keep the [placement comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c042bbcf431cb4354eb8a7837a4f9b6e58586c5c/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) for the corrected data.
+**[Follow-up on #657](glyph-function-seed-review.md#shared-as-review).** The [ordinary and guarded CPU results](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/as-trace.txt#L58-L97) include all five recoveries with matching Warm references. The [current assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) addresses a coverage difference in one field before the [placement comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c042bbcf431cb4354eb8a7837a4f9b6e58586c5c/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent). The cross-device result above covers the #655 data. No new GPU claim follows from these CPU results.
 
 ### Selected multilingual study
 

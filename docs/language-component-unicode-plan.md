@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [Shared AS field and missing glyphs](glyph-function-seed-review.md).** The [#655 decimal study](#decimal-study-review) and [#656 restart](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656) used the provisional per-presentation role IDs. The [current task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) corrects them and fills the [coverage gaps](glyph-function-seed-review.md#coverage-by-language) in isolated copies. Older counts and addresses below describe those trials. Retained data stays unchanged.
+**30 December 2026 · [#657 reviewed](glyph-function-seed-review.md#shared-as-review).** The isolated trial now shares AS identities and fills 258 missing presentations. The [current task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) corrects [Number membership for reused roles](glyph-function-seed-review.md#number-field-correction). Retained data is unchanged. Earlier counts and addresses below describe their respective trials.
 
 ### Endpoint participation in the isolated seed
 
@@ -169,7 +169,7 @@ These are sums of receiver weights for each occurrence. Its structural mass stay
 
 **The AS token ID defines the field.** A neutral endpoint enters linguistic space through its use. English and French A share that specific role and retain separate presentations. A broad Letter category also includes B. Subsuming the role into a linguistic symbol carries its field and contribution forward without another body. A constituent contributes its full mass once to its selected role, which can be a partial share of a larger object.
 
-See [the field and host controls](glyph-function-seed-review.md#shared-as-field) for the difference between the current provisional addresses and the intended shared identity.
+See [the field and host controls](glyph-function-seed-review.md#shared-as-field) for the difference between the original provisional addresses and the intended shared identity.
 
 A token can identify a grouping for which there is no convenient word.
 `notation` helps people and LLMs inspect it. Use identity and relationships
@@ -180,7 +180,7 @@ different forms without making their languages interchangeable.
 
 ### Reconnect both directions
 
-**[Cold and engine direction](glyph-function-seed-review.md#reciprocal-cold-links).** In Cold the parent is a constituent definition. Its child list identifies everything made directly from it. Each endpoint lists the applicable AS tokens. Each AS lists the linguistic children made from that role. For [stream assembly](glyph-function-seed-review.md#stream-assembly-from-any-token), start at any token. Its child list determines whether the next ID continues this level. An unlisted ID ends it. In the engine, the containing occurrence is the parent and the exposed constituents are its children. The two-scope construction carries the AS field on the symbol. Verify Cold navigation independently of the assembled mass. English `-` and Hebrew `״` still have five presentation links in membership only in the trial.
+**[Cold and engine direction](glyph-function-seed-review.md#reciprocal-cold-links).** In Cold the parent is a constituent definition. Its child list identifies everything made directly from it. Each endpoint lists the applicable AS tokens. Each AS lists the linguistic children made from that role. For [stream assembly](glyph-function-seed-review.md#stream-assembly-from-any-token), start at any token. Its child list determines whether the next ID continues this level. An unlisted ID ends it. In the engine, the containing occurrence is the parent and the exposed constituents are its children. The two-scope construction carries the AS field on the symbol. Verify Cold navigation independently of the assembled mass. The [#657 trial](glyph-function-seed-review.md#cold-continuations-and-the-assembled-study) restored the five missing child links for English `-` and Hebrew `״` using separate mass-free alternatives on the isolated copy.
 
 In storage, `token_parent` points from the whole **down** to its ordered
 constituent. `token_child` on that constituent points **up** to the whole.
