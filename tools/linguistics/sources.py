@@ -51,7 +51,7 @@ class Sources:
                 finally:
                     tmp.unlink(missing_ok=True)
 
-    def cldr_files(self):
+    def cldr_files(self, *, numbering=False):
         # Read only the LDML locale files and main inheritance metadata. Do not
         # extract paths or execute anything from the archive. ~93 MB at this pin.
         files = {}
@@ -62,7 +62,8 @@ class Sources:
                     continue
                 name = item.name[len(prefix):]
                 if ((name.startswith('common/main/') and name.endswith('.xml'))
-                        or name == 'common/supplemental/supplementalData.xml'):
+                        or name == 'common/supplemental/supplementalData.xml'
+                        or (numbering and name == 'common/supplemental/numberingSystems.xml')):
                     files[name] = archive.extractfile(item).read()
         if 'common/main/root.xml' not in files:
             raise ValueError('Pinned CLDR archive has no root inventory')

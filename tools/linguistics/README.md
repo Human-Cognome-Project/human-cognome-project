@@ -6,7 +6,9 @@ outside the retained ledger and the initial population writer. The
 [ordinary CPU trial](ENDPOINTS.md) compares both symbol definitions
 using the same isolated inputs. The [selected-symbol replay](SELECTED-SYMBOLS.md)
 checks the full presentation inventory and isolates the effect of adding
-language branches and families.
+language branches and families. The [decimal comparison](DECIMAL-FUNCTIONS.md)
+keeps those identities and adds default digit uses from pinned CLDR on
+isolated copies.
 
 **BUILT:** pinned Unicode/CLDR acquisition, ICU UnicodeSet parsing and locale
 casing, source inheritance/aliases, distinct linguistic endpoint candidates,
