@@ -2,6 +2,7 @@
 // commands or solver state. Each run needs its own empty v3 test store.
 #include "shared_manager.h"
 #include "json.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -15,7 +16,7 @@ ObjectKey object(const std::string &address) {
 
 int main(int argc,char **argv) try {
   const auto conn=std::getenv("HCP_WARM_TEST_CONNINFO");
-  if (argc!=3 || !conn || !*conn) throw Error("expected fixture, digest and fresh test store");
+  if ((argc!=3 && argc!=4) || !conn || !*conn) throw Error("expected fixture, digest and fresh test store");
   auto data=Json::parse(std::ifstream(argv[1]));
   auto owner=new_uuid(),author=new_uuid(),epoch=new_uuid();
   Bundle b;
@@ -69,7 +70,41 @@ int main(int argc,char **argv) try {
   SharedManager manager(store,{object("00")},[](const ObjectKey &)->std::optional<ColdRecord>{
     throw Error("unexpected Cold request");
   });
-  auto ref=manager.publish(std::move(b)).ref();
+  auto ticket=manager.publish(std::move(b));
+  auto ref=ticket.ref();
+  if (argc==4) {
+    // Two immutable views of the very same tools, geometry and pins.
+    auto consumer=new_uuid();
+    auto original=manager.acquire(ticket,consumer).bundle;
+    try {
+      std::vector<ToolRef> roots;
+      for (auto &root:data.at("roots")) roots.push_back(original.tools.at(ids.at(root.at(1))).ref);
+      for (std::string variant:{"same","implicit"}) {
+        auto copy=original;
+        copy.ref={new_uuid(),new_uuid()};
+        copy.tools.clear();
+        auto &rows=copy.structural_occurrences;
+        auto find=[&](OccurrenceId id) {
+          auto it=std::find_if(rows.begin(),rows.end(),[&](auto &o){return o.id==id;});
+          if (it==rows.end()) throw Error("missing bracket declaration");
+          return it;
+        };
+        auto hub=find({99,{1}});
+        if (variant=="same") hub->node=find({99,{}})->node;
+        else rows.erase(hub);
+        auto pin=manager.publish_selection(ticket,consumer,std::move(copy),roots).ref();
+        std::ofstream file(std::string(argv[3])+"/"+variant+".context");
+        file<<Json{{"instance",std::string(owner.str())},{"composed_recipe",{
+          {"selection",std::string(pin.selection.str())},{"revision",std::string(pin.revision.str())}}}}<<'\n';
+        file.close();
+        if (!file) throw Error("cannot write fixture context");
+      }
+    } catch (...) {
+      manager.release(ticket,consumer);
+      throw;
+    }
+    manager.release(ticket,consumer);
+  }
   std::cout<<Json{{"instance",std::string(owner.str())},{"composed_recipe",{
     {"selection",std::string(ref.selection.str())},{"revision",std::string(ref.revision.str())}}}}<<'\n';
 } catch (const std::exception &e) {

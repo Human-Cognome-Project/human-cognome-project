@@ -28,8 +28,8 @@ partial and full expansion, and refolding while the other stays folded.
 ### Shared fields in native admission and exchange
 
 The [ordinary composed CPU operator](../tests/snode_comparison/OPERATOR.md)
-uses a native SNode owner for complete cross-scale sphere trees with
-ordinary fields. See the linked domain, restart restrictions and
+uses a native SNode owner for ordinary sphere trees, including
+[folded detail and same-level shares](../tests/snode_comparison/FOLDED.md). See the linked domain, restart restrictions and
 prepared control before applying the wider admission description.
 
 The logical projection describes the available representations. Native

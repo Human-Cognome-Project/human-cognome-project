@@ -108,8 +108,18 @@ if (mode === 'composed-sparse') {
   assert.deepEqual(logical.live_occurrences, before.live_occurrences.filter(row => row.id !== root));
   assert(!residual.live_fields.some(row => !row.organizer &&
     row.object === particle(before, b).definition), 'folded slot cannot activate a comparison');
-  assert.deepEqual(particle(residual, root).position,
-    mean(particle(logical, a).position, particle(logical, b).position).map(Math.fround));
+  const proposal = mean(particle(logical, a).position, particle(logical, b).position).map(Math.fround);
+  const actual = particle(residual, root).position;
+  const survivor = particle(logical, a).position;
+  const distance = p => Math.hypot(...p.map((x,i) => x-survivor[i]));
+  if (residual.observation.source.owner === 'composed_snode' && distance(proposal) < 0.25) {
+    // The proposed centre intersects the survivor. Fit along one seed axis
+    // to the first clear publication cell, retaining the other coordinates.
+    assert.equal(native(residual, root).span_radius, 0.125);
+    assert.equal(native(residual, a).span_radius, 0.125);
+    assert.equal(actual.filter((x,i) => x === proposal[i]).length, 2);
+    assert(distance(actual) >= 0.25 && distance(actual) < 0.2500002);
+  } else assert.deepEqual(actual, proposal);
   assert.equal(childOnly.source_occurrences.some(row => row.id === root), false);
   assert.deepEqual(particle(childOnly, b).position, particle(residual, root).position);
   for (const event of [residual, childOnly]) {
