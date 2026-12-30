@@ -1,0 +1,176 @@
+Isolated function seed. Commands and interpretation in FUNCTION-SEED.md.
+Before and after are exact database comparisons. "cross" denotes Core token_child links to Linguistics.
+Source and receiver totals were compared independently. IDs in the weight lines are study entries.
+
+baseline {'token': 2772, 'token_parent': 2741, 'token_child': 0, 'members': 5460, 'member_of': 5460, 'cross': 2741}
+ancestry additions {'token': 11, 'token_parent': 0, 'token_child': 0, 'members': 27, 'member_of': 27, 'cross': 0}
+pass 1 changes 35336
+pass 2 changes 0
+candidate {'token': 5496, 'token_parent': 5464, 'token_child': 2718, 'members': 13562, 'member_of': 13562, 'cross': 2744}
+available {1: 2705, 3: 1, 2: 1}
+classes {'P': '02.ZZ.ZZ.00.01', 'L': '02.ZZ.ZZ.00.0H', 'M': '02.ZZ.ZZ.00.0t', 'C': '02.ZZ.ZZ.00.1G', 'S': '02.ZZ.ZZ.00.39'}
+added {'token': 2724, 'token_parent': 5464, 'token_child': 2718, 'members': 8102, 'member_of': 8102, 'cross': 2744} 3e2178875348351b9054fb82bc706ea50235c7e53620c1c22aed28d5744762a5
+removed {'token': 0, 'token_parent': 2741, 'token_child': 0, 'members': 0, 'member_of': 0, 'cross': 2741} 36109bbec2cb16f30da5c8374adb3c14aa36279cac6e8a07d256414d20db80a3
+Core positions 4382976 ordinal gaps 0
+Core distinct pairs 4333104 missing or extra 0
+before roots=2133 groups=43 shares=4523
+ancestry roots=2133 groups=54 shares=8533
+linguistics:bg:0430-0300 glyph="02.02.20.00.0d" language="02.02.20.00.00" class=unassigned
+  "02.ZZ.ZZ.00.2G" mass=8 inputs=00.00.00.01.FE 00.00.00.01.AK groups=02.02.20.00.01
+linguistics:el:1F3C glyph="02.03.00.00.24" language="02.03.00.00.00" class=02.ZZ.ZZ.00.0H
+  "02.ZZ.ZZ.00.B7" mass=6 inputs=00.00.00.04.Xw groups=02.03.00.00.01 02.ZZ.ZZ.00.0H
+linguistics:en:0041 glyph="02.00.00.00.03" language="02.00.00.00.00" class=02.ZZ.ZZ.00.0H
+  "02.ZZ.ZZ.00.CU" mass=2 inputs=00.00.00.00.23 groups=02.00.00.00.01 02.ZZ.ZZ.00.0H
+linguistics:fr:0041 glyph="02.01.00.00.03" language="02.01.00.00.00" class=02.ZZ.ZZ.00.0H
+  "02.ZZ.ZZ.00.J9" mass=2 inputs=00.00.00.00.23 groups=02.01.00.00.01 02.ZZ.ZZ.00.0H
+linguistics:he:0022 glyph="02.10.10.00.0p" language="02.10.10.00.00" class=02.ZZ.ZZ.00.01
+  "02.ZZ.ZZ.00.LT" mass=2 inputs=00.00.00.00.1Y groups=02.10.10.00.02 02.ZZ.ZZ.00.01
+linguistics:he:05F4 glyph="02.10.10.00.0l" language="02.10.10.00.00" class=02.ZZ.ZZ.00.01
+  "02.ZZ.ZZ.00.MQ" mass=4 inputs=00.00.00.01.MW groups=02.10.10.00.01 02.ZZ.ZZ.00.01
+  "02.ZZ.ZZ.00.MR" mass=4 inputs=00.00.00.01.MW groups=02.10.10.00.02 02.ZZ.ZZ.00.01
+00.00.00.04.Xw bytes=E1 BC BC
+00.00.00.1G.Nk bytes=F0 9F 98 80
+additive alternatives rejected: construction mass mismatch
+candidate pins=6493 occurrences=22893
+755 mass=2 sent/received=2,2,2 language=2
+2707 mass=2 sent/received=2,0,0 language=2
+2708 mass=2 sent/received=0,2,0 language=2
+2709 mass=2 sent/received=0,0,2 language=2
+2710 mass=6 sent/received=2,2,2 language=6
+2711 mass=6 sent/received=0,4,2 language=6
+1378 mass=4 sent/received=4,4 language=4
+2712 mass=4 sent/received=4,0 language=4
+2713 mass=4 sent/received=0,4 language=4
+2714 mass=8 sent/received=4,4 language=8
+2715 mass=8 sent/received=0,8 language=8
+expanded
+755 mass=2 sent/received=2,2,2 language=2
+2707 mass=2 sent/received=2,0,0 language=2
+2708 mass=2 sent/received=0,2,0 language=2
+2709 mass=2 sent/received=0,0,2 language=2
+2710/0 mass=2 sent/received=2,0,0 language=2
+2710/1 mass=2 sent/received=0,2,0 language=2
+2710/2 mass=2 sent/received=0,0,2 language=2
+2711/0 mass=2 sent/received=0,2,0 language=2
+2711/1 mass=2 sent/received=0,2,0 language=2
+2711/2 mass=2 sent/received=0,0,2 language=2
+1378 mass=4 sent/received=4,4 language=4
+2712 mass=4 sent/received=4,0 language=4
+2713 mass=4 sent/received=0,4 language=4
+2714/0 mass=4 sent/received=4,0 language=4
+2714/1 mass=4 sent/received=0,4 language=4
+2715/0 mass=4 sent/received=0,4 language=4
+2715/1 mass=4 sent/received=0,4 language=4
+unchanged sibling weights across 5492 fields
+changed notation, identical source and receiver weights
+
+Paired changes for English and French A, Hebrew U+05F4 and English U+002D.
+token_parent columns are whole, ordinal, input and stored mass. Reverse columns are input and whole.
+member_of columns are member and group. members columns are group and member.
+
+removed token_parent 02.00.00.00.03 0 00.00.00.00.23 null
+removed token_parent 02.00.00.00.2G 0 00.00.00.00.1j null
+removed token_parent 02.01.00.00.03 0 00.00.00.00.23 null
+removed token_parent 02.10.10.00.0l 0 00.00.00.01.MW null
+removed cross 00.00.00.00.1j 02.00.00.00.2G
+removed cross 00.00.00.00.23 02.00.00.00.03
+removed cross 00.00.00.00.23 02.01.00.00.03
+removed cross 00.00.00.01.MW 02.10.10.00.0l
+added token_parent 02.00.00.00.03 0 02.ZZ.ZZ.00.CU null
+added token_parent 02.01.00.00.03 0 02.ZZ.ZZ.00.J9 null
+added token_parent 02.ZZ.ZZ.00.CG 0 00.00.00.00.1j null
+added token_parent 02.ZZ.ZZ.00.CH 0 00.00.00.00.1j null
+added token_parent 02.ZZ.ZZ.00.CI 0 00.00.00.00.1j null
+added token_parent 02.ZZ.ZZ.00.CJ 0 02.ZZ.ZZ.00.CG null
+added token_parent 02.ZZ.ZZ.00.CK 0 02.ZZ.ZZ.00.CH null
+added token_parent 02.ZZ.ZZ.00.CL 0 02.ZZ.ZZ.00.CI null
+added token_parent 02.ZZ.ZZ.00.CM 0 02.ZZ.ZZ.00.CJ null
+added token_parent 02.ZZ.ZZ.00.CM 1 02.ZZ.ZZ.00.CK null
+added token_parent 02.ZZ.ZZ.00.CM 2 02.ZZ.ZZ.00.CL null
+added token_parent 02.ZZ.ZZ.00.CN 0 02.ZZ.ZZ.00.CK null
+added token_parent 02.ZZ.ZZ.00.CN 1 02.ZZ.ZZ.00.CK null
+added token_parent 02.ZZ.ZZ.00.CN 2 02.ZZ.ZZ.00.CL null
+added token_parent 02.ZZ.ZZ.00.CU 0 00.00.00.00.23 null
+added token_parent 02.ZZ.ZZ.00.J9 0 00.00.00.00.23 null
+added token_parent 02.ZZ.ZZ.00.MQ 0 00.00.00.01.MW null
+added token_parent 02.ZZ.ZZ.00.MR 0 00.00.00.01.MW null
+added token_parent 02.ZZ.ZZ.00.MS 0 02.ZZ.ZZ.00.MQ null
+added token_parent 02.ZZ.ZZ.00.MT 0 02.ZZ.ZZ.00.MR null
+added token_parent 02.ZZ.ZZ.00.MU 0 02.ZZ.ZZ.00.MS null
+added token_parent 02.ZZ.ZZ.00.MU 1 02.ZZ.ZZ.00.MT null
+added token_parent 02.ZZ.ZZ.00.MV 0 02.ZZ.ZZ.00.MT null
+added token_parent 02.ZZ.ZZ.00.MV 1 02.ZZ.ZZ.00.MT null
+added token_child 02.ZZ.ZZ.00.CG 02.ZZ.ZZ.00.CJ
+added token_child 02.ZZ.ZZ.00.CH 02.ZZ.ZZ.00.CK
+added token_child 02.ZZ.ZZ.00.CI 02.ZZ.ZZ.00.CL
+added token_child 02.ZZ.ZZ.00.CJ 02.ZZ.ZZ.00.CM
+added token_child 02.ZZ.ZZ.00.CK 02.ZZ.ZZ.00.CM
+added token_child 02.ZZ.ZZ.00.CK 02.ZZ.ZZ.00.CN
+added token_child 02.ZZ.ZZ.00.CL 02.ZZ.ZZ.00.CM
+added token_child 02.ZZ.ZZ.00.CL 02.ZZ.ZZ.00.CN
+added token_child 02.ZZ.ZZ.00.CU 02.00.00.00.03
+added token_child 02.ZZ.ZZ.00.J9 02.01.00.00.03
+added token_child 02.ZZ.ZZ.00.MQ 02.ZZ.ZZ.00.MS
+added token_child 02.ZZ.ZZ.00.MR 02.ZZ.ZZ.00.MT
+added token_child 02.ZZ.ZZ.00.MS 02.ZZ.ZZ.00.MU
+added token_child 02.ZZ.ZZ.00.MT 02.ZZ.ZZ.00.MU
+added token_child 02.ZZ.ZZ.00.MT 02.ZZ.ZZ.00.MV
+added cross 00.00.00.00.1j 02.ZZ.ZZ.00.CG
+added cross 00.00.00.00.1j 02.ZZ.ZZ.00.CH
+added cross 00.00.00.00.1j 02.ZZ.ZZ.00.CI
+added cross 00.00.00.00.23 02.ZZ.ZZ.00.CU
+added cross 00.00.00.00.23 02.ZZ.ZZ.00.J9
+added cross 00.00.00.01.MW 02.ZZ.ZZ.00.MQ
+added cross 00.00.00.01.MW 02.ZZ.ZZ.00.MR
+added member_of 02.00.00.00.03 02.ZZ.ZZ.00.CU
+added member_of 02.00.00.00.2G 02.ZZ.ZZ.00.CG
+added member_of 02.00.00.00.2G 02.ZZ.ZZ.00.CH
+added member_of 02.00.00.00.2G 02.ZZ.ZZ.00.CI
+added member_of 02.01.00.00.03 02.ZZ.ZZ.00.J9
+added member_of 02.10.10.00.0l 02.ZZ.ZZ.00.MQ
+added member_of 02.10.10.00.0l 02.ZZ.ZZ.00.MR
+added member_of 02.ZZ.ZZ.00.CG 02.00.00.00.02
+added member_of 02.ZZ.ZZ.00.CG 02.ZZ.ZZ.00.01
+added member_of 02.ZZ.ZZ.00.CH 02.00.00.00.02
+added member_of 02.ZZ.ZZ.00.CH 02.ZZ.ZZ.00.01
+added member_of 02.ZZ.ZZ.00.CI 02.00.00.00.02
+added member_of 02.ZZ.ZZ.00.CI 02.ZZ.ZZ.00.01
+added member_of 02.ZZ.ZZ.00.CJ 02.ZZ.ZZ.00.CG
+added member_of 02.ZZ.ZZ.00.CK 02.ZZ.ZZ.00.CH
+added member_of 02.ZZ.ZZ.00.CL 02.ZZ.ZZ.00.CI
+added member_of 02.ZZ.ZZ.00.CU 02.00.00.00.01
+added member_of 02.ZZ.ZZ.00.CU 02.ZZ.ZZ.00.0H
+added member_of 02.ZZ.ZZ.00.J9 02.01.00.00.01
+added member_of 02.ZZ.ZZ.00.J9 02.ZZ.ZZ.00.0H
+added member_of 02.ZZ.ZZ.00.MQ 02.10.10.00.01
+added member_of 02.ZZ.ZZ.00.MQ 02.ZZ.ZZ.00.01
+added member_of 02.ZZ.ZZ.00.MR 02.10.10.00.02
+added member_of 02.ZZ.ZZ.00.MR 02.ZZ.ZZ.00.01
+added member_of 02.ZZ.ZZ.00.MS 02.ZZ.ZZ.00.MQ
+added member_of 02.ZZ.ZZ.00.MT 02.ZZ.ZZ.00.MR
+added members 02.00.00.00.01 02.ZZ.ZZ.00.CU
+added members 02.00.00.00.02 02.ZZ.ZZ.00.CG
+added members 02.00.00.00.02 02.ZZ.ZZ.00.CH
+added members 02.00.00.00.02 02.ZZ.ZZ.00.CI
+added members 02.01.00.00.01 02.ZZ.ZZ.00.J9
+added members 02.10.10.00.01 02.ZZ.ZZ.00.MQ
+added members 02.10.10.00.02 02.ZZ.ZZ.00.MR
+added members 02.ZZ.ZZ.00.01 02.ZZ.ZZ.00.CG
+added members 02.ZZ.ZZ.00.01 02.ZZ.ZZ.00.CH
+added members 02.ZZ.ZZ.00.01 02.ZZ.ZZ.00.CI
+added members 02.ZZ.ZZ.00.01 02.ZZ.ZZ.00.MQ
+added members 02.ZZ.ZZ.00.01 02.ZZ.ZZ.00.MR
+added members 02.ZZ.ZZ.00.0H 02.ZZ.ZZ.00.CU
+added members 02.ZZ.ZZ.00.0H 02.ZZ.ZZ.00.J9
+added members 02.ZZ.ZZ.00.CG 02.00.00.00.2G
+added members 02.ZZ.ZZ.00.CG 02.ZZ.ZZ.00.CJ
+added members 02.ZZ.ZZ.00.CH 02.00.00.00.2G
+added members 02.ZZ.ZZ.00.CH 02.ZZ.ZZ.00.CK
+added members 02.ZZ.ZZ.00.CI 02.00.00.00.2G
+added members 02.ZZ.ZZ.00.CI 02.ZZ.ZZ.00.CL
+added members 02.ZZ.ZZ.00.CU 02.00.00.00.03
+added members 02.ZZ.ZZ.00.J9 02.01.00.00.03
+added members 02.ZZ.ZZ.00.MQ 02.10.10.00.0l
+added members 02.ZZ.ZZ.00.MQ 02.ZZ.ZZ.00.MS
+added members 02.ZZ.ZZ.00.MR 02.10.10.00.0l
+added members 02.ZZ.ZZ.00.MR 02.ZZ.ZZ.00.MT
