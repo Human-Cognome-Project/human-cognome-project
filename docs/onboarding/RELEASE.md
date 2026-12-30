@@ -6,12 +6,23 @@ Read for study design, observation or packaging work. [Choose another path](READ
 
 ## Intended local study and release
 
-The purpose is to observe mathematically derived organization and its changes
-when new language material is added. Small letter universes need not crystallize
-or reach exact stillness. Report motion and shapes separately from invariant
-failures; do not inject language-family clustering as an expected answer.
-Earlier max-tick observations do not establish a runtime timeout or large-scale
-performance. More bodies/fields may amortize overhead; measure before claiming it.
+**PoC purpose · 30 December 2026.** Demonstrate [n-dimensional scatter plotting](UNDERSTAND.md#an-n-dimensional-scatter-plot)
+with a physics engine as the field solver. Use a study where the same written
+form has several uses and different forms share a function. Let the data
+supply those relationships. Show what changes as fields overlap and which
+relationships persist when an object opens or folds.
+
+For the [digit comparison](../language-component-unicode-plan.md#shared-decimal-digit-functions),
+keep the same occurrences and add the numbering systems, then the common
+decimal function. Trace what each occurrence contributes and receives alongside
+the resulting positions. A viewer should be able to connect an observed change
+to the underlying data. The interface and visual treatment remain open.
+
+Judge coherence by the relationships, shares and full spans the data constrains.
+Equivalent arrangements can differ in position, timing and motion. A prescribed
+cluster, a particular orientation or exact stillness is unnecessary. Report
+motion separately from invariant failures. Earlier tick limits establish no
+runtime timeout or large-scale performance result.
 
 Local development uses the native build and NAS PostgreSQL; secrets stay outside
 Git. The release snapshot means a **ready-to-load-and-run Docker setup**:
@@ -28,23 +39,47 @@ supported operations and backends and does not imply completion of #156/#145.
 **Release goal · 30 December 2026.** A user downloads a complete, prebuilt Docker
 bundle, runs the supplied setup script and starts the PoC. Include the application,
 the separate PostgreSQL service, the study data and the launch configuration.
-The first run should require no source checkout, compilation, manual database
-restore, hand editing of configuration or prior study state.
+Include the pre-composed Warm assembly for the example. The first run should
+require no source checkout, manual build, manual database restore, hand editing
+of configuration or prior study state. Taichi can compile kernels at runtime
+for the selected device.
 
 The setup script should check prerequisites and available resources, offer
 defaults and let the user adjust them. Examples include CPU workers, memory,
 storage and GPU selection. Offer [local GPU tests](#gpu-binaries-and-local-tests).
-Show the selected backend and
-resource allocation, save the configuration, initialize the supplied study on
-first use and provide a simple way to launch it again. If a prerequisite is
+Show the selected backend and resource allocation, save the configuration,
+initialize the supplied study on first use and provide a simple way to launch
+it again. If a prerequisite is
 missing, explain the next step. Preserve existing study data on a repeat run.
 
 **Release check.** Starting on a clean machine with the documented prerequisites,
 use only the download and setup script. Confirm that the study runs, shows the
 active backend and can be stopped and relaunched with the saved configuration.
-Repeat with an adjusted resource selection. The current multilingual runs test
-assembly and execution. The choice of what the PoC presents and how it presents
-it remains open.
+Repeat with an adjusted resource selection.
+
+### What travels with a saved study
+
+A save depends on the relevant part of the Warm assembly, much as a saved game
+depends on a resource pack. The matching Docker bundle supplies that reference
+data. Many saves can use the same assembly.
+
+- **Resume.** Load the checkpoint and its shared template against the matching
+  Warm revision. Restore the exposed occurrences, positions and values in Hot.
+  Keep Warm read-only during play. A change of device alone should require no
+  data conversion or reassembly from Cold.
+- **Reassemble or experiment.** Provide written instructions to build the study
+  from its elements, then vary the selections or the composition. The packaged
+  example can run while the cache manager's build routines continue to evolve.
+  If a required revision is missing, identify it. An alternative assembly may
+  support a new experiment without satisfying the original save.
+
+At [#654](https://github.com/Human-Cognome-Project/human-cognome-project/pull/654), [V5](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/live_restart_packed.inc#L518-L558)
+records scale bindings, occurrence paths, exposure, positions and a template
+reference. The loader requires the [shared template](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/live_restart_packed.inc#L360-L385),
+the [configured Warm revision](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/letter_capture.cpp#L369-L378)
+and a [matching FP32 composed frame](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/composed_study.cpp#L17-L48).
+A lone checkpoint file lacks those dependencies. The demonstrated restore
+used CPU.
 
 ### GPU binaries and local tests
 
@@ -69,7 +104,11 @@ and record which device actually executes the study.
 
 ### Device detection and study execution
 
-**[Integrated-GPU release question](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8229537313).** For the first Ubuntu bundle I recommend shipping every standard build and offering a local device test wherever possible. If HCP cannot select that backend for the study, say **Study unavailable** and explain why. Keep **Untested** for builds without hardware evidence. A device test alone cannot establish that HCP executed a study tick. Record the actual device and backend for that separately. CPU fallback counts as CPU. Keep packaging separate from the current data work.
+**Release goal following the [GPU question on #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8229537313).**
+Use one study, one save format and the same [Taichi kernel definitions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/field/composed_kernels.cpp#L532-L540)
+on every capable target. Let the runtime select the device and Taichi compile
+for it. A device probe diagnoses availability. To verify study execution,
+load the supplied data and advance it on the selected device.
 
 The [Taichi build options](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/taichi/cmake/TaichiCore.cmake#L1-L10)
 include AMDGPU, Vulkan and OpenGL. At [#654](https://github.com/Human-Cognome-Project/human-cognome-project/pull/654) the [HCP selector](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/engine/runtime.cpp#L44-L46)
@@ -83,6 +122,21 @@ device probe result and completed study tick separately. For example, a laptop
 may expose a GPU to a container and pass its device test while the selected
 study runs on CPU. Show both results. Keep missing hardware, failed tests
 and a missing HCP execution path distinct.
+
+**Planned portability check.** On capable hardware, save an expanded study on
+CPU, resume it on GPU, advance and save, then reopen on CPU. Confirm the actual
+backend at each step. Compare the saved positions and exposure by occurrence
+identity, then check the field relationships and full spans as motion resumes.
+[Earlier CPU and RTX comparisons](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7604398598)
+show why device-local record numbers are unsuitable identifiers. This check
+remains open for the composed operator.
+
+Report the first concrete failure with the device, backend, operation and
+smallest input. For instance, the [span calculation](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/field/composed_kernels.cpp#L135-L164)
+uses double precision even with FP32 positions. On Vulkan, the fork
+[checks the device feature](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/taichi/taichi/rhi/vulkan/vulkan_device_creator.cpp#L634-L637)
+and [checks FP64 during compilation](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/taichi/taichi/codegen/spirv/spirv_ir_builder.cpp#L297-L300).
+Check the actual device before drawing conclusions about either laptop.
 
 ### Ubuntu image targets
 
