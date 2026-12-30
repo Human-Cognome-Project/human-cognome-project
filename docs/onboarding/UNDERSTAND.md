@@ -40,6 +40,12 @@ The first two share a structural endpoint. All three share a function.
 Each keeps its own language relationship. French `A` and French `7`
 share a language field. Only the latter participates in the digit field.
 
+The two numbering systems draw on different contributors. The decimal field
+brings both sets together. Adding its centre to each digit’s calculation can
+change relative placement even though the roster stays the same. The
+[comparison](../language-component-unicode-plan.md#from-field-membership-to-relative-placement)
+separates the influence of that relationship from the space available to move.
+
 The physics engine acts as a general field solver. Object composition
 determines which fields are possible. The engine resolves every exposed field
 using its participants and their shares. There is no preset list of axes.

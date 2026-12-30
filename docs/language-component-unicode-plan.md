@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [Decimal study reviewed](#decimal-study-review).** [#655](https://github.com/Human-Cognome-Project/human-cognome-project/pull/655) extends the [#654 catalogue](#selected-catalogue-review) on isolated copies. The [current assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) reuses the shared study for a CPU and CUDA round trip. The retained seed remains unchanged.
+**30 December 2026 · [Decimal study reviewed](#decimal-study-review).** [#655](https://github.com/Human-Cognome-Project/human-cognome-project/pull/655) extends the [#654 catalogue](#selected-catalogue-review) on isolated copies. [#656](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656) resumed the shared study across devices. The [next comparison](#from-field-membership-to-relative-placement) measures what the added fields change. The retained seed remains unchanged.
 
 ### Endpoint participation in the isolated seed
 
@@ -139,7 +139,24 @@ The source check used the [CLDR pin](https://github.com/Human-Cognome-Project/hu
 
 **[Native evidence](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385c5adce5ccd0f75588129dd71fe4eafbdb2d96/tools/linguistics/decimal-trace.txt#L64-L140).** The contributor reports three ordinary and three guarded CPU runs on `composed_snode`, 22 frames each. The expanded V5 saves reopened in fresh processes, advanced and refolded. The minimum surface gap was zero, Warm references stayed unchanged and all 12 leases closed.
 
-The trial shows how the data supplies overlapping fields. It leaves open how much each extra field changes relative placement. No particular cluster, trajectory or tick count is required. The [next comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) keeps the same saved study across devices. Category membership conveys no arithmetic equivalence.
+The [#656 round trip](snode-realignment-plan.md#shared-study-and-portability-check) preserved these relationships on the tested CPU and CUDA path. Category membership conveys no arithmetic equivalence.
+
+### From field membership to relative placement
+
+**What to measure.** I checked the folded [declarations](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/DECIMAL-FUNCTIONS.md#native-results) for all 2,907 roots. Each of the 200 digit uses has five equally weighted reads at first, six with its numbering system and seven with the common decimal function. The other 2,707 keep their original reads. On this input the shared field gets one seventh of a digit’s total response weight before span placement. The distance actually moved depends on the other fields and the available space.
+
+| Folded example | Total read weight with distinct uses | With systems | With systems and shared function |
+| --- | ---: | ---: | ---: |
+| English `7` | 10 | 12 | 14 |
+| French `7` | 10 | 12 | 14 |
+| Persian `۷` | 20 | 24 | 28 |
+| French `A` | 14 | 14 | 14 |
+
+These are sums of receiver weights for each occurrence. Its structural mass stays fixed. I matched the added source sets by occurrence, comparing the three reconstructed `after.rows` files against the [published hashes](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/decimal-trace.txt#L142-L147). The shared decimal field combines the two systems’ contributors with weights 380 and 40. Its centre can be derived from their centres in the same frame. Giving the combined group a relationship of its own changes which centre each digit reads. The PoC question is how that affects the arrangement.
+
+**How to read the folded comparison.** In a common starting frame, let T be a digit’s weighted target before the extra read and C the centre it gains. The new target shifts from T towards C by the new read’s share of the total weight. The [motion kernel](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/field/composed_kernels.cpp#L494-L513) gives the numbering system one sixth in the second study and the common function one seventh in the third for these data. Both shares follow from the [receiver rows](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/compare-decimals.mjs#L83-L116). They describe the request before rounding and [full-span placement](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/field/composed_kernels.cpp#L220-L289).
+
+**Decision for the PoC.** Compare the same contributors in all three publications. Separate the change in the requested position from the position actually reached. French `A` reads neither new field. Changes in occupancy or later shifts of its own fields can still move it. Equivalent placements are acceptable. The [coding assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) calls for measured examples before choosing a presentation.
 
 ### One presentation and several functions
 

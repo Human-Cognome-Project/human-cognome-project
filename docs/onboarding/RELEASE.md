@@ -17,7 +17,7 @@ kept the same occurrences and added the numbering systems, then the common
 decimal function. It established what each occurrence contributes and receives.
 For the demonstration, show those relationships alongside the resulting
 positions. How much each addition changes relative placement remains open,
-as do the interface and visual treatment.
+as do the interface and visual treatment. See the [planned comparison](../language-component-unicode-plan.md#from-field-membership-to-relative-placement).
 
 Judge coherence by the relationships, shares and full spans the data constrains.
 Equivalent arrangements can differ in position, timing and motion. A prescribed
@@ -81,6 +81,9 @@ the [configured Warm revision](https://github.com/Human-Cognome-Project/human-co
 and a [matching FP32 composed frame](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/composed_study.cpp#L17-L48).
 A lone checkpoint file lacks those dependencies. [#655](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385c5adce5ccd0f75588129dd71fe4eafbdb2d96/tools/linguistics/DECIMAL-FUNCTIONS.md#native-results)
 demonstrated fresh CPU restore with all three digit examples open.
+[#656](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656) then passed the [local round trip](#device-detection-and-study-execution).
+Both devices could access the same Warm publication. A clean installation
+from the downloadable bundle still needs its own test.
 
 ### GPU binaries and local tests
 
@@ -106,17 +109,17 @@ and record which device actually executes the study.
 ### Device detection and study execution
 
 **Release goal following the [GPU question on #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8229537313).**
-Use one study, one save format and the same [Taichi kernel definitions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/field/composed_kernels.cpp#L532-L540)
+Use one study, one save format and the same [Taichi kernel definitions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/field/composed_kernels.cpp#L532-L540)
 on every capable target. Let the runtime select the device and Taichi compile
 for it. A device probe diagnoses availability. To verify study execution,
 load the supplied data and advance it on the selected device.
 
-The [Taichi build options](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/taichi/cmake/TaichiCore.cmake#L1-L10)
-include AMDGPU, Vulkan and OpenGL. At [#654](https://github.com/Human-Cognome-Project/human-cognome-project/pull/654) the [HCP selector](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/engine/runtime.cpp#L44-L46)
-chooses x64 or CUDA. The [ordinary composed operator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/letter_capture.cpp#L183-L186)
-and [owner](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/assembly/composed_snode.cpp#L203-L206) both exclude CUDA.
-The [frame writer](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/composed_study.cpp#L53-L58) currently assigns
-`native_cpu` directly. For a new execution path, report the [runtime architecture](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/engine/runtime.h#L47-L59) and actual device.
+The [Taichi build options](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/taichi/cmake/TaichiCore.cmake#L1-L10)
+include AMDGPU, Vulkan and OpenGL. At [#656](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656) the [HCP selector](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/engine/runtime.cpp#L44-L46)
+chooses x64 or CUDA. For eligible studies the [composed owner](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/assembly/composed_snode.cpp#L203-L215)
+checks the [runtime architecture](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/engine/runtime.h#L47-L59) against the request.
+The [operator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/viewport/native/composed_study.cpp#L163-L191) reports that backend in each observed frame
+and the bound CUDA device on creation.
 
 Record the binary target and build result, host and container visibility,
 device probe result and completed study tick separately. For example, a laptop
@@ -124,15 +127,13 @@ may expose a GPU to a container and pass its device test while the selected
 study runs on CPU. Show both results. Keep missing hardware, failed tests
 and a missing HCP execution path distinct.
 
-**[Next portability check](../core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent).**
-Use the [expanded digit study](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385c5adce5ccd0f75588129dd71fe4eafbdb2d96/tools/linguistics/DECIMAL-FUNCTIONS.md#native-results) on CPU, then CUDA on
-the RTX 3060, then CPU again. Keep the same saved data and Warm references
-across each handoff. Confirm the actual backend at each step. Compare the
-saved positions and exposure by occurrence identity, then check the field
-relationships and full spans as motion resumes.
-[Earlier CPU and RTX comparisons](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7604398598)
-show why device-local record numbers are unsuitable identifiers. This check
-remains open for the composed operator.
+**[Local result on #656](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/tests/snode_comparison/composed-roundtrip.txt#L4-L47).** The original CPU save resumed
+on the RTX 3060 with driver 617.14 and compute capability 8.6. CUDA advanced
+and saved the expanded study. A CPU-only build reopened that save, advanced,
+refolded and advanced again. The [guarded replay](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/tests/snode_comparison/composed-roundtrip.sh#L24-L73)
+verified the same path with prepared submission trapped. Hiding the GPU
+caused refusal. The [review](../snode-realignment-plan.md#shared-study-and-portability-check)
+separates this evidence from hosted tests and the pending Docker checks.
 
 Report the first concrete failure with the device, backend, operation and
 smallest input. For instance, the [span calculation](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/engine/src/field/composed_kernels.cpp#L135-L164)
@@ -152,10 +153,9 @@ Ship at least one runnable application image. Prefer two Ubuntu builds.
 
 The older build is intended to extend hardware coverage. List support by tested
 GPU, host driver, applicable runtime version and actual execution backend. The [earlier GTX
-1070 tests](https://github.com/Human-Cognome-Project/human-cognome-project/pull/196) cover a different path. The [current composed
-operator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df030eb828df97e1c89f60c6bd50dc1c06645b2e/tools/viewport/native/letter_capture.cpp#L183-L187)
-requires CPU for eligible studies. CUDA support on the packaged PoC remains to
-be demonstrated. Apply the [publication update requirements](#security-updates-before-publication)
+1070 tests](https://github.com/Human-Cognome-Project/human-cognome-project/pull/196) cover a different path. The [local RTX 3060 result](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/tests/snode_comparison/COMPOSED-CUDA.md)
+covers an unpackaged build. Test each release image separately.
+Apply the [publication update requirements](#security-updates-before-publication)
 to both Ubuntu targets and the database image.
 
 ## Security updates before publication
