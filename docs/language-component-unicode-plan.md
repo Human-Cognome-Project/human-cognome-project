@@ -171,6 +171,8 @@ are separate work.
 
 ### First modification and return for review
 
+This is bulk data seeding. Python or another suitable script may inspect, transform, populate and validate the isolated data, including both sides of every changed relationship. Operational cache lookup, assembly and field resolution remain native C++. Keep the script out of the runtime path. The existing [bulk seed tools](../tools/linguistics/README.md) are a starting point.
+
 1. **Inventory.** Start from [#649 at `9de34fb3`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/9de34fb335c433f6614a6c81dd701c6cc756322a).
    Compare the source, [ledger](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/letter-seed-ledger.json) and exports. Account for
    each retained identity, proposed function, changed link and missing
