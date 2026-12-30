@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from as_coverage import Extension, audit, extend
 from as_links import check_links, walk, wire
 from as_seed import HERE, correct, registry
+from check_as import scalar_classes, verify_memberships
 from cldr import Cldr, ROLES
 from decimal_seed import defaults, extend as decimal, role_map
 from function_seed import SEED, baseline, candidate, load, validate
@@ -100,6 +101,61 @@ class SharedRoles(unittest.TestCase):
                             and r['purpose'] == 'component:exponential' for r in records))
         self.assertTrue(any(r['form'] == 'CH' and r['locale'] == 'cs' for r in self.evidence['deferred']))
         self.assertTrue(any(r['form'] == '\u202f' and r['reason'] == 'group' for r in self.evidence['deferred']))
+
+    def test_scalar_memberships(self):
+        classes = scalar_classes(self.full, self.covered)
+        number = self.full['classes']['N']
+        decimal = next(a[-1] for a in self.full['additions'] if a[:2] == ['shared', 'decimal-digit'])
+        roots = {r['key']: r for r in self.full['roots']}
+        previous = set(role_map(self.report).values())
+        for suffix, reused, digit in [('en:0037', True, True), ('fa:06F7', True, True),
+                                      ('ar:0667', False, True), ('fr:00B2', False, False),
+                                      ('fr:00B3', False, False)]:
+            root = roots['linguistics:' + suffix]
+            self.assertEqual(classes[root['key']], number)
+            for role in root['roles']:
+                self.assertEqual(role in previous, reused)
+                self.assertIn((role, number), self.covered['member_of'])
+                self.assertIn((number, role), self.covered['members'])
+                self.assertEqual((role, decimal) in self.covered['member_of'], digit)
+        self.assertEqual(Counter(classes.values())[number], 235)
+        self.assertEqual(sum(roots[k]['mass'] for k, g in classes.items() if g == number), 540)
+        for key, root in roots.items():
+            if len(root['inputs']) > 1:
+                self.assertNotIn(key, classes)
+        for key in ('linguistics:en:002D', 'linguistics:he:05F4', 'linguistics:de:002C'):
+            for role in roots[key]['roles']:
+                self.assertIn((role, self.full['classes']['P']), self.covered['member_of'])
+
+    def test_missing_class_links(self):
+        role = role_map(self.full)['linguistics:en:0037', 'decimal']
+        number = self.full['classes']['N']
+        for table, pair in [('member_of', (role, number)), ('members', (number, role))]:
+            damaged = dict(self.covered)
+            damaged[table] = damaged[table] - {pair}
+            with self.assertRaisesRegex(ValueError, table + ' wrong scalar class'):
+                scalar_classes(self.full, damaged)
+
+    def test_class_evidence_order(self):
+        records = self.evidence['uses']
+        rows, study = extend(self.fixed, self.report, self.ids, dict(uses=records[::-1]),
+                             Extension(reversed(self.lines)))
+        self.assertEqual(rows, self.covered)
+        self.assertEqual(study, self.full)
+        wrong = dict(records[0], categories=['Lu'])
+        with self.assertRaisesRegex(ValueError, 'Conflicting scalar evidence'):
+            extend(self.fixed, self.report, self.ids, dict(uses=[wrong, *records]), Extension(self.lines))
+
+    def test_exposed_scalar_read(self):
+        group = self.full['classes']['N']
+        field = 'membership/test/' + group
+        rows = [f'S {field} 0/0 0 2', f'R {field} 0/0 0 0 2 2', f'R {field} 0 0 1 2 2']
+        expected = [(0, group, 2)]
+        verify_memberships(rows, expected, {group}, {0})
+        for damaged in [rows[1:], rows[:-1], rows + rows[:1], rows + [f'S {field} 0 0 2'],
+                        rows[:2] + [f'R {field} 0 0 0 2 2'], rows[:2] + [f'R {field} 0 0 1 1 1']]:
+            with self.assertRaisesRegex(ValueError, 'membership row'):
+                verify_memberships(damaged, expected, {group}, {0})
 
     def test_continuations(self):
         for rows, report, count, choices in [(self.fixed, self.report, 2944, 5),

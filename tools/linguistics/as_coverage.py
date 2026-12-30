@@ -213,11 +213,6 @@ def extend(before, original, directory, evidence, ledger):
                 role = allocate(('function', ','.join(inputs), purpose), mass)
                 roles[sig] = role
                 construct(rows, role, inputs)
-                if len(inputs) == 1:
-                    category = observations_for_form[0]['categories'][0][0]
-                    if category not in study['classes']:
-                        study['classes'][category] = group('category', category)
-                    join(rows, role, study['classes'][category])
             role = roles[sig]
             if purpose == 'decimal-digit':
                 systems = {r['system'] for r in observations_for_form if r['purpose'] == purpose}
@@ -233,6 +228,24 @@ def extend(before, original, directory, evidence, ledger):
         if len(old) == 1 and len(root['roles']) > 1:
             rows['token_parent'].remove((glyph, 0, old[0], None))
             rows['token_child'].remove((old[0], glyph))
+
+    # Classify the completed directory, including reused and alternative
+    # definitions. An ordered sequence has no scalar category of its own.
+    categories = {key: [m['category'] for m in metadata]
+                  for key, metadata in study['provenance'].items()}
+    for item in evidence['uses']:
+        key = component_key(item['locale'], item['form'])
+        check(categories.setdefault(key, item['categories']) == item['categories'],
+              'Conflicting scalar evidence ' + key)
+    for key, root in roots.items():
+        if len(root['inputs']) != 1:
+            continue
+        check(len(categories.get(key, [])) == 1, 'Missing scalar evidence ' + key)
+        category = categories[key][0][0]
+        if category not in study['classes']:
+            study['classes'][category] = group('category', category)
+        for role in root['roles']:
+            join(rows, role, study['classes'][category])
 
     # Mount individual occurrences of all alternatives, including the five
     # prior selected uses. Never select the union as an occurrence.

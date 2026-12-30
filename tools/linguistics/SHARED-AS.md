@@ -1,6 +1,6 @@
 # Shared AS identities and Cold continuations
 
-[30 December assignment](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c6f246b77edb79e08fcc2886e05c31ad5c16736a/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) · [Pinned preview and five missing links](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c6f246b77edb79e08fcc2886e05c31ad5c16736a/docs/glyph-function-seed-review.md) · [Measured rows and locale counts](as-trace.txt)
+[30 December assignment](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c6f246b77edb79e08fcc2886e05c31ad5c16736a/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) · [Pinned preview and five missing links](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c6f246b77edb79e08fcc2886e05c31ad5c16736a/docs/glyph-function-seed-review.md) · [Original #657 rows and locale counts](as-trace.txt) · [Scalar class correction](#scalar-class-correction-after-657)
 
 The base is #656 at `5cb60c93f58e1405221268ae94613ff1110cfd41`. The
 [bulk script](as_trial.py) builds two fresh offline pairs from the October
@@ -10,6 +10,69 @@ the original pair on fresh read-only connections, matched the six-file
 letter and digit preview (1,477 remaining IDs), then applied the wider
 correction. All trial addresses remain experimental. No retained writes,
 runtime classifier, stream assembler, placement or solver changes.
+
+## Scalar class correction after #657
+
+[Assignment and independent reproduction](https://github.com/Human-Cognome-Project/human-cognome-project/blob/1abebe2fed6d4223f0219cb38179073e15bb7f94/docs/glyph-function-seed-review.md#number-field-correction) · [Fresh database and replay evidence](as-class-trace.txt)
+
+In [#657 at 3ffc4654](https://github.com/Human-Cognome-Project/human-cognome-project/commit/3ffc46546f595eed796d94cc900604440746c6db)
+only newly allocated roles acquired a scalar class during extension.
+I reproduced the 20 missing Number links in both directions. They affect
+200 Latin and 20 extended Arabic-Indic presentations. The [extension](as_coverage.py)
+now applies the pinned scalar metadata to the completed role directory.
+All 33 sequences keep their ordered inputs without inheriting a class.
+The Number declaration moves later in the additions list. Its ID stays
+`02.ZZ.ZZ.01.0K`. All IDs, role assignments, selected uses, child links
+and ordered constructions match the reviewed study.
+
+| Extended seed or folded catalogue | #657 | Corrected extension |
+| --- | ---: | ---: |
+| AS to scalar class pairs | 991 | 1,011 |
+| Linguistic memberships in each direction | 11,300 | 11,320 |
+| Number sources / weight | 15 / 60 | 235 / 540 |
+| Decimal-digit sources / weight | 233 / 532 | 233 / 532 |
+| Fields | 4,285 | 4,285 |
+| Sources / reads | 22,114 / 22,114 | 22,334 / 22,334 |
+
+Only Number gained rows in the 11 catalogue states. Opening English,
+French and Persian sevens moved their shares to `2764/0`, `2794/0` and
+`2784/0` with weights 2, 2 and 4. The three parents retained contextual
+reads, giving Number 238 reads and still 235 sources. Arabic ٧ already
+contributed 4. French ² and ³ each contributed 4 to Number and zero to
+decimal digit. All 19 selected-use states matched #657 exactly.
+
+The [checker](check_as.py) reconstructs each scalar from its presentation
+key, verifies the ordered Core addresses and looks up Unicode 17 directly.
+It checks both directions of class membership, then compares source and
+read rows including paths, ordinals, contextual flags and unreduced shares.
+The native frame checks compare ordinary and guarded CPU execution to
+those declarations. Both studies restored expanded V5 saves in fresh
+processes, advanced on the same Warm references and refolded. This
+qualifies CPU relationships only. Placement remains a separate study.
+
+### Repeat the correction
+
+Keep the private [#657 replay](https://github.com/Human-Cognome-Project/human-cognome-project/blob/3ffc46546f595eed796d94cc900604440746c6db/tools/linguistics/SHARED-AS.md#reproduce)
+as `prior`. Use the same source cache, build, database templates, socket,
+decimal directory `d` and `out`. The unchanged correction-only studies
+are reused as the normalized #655 control. Use a fresh destination for
+the extended pair and captures.
+
+```bash
+set -euo pipefail
+umask 077
+t=tools/linguistics
+a="$out/classes"
+mkdir "$a"
+for name in corrected as-letter as-alternatives as-catalogue; do
+  ln -s "$prior/$name" "$a/$name"
+done
+python3 "$t/as_trial.py" "$d/shared" "$out/seed/manifest.json" "$prior/preview" "$a/covered" --coverage
+bash "$t/check-endpoints.sh" "$build" "$a/covered" "$a/covered-catalogue" as-catalogue
+bash "$t/check-endpoints.sh" "$build" "$a/covered/selected" "$a/as-choices" as-choices
+python3 "$t/check_as.py" "$d" "$a" --previous "$prior"
+python3 -m unittest discover -s "$t/tests" -v
+```
 
 ## Identity correction
 
@@ -40,7 +103,7 @@ The 2,907 presentation IDs, ordered inputs and masses remain fixed.
 | Linguistic child pairs | 2,918 | 2,923 | 3,744 |
 | Core to AS pairs | 2,944 | 964 | 1,064 |
 | Alternative inputs | 0 | 5 | 377 |
-| Memberships, each direction | 14,389 | 9,543 | 11,300 |
+| Memberships, each direction | 14,389 | 9,543 | 11,320 |
 
 ## Decision for review at the Cold boundary
 
@@ -51,7 +114,7 @@ English `02.00.00.00.2G` illustrates the conflict. The hyphen AS
 presentation. Inserting all three roles as literal parents would require
 mass 6 for a symbol of mass 2. A reverse row alone lacks an inverse.
 
-**Proposed trial representation.** On the isolated linguistic clone only,
+**Trial representation accepted for isolated PoC use.** On the isolated linguistic clone only,
 [trial_as_input](as_links.py) stores one unordered (glyph, role) pair per
 alternative, with a foreign key to its reciprocal `token_child` row.
 The trial extends the child relation to cover both types of input.
@@ -146,7 +209,7 @@ separate occurrence replay chooses one per use.
 | A control | 5 | 21 | 41 | 17 |
 | Both multi-use signs, uses and controls | 12 | 36 | 107 | 17 |
 | Corrected catalogue | 2,907 | 3,925 | 20,320 | 32 |
-| Extended catalogue | 3,165 | 4,285 | 22,114 | 32 |
+| Extended catalogue | 3,165 | 4,285 | 22,334 | 32 |
 | Selected occurrences | 377 | 501 | 2,444 | 52 |
 
 * After ID substitution and merging duplicate field declarations, all
