@@ -19,23 +19,101 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-The [current design review](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) concerns a shared classification
-layer between the encoded endpoint and the way it is used. The retained
-letter seed below is the baseline. Preserve its Core identities, ordered
-construction, original spelling, linguistic addresses and source evidence.
+**30 December 2026 · [Coding assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) · [Data evidence](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** Review the retained seed, insert the function layer in an isolated copy and reconnect the existing linguistic glyphs above it. This is the next PoC data change. The October seed and its direct links remain the comparison baseline. Geometry storage and its schema review follow separately.
 
-An endpoint can have a role in a language, a family, a particular written
-presentation or a computational structure. The relation must tell us which
-use belongs to which context. For every endpoint in use, be able to recover
-its classification in that context. Conversely, a shared role should let us
-find the contributing presentations across languages without giving all of
-them membership in every participating language.
+### One presentation and several functions
 
-**Discussion point for Patrick and the maintainer.** The purpose of this layer
-is to give every element the fullest definition the evidence supports.
-An ordinary form with a single unambiguous use benefits from every
-available relationship. More unusual uses help check the design.
-No representation or insertion procedure has been selected.
+| Level | What the data identifies |
+| --- | --- |
+| Structural endpoint | The exact ordered construction. A Core endpoint has no direct linguistic affiliation. Preserve the bytes, nibbles, order, repetitions and mass. |
+| Function | Give each distinct defining position a token ID. A convenient gloss is `endpoint AS function`. Keep all supported relationships, including ordinary single uses and positions within or across languages and computational structures. |
+| Linguistic glyph | Reconnect the existing presentation above the applicable function tokens. Keep its identity and direct language. Preserve the association between each function and its context. |
+| Higher construction | Its relationship at a particular position identifies the current function. Different occurrences can use the same glyph differently at the same time. |
+
+A token can identify a grouping for which there is no convenient word.
+`notation` helps people and LLMs inspect it. Use identity and relationships
+for assembly. Changing the gloss must leave the relationships intact.
+Reuse the same definition when the same position recurs. Distinct positions
+may have identical glosses. Preserve common category relationships across
+different forms without making their languages interchangeable.
+
+### Reconnect both directions
+
+In storage, `token_parent` points from the whole **down** to its ordered
+constituent. `token_child` on that constituent points **up** to the whole.
+
+| Change in the candidate | Reciprocal check |
+| --- | --- |
+| Place a function above its structural input. | Follow each function down to the exact Core construction and back from every affected Core child list to the function. Preserve ordinals and repeated inputs. |
+| Place the existing linguistic glyph above its functions. | From the glyph recover every applicable function. From each function recover the correct glyphs and contexts. Retire each superseded direct Core–glyph edge on both sides in the candidate. Preserve unrelated children and all retained identities. |
+| Reconnect classification and grouping. | Keep `member_of` and `members` in agreement for each association added, moved or removed. Keep direct language on the linguistic side. Verify common categories and language ancestry separately. |
+| Use a function inside a larger construction. | Follow the actual occurrence to its function and back. Keep one presentation with all its uses at glyph level. Verify no old shortcut contributes a second time or brings along unrelated roles. |
+
+Use [ordered construction, reverse navigation and reciprocal membership](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/kernels/database/schema/schema.sql#L139-L269) according to their meanings.
+An ordered input repeated at two ordinals still has one reverse listing
+for the pair. A reverse listing never creates another occurrence. A grouping never adds
+literal mass. The [existing reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/kernels/database/warm/cold_reader.cpp#L26-L54) follows parents and upward
+memberships. The [producer](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/viewport/native/letter_capture.cpp#L402-L429) recursively follows those references.
+An index that can only be followed in reverse will need a visible forward
+route for assembly.
+
+**First representation check.** The [v3 validator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/kernels/database/warm/values.cpp#L224-L250) sums the
+mass of every literal constituent at every ordinal. Attaching all possible
+functions as simultaneous full-mass parents would multiply the mass.
+Demonstrate how the candidate records alternative uses and how a containing
+construction binds one. Prefer the existing relationships wherever they
+express this faithfully. If a direction or choice cannot be represented,
+show the smallest failing rows and the precise missing relationship.
+Keep the valid part of the candidate and bring that decision back for review.
+Do not split a single glyph into separate presentations to route its uses.
+
+### One contributor can account for the full response
+
+An element with mass *m* contributes all *m* through its current role,
+even when that role is subsumed. A partial response with one contributor can carry 100% of
+that element’s mass. In a larger object of mass *M*, the contribution
+still weighs *m* and represents *m/M* of the object’s structural mass. Count a given contribution once per applicable exposed
+field. Other relationships such as language, order and family can remain
+active independently. The number of possible roles supplies no divisor.
+
+| Presentation | Available at glyph level | One occurrence in a higher construction |
+| --- | --- | --- |
+| [Hebrew `״` U+05F4](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/previews/bootstrap-20/inventories.json#L50413-L50431) | Two distinct `AS` tokens. The [two source lists](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/previews/bootstrap-20/inventories.json#L21374-L21401) are evidence of the overlap. | Mass 4. With both fields open, check weights (4, 0) and (0, 4) for the two uses. Keep [U+0022](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/previews/bootstrap-20/inventories.json#L49233-L49251) separate. |
+| [`-` U+002D](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/previews/bootstrap-20/inventories.json#L37953-L37971) | Hyphen, minus sign and spacing object on one presentation. | Mass 2. Check (2, 0, 0), (0, 2, 0) and (0, 0, 2). Each choice comes from the containing definition. |
+
+Use the three functions of `-` as supplied examples. The seed lists
+[English `-` in punctuation](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/previews/bootstrap-20/inventories.json#L20863-L20874). I found it in 19 language
+inventories, all under punctuation. That evidence alone cannot establish
+the functions of every use in every language. Retain provenance. Keep the
+literal `-` distinct from an empty gap or a different encoded sign.
+
+### What the host check established
+
+I tested the unmodified [#649](https://github.com/Human-Cognome-Project/human-cognome-project/commit/9de34fb335c433f6614a6c81dd701c6cc756322a) C++ [Warm validator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/kernels/database/warm/values.cpp#L224-L250)
+and [field projection](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/engine/tests/snode_comparison/bindings.h#L97-L131) with small, hand-built v3 inputs
+(GCC 14.2, C++17). I used the two seed masses above, no notation, no
+contacts, a common endpoint per sign and separate test references for
+the selected paths. In each test I kept the unqualified glyph, all
+single-role constructions and one folded aggregate available together.
+The test used a structural input at the endpoint, a single function
+on each selected path and a shared language reached from the glyph.
+These temporary references leave the stored representation open.
+
+- The [membership walk](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/engine/tests/snode_comparison/bindings.h#L65-L74) reached every directly attached role on
+  the unqualified presentation. This is useful at glyph level. Reusing
+  that complete membership set for a specified use would also activate
+  the other roles there.
+- With the chosen path supplied, source and [receiver weights](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/engine/tests/snode_comparison/bindings.h#L176-L211)
+  matched every vector above. The aggregate with the two Hebrew uses
+  had mass 8 and weights (4, 4). The aggregate with three occurrences
+  of `-` had mass 6 and weights (2, 2, 2). The common language received
+  8 and 6 respectively. Each single-role construction kept its full
+  language weight. Two full parents for a single occurrence failed with
+  `construction mass mismatch`.
+- This checks the host calculation **after** a path has been supplied.
+  It leaves the Cold representation, reciprocal rewrite, cache-manager
+  choice of that path and live execution to demonstrate. No retained
+  database, Taichi tick or GPU was used in this check.
 
 ### Start with an ordinary element
 
@@ -58,23 +136,70 @@ The [source reader](https://github.com/Human-Cognome-Project/human-cognome-proje
 to name, category, script and script extensions. The [manifest](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/manifest.py#L193-L208)
 retains scalar metadata during preparation. The [writer](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/populate.py#L169-L189)
 emits the surface form, mass, ordered construction and declared memberships.
-Which available facts about the form, such as Latin script and uppercase,
-and which facts about its use as a letter should become shared definitions
-or relationships? How should each be followed in a particular presentation?
+Preserve these observations with their provenance. Follow each language
+presentation through the inserted function layer to the same ordered Core
+input. Test that both use the common Letter classification while each
+retains its own language. Use [#545](https://github.com/Human-Cognome-Project/human-cognome-project/pull/545) as a separate ancestry check.
 
 ### What to trace through the cache manager
 
-| Stage | Current evidence | Decision for discussion |
-| --- | --- | --- |
-| Cold lookup | The [reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/kernels/database/warm/cold_reader.cpp#L26-L54) reads notation, mass, ordered parents and memberships. | Which existing facts can be reused and what needs insertion or adjustment when the form is known but the use is new? |
-| Cold relationships | [Reciprocal memberships](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/kernels/database/schema/schema.sql#L231-L268) are distinct from ordered construction. | What identifies the association between endpoint, class and context in both directions? How does a repeat encounter find the same association? |
-| Warm assembly | The cache manager composes reusable definitions across levels. | Which shared and context-specific relationships belong to the assembled reference? What reference changes when new evidence arrives? |
-| Hot exposure | The [comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/engine/tests/snode_comparison/bindings.h#L65-L74) follows reachable groups. | How does the declared presentation expose the applicable relationships without importing unrelated uses, duplicating mass or suppressing fields? |
+Cold keeps the available distinctions at fine granularity. An object
+boundary belongs to a study composition. On **every** branch include the
+entire definition down to the next defined object, including every
+intervening function and field contribution. The branches may differ in
+depth. Token IDs can identify those positions without adding independently
+positioned objects.
 
-Cold stores geometry only for an essential relationship that cannot be
-derived, and then only for a definition’s direct members. Warm assembles
-larger references. Hot owns live positions and resolves every exposed field.
-[One-level geometry](../engine/docs/REUSABLE-STARTING-GEOMETRY.md#derive-the-start)
+| Primary PoC object | Included in that scope |
+| --- | --- |
+| Endpoint | Nibbles through bytes and the endpoint, including sub-linguistic glyph determination. |
+| Linguistic symbol | The endpoint reference, applicable function and direct language. |
+
+Both scopes belong in the primary composition. Warm can also hold finer
+alternatives and coarser objects that subsume letter functions. The cache
+manager can assemble the same reference ahead of demand or on a miss.
+Keep unmounted alternatives available without changing live contributions.
+The Analyst selects what to mount in Hot. Exposure determines which fields
+resolve. Preserve every exposed relationship, including partial responses
+from subsumed levels.
+
+The structure determines the flow. The calculation follows the resulting
+participants and receivers. Share immutable definitions and reusable
+traversals where possible. Keep live positions, claims and edits in Hot.
+A prediction algorithm, performance tuning and [geometry storage](../engine/docs/REUSABLE-STARTING-GEOMETRY.md#derive-the-start)
+are separate work.
+
+### First modification and return for review
+
+1. **Inventory.** Start from [#649 at `9de34fb3`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/9de34fb335c433f6614a6c81dd701c6cc756322a).
+   Compare the source, [ledger](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/data/linguistics/letter-seed-ledger.json) and exports. Account for
+   each retained identity, proposed function, changed link and missing
+   fact. Include the ordinary cases. Keep observed source roles, supplied
+   examples and unresolved classifications distinguishable.
+2. **Build the candidate.** Extend the bulk preparation and validation
+   path in a review branch. Use an isolated copy and provisional IDs.
+   Produce the modified records and the forward and reverse differences.
+   Check the existing [manifest restrictions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/manifest.py#L94-L104) and
+   [writer](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/populate.py#L169-L189). The current [rerun guard](https://github.com/Human-Cognome-Project/human-cognome-project/blob/9de34fb335c433f6614a6c81dd701c6cc756322a/tools/linguistics/populate.py#L543-L552) refuses
+   a differing batch over existing rows. Preserve that protection.
+3. **Read back.** Use the modified records to reconstruct each affected
+   definition and verify both directions, exact ordered inputs, mass,
+   unique reciprocal rows and stability on a second pass. Reject stale
+   reciprocals and extra contributing routes. Include a multi-scalar
+   form, a repeated constituent and a changed or absent gloss.
+4. **Trace the uses.** Show the single glyph and its different uses
+   together, then the folded composite. Check the chosen mass and every
+   other applicable field through the existing reader and host projection.
+   Change only the association on one occurrence and check its siblings.
+   Distinguish supplied test inputs from records actually read and assembled.
+   Keep glyphs, locale names, class counts and expected weights out of
+   the calculation.
+5. **Return the PR on #476.** Include the source revision, before/after
+   rows, reciprocal and mass checks, commands and results. If the existing
+   data path cannot carry a choice, show the first reproducible failure
+   and the smallest decision needed. Keep retained stores, permanent
+   allocations, replacement dumps, geometry schema, merges and Phase 5
+   outside this change.
 
 ### Inspection of the existing data
 
@@ -116,11 +241,12 @@ Keep the set of classes open and report uses lacking evidence.
 [Issue #138](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138) tracks the proposed mapping and its evidence.
 Verify the identity of the endpoint, the active role and the receiving
 groups in each direction. A classification supplies a relationship.
-An additional structural parent would alter mass. Preserve each applicable
-share once per exposed field. No change to the stored ledger or schema is
-part of this comparison.
+Preserve each applicable share once per exposed field. Keep the retained
+ledger and schema intact during the isolated comparison.
 
 ## Intended result
+
+**Retained seed baseline.** The direct Core links described below record the October implementation. The [function layer](#glyph-classification-by-use) is the next candidate revision. Compare both structures before changing any retained data.
 
 Shared core character values retain one identity. Each language's letter or
 punctuation endpoint has its own identity in Linguistics, with ordered parents
@@ -160,6 +286,8 @@ Remaining allocations follow this plan's reviewed write slice; this change
 does not assign a new meaning to `01`.
 
 ## Membership and construction contract
+
+The following examples describe the original seed. Apply the [reciprocal checks](#reconnect-both-directions) to each link that changes in the candidate.
 
 **Membership aggregates values and groups.** Store both directions through
 `members` / `member_of`. A subgroup joins a broader group by membership; it
