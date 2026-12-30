@@ -23,6 +23,45 @@ large-artifact handling. A command-line operator or coding agent can drive it;
 a new GUI is not required. The bounded letter-physics mini-release must state
 supported operations and backends and does not imply completion of #156/#145.
 
+## Downloadable PoC and setup
+
+**Release goal · 30 December 2026.** A user downloads a complete, prebuilt Docker
+bundle, runs the supplied setup script and starts the PoC. Include the application,
+the separate PostgreSQL service, the study data and the launch configuration.
+The first run should require no source checkout, compilation, manual database
+restore, hand editing of configuration or prior study state.
+
+The setup script should check prerequisites and available resources, offer
+defaults and let the user adjust them. Examples include CPU workers, memory,
+storage and GPU selection where supported. Show the selected backend and
+resource allocation, save the configuration, initialize the supplied study on
+first use and provide a simple way to launch it again. If a prerequisite is
+missing, explain the next step. Preserve existing study data on a repeat run.
+
+**Release check.** Starting on a clean machine with the documented prerequisites,
+use only the download and setup script. Confirm that the study runs, shows the
+active backend and can be stopped and relaunched with the saved configuration.
+Repeat with an adjusted resource selection. The current multilingual runs test
+assembly and execution. The choice of what the PoC presents and how it presents
+it remains open.
+
+### Ubuntu image targets
+
+Ship at least one runnable application image. Prefer two Ubuntu builds.
+
+| Ubuntu target | Intended use | Evidence to collect |
+| --- | --- | --- |
+| 24.04.4 | General release | Verify setup, launch and restart on each advertised backend. |
+| 22.04.4 | Legacy CUDA compatibility, targeting the GTX 1070 and older GPUs | Test the GTX 1070 on the packaged path. Investigate the GTX 750 Ti separately and record any card-specific limits. |
+
+The older build is intended to extend hardware coverage. List support by tested
+GPU, host driver, CUDA version and actual execution backend. The [earlier GTX
+1070 tests](https://github.com/Human-Cognome-Project/human-cognome-project/pull/196) cover a different path. The [current composed
+operator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df030eb828df97e1c89f60c6bd50dc1c06645b2e/tools/viewport/native/letter_capture.cpp#L183-L187)
+requires CPU for eligible studies. CUDA support on the packaged PoC remains to
+be demonstrated. Apply the [publication update requirements](#security-updates-before-publication)
+to both Ubuntu targets and the database image.
+
 ## Security updates before publication
 
 Patrick confirmed on 2026-11-09 that published Docker images must include

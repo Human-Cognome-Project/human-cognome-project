@@ -14,6 +14,8 @@ Use the [#653 membership decision](snode-realignment-plan.md#membership-on-an-ex
 4. **Isolate the hierarchy change.** Once the symbol run works, repeat with only [#545’s ancestry data](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df06212ae381088764f08a618c57fe0e8f4c6892/tools/linguistics/bootstrap-groups.json) applied to a separate copy of that same function seed. Verify reciprocal links, preserved IDs and unchanged prior contributions. Compare the additional branch and family participants. Keep the original [ancestry control](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df030eb828df97e1c89f60c6bd50dc1c06645b2e/tools/linguistics/function_seed.py#L258-L282) separate. Use the data files only. Do not import the experimental engine branch.
 5. **Return one PR on [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation).** Include source pins, commands, actual owner, reference and live counts, per-field differences and restore evidence. At a real boundary give the first failing input and operation, smallest reproduction and decision needed. Do not pad the roster, suppress fields, encode a fixed count or branch on notation or specific languages.
 
+**Study scope.** The multilingual catalogue tests assembly and execution. What the PoC presents and how it presents it remain open. The [downloadable Docker bundle and setup script](onboarding/RELEASE.md#downloadable-poc-and-setup) belong to the separate release work.
+
 **Keep the declaration authoritative.** The levels and object boundaries come from the study. The pinned construction may contain several intermediate definitions at a single working level. Follow every constituent down to the next defined object. Share the structure across occurrences. Exposure controls what participates.
 
 **Warm is reference only. Hot owns all live study data.** Object composition determines the potential fields. Resolve every exposed field, including local fields and folded contributions. Inspection filters the display. Analyst suppression stays separate. A one-tick difference is immaterial when relationships and full-span clearance remain coherent.
@@ -2731,15 +2733,18 @@ Retain final-source LLVM/PTX, ordering negative controls, packet/reuse checks,
 actual backend and no-fallback checks. Distinguish C++ allocation counters from
 driver/residency observations. Pageable versus genuinely pinned transfer and
 lifetime/cleanup remain explicit #145 work; no speed claim follows from
-functional success. GPU1/GTX 750 Ti remains deferred.
+functional success. The GTX 750 Ti remains a separate investigation under the
+[legacy CUDA image target](onboarding/RELEASE.md#ubuntu-image-targets).
 
 Development and visual studies use the local native build and NAS PostgreSQL.
 Use RAM-backed transient work within a measured memory budget, avoiding swap
 pressure on the old disks. Keep credentials and NAS endpoints out of artifacts.
 
-Docker is the release state: prebuilt application image(s), separate PostgreSQL
-service initialized from retained paired snapshots, launch configuration,
-notation/commands, source/image/fixture hashes and optional prior-model inputs.
+Deliver a [complete Docker download with a setup script](onboarding/RELEASE.md#downloadable-poc-and-setup)
+for resource selection, configuration and first launch. Include the prebuilt
+application, separate PostgreSQL service initialized from the retained paired
+snapshots, notation and commands, source/image/fixture hashes and optional
+prior-model inputs.
 File bundles under `docker/snapshots/<date>-<source-revision>/` using appropriate
 large-artifact handling. Verify clean load/restore/run without rebuilding or
 requiring a previous model state. Application/build/Docker work stays in a
