@@ -1,5 +1,7 @@
 # Examine a study
 
+**Which engine runs?** The ordinary live CLI submits a prepared study. `--direct` selects CPU transfers. The [SNode comparison](../snode-realignment-plan.md#snode-integration-status) has a separate build and entry point.
+
 | I want to | Route |
 |---|---|
 | See an actual study without building the engine | Open the [bundled viewer](../../tools/viewport/index.html) in a WebGL2 browser. Choose **Open snapshot** and load the [tick-zero](../../tools/viewport/examples/letter-study-tick0.json) or [tick-eight](../../tools/viewport/examples/letter-study.json) capture. Each contains 16 occurrences. |

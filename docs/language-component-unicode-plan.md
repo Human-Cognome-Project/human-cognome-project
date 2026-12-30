@@ -19,7 +19,30 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [Coding assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) · [Data evidence](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** Review the retained seed, insert the function layer in an isolated copy and reconnect the existing linguistic glyphs above it. This is the next PoC data change. The October seed and its direct links remain the comparison baseline. Geometry storage and its schema review follow separately.
+**30 December 2026 · [Current task](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) · [Data review](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650) returned the isolated seed. The October seed remains the retained comparison. Preserve the shared endpoint when the presentation offers several functions. Geometry storage follows separately.
+
+### Endpoint participation in the isolated seed
+
+**[#650 at `6f352662`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/6f352662b680431f5b5af65bbbb013e07040e19f) · Partial result.** The [isolated trial](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8224432976) demonstrates the reciprocal changes and full weight of a chosen function. The [host projection](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/tools/linguistics/function_readback.cpp#L279-L330) ends before Warm publication or a live tick. [Hosted Linguistics inventory](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52772613534) passed.
+
+The [agent's trace](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/tools/linguistics/function-trace.txt#L5-L17) reports 2,772 existing identities preserved, 2,710 function identities for 2,707 presentations, 35,336 changes on the first pass and zero on repeat. The proposed IDs are local to this trial. The two examples with several roles come from explicit seed evidence. They do not establish coverage of every language or numeral system.
+
+I reproduced the three new seed tests, both [change digests](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/tools/linguistics/function-trace.txt#L5-L13), the 22,893 ordered occurrences and the selected role weights from reconstructed inputs. In a second C++ check, I exposed the underlying Core definitions alongside the glyphs. The bare `-` and Hebrew `״` contributed **0 instead of 2 and 4** to their respective endpoint fields. Their selected uses still contributed correctly. Giving each bare glyph one copy of its common ordered construction in memory restored those weights while all 19 non-Core membership fields stayed identical. This is a host check, with no new database restore or device run.
+
+**Reproduction at [`6f352662`](https://github.com/Human-Cognome-Project/human-cognome-project/commit/6f352662b680431f5b5af65bbbb013e07040e19f).** Keep the six Core group definitions and use the same native [projection](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/engine/tests/snode_comparison/bindings.h#L97-L168). Select the four folded glyphs below, the five separate use records `02.ZZ.ZZ.00.CJ`, `02.ZZ.ZZ.00.CK`, `02.ZZ.ZZ.00.CL`, `02.ZZ.ZZ.00.MS`, `02.ZZ.ZZ.00.MT` and the three distinct Core definitions in the table. Inspect the glyph's own source and receiver entries in each open `SiblingDefinition` field. Exclude the endpoint's own contribution from this measurement.
+
+| Presentation | Glyph ID | Core definition | Observed weight each way | With one shared construction |
+|---|---|---|---:|---:|
+| English A | `02.00.00.00.03` | `00.00.00.00.23` | 2 | 2 |
+| French A | `02.01.00.00.03` | `00.00.00.00.23` | 2 | 2 |
+| English `-` | `02.00.00.00.2G` | `00.00.00.00.1j` | 0 | 2 |
+| Hebrew `״` U+05F4 | `02.10.10.00.0l` | `00.00.00.01.MW` | 0 | 4 |
+
+**Why the original check passed.** The [seed](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/tools/linguistics/function_seed.py#L116-L152) gives a multi-role presentation memberships in its functions. Only a selected use has an ordered path through one of them. The [reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/tools/linguistics/function_readback.cpp#L37-L77) fetches records through both kinds of link but constructs occurrences only from ordered inputs. The unqualified glyph therefore reaches its function fields while the projection misses the endpoint and applicable byte memberships. The two A presentations reach their common endpoint through separate single roles.
+
+**What to preserve.** Verify the common ordered input across the alternatives from the records. Account for that structure once per occurrence without choosing a function. Preserve any repeated positions and the entire chain to the next defined object. Keep every applicable role available at the presentation. In a higher construction each use carries its full mass through its own function once. The in-memory control tested this distinction only. It gives no authority to add a permanent shortcut around the function layer.
+
+[Return the live result or the first blocking operation](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent). Check the [existing physical inputs](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/engine/tests/snode_comparison/retained.inc#L86-L111) before running. Report any missing derivation or unit explicitly. Keep the geometry schema unchanged.
 
 ### One presentation and several functions
 
@@ -170,6 +193,8 @@ A prediction algorithm, performance tuning and [geometry storage](../engine/docs
 are separate work.
 
 ### First modification and return for review
+
+The [original assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) below is the baseline for [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650). For the follow-up use the [endpoint check](#endpoint-participation-in-the-isolated-seed).
 
 This is bulk data seeding. Python or another suitable script may inspect, transform, populate and validate the isolated data, including both sides of every changed relationship. Operational cache lookup, assembly and field resolution remain native C++. Keep the script out of the runtime path. The existing [bulk seed tools](../tools/linguistics/README.md) are a starting point.
 
