@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [Data follow-up](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** [#651](https://github.com/Human-Cognome-Project/human-cognome-project/pull/651) ran complete cross-scale trees through the ordinary CPU operator. The [current assignment](snode-realignment-plan.md#folded-and-same-level-constituents) covers the same-level and folded structure the existing data requires. Preserve [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650) separately. The October seed remains intact. Resume the endpoint correction below once the operator handles those declarations. Geometry storage follows separately.
+**30 December 2026 · [Current data task](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** [#652](https://github.com/Human-Cognome-Project/human-cognome-project/pull/652) ran the existing multilingual catalogue on the [ordinary CPU SNode route](snode-realignment-plan.md#folded-and-same-level-constituents). Now exercise the [isolated #650 seed](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650) there with the endpoint correction and the two primary object scopes. See the [coding assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent). Leave the retained seed and geometry schema unchanged.
 
 ### Endpoint participation in the isolated seed
 
@@ -42,7 +42,21 @@ I reproduced the three new seed tests, both [change digests](https://github.com/
 
 **What to preserve.** Verify the common ordered input across the alternatives from the records. Account for that structure once per occurrence without choosing a function. Preserve any repeated positions and the entire chain to the next defined object. Keep every applicable role available at the presentation. In a higher construction each use carries its full mass through its own function once. The in-memory control tested this distinction only. It gives no authority to add a permanent shortcut around the function layer.
 
-**When data work resumes**, repeat the [original correction and live checks](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ce62412335aabed11791918fbed8c4ea96e1c714/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) through the [integrated operator](snode-realignment-plan.md#ordinary-operator-integration). Reuse the [existing physical inputs](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/engine/tests/snode_comparison/retained.inc#L86-L111) where available. Report missing derivations or units explicitly and keep the geometry schema unchanged.
+### Two object scopes on the ordinary operator
+
+**The predicate and the data answer different questions.** The [#650 host read-back](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/tools/linguistics/function_readback.cpp#L55-L76) has one scale node and no spans. In my reconstruction of 2,717 roots, 6,493 tools and 22,893 paths, [#652’s predicate](https://github.com/Human-Cognome-Project/human-cognome-project/blob/913f4d372d309566062f1b06efaca4bcecaf55a2/engine/src/assembly/composed_snode.cpp#L160-L177) declined it as supplied and accepted it with temporary centred spheres. Those spheres isolate the admission check. They supply no physical default for a study. Use [available physical inputs](https://github.com/Human-Cognome-Project/human-cognome-project/blob/6f352662b680431f5b5af65bbbb013e07040e19f/engine/tests/snode_comparison/retained.inc#L86-L111) and declared units. Identify a missing derivation explicitly.
+
+**Two-scope host check.** In the 12-root control, take entry 0, English A. Its ordered path is presentation `02.00.00.00.03` at `.`, function `02.ZZ.ZZ.00.CU` at `0`, Core `00.00.00.00.23` at `0/0`. Use temporary centred spheres of radius 1/8 and primary units 64 for the symbol and 1 for the endpoint. Keep all other roots folded. Warm validation passed in each case. These results come from C++ logical selection and the host field comparison before a native tick.
+
+| Function path placed with | Selection | Observed result |
+|---|---|---|
+| Symbol | `expand 0 . 0/0` | [Selection](https://github.com/Human-Cognome-Project/human-cognome-project/blob/913f4d372d309566062f1b06efaca4bcecaf55a2/engine/src/assembly/letter_projection.cpp#L417-L440) refuses the hidden cross-level parent with `composed exposure omits a parent from another level`. |
+| Symbol | `expand 0 . 0 0/0` | Three active bodies. The symbol, function and endpoint represent 0, 2 and 2 at their respective levels. |
+| Endpoint | `expand 0 . 0/0` | Two active bodies with mass 2 at each level. The member fields for the function and direct language now receive their source weight of 2 from the exposed endpoint. |
+
+The last case changes which body supplies the contribution. These placements are diagnostic controls. The study calls for a language-independent endpoint and a linguistic symbol that incorporates the function and direct language. Show how the cache manager assembles those scopes from the same granular records. Trace the identities, units and effective contributors while opening and refolding. Explain the carrier of each field. Preserve the [cross-level guard](https://github.com/Human-Cognome-Project/human-cognome-project/blob/913f4d372d309566062f1b06efaca4bcecaf55a2/engine/src/assembly/letter_projection.cpp#L417-L440) for incomplete selections. If the contract cannot express this grouping, return the smallest example that requires a decision.
+
+Repeat the [original correction](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ce62412335aabed11791918fbed8c4ea96e1c714/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) through the [ordinary operator](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent). The two bare signs still need their shared ordered inputs even when the route predicate accepts the assembly.
 
 ### One presentation and several functions
 

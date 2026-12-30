@@ -2,7 +2,7 @@
 
 The code baseline is main `01dc9783`, integrated through #422. Start with the row that owns the value you want to change. For exact symbols, build dependencies and source-pinned equivalence evidence, use the [engine responsibility map](../../engine/docs/RESPONSIBILITY-MAP.md).
 
-**30 December 2026.** The table below follows the prepared route on main. On the [#651 branch](https://github.com/Human-Cognome-Project/human-cognome-project/blob/1ecab7071c964c9304c736ece720dc145125cf07/tools/viewport/native/letter_capture.cpp#L183-L204) eligible Warm v3 studies enter the ordinary CPU SNode owner before prepared submission. See the [review and coverage limits](../snode-realignment-plan.md#ordinary-operator-integration) for that route.
+**30 December 2026.** The table below follows the prepared route on main. The [#652 branch](https://github.com/Human-Cognome-Project/human-cognome-project/blob/913f4d372d309566062f1b06efaca4bcecaf55a2/tools/viewport/native/letter_capture.cpp#L183-L204) selects the ordinary CPU SNode owner before prepared submission for eligible Warm v3 studies, including the [folded catalogue](../snode-realignment-plan.md#folded-and-same-level-constituents). See the [next data trial](../language-component-unicode-plan.md#two-object-scopes-on-the-ordinary-operator) for the distinction between study objects and Cold rows.
 
 | When | Who owns the data or decision | Where to inspect it |
 |---|---|---|
