@@ -1,0 +1,26 @@
+study 02.00.00.00.03 [0] 00.00.00.00.23 mass=2
+study 02.01.00.00.03 [0] 00.00.00.00.23 mass=2
+study 02.00.00.00.2G [0] 00.00.00.00.1j mass=2
+study 02.10.10.00.0l [0] 00.00.00.01.MW mass=4
+before acquired roots=12 paths=12 tools=43 children=24 memberships=56 fields=34 sources=92 reads=92
+after acquired roots=12 paths=16 tools=43 children=26 memberships=56 fields=34 sources=99 reads=99
+Prepared control intercepted 97
+ordinary
+02.00.00.00.03 endpoint 00.00.00.00.23 carrier 0/0 count 2 read 2/2 symbol context 02.ZZ.ZZ.00.CU 02.ZZ.ZZ.00.0H 02.00.00.00.00
+02.01.00.00.03 endpoint 00.00.00.00.23 carrier 1/0 count 2 read 2/2 symbol context 02.ZZ.ZZ.00.J9 02.ZZ.ZZ.00.0H 02.01.00.00.00
+02.00.00.00.2G endpoint 00.00.00.00.1j carrier 2/0 count 2 read 2/2 symbol context 02.ZZ.ZZ.00.CG 02.ZZ.ZZ.00.CH 02.ZZ.ZZ.00.CI 02.ZZ.ZZ.00.01 02.00.00.00.00
+02.10.10.00.0l endpoint 00.00.00.01.MW carrier 3/0 count 4 read 4/4 symbol context 02.ZZ.ZZ.00.MQ 02.ZZ.ZZ.00.MR 02.ZZ.ZZ.00.01 02.10.10.00.00
+composed_snode open, V5 restart and advance, minimum gap 0
+guarded
+02.00.00.00.03 endpoint 00.00.00.00.23 carrier 0/0 count 2 read 2/2 symbol context 02.ZZ.ZZ.00.CU 02.ZZ.ZZ.00.0H 02.00.00.00.00
+02.01.00.00.03 endpoint 00.00.00.00.23 carrier 1/0 count 2 read 2/2 symbol context 02.ZZ.ZZ.00.J9 02.ZZ.ZZ.00.0H 02.01.00.00.00
+02.00.00.00.2G endpoint 00.00.00.00.1j carrier 2/0 count 2 read 2/2 symbol context 02.ZZ.ZZ.00.CG 02.ZZ.ZZ.00.CH 02.ZZ.ZZ.00.CI 02.ZZ.ZZ.00.01 02.00.00.00.00
+02.10.10.00.0l endpoint 00.00.00.01.MW carrier 3/0 count 4 read 4/4 symbol context 02.ZZ.ZZ.00.MQ 02.ZZ.ZZ.00.MR 02.ZZ.ZZ.00.01 02.10.10.00.00
+composed_snode open, V5 restart and advance, minimum gap 0
+Warm unchanged, lease inserts=6 releases=6 remaining=0
+8a5d6ff3845e02f6b3cd3dbc62952dacc63f7e2dfec2795e1f10d33d39c46f24  before.rows
+57fc32c3f57e1a33624fd1463e8323dba8f1e0b80878a13ae01a855481e517d3  after.rows
+844cd8bbd3963758718f7a73f9c1745a24400708504c22f57128e205ea06f5bb  open-0.rows
+50ac8f0c255bbf7ff5038d0d9af43766518238e1421a61da557e48dff59656dc  open-1.rows
+9130255de402d200073c312037e66da64851b5122793e2565090f9cf4d3846e7  open-2.rows
+1872a206658e4f5d253132a91a8b841cf27cafba5b204c5435bb469024221eed  open-3.rows

@@ -1,5 +1,11 @@
 # Bulk linguistic bootstrap
 
+[Isolated function-layer comparison](FUNCTION-SEED.md) tests a proposed
+revision of the paired October seed. Its provisional addresses stay
+outside the retained ledger and the initial population writer. The
+[ordinary CPU trial](ENDPOINTS.md) compares both symbol definitions
+using the same isolated inputs.
+
 **BUILT:** pinned Unicode/CLDR acquisition, ICU UnicodeSet parsing and locale
 casing, source inheritance/aliases, distinct linguistic endpoint candidates,
 ordered core parents and reciprocal child additions, symbolic groups,
