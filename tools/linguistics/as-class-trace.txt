@@ -1,0 +1,71 @@
+Scalar classes, follow-up to #657 at 3ffc46546f595eed796d94cc900604440746c6db
+Read-only check from handoff 1abebe2fed6d4223f0219cb38179073e15bb7f94, archived extension then fresh extension
+single-scalar pairs required 1011 missing 20
+missing by class Counter({'02.ZZ.ZZ.01.0K': 20})
+Number 15 60
+expected 235 540
+decimal 233 532
+missing sources 220 unexpected sources 0
+single-scalar pairs required 1011 missing 0
+missing by class Counter()
+Number 235 540
+expected 235 540
+decimal 233 532
+missing sources 0 unexpected sources 0
+
+Fresh extended pair
+Preview matched six files, roles 1477
+Fresh paths and AS starts, direct and skipped stops each 3393 alternative inputs 377
+October rebuild pass 1 changed 28717 fresh connections verified
+Fresh paths and AS starts, direct and skipped stops each 3393 alternative inputs 377
+October rebuild pass 2 changed 0 fresh connections verified
+Unrelated Core rows matched
+added {'token': 1897, 'token_parent': 4433, 'token_child': 3744, 'members': 5860, 'member_of': 5860, 'cross': 1064, 'trial_as_input': 377} ec523298cc8a47f3eed457c7216aa1aecd8862dbb716a8595c596ac7d8bd4952
+removed {'token': 0, 'token_parent': 2741, 'token_child': 0, 'members': 0, 'member_of': 0, 'cross': 2741, 'trial_as_input': 0} db8de4f1e222fc5dfe9183c36f0e8c11492e2f1b8cd256c34d2a5b22b2476bea
+stage-add {'token': 732, 'token_parent': 723, 'token_child': 821, 'members': 1777, 'member_of': 1777, 'cross': 100, 'trial_as_input': 372} c4b4e7ae9359248f584fe999570a87ced61a6d51ebe2895d0919bf0b703d2090
+stage-remove {'token': 0, 'token_parent': 174, 'token_child': 0, 'members': 0, 'member_of': 0, 'cross': 0, 'trial_as_input': 0} d0e38a68c713eb524f26c754fd073bbf299e259b1eba81fb3e35995574e2df80
+result {'token': 4669, 'token_parent': 4433, 'token_child': 3744, 'members': 11320, 'member_of': 11320, 'cross': 1064, 'trial_as_input': 377}
+presentations 3165 roles 1037
+
+covered-catalogue
+after acquired roots=3165 paths=6364 tools=5347 geometry=4118 children=6649 memberships=11442 fields=4285 sources=22334 reads=22334
+Prepared control intercepted 97
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 3165 4285 22334 22334
+restored native_cpu saved tick 6 poses 3170 fields 4299 advanced to 1 changed positions 3092
+composed_snode open, restore and advance, frames 32 minimum gap 1.1482370609883219e-11
+after bodies/fields/sources/reads 3165 4285 22334 22334
+restored native_cpu saved tick 6 poses 3170 fields 4299 advanced to 1 changed positions 3092
+composed_snode open, restore and advance, frames 32 minimum gap 1.1482370609883219e-11
+as-choices
+after acquired roots=377 paths=754 tools=567 geometry=402 children=546 memberships=1119 fields=501 sources=2444 reads=2444
+Prepared control intercepted 97
+Warm unchanged, lease inserts=4 releases=4 remaining=0
+after bodies/fields/sources/reads 377 501 2444 2444
+restored native_cpu saved tick 10 poses 386 fields 519 advanced to 1 changed positions 386
+composed_snode open, restore and advance, frames 52 minimum gap 1.610755973047162e-10
+after bodies/fields/sources/reads 377 501 2444 2444
+restored native_cpu saved tick 10 poses 386 fields 519 advanced to 1 changed positions 386
+composed_snode open, restore and advance, frames 52 minimum gap 1.610755973047162e-10
+
+Normalized #655 folded rows matched 44565
+as-letter states 5 checked sources per state 12 folded SHA256 4670f39b0663521340bde7f755b15911a79300c11db5c4ac7ea907fb422e6dc6
+as-alternatives states 5 checked sources per state 31 folded SHA256 9c225860131c8a98e0229c878a7fbc8e73b4601f6e8e6cc16085205c8fa58580
+as-catalogue states 11 checked sources per state 8925 folded SHA256 436b1004e27b5ec94397439a4dcf0671a7df0d9ae29596915bbd81b298dda20d
+covered-catalogue states 11 checked sources per state 12839 folded SHA256 396932412b1dcdd0deaf721868c5e48e59aa6a273f3b2bf0206c89fa3d17770d
+as-choices states 19 checked sources per state 1313 folded SHA256 63f5b290957e737a67992cb771f5d77364f59d06e105e6b30abc39ce6be92bc9
+Number links added per direction 20
+State, Number before and after, decimal both (sources, weight, reads, contextual)
+0 (15, 60, 15, 0) (235, 540, 235, 0) (233, 532, 233, 0)
+1 (15, 60, 15, 0) (235, 540, 235, 0) (233, 532, 233, 0)
+2 (15, 60, 15, 0) (235, 540, 235, 0) (233, 532, 233, 0)
+3 (15, 60, 15, 0) (235, 540, 236, 1) (233, 532, 234, 1)
+4 (15, 60, 15, 0) (235, 540, 237, 2) (233, 532, 235, 2)
+5 (15, 60, 15, 0) (235, 540, 238, 3) (233, 532, 236, 3)
+6 (15, 60, 15, 0) (235, 540, 238, 3) (233, 532, 236, 3)
+7 (15, 60, 15, 0) (235, 540, 238, 3) (233, 532, 236, 3)
+8 (15, 60, 15, 0) (235, 540, 237, 2) (233, 532, 235, 2)
+9 (15, 60, 15, 0) (235, 540, 236, 1) (233, 532, 234, 1)
+10 (15, 60, 15, 0) (235, 540, 235, 0) (233, 532, 233, 0)
+covered-catalogue 11 states compared
+as-choices 19 states compared
