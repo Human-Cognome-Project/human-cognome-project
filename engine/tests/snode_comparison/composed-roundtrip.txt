@@ -1,0 +1,56 @@
+Local operator binaries, CUDA-enabled then CPU-only (SHA-256)
+862d2e5227887d0e25c8b731fd57996d7d608cbc6c9776baf51d625dd712edb6
+a99f2c89fde2e2329d12642f2a392163ae8606c676b615fcd5d62dfaf0be4bae
+Original CPU save on CUDA. Command, status, backend, device, tick, saved tick
+["catalogue_available",null,null,null,null,null]
+["create","ok","native_cuda","NVIDIA GeForce RTX 3060",0,4]
+["observe","ok","native_cuda",null,0,null]
+["tick","ok","native_cuda",null,1,null]
+["save","ok","native_cuda",null,1,1]
+["recipe_release",null,null,null,null,null]
+CUDA save on CPU. Command, status, backend, tick, saved tick
+["catalogue_available",null,null,null,null]
+["create","ok","native_cpu",0,1]
+["observe","ok","native_cpu",0,null]
+["tick","ok","native_cpu",1,null]
+["refold","ok","native_cpu",1,null]
+["refold","ok","native_cpu",1,null]
+["refold","ok","native_cpu",1,null]
+["tick","ok","native_cpu",2,null]
+["recipe_release",null,null,null,null]
+Full ordinary and guarded checks
+Prepared control intercepted 97
+CUDA requested but this build and driver expose no usable device
+ordinary
+guarded
+Warm unchanged, six successful leases acquired and released, none remaining
+after bodies/fields/sources/reads 2907 5898 20320 20320
+state-1 bodies/fields/sources/reads 2908 5903 26173 26180
+state-2 bodies/fields/sources/reads 2909 5904 26174 26188
+state-3 bodies/fields/sources/reads 2910 5908 27625 27646
+state-4 bodies/fields/sources/reads 2909 5907 27624 27638
+state-5 bodies/fields/sources/reads 2908 5903 26173 26180
+state-6 bodies/fields/sources/reads 2907 5898 20320 20320
+native_cuda NVIDIA GeForce RTX 3060 0 [ 8, 6 ] 12884377600
+restored native_cuda saved tick 4 poses 2910 fields 5908 advanced to 1 changed positions 2860
+restored native_cpu saved tick 1 poses 2910 fields 5908 advanced to 1 changed positions 2791
+composed_snode open, restore and advance, frames 27 minimum gap 0
+after bodies/fields/sources/reads 2907 5898 20320 20320
+state-1 bodies/fields/sources/reads 2908 5903 26173 26180
+state-2 bodies/fields/sources/reads 2909 5904 26174 26188
+state-3 bodies/fields/sources/reads 2910 5908 27625 27646
+state-4 bodies/fields/sources/reads 2909 5907 27624 27638
+state-5 bodies/fields/sources/reads 2908 5903 26173 26180
+state-6 bodies/fields/sources/reads 2907 5898 20320 20320
+native_cuda NVIDIA GeForce RTX 3060 0 [ 8, 6 ] 12884377600
+restored native_cuda saved tick 4 poses 2910 fields 5908 advanced to 1 changed positions 2860
+restored native_cpu saved tick 1 poses 2910 fields 5908 advanced to 1 changed positions 2791
+composed_snode open, restore and advance, frames 27 minimum gap 0
+Warm reference hashes
+350a3319d4ad7a169db37d1d4d01a151c09991cfa839ea9c926f085fdad29a0a  start.reference
+350a3319d4ad7a169db37d1d4d01a151c09991cfa839ea9c926f085fdad29a0a  checked.reference
+350a3319d4ad7a169db37d1d4d01a151c09991cfa839ea9c926f085fdad29a0a  finish.reference
+Lease inserts, updates, deletes at start, after refusal and at finish
+7 0 7
+8 0 8
+14 0 14

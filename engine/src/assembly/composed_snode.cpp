@@ -202,7 +202,8 @@ struct ComposedSNode::Impl {
   }
   Impl(const engine::InstanceSettings &settings,const warm::Uuid &caller,const ActiveAssembly &source)
       :owner(caller),study(source.study()),pin(source.shared_recipe()),runtime(settings) {
-    require(!runtime.on_cuda() && source.owner()==owner && !pin.owner.nil() && supports(pin),"unsupported SNode publication");
+    require(runtime.on_cuda()==settings.cuda,"requested and actual SNode backends differ");
+    require(source.owner()==owner && !pin.owner.nil() && supports(pin),"unsupported SNode publication");
     tree.program=&runtime.program();
     auto root=std::make_unique<SNode>(0,SNodeType::root);
     auto data=a.construct(*root,pin);
@@ -262,6 +263,7 @@ ComposedSNode::ComposedSNode(const engine::InstanceSettings &settings,const warm
   select(source,restore);
 }
 ComposedSNode::~ComposedSNode()=default;
+bool ComposedSNode::on_cuda() const { return impl_->runtime.on_cuda(); }
 
 void ComposedSNode::select(const ActiveAssembly &source,const ComposedPose *restore) {
   auto &s=*impl_;

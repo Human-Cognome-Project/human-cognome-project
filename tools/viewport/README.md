@@ -138,7 +138,12 @@ device execution with bulk transfers. Use a matched [CUDA build](../../engine/RE
 with Warm integration and the viewport enabled, and source that build's
 `engine-env.sh`. The opening event reports the actual backend and CUDA device,
 and each completed observation reports its backend. A CUDA request that
-initializes without a usable CUDA device fails before prepared submission.
+initializes without a usable CUDA device fails. Eligible composed studies
+keep the same SNode owner and kernels on CPU and CUDA. The
+[shared digit replay](../../engine/tests/snode_comparison/COMPOSED-CUDA.md)
+uses `--direct` on CPU and `--cuda` with bulk transfers on the RTX 3060.
+Restoring on another device requires the matching Warm revision and V5
+template.
 
 - **Browser.** Needs the File System Access API, so a Chromium-based desktop
   browser. The page asks for **read-only** access to the one folder you choose,

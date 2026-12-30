@@ -47,6 +47,7 @@ class ComposedSNode {
   ComposedSNode(const engine::InstanceSettings &, const warm::Uuid &owner,
                 const ActiveAssembly &, const ComposedPose *restore);
   ~ComposedSNode();
+  bool on_cuda() const;
   void select(const ActiveAssembly &, const ComposedPose *restore = nullptr);
   void tick();
   ComposedFrame observe() const;

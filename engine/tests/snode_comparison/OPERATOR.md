@@ -2,7 +2,9 @@
 
 This records the initial cross-scale scope at #651. See the
 [folded and same-level extension](FOLDED.md) for the current domain,
-catalogue comparison and additional replay.
+catalogue comparison and additional replay. The later
+[CPU and CUDA round trip](COMPOSED-CUDA.md) covers device selection
+and expanded V5 restore for the shared digit catalogue.
 
 [Assignment on #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation)
 · [Replay](check-operator.sh) · [Frame assertions](../../../tools/viewport/tests/check-snode-operator.mjs)

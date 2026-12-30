@@ -1,5 +1,6 @@
 #include "assembly/composed_snode.h"
 #include "capture_options.h"
+#include "engine/device.h"
 #include "live_restart.h"
 #include <sstream>
 
@@ -54,7 +55,7 @@ CompletedState capture_frame(const Active &active,const assembly::ComposedSNode 
                              const Frame &frame,const assembly::ExecutionHandle &handle,Json &event) {
   CompletedState state{};
   state.tick=frame.tick;
-  state.backend="native_cpu";
+  state.backend=owner.on_cuda()?"native_cuda":"native_cpu";
   auto &r=state.report;
   r.handle=handle;
   r.recipe_version=3;
@@ -141,6 +142,8 @@ int run_composed_snode(const LiveStudyInput &input,const Active &source,
                                 {"requested_roots",uses.size()}});
     return 1;
   }
+  if (input.settings.cuda && !engine::cuda_available())
+    throw UsageError("CUDA requested but this build and driver expose no usable device");
   assembly::ComposedSNode owner(input.settings,source.owner(),*active,saved?&poses:nullptr);
   assembly::ExecutionHandle handle{warm::new_uuid(),source.study(),source.generation()};
   auto dt=input.dt.value_or(field::Parameters64{}.dt);
@@ -175,7 +178,15 @@ int run_composed_snode(const LiveStudyInput &input,const Active &source,
     if (input.watch_snapshot) write_atomic(*input.watch_snapshot,event.at("observation"),{},JsonLayout::Compact);
     write_live_event(input,event);
   };
-  Json created{{"command","create"},{"status","ok"}};
+  Json created{{"command","create"},{"status","ok"},
+      {"host_path",input.path==field::HostPath::BulkCopy?"bulk":"direct"}};
+  if (owner.on_cuda()) {
+    const auto device=engine::bound_cuda_device();
+    if (!device.bound) throw UsageError("composed CUDA device unavailable");
+    created["device"]={{"name",device.name},{"visible_index",device.visible_index},
+        {"compute_capability",{device.compute_capability_major,device.compute_capability_minor}},
+        {"total_bytes",device.total_bytes}};
+  }
   if (saved) created["saved_tick"]=saved->tick;
   emit(std::move(created));
   auto due=LiveClock::now()+period;
