@@ -27,7 +27,7 @@ function, language, numbering system and language family at the same time.
 An axis can matter to just a few occurrences. Adding a relationship can
 introduce another dimension without changing the solver.
 
-The [planned digit study](../language-component-unicode-plan.md#shared-decimal-digit-functions)
+The [isolated CPU digit study](../language-component-unicode-plan.md#decimal-study-review)
 illustrates how these comparisons overlap.
 
 | Occurrence | Written form | Numbering system | Function |

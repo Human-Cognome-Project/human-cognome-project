@@ -12,11 +12,12 @@ form has several uses and different forms share a function. Let the data
 supply those relationships. Show what changes as fields overlap and which
 relationships persist when an object opens or folds.
 
-For the [digit comparison](../language-component-unicode-plan.md#shared-decimal-digit-functions),
-keep the same occurrences and add the numbering systems, then the common
-decimal function. Trace what each occurrence contributes and receives alongside
-the resulting positions. A viewer should be able to connect an observed change
-to the underlying data. The interface and visual treatment remain open.
+The [digit comparison](../language-component-unicode-plan.md#decimal-study-review)
+kept the same occurrences and added the numbering systems, then the common
+decimal function. It established what each occurrence contributes and receives.
+For the demonstration, show those relationships alongside the resulting
+positions. How much each addition changes relative placement remains open,
+as do the interface and visual treatment.
 
 Judge coherence by the relationships, shares and full spans the data constrains.
 Equivalent arrangements can differ in position, timing and motion. A prescribed
@@ -78,8 +79,8 @@ records scale bindings, occurrence paths, exposure, positions and a template
 reference. The loader requires the [shared template](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/live_restart_packed.inc#L360-L385),
 the [configured Warm revision](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/letter_capture.cpp#L369-L378)
 and a [matching FP32 composed frame](https://github.com/Human-Cognome-Project/human-cognome-project/blob/8e20932e119e7face30f828bff4d76b7de548d4d/tools/viewport/native/composed_study.cpp#L17-L48).
-A lone checkpoint file lacks those dependencies. The demonstrated restore
-used CPU.
+A lone checkpoint file lacks those dependencies. [#655](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385c5adce5ccd0f75588129dd71fe4eafbdb2d96/tools/linguistics/DECIMAL-FUNCTIONS.md#native-results)
+demonstrated fresh CPU restore with all three digit examples open.
 
 ### GPU binaries and local tests
 
@@ -123,10 +124,12 @@ may expose a GPU to a container and pass its device test while the selected
 study runs on CPU. Show both results. Keep missing hardware, failed tests
 and a missing HCP execution path distinct.
 
-**Planned portability check.** On capable hardware, save an expanded study on
-CPU, resume it on GPU, advance and save, then reopen on CPU. Confirm the actual
-backend at each step. Compare the saved positions and exposure by occurrence
-identity, then check the field relationships and full spans as motion resumes.
+**[Next portability check](../core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent).**
+Use the [expanded digit study](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385c5adce5ccd0f75588129dd71fe4eafbdb2d96/tools/linguistics/DECIMAL-FUNCTIONS.md#native-results) on CPU, then CUDA on
+the RTX 3060, then CPU again. Keep the same saved data and Warm references
+across each handoff. Confirm the actual backend at each step. Compare the
+saved positions and exposure by occurrence identity, then check the field
+relationships and full spans as motion resumes.
 [Earlier CPU and RTX comparisons](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7604398598)
 show why device-local record numbers are unsuitable identifiers. This check
 remains open for the composed operator.
