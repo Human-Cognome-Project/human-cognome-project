@@ -1,103 +1,4 @@
-// Native read-back of the isolated seed. Expected paths and weights are
-// test oracles only. Assembly follows Cold parents and memberships by ID.
-#include "warm/shared_manager.h"
-#include "bindings.h"
-#include "json.hpp"
-
-#include <fstream>
-#include <iostream>
-
-using namespace warm;
-using namespace comparison;
-using Json = nlohmann::json;
-using Address = std::string;
-using Addresses = std::vector<Address>;
-
-ObjectKey object(const Address &a) {
-  return {{}, codec::decode_token_id(a).value()};
-}
-Address address(const ToolRef &ref) { return address_text(ref.object.address); }
-
-struct Assembly {
-  ColdReader core, ling;
-  Uuid owner = new_uuid(), actor = new_uuid(), epoch = new_uuid();
-  Toolbox store;
-  SharedManager manager;
-  std::map<Address, Tool> tools;
-  std::set<Address> visiting;
-
-  Assembly(const Address &c, const Address &l, const Address &w)
-      : core(c), ling(l), store(w, {actor, owner, WriterRole::Manager}),
-        manager(store, {object("00"), object("02")}, [&](const ObjectKey &o) {
-          return (contains(object("00"), o) ? core : ling).read(o.address);
-        }) {
-    require(core.read_only() && ling.read_only(), "writable source");
-  }
-
-  const Tool &follow(const Address &id) {
-    if (tools.count(id)) return tools.at(id);
-    require(visiting.insert(id).second, "cyclic Cold dependency");
-    auto key=object(id);
-    auto record=manager.read(key);
-    require(record.has_value(), "missing public input " + id);
-    Tool t{{key, new_uuid()}, epoch, "cold-function-trial", std::nullopt,
-           record->mass, {}, {}, actor};
-    if (record->notation) t.notation.emplace(record->notation->c_str());
-    for (const auto &p:record->parents) {
-      auto &part=follow(address_text(p.address));
-      t.parents.push_back({part.ref, p.ordinal, p.stored_mass, part.mass.value()});
-    }
-    for (const auto &g:record->member_of)
-      t.member_of.push_back(follow(address_text(g)).ref);
-    visiting.erase(id);
-    return tools.emplace(id, std::move(t)).first->second;
-  }
-
-  Input assemble(const Addresses &roots) {
-    Input input;
-    auto &b=input.bundle;
-    b.ref={new_uuid(), new_uuid()};
-    b.owner=owner;
-    b.creator=actor;
-    b.recipe_version=3;
-    b.nodes.push_back({-1, ScaleRole::Root, 1});
-    // Retain every ordinal, even when two paths share a tool.
-    auto visit=[&](auto &&self, Id id, const Tool &tool)->void {
-      b.structural_occurrences.push_back({id, tool.ref.object, 0});
-      for (auto &edge:tool.parents)
-        self(self, child(id, edge), tools.at(address(edge.target)));
-    };
-    for (const auto &root:roots) {
-      Count entry=b.selections.size();
-      visit(visit, {entry,{}}, follow(root));
-      b.selections.push_back({entry, Exposure::Aggregate, {}});
-    }
-    for (auto &item:tools) b.tools.push_back(item.second);
-    validate(b);
-    return input;
-  }
-};
-
-Addresses parents(const Tool &tool) {
-  Addresses ids;
-  for (auto &edge:tool.parents) ids.push_back(address(edge.target));
-  return ids;
-}
-
-using Weights = std::map<std::string, std::map<Id,Count>>;
-
-Weights inspect(const Shape &s) {
-  Weights sources, receivers;
-  for (auto &field:s.fields)
-    for (auto &[id, ordinal, weight]:field.sources)
-      sources[field.key][id]+=weight;
-  for (auto &[id, rows]:s.reads)
-    for (auto &r:rows)
-      if (!r.self && !r.contextual)
-        receivers[s.fields.at(r.field).key][id]+=r.weight;
-  require(sources==receivers, "source/receiver disagreement");
-  return sources;
-}
+#include "function_assembly.h"
 
 // Check identity as well as total weight against the independently
 // enumerated reciprocal inventory, before and after the #545 additions.
@@ -130,9 +31,21 @@ void hierarchy(Assembly &reader, const Json &study, const std::string &label) {
 }
 
 void verify_paths(const Assembly &reader, const Json &study) {
+  const auto functions=function_directory(study);
   for (auto &example:study.at("examples")) {
     auto roles=example.at("roles").get<Addresses>();
     auto uses=example.at("uses").get<Addresses>();
+    // A differing pin on a second alternative must prevent projection.
+    std::map<Address,Tool> changed;
+    for (const auto &id:roles) changed.emplace(id,reader.tools.at(id));
+    changed.at(roles.at(1)).parents.at(0).target.revision=new_uuid();
+    bool refused=false;
+    try {
+      common_input(reader.tools.at(example.at("glyph")),changed,functions);
+    } catch (const warm::Error &e) {
+      refused=std::string(e.what()).find("ambiguous ordered inputs")==0;
+    }
+    require(refused,"conflicting role accepted");
     for (size_t i=0;i<roles.size();++i) {
       auto &t=reader.tools.at(uses.at(i));
       require(parents(t)==Addresses{roles[i]} && t.member_of.size()==1 &&
@@ -150,8 +63,10 @@ void verify_paths(const Assembly &reader, const Json &study) {
     require(groups.count(root.at("language")) && glyph.mass.value()==root.at("mass"),
             "glyph language or mass");
     require(parents(glyph)==(roles.size()==1 ? roles : Addresses{}), "additive alternatives");
+    auto shared=common_input(glyph,reader.tools,functions);
     for (auto &role:roles) {
       auto &tool=reader.tools.at(role);
+      require(same_input(shared,tool.parents),"different ordered input");
       require(groups.count(role) && tool.mass==glyph.mass &&
               parents(tool)==root.at("inputs").get<Addresses>(), "function inputs");
     }
@@ -278,6 +193,7 @@ int main(int argc, char **argv) try {
   roots.push_back(study.at("four_byte"));
   auto input=candidate.assemble(roots);
   verify_paths(candidate,study);
+  std::cout<<"verified common inputs="<<study.at("roots").size()<<"\n";
   controls(candidate,study,input);
   std::cout<<"candidate pins="<<input.bundle.tools.size()<<" occurrences="
            <<input.bundle.structural_occurrences.size()<<"\n";

@@ -1,5 +1,9 @@
 # Cold function layer on a private copy
 
+This records the original #650 control. See the [two-object study](ENDPOINTS.md)
+for the follow-up on #652, including the missing endpoint contributions,
+two Warm revisions, live CPU replay and fresh V5 recovery.
+
 [Phase 4 assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125)
 · [Data review #138](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138)
 · [Rows and projection](function-trace.txt)

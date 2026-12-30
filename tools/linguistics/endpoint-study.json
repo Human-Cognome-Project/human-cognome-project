@@ -1,0 +1,8 @@
+{
+  "presentations": ["02.00.00.00.03", "02.01.00.00.03", "02.00.00.00.2G", "02.10.10.00.0l"],
+  "uses": ["02.ZZ.ZZ.00.CJ", "02.ZZ.ZZ.00.CK", "02.ZZ.ZZ.00.CL", "02.ZZ.ZZ.00.MS", "02.ZZ.ZZ.00.MT"],
+  "endpoints": ["00.00.00.00.23", "00.00.00.00.1j", "00.00.00.01.MW"],
+  "endpoint_units": 1,
+  "symbol_units": 64,
+  "nibble_diameter": 1
+}
