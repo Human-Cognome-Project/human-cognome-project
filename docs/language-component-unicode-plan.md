@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [#657 reviewed](glyph-function-seed-review.md#shared-as-review).** The isolated trial now shares AS identities and fills 258 missing presentations. The [current task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) corrects [Number membership for reused roles](glyph-function-seed-review.md#number-field-correction). Retained data is unchanged. Earlier counts and addresses below describe their respective trials.
+**30 December 2026 · [#658 reviewed](glyph-function-seed-review.md#review-of-658).** All 1,011 single-scalar AS definitions in the extended trial have the expected class and reciprocal link. The [current task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) measures [relative placement](#from-field-membership-to-relative-placement). The retained seed is unchanged. Earlier counts and addresses below describe their respective trials.
 
 ### Endpoint participation in the isolated seed
 
@@ -143,6 +143,22 @@ The [#656 round trip](snode-realignment-plan.md#shared-study-and-portability-che
 
 ### From field membership to relative placement
 
+**Current comparison on [#658](glyph-function-seed-review.md#review-of-658).** The two [extended studies](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/tools/linguistics/SHARED-AS.md#scalar-class-correction-after-657) use the same 3,165 presentations. Only the Number field membership changed. I paired every folded receiver by path and checked its weight and source membership. The field grew from 15 to 235 sources with total weight increasing from 60 to 540. The decimal-digit field remained at 233 sources of weight 532. The same constituent can participate in both fields without gaining structural mass.
+
+| Number participation | Presentations | Example | Total folded read weight, #657 → #658 |
+| --- | ---: | --- | ---: |
+| Gained Number | 200 | English and French `7` | 14 → 16 |
+| Gained Number | 20 | Persian `۷` | 28 → 32 |
+| Already participating, decimal | 13 | Arabic `٧` | 32 → 32 |
+| Already participating, other | 2 | French `²` and `³` | 24 → 24 |
+| No Number read | 2,930 | French `A` | 14 → 14 for this example |
+
+In the folded declarations each of the 220 newly participating digits gains one of eight equally weighted reads. At a common starting pose the extra read shifts its [weighted request](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/engine/src/field/composed_kernels.cpp#L494-L513) one eighth of the way from its old target to the new Number centre. The 15 prior members keep their read counts and can respond to the changed centre. The other 2,930 may move indirectly through occupancy and later changes to shared fields.
+
+Those fractions describe the first request. [Full-span placement](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ad88e6e173dbf24eb348e4f8f955419d7733eed0/engine/src/field/composed_kernels.cpp#L220-L289) and subsequent ticks determine the result. The [assignment](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) asks for observed relative distances and a recommendation for the PoC. Derive all participants and shares from each study. No result depends on reproducing a particular orientation or trajectory.
+
+#### Original #655 comparison
+
 **What to measure.** I checked the folded [declarations](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/DECIMAL-FUNCTIONS.md#native-results) for all 2,907 roots. Each of the 200 digit uses has five equally weighted reads at first, six with its numbering system and seven with the common decimal function. The other 2,707 keep their original reads. On this input the shared field gets one seventh of a digit’s total response weight before span placement. The distance actually moved depends on the other fields and the available space.
 
 | Folded example | Total read weight with distinct uses | With systems | With systems and shared function |
@@ -156,7 +172,7 @@ These are sums of receiver weights for each occurrence. Its structural mass stay
 
 **How to read the folded comparison.** In a common starting frame, let T be a digit’s weighted target before the extra read and C the centre it gains. The new target shifts from T towards C by the new read’s share of the total weight. The [motion kernel](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/field/composed_kernels.cpp#L494-L513) gives the numbering system one sixth in the second study and the common function one seventh in the third for these data. Both shares follow from the [receiver rows](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/compare-decimals.mjs#L83-L116). They describe the request before rounding and [full-span placement](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/field/composed_kernels.cpp#L220-L289).
 
-**After correcting the Cold roles.** Compare the same contributors in all three publications. Separate the change in the requested position from the position actually reached. French `A` reads neither new field. Changes in occupancy or later shifts of its own fields can still move it. Equivalent placements are acceptable. The [deferred comparison](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c042bbcf431cb4354eb8a7837a4f9b6e58586c5c/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) calls for measured examples before choosing a presentation.
+The [earlier design](https://github.com/Human-Cognome-Project/human-cognome-project/blob/c042bbcf431cb4354eb8a7837a4f9b6e58586c5c/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) isolates systems and the shared decimal field on the original 2,907 roots. Keep those comparisons within their original roster. The extended catalogue above also has new roles and presentations.
 
 ### One presentation and several functions
 
