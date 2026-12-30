@@ -27,6 +27,11 @@ partial and full expansion, and refolding while the other stays folded.
 
 ### Shared fields in native admission and exchange
 
+The [ordinary composed CPU operator](../tests/snode_comparison/OPERATOR.md)
+uses a native SNode owner for complete cross-scale sphere trees with
+ordinary fields. See the linked domain, restart restrictions and
+prepared control before applying the wider admission description.
+
 The logical projection describes the available representations. Native
 admission resolves [one field per declared use across the study](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7891751792).
 The selected paths with represented mass expose their definitions and

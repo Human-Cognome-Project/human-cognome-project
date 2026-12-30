@@ -47,6 +47,8 @@ struct RetainedRestart {
   bool composed() const { return packed && packed->disclosed.has_value(); }
 };
 
+int run_composed_snode(const LiveStudyInput &, const assembly::ActiveAssembly &,
+                       const RetainedRestart *, const Json &);
 RetainedRestart read_retained_restart(const std::string &path);
 void read_retained_recovery(RetainedRestart &);
 void verify_retained_catalogue(const RetainedRestart &, const warm::Bundle &,

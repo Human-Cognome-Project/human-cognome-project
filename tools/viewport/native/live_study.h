@@ -20,6 +20,7 @@ struct LiveStudyInput {
   std::optional<std::string> watch_snapshot{};
 };
 
+warm::OccurrencePath composed_path(const std::string &);
 void write_live_event(const LiveStudyInput &, const Json &);
 int run_live_study(const LiveStudyInput &, assembly::PreparedStudySubmission,
                    const std::string &label, const Json &source_metadata,

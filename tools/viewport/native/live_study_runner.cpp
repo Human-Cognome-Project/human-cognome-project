@@ -10,7 +10,6 @@
 #include <string_view>
 
 namespace viewport {
-namespace {
 warm::OccurrencePath composed_path(const std::string &path) {
   if (path==".") return {};
   warm::OccurrencePath out;
@@ -21,6 +20,7 @@ warm::OccurrencePath composed_path(const std::string &path) {
     begin=end+1;
   }
 }
+namespace {
 const warm::ToolRef &catalogue_pin(
     const std::vector<assembly::detail::AdmissionBody> &catalogue,
     const std::string &definition, const std::string &revision_text) {
