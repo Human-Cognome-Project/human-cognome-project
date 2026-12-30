@@ -138,7 +138,9 @@ class Cldr:
                            'target_locale': target, 'target_path': render(newpath)}
                     return self._resolve(target, newpath, seen, trace + [hop])
                 if depth == len(path):
-                    text = (node.text or '').strip()
+                    text = node.text or ''
+                    if path[0][0] != 'numbers':
+                        text = text.strip()
                     if text == BLOCK:
                         return None
                     if text and text != INHERIT:
