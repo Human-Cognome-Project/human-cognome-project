@@ -79,6 +79,8 @@ Suffixes belong to the provisional `02.ZZ.ZZ.00` block. **Correction to the earl
 
 ### Stream assembly from any token
 
+**Longer-term ingestion.** The cache manager starts with nibbles and assembles each piece of the incoming stream into the largest structure it can recognize through the child lists. Each recognized piece becomes a compute unit at that size. Neighbouring pieces may reach different levels. An absent legitimate continuation cuts recognition short. A spurious continuation lets it run past a valid boundary. The current PoC task is to verify the data that makes these decisions possible.
+
 **The Cold child list is the curated continuation list for its `token_id`.** A walk may start at any token. Compare the next stream ID with the current token’s stored child list. If listed, advance to that ID and use its list for the next step. If absent, the current level ends there. No lookup through membership, search for a later match or inferred shortcut can extend it. Distinguish a valid list that excludes the next token from a list that could not be loaded.
 
 For example, starting at U+0041 in the shared-ID preview, the A-as-letter ID is a valid next step. From that AS token the French A presentation is valid. Trying the French presentation directly from U+0041 ends the level at the endpoint. Starting at the AS ID works independently of any prior walk. This is why the old direct links must disappear as well as the new links appearing.
