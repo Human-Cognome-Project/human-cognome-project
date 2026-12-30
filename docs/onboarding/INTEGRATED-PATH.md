@@ -2,7 +2,7 @@
 
 The code baseline is main `01dc9783`, integrated through #422. Start with the row that owns the value you want to change. For exact symbols, build dependencies and source-pinned equivalence evidence, use the [engine responsibility map](../../engine/docs/RESPONSIBILITY-MAP.md).
 
-**30 December 2026.** On main the [ordinary live owner](https://github.com/Human-Cognome-Project/human-cognome-project/blob/251ab93d466e2cebc7a375f5b5c8b639c1d41117/engine/src/assembly/prepared_study_owner.cpp#L473-L482) still calls `tick_prepared`. The [integration assignment](../snode-realignment-plan.md#ordinary-operator-integration) starts at Warm acquisition and covers normal open, ticks, edits, observation and restart. The table below describes the existing route.
+**30 December 2026.** The table below follows the prepared route on main. On the [#651 branch](https://github.com/Human-Cognome-Project/human-cognome-project/blob/1ecab7071c964c9304c736ece720dc145125cf07/tools/viewport/native/letter_capture.cpp#L183-L204) eligible Warm v3 studies enter the ordinary CPU SNode owner before prepared submission. See the [review and coverage limits](../snode-realignment-plan.md#ordinary-operator-integration) for that route.
 
 | When | Who owns the data or decision | Where to inspect it |
 |---|---|---|

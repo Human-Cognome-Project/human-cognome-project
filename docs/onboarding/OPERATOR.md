@@ -1,6 +1,6 @@
 # Examine a study
 
-**Which engine runs?** On main, the ordinary live CLI submits a prepared study. `--direct` selects CPU transfers. The [SNode comparison](../snode-realignment-plan.md#snode-integration-status) has a separate entry point. The [ordinary operator conversion](../snode-realignment-plan.md#ordinary-operator-integration) is the next coding assignment.
+**Which engine runs?** On main the ordinary CLI submits a prepared study. `--direct` selects CPU transfers. On [#651](https://github.com/Human-Cognome-Project/human-cognome-project/pull/651) an eligible [complete cross-scale study](https://github.com/Human-Cognome-Project/human-cognome-project/blob/1ecab7071c964c9304c736ece720dc145125cf07/engine/tests/snode_comparison/OPERATOR.md#L15-L55) runs on SNodes under `viewport_live_study --retained`. Check `observation.source.owner` for `composed_snode`. [Same-level or implicit detail](../snode-realignment-plan.md#folded-and-same-level-constituents) still selects prepared execution at that revision.
 
 | I want to | Route |
 |---|---|

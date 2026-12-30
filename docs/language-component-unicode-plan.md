@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [Data follow-up](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** The [ordinary SNode operator](snode-realignment-plan.md#ordinary-operator-integration) takes priority. Preserve [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650) on its own branch. The isolated seed and the endpoint check below are ready to resume once the ordinary route is demonstrated. The retained October seed stays unchanged. Geometry storage follows separately.
+**30 December 2026 · [Data follow-up](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138).** [#651](https://github.com/Human-Cognome-Project/human-cognome-project/pull/651) ran complete cross-scale trees through the ordinary CPU operator. The [current assignment](snode-realignment-plan.md#folded-and-same-level-constituents) covers the same-level and folded structure the existing data requires. Preserve [#650](https://github.com/Human-Cognome-Project/human-cognome-project/pull/650) separately. The October seed remains intact. Resume the endpoint correction below once the operator handles those declarations. Geometry storage follows separately.
 
 ### Endpoint participation in the isolated seed
 
