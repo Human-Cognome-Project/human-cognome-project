@@ -2745,6 +2745,12 @@ for resource selection, configuration and first launch. Include the prebuilt
 application, separate PostgreSQL service initialized from the retained paired
 snapshots, notation and commands, source/image/fixture hashes and optional
 prior-model inputs.
+
+Ship binaries for [all standard GPU build paths](onboarding/RELEASE.md#gpu-binaries-and-local-tests).
+Label untested builds **Untested** and let setup offer tests on every available
+device and path. Include the two integrated-GPU laptops in the test plan.
+Confirm the hardware and record the backend that runs on each.
+
 File bundles under `docker/snapshots/<date>-<source-revision>/` using appropriate
 large-artifact handling. Verify clean load/restore/run without rebuilding or
 requiring a previous model state. Application/build/Docker work stays in a

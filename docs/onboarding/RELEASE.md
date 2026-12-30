@@ -33,7 +33,8 @@ restore, hand editing of configuration or prior study state.
 
 The setup script should check prerequisites and available resources, offer
 defaults and let the user adjust them. Examples include CPU workers, memory,
-storage and GPU selection where supported. Show the selected backend and
+storage and GPU selection. Offer [local GPU tests](#gpu-binaries-and-local-tests).
+Show the selected backend and
 resource allocation, save the configuration, initialize the supplied study on
 first use and provide a simple way to launch it again. If a prerequisite is
 missing, explain the next step. Preserve existing study data on a repeat run.
@@ -45,17 +46,38 @@ Repeat with an adjusted resource selection. The current multilingual runs test
 assembly and execution. The choice of what the PoC presents and how it presents
 it remains open.
 
+### GPU binaries and local tests
+
+Compile and ship binaries for **every standard GPU build path**, including
+paths the project has no hardware to test. List each binary and its target
+in the release manifest. Mark every build without a hardware run **Untested**
+in both the manifest and setup. For tested builds, give the actual result,
+device, driver, runtime and operations exercised. Keep failures visible.
+
+The setup script should identify GPUs on the host, check which devices and
+runtimes the container can access, and offer a test for every available
+device and build combination. Include untested builds in that choice. If a
+path cannot run, show the reason. Report the requested and actual device
+and backend. A CPU fallback counts as a CPU run. Show local test results
+separately from the evidence shipped with the release.
+
+**Planned laptop tests.** Two additional laptops with integrated graphics
+are available for the Docker trial. Both are thought to use Intel graphics.
+Confirm the vendor and model on each machine during setup. On each laptop,
+compare host detection with container access, try each available GPU path
+and record which device actually executes the study.
+
 ### Ubuntu image targets
 
 Ship at least one runnable application image. Prefer two Ubuntu builds.
 
 | Ubuntu target | Intended use | Evidence to collect |
 | --- | --- | --- |
-| 24.04.4 | General release | Verify setup, launch and restart on each advertised backend. |
+| 24.04.4 | General release | Verify setup, launch and restart on each backend listed as supported. |
 | 22.04.4 | Legacy CUDA compatibility, targeting the GTX 1070 and older GPUs | Test the GTX 1070 on the packaged path. Investigate the GTX 750 Ti separately and record any card-specific limits. |
 
 The older build is intended to extend hardware coverage. List support by tested
-GPU, host driver, CUDA version and actual execution backend. The [earlier GTX
+GPU, host driver, applicable runtime version and actual execution backend. The [earlier GTX
 1070 tests](https://github.com/Human-Cognome-Project/human-cognome-project/pull/196) cover a different path. The [current composed
 operator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/df030eb828df97e1c89f60c6bd50dc1c06645b2e/tools/viewport/native/letter_capture.cpp#L183-L187)
 requires CPU for eligible studies. CUDA support on the packaged PoC remains to
