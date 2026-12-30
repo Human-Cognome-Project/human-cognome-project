@@ -23,6 +23,43 @@
     "endpoints": [],
     "edits": [{"entry": 0, "ordinals": [0]}]
   },
+  "as-catalogue": {
+    "presentations": "inventory",
+    "uses": [],
+    "endpoints": [],
+    "edits": [
+      {"key": "linguistics:en:0041", "ordinals": [0]},
+      {"key": "linguistics:fr:0041", "ordinals": [0]},
+      {"key": "linguistics:en:0037", "ordinals": [0]},
+      {"key": "linguistics:fr:0037", "ordinals": [0]},
+      {"key": "linguistics:fa:06F7", "ordinals": [0]}
+    ]
+  },
+  "as-choices": {
+    "presentations": "inventory",
+    "uses": [],
+    "endpoints": [],
+    "edits": [
+      {"key": "linguistics:de:002C/02.ZZ.ZZ.00.1V", "ordinals": [0]},
+      {"key": "linguistics:de:002C/02.ZZ.ZZ.01.11", "ordinals": [0]},
+      {"key": "linguistics:en:002C/02.ZZ.ZZ.00.1V", "ordinals": [0]},
+      {"key": "linguistics:en:002C/02.ZZ.ZZ.01.05", "ordinals": [0]},
+      {"key": "linguistics:en:002D/02.ZZ.ZZ.00.CG", "ordinals": [0]},
+      {"key": "linguistics:en:002D/02.ZZ.ZZ.00.CH", "ordinals": [0]},
+      {"key": "linguistics:en:002D/02.ZZ.ZZ.00.CI", "ordinals": [0]},
+      {"key": "linguistics:he:05F4/02.ZZ.ZZ.00.MQ", "ordinals": [0]},
+      {"key": "linguistics:he:05F4/02.ZZ.ZZ.00.MR", "ordinals": [0]}
+    ]
+  },
+  "as-alternatives": {
+    "edits": [{"entry": 2, "ordinals": [0]}, {"entry": 3, "ordinals": [0]}]
+  },
+  "as-letter": {
+    "presentations": ["02.00.00.00.03", "02.01.00.00.03", "02.00.00.00.04", "02.02.00.00.04"],
+    "uses": [],
+    "endpoints": ["00.00.00.00.23"],
+    "edits": [{"entry": 0, "ordinals": [0]}, {"entry": 1, "ordinals": [0]}]
+  },
   "digits": {
     "presentations": "inventory",
     "uses": [],

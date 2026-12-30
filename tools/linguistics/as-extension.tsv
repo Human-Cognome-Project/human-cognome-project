@@ -1,0 +1,732 @@
+02.ZZ.ZZ.01.00	presentation	linguistics:ar:0025
+02.ZZ.ZZ.01.01	function	00.00.00.00.1b	percentSign
+02.ZZ.ZZ.01.02	presentation	linguistics:ar:002B
+02.ZZ.ZZ.01.03	function	00.00.00.00.1h	plusSign
+02.ZZ.ZZ.01.04	presentation	linguistics:ar:002C
+02.ZZ.ZZ.01.05	function	00.00.00.00.1i	group
+02.ZZ.ZZ.01.06	function	00.00.00.00.1k	decimal
+02.ZZ.ZZ.01.07	presentation	linguistics:ar:002F
+02.ZZ.ZZ.01.08	function	00.00.00.00.1w	timeSeparator
+02.ZZ.ZZ.01.09	presentation	linguistics:ar:003B
+02.ZZ.ZZ.01.0A	function	00.00.00.00.1x	list
+02.ZZ.ZZ.01.0B	presentation	linguistics:ar:007E
+02.ZZ.ZZ.01.0C	function	00.00.00.00.32	approximatelySign
+02.ZZ.ZZ.01.0D	presentation	linguistics:ar:00D7
+02.ZZ.ZZ.01.0E	function	00.00.00.01.1P	superscriptingExponent
+02.ZZ.ZZ.01.0F	presentation	linguistics:ar:0609
+02.ZZ.ZZ.01.0G	function	00.00.00.01.Mr	perMille
+02.ZZ.ZZ.01.0H	function	00.00.00.01.N9	list
+02.ZZ.ZZ.01.0I	presentation	linguistics:ar:0660
+02.ZZ.ZZ.01.0J	function	00.00.00.01.OG	decimal-digit
+02.ZZ.ZZ.01.0K	category	N
+02.ZZ.ZZ.01.0L	systems	arab
+02.ZZ.ZZ.01.0M	presentation	linguistics:ar:0661
+02.ZZ.ZZ.01.0N	function	00.00.00.01.OH	decimal-digit
+02.ZZ.ZZ.01.0O	presentation	linguistics:ar:0662
+02.ZZ.ZZ.01.0P	function	00.00.00.01.OI	decimal-digit
+02.ZZ.ZZ.01.0Q	presentation	linguistics:ar:0663
+02.ZZ.ZZ.01.0R	function	00.00.00.01.OJ	decimal-digit
+02.ZZ.ZZ.01.0S	presentation	linguistics:ar:0664
+02.ZZ.ZZ.01.0T	function	00.00.00.01.OK	decimal-digit
+02.ZZ.ZZ.01.0U	presentation	linguistics:ar:0665
+02.ZZ.ZZ.01.0V	function	00.00.00.01.OL	decimal-digit
+02.ZZ.ZZ.01.0W	presentation	linguistics:ar:0666
+02.ZZ.ZZ.01.0X	function	00.00.00.01.OM	decimal-digit
+02.ZZ.ZZ.01.0Y	presentation	linguistics:ar:0667
+02.ZZ.ZZ.01.0Z	function	00.00.00.01.ON	decimal-digit
+02.ZZ.ZZ.01.0a	presentation	linguistics:ar:0668
+02.ZZ.ZZ.01.0b	function	00.00.00.01.OO	decimal-digit
+02.ZZ.ZZ.01.0c	presentation	linguistics:ar:0669
+02.ZZ.ZZ.01.0d	function	00.00.00.01.OP	decimal-digit
+02.ZZ.ZZ.01.0e	presentation	linguistics:ar:066A
+02.ZZ.ZZ.01.0f	function	00.00.00.01.OQ	percentSign
+02.ZZ.ZZ.01.0g	presentation	linguistics:ar:066B
+02.ZZ.ZZ.01.0h	function	00.00.00.01.OR	decimal
+02.ZZ.ZZ.01.0i	presentation	linguistics:ar:066C
+02.ZZ.ZZ.01.0j	function	00.00.00.01.OS	group
+02.ZZ.ZZ.01.0k	presentation	linguistics:ar:0E3F
+02.ZZ.ZZ.01.0l	function	00.00.00.03.Pn	currency:THB
+02.ZZ.ZZ.01.0m	function	00.00.00.04.bN	numeric-exemplar
+02.ZZ.ZZ.01.0n	presentation	linguistics:ar:2018
+02.ZZ.ZZ.01.0o	function	00.00.00.04.bU	alternateQuotationEnd
+02.ZZ.ZZ.01.0p	presentation	linguistics:ar:2019
+02.ZZ.ZZ.01.0q	function	00.00.00.04.bV	alternateQuotationStart
+02.ZZ.ZZ.01.0r	presentation	linguistics:ar:201C
+02.ZZ.ZZ.01.0s	function	00.00.00.04.bY	quotationEnd
+02.ZZ.ZZ.01.0t	presentation	linguistics:ar:201D
+02.ZZ.ZZ.01.0u	function	00.00.00.04.bZ	quotationStart
+02.ZZ.ZZ.01.0v	presentation	linguistics:ar:2030
+02.ZZ.ZZ.01.0w	function	00.00.00.04.bs	perMille
+02.ZZ.ZZ.01.0x	presentation	linguistics:ar:221E
+02.ZZ.ZZ.01.0y	function	00.00.00.04.jq	infinity
+02.ZZ.ZZ.01.0z	presentation	linguistics:bg:0025
+02.ZZ.ZZ.01.10	presentation	linguistics:bg:002B
+02.ZZ.ZZ.01.11	function	00.00.00.00.1i	decimal
+02.ZZ.ZZ.01.12	presentation	linguistics:bg:007E
+02.ZZ.ZZ.01.13	presentation	linguistics:bg:00D7
+02.ZZ.ZZ.01.14	function	00.00.00.04.bY	alternateQuotationEnd
+02.ZZ.ZZ.01.15	function	00.00.00.04.ba	alternateQuotationStart
+02.ZZ.ZZ.01.16	function	00.00.00.04.ba	quotationStart
+02.ZZ.ZZ.01.17	presentation	linguistics:bg:2030
+02.ZZ.ZZ.01.18	presentation	linguistics:bg:221E
+02.ZZ.ZZ.01.19	presentation	linguistics:cs:0025
+02.ZZ.ZZ.01.1A	presentation	linguistics:cs:002B
+02.ZZ.ZZ.01.1B	presentation	linguistics:cs:007E
+02.ZZ.ZZ.01.1C	presentation	linguistics:cs:00D7
+02.ZZ.ZZ.01.1D	function	00.00.00.04.bW	alternateQuotationStart
+02.ZZ.ZZ.01.1E	presentation	linguistics:cs:2030
+02.ZZ.ZZ.01.1F	presentation	linguistics:cs:221E
+02.ZZ.ZZ.01.1G	presentation	linguistics:de:0024
+02.ZZ.ZZ.01.1H	function	00.00.00.00.1a	currency:USD
+02.ZZ.ZZ.01.1I	presentation	linguistics:de:0025
+02.ZZ.ZZ.01.1J	presentation	linguistics:de:002B
+02.ZZ.ZZ.01.1K	function	00.00.00.00.1k	group
+02.ZZ.ZZ.01.1L	function	00.00.00.00.30	numeric-exemplar
+02.ZZ.ZZ.01.1M	function	00.00.00.00.32	numeric-exemplar
+02.ZZ.ZZ.01.1N	presentation	linguistics:de:00A5
+02.ZZ.ZZ.01.1O	function	00.00.00.01.0b	currency:JPY
+02.ZZ.ZZ.01.1P	presentation	linguistics:de:00B7
+02.ZZ.ZZ.01.1Q	function	00.00.00.01.0t	superscriptingExponent
+02.ZZ.ZZ.01.1R	presentation	linguistics:de:0E3F
+02.ZZ.ZZ.01.1S	presentation	linguistics:de:2030
+02.ZZ.ZZ.01.1T	presentation	linguistics:de:20B5
+02.ZZ.ZZ.01.1U	function	00.00.00.04.e1	currency:GHS
+02.ZZ.ZZ.01.1V	presentation	linguistics:de:2212
+02.ZZ.ZZ.01.1W	function	00.00.00.04.je	numeric-exemplar
+02.ZZ.ZZ.01.1X	presentation	linguistics:de:221E
+02.ZZ.ZZ.01.1Y	presentation	linguistics:de:2248
+02.ZZ.ZZ.01.1Z	function	00.00.00.04.kW	approximatelySign
+02.ZZ.ZZ.01.1a	presentation	linguistics:el:0024
+02.ZZ.ZZ.01.1b	presentation	linguistics:el:0025
+02.ZZ.ZZ.01.1c	presentation	linguistics:el:002B
+02.ZZ.ZZ.01.1d	presentation	linguistics:el:007E
+02.ZZ.ZZ.01.1e	function	00.00.00.01.0h	quotationStart
+02.ZZ.ZZ.01.1f	function	00.00.00.01.0x	quotationEnd
+02.ZZ.ZZ.01.1g	presentation	linguistics:el:00D7
+02.ZZ.ZZ.01.1h	presentation	linguistics:el:0E3F
+02.ZZ.ZZ.01.1i	presentation	linguistics:el:201C
+02.ZZ.ZZ.01.1j	function	00.00.00.04.bY	alternateQuotationStart
+02.ZZ.ZZ.01.1k	presentation	linguistics:el:201D
+02.ZZ.ZZ.01.1l	function	00.00.00.04.bZ	alternateQuotationEnd
+02.ZZ.ZZ.01.1m	presentation	linguistics:el:2030
+02.ZZ.ZZ.01.1n	presentation	linguistics:el:2212
+02.ZZ.ZZ.01.1o	presentation	linguistics:el:221E
+02.ZZ.ZZ.01.1p	presentation	linguistics:en:0024
+02.ZZ.ZZ.01.1q	presentation	linguistics:en:0025
+02.ZZ.ZZ.01.1r	presentation	linguistics:en:002B
+02.ZZ.ZZ.01.1s	presentation	linguistics:en:007E
+02.ZZ.ZZ.01.1t	presentation	linguistics:en:00A3
+02.ZZ.ZZ.01.1u	function	00.00.00.01.0Z	currency:GBP
+02.ZZ.ZZ.01.1v	presentation	linguistics:en:00A5
+02.ZZ.ZZ.01.1w	presentation	linguistics:en:00D7
+02.ZZ.ZZ.01.1x	function	00.00.00.04.bU	alternateQuotationStart
+02.ZZ.ZZ.01.1y	function	00.00.00.04.bV	alternateQuotationEnd
+02.ZZ.ZZ.01.1z	function	00.00.00.04.bY	quotationStart
+02.ZZ.ZZ.01.20	function	00.00.00.04.bZ	quotationEnd
+02.ZZ.ZZ.01.21	presentation	linguistics:en:2030
+02.ZZ.ZZ.01.22	presentation	linguistics:en:20A9
+02.ZZ.ZZ.01.23	function	00.00.00.04.dp	currency:KRW
+02.ZZ.ZZ.01.24	presentation	linguistics:en:20AA
+02.ZZ.ZZ.01.25	function	00.00.00.04.dq	currency:ILS
+02.ZZ.ZZ.01.26	presentation	linguistics:en:20AB
+02.ZZ.ZZ.01.27	function	00.00.00.04.dr	currency:VND
+02.ZZ.ZZ.01.28	presentation	linguistics:en:20AC
+02.ZZ.ZZ.01.29	function	00.00.00.04.ds	currency:EUR
+02.ZZ.ZZ.01.2A	presentation	linguistics:en:20B1
+02.ZZ.ZZ.01.2B	function	00.00.00.04.dx	currency:PHP
+02.ZZ.ZZ.01.2C	presentation	linguistics:en:20B9
+02.ZZ.ZZ.01.2D	function	00.00.00.04.e5	currency:INR
+02.ZZ.ZZ.01.2E	presentation	linguistics:en:2212
+02.ZZ.ZZ.01.2F	presentation	linguistics:en:221E
+02.ZZ.ZZ.01.2G	presentation	linguistics:es:0025
+02.ZZ.ZZ.01.2H	presentation	linguistics:es:002B
+02.ZZ.ZZ.01.2I	presentation	linguistics:es:007E
+02.ZZ.ZZ.01.2J	presentation	linguistics:es:00D7
+02.ZZ.ZZ.01.2K	presentation	linguistics:es:0E3F
+02.ZZ.ZZ.01.2L	presentation	linguistics:es:2030
+02.ZZ.ZZ.01.2M	presentation	linguistics:es:20A7
+02.ZZ.ZZ.01.2N	function	00.00.00.04.dn	currency:ESP
+02.ZZ.ZZ.01.2O	presentation	linguistics:es:2212
+02.ZZ.ZZ.01.2P	presentation	linguistics:es:221E
+02.ZZ.ZZ.01.2Q	presentation	linguistics:fa:0024
+02.ZZ.ZZ.01.2R	presentation	linguistics:fa:0025
+02.ZZ.ZZ.01.2S	function	00.00.00.00.1b	numeric-exemplar
+02.ZZ.ZZ.01.2T	presentation	linguistics:fa:002B
+02.ZZ.ZZ.01.2U	presentation	linguistics:fa:002C
+02.ZZ.ZZ.01.2V	function	00.00.00.00.1i	numeric-exemplar
+02.ZZ.ZZ.01.2W	function	00.00.00.00.1k	numeric-exemplar
+02.ZZ.ZZ.01.2X	presentation	linguistics:fa:0030
+02.ZZ.ZZ.01.2Y	presentation	linguistics:fa:0031
+02.ZZ.ZZ.01.2Z	presentation	linguistics:fa:0032
+02.ZZ.ZZ.01.2a	presentation	linguistics:fa:0033
+02.ZZ.ZZ.01.2b	presentation	linguistics:fa:0034
+02.ZZ.ZZ.01.2c	presentation	linguistics:fa:0035
+02.ZZ.ZZ.01.2d	presentation	linguistics:fa:0036
+02.ZZ.ZZ.01.2e	presentation	linguistics:fa:0037
+02.ZZ.ZZ.01.2f	presentation	linguistics:fa:0038
+02.ZZ.ZZ.01.2g	presentation	linguistics:fa:0039
+02.ZZ.ZZ.01.2h	presentation	linguistics:fa:005E
+02.ZZ.ZZ.01.2i	function	00.00.00.00.2W	component:exponential
+02.ZZ.ZZ.01.2j	presentation	linguistics:fa:007E
+02.ZZ.ZZ.01.2k	presentation	linguistics:fa:00A5
+02.ZZ.ZZ.01.2l	presentation	linguistics:fa:00D7
+02.ZZ.ZZ.01.2m	function	00.00.00.01.1P	component:exponential
+02.ZZ.ZZ.01.2n	presentation	linguistics:fa:0609
+02.ZZ.ZZ.01.2o	presentation	linguistics:fa:060B
+02.ZZ.ZZ.01.2p	function	00.00.00.01.Mt	currency:AFN
+02.ZZ.ZZ.01.2q	presentation	linguistics:fa:0664
+02.ZZ.ZZ.01.2r	presentation	linguistics:fa:0665
+02.ZZ.ZZ.01.2s	presentation	linguistics:fa:0666
+02.ZZ.ZZ.01.2t	presentation	linguistics:fa:066A
+02.ZZ.ZZ.01.2u	presentation	linguistics:fa:0E3F
+02.ZZ.ZZ.01.2v	presentation	linguistics:fa:2030
+02.ZZ.ZZ.01.2w	function	00.00.00.04.bs	numeric-exemplar
+02.ZZ.ZZ.01.2x	function	00.00.00.04.c1	alternateQuotationStart
+02.ZZ.ZZ.01.2y	function	00.00.00.04.c2	alternateQuotationEnd
+02.ZZ.ZZ.01.2z	presentation	linguistics:fa:20BD
+02.ZZ.ZZ.01.30	function	00.00.00.04.e9	currency:RUB
+02.ZZ.ZZ.01.31	presentation	linguistics:fa:2212
+02.ZZ.ZZ.01.32	function	00.00.00.04.je	minus
+02.ZZ.ZZ.01.33	presentation	linguistics:fa:221E
+02.ZZ.ZZ.01.34	presentation	linguistics:fr:0025
+02.ZZ.ZZ.01.35	presentation	linguistics:fr:002B
+02.ZZ.ZZ.01.36	function	00.00.00.01.0h	alternateQuotationStart
+02.ZZ.ZZ.01.37	presentation	linguistics:fr:00B2
+02.ZZ.ZZ.01.38	function	00.00.00.01.0o	numeric-exemplar
+02.ZZ.ZZ.01.39	presentation	linguistics:fr:00B3
+02.ZZ.ZZ.01.3A	function	00.00.00.01.0p	numeric-exemplar
+02.ZZ.ZZ.01.3B	function	00.00.00.01.0x	alternateQuotationEnd
+02.ZZ.ZZ.01.3C	presentation	linguistics:fr:00D7
+02.ZZ.ZZ.01.3D	presentation	linguistics:fr:02B3
+02.ZZ.ZZ.01.3E	function	00.00.00.01.95	numeric-exemplar
+02.ZZ.ZZ.01.3F	presentation	linguistics:fr:02E2
+02.ZZ.ZZ.01.3G	function	00.00.00.01.9q	numeric-exemplar
+02.ZZ.ZZ.01.3H	presentation	linguistics:fr:1D48
+02.ZZ.ZZ.01.3I	function	00.00.00.04.Ps	numeric-exemplar
+02.ZZ.ZZ.01.3J	presentation	linguistics:fr:1D49
+02.ZZ.ZZ.01.3K	function	00.00.00.04.Pt	numeric-exemplar
+02.ZZ.ZZ.01.3L	presentation	linguistics:fr:2030
+02.ZZ.ZZ.01.3M	presentation	linguistics:fr:2212
+02.ZZ.ZZ.01.3N	presentation	linguistics:fr:221E
+02.ZZ.ZZ.01.3O	presentation	linguistics:fr:2243
+02.ZZ.ZZ.01.3P	function	00.00.00.04.kR	approximatelySign
+02.ZZ.ZZ.01.3Q	presentation	linguistics:he:0024
+02.ZZ.ZZ.01.3R	presentation	linguistics:he:0025
+02.ZZ.ZZ.01.3S	presentation	linguistics:he:002B
+02.ZZ.ZZ.01.3T	presentation	linguistics:he:007E
+02.ZZ.ZZ.01.3U	presentation	linguistics:he:00A5
+02.ZZ.ZZ.01.3V	presentation	linguistics:he:00D7
+02.ZZ.ZZ.01.3W	presentation	linguistics:he:0E3F
+02.ZZ.ZZ.01.3X	presentation	linguistics:he:2019
+02.ZZ.ZZ.01.3Y	presentation	linguistics:he:201D
+02.ZZ.ZZ.01.3Z	presentation	linguistics:he:2030
+02.ZZ.ZZ.01.3a	presentation	linguistics:he:20BD
+02.ZZ.ZZ.01.3b	presentation	linguistics:he:221E
+02.ZZ.ZZ.01.3c	presentation	linguistics:hy:0024
+02.ZZ.ZZ.01.3d	presentation	linguistics:hy:0025
+02.ZZ.ZZ.01.3e	presentation	linguistics:hy:002B
+02.ZZ.ZZ.01.3f	presentation	linguistics:hy:002D
+02.ZZ.ZZ.01.3g	presentation	linguistics:hy:002F
+02.ZZ.ZZ.01.3h	presentation	linguistics:hy:003B
+02.ZZ.ZZ.01.3i	presentation	linguistics:hy:007E
+02.ZZ.ZZ.01.3j	presentation	linguistics:hy:00D7
+02.ZZ.ZZ.01.3k	presentation	linguistics:hy:058F
+02.ZZ.ZZ.01.3l	function	00.00.00.01.Kt	currency:AMD
+02.ZZ.ZZ.01.3m	presentation	linguistics:hy:0E3F
+02.ZZ.ZZ.01.3n	presentation	linguistics:hy:2010
+02.ZZ.ZZ.01.3o	presentation	linguistics:hy:2011
+02.ZZ.ZZ.01.3p	presentation	linguistics:hy:2030
+02.ZZ.ZZ.01.3q	presentation	linguistics:hy:221E
+02.ZZ.ZZ.01.3r	presentation	linguistics:it:0025
+02.ZZ.ZZ.01.3s	presentation	linguistics:it:002B
+02.ZZ.ZZ.01.3t	presentation	linguistics:it:007E
+02.ZZ.ZZ.01.3u	presentation	linguistics:it:00D7
+02.ZZ.ZZ.01.3v	presentation	linguistics:it:0E3F
+02.ZZ.ZZ.01.3w	presentation	linguistics:it:2010
+02.ZZ.ZZ.01.3x	presentation	linguistics:it:2030
+02.ZZ.ZZ.01.3y	presentation	linguistics:it:2212
+02.ZZ.ZZ.01.3z	presentation	linguistics:it:221E
+02.ZZ.ZZ.01.40	presentation	linguistics:ka:0025
+02.ZZ.ZZ.01.41	presentation	linguistics:ka:002B
+02.ZZ.ZZ.01.42	presentation	linguistics:ka:00D7
+02.ZZ.ZZ.01.43	presentation	linguistics:ka:2030
+02.ZZ.ZZ.01.44	presentation	linguistics:ka:20BE
+02.ZZ.ZZ.01.45	function	00.00.00.04.eA	currency:GEL
+02.ZZ.ZZ.01.46	presentation	linguistics:ka:221E
+02.ZZ.ZZ.01.47	presentation	linguistics:ka:2248
+02.ZZ.ZZ.01.48	presentation	linguistics:nl:0025
+02.ZZ.ZZ.01.49	presentation	linguistics:nl:002B
+02.ZZ.ZZ.01.4A	presentation	linguistics:nl:007E
+02.ZZ.ZZ.01.4B	presentation	linguistics:nl:00D7
+02.ZZ.ZZ.01.4C	presentation	linguistics:nl:0E3F
+02.ZZ.ZZ.01.4D	function	00.00.00.04.bU	quotationStart
+02.ZZ.ZZ.01.4E	function	00.00.00.04.bV	quotationEnd
+02.ZZ.ZZ.01.4F	presentation	linguistics:nl:2030
+02.ZZ.ZZ.01.4G	presentation	linguistics:nl:2212
+02.ZZ.ZZ.01.4H	presentation	linguistics:nl:221E
+02.ZZ.ZZ.01.4I	presentation	linguistics:pt:0025
+02.ZZ.ZZ.01.4J	presentation	linguistics:pt:002B
+02.ZZ.ZZ.01.4K	presentation	linguistics:pt:007E
+02.ZZ.ZZ.01.4L	presentation	linguistics:pt:00D7
+02.ZZ.ZZ.01.4M	presentation	linguistics:pt:0E3F
+02.ZZ.ZZ.01.4N	presentation	linguistics:pt:2030
+02.ZZ.ZZ.01.4O	presentation	linguistics:pt:2212
+02.ZZ.ZZ.01.4P	presentation	linguistics:pt:221E
+02.ZZ.ZZ.01.4Q	presentation	linguistics:ru:0024
+02.ZZ.ZZ.01.4R	presentation	linguistics:ru:0025
+02.ZZ.ZZ.01.4S	function	00.00.00.00.1l	numeric-exemplar
+02.ZZ.ZZ.01.4T	presentation	linguistics:ru:0041
+02.ZZ.ZZ.01.4U	function	00.00.00.00.23	numeric-exemplar
+02.ZZ.ZZ.01.4V	presentation	linguistics:ru:0042
+02.ZZ.ZZ.01.4W	function	00.00.00.00.24	numeric-exemplar
+02.ZZ.ZZ.01.4X	presentation	linguistics:ru:0043
+02.ZZ.ZZ.01.4Y	function	00.00.00.00.25	numeric-exemplar
+02.ZZ.ZZ.01.4Z	presentation	linguistics:ru:0044
+02.ZZ.ZZ.01.4a	function	00.00.00.00.26	numeric-exemplar
+02.ZZ.ZZ.01.4b	presentation	linguistics:ru:0045
+02.ZZ.ZZ.01.4c	function	00.00.00.00.27	numeric-exemplar
+02.ZZ.ZZ.01.4d	presentation	linguistics:ru:0046
+02.ZZ.ZZ.01.4e	function	00.00.00.00.28	numeric-exemplar
+02.ZZ.ZZ.01.4f	presentation	linguistics:ru:0049
+02.ZZ.ZZ.01.4g	function	00.00.00.00.2B	numeric-exemplar
+02.ZZ.ZZ.01.4h	presentation	linguistics:ru:004C
+02.ZZ.ZZ.01.4i	function	00.00.00.00.2E	numeric-exemplar
+02.ZZ.ZZ.01.4j	presentation	linguistics:ru:004D
+02.ZZ.ZZ.01.4k	function	00.00.00.00.2F	numeric-exemplar
+02.ZZ.ZZ.01.4l	presentation	linguistics:ru:0056
+02.ZZ.ZZ.01.4m	function	00.00.00.00.2O	numeric-exemplar
+02.ZZ.ZZ.01.4n	presentation	linguistics:ru:0058
+02.ZZ.ZZ.01.4o	function	00.00.00.00.2Q	numeric-exemplar
+02.ZZ.ZZ.01.4p	presentation	linguistics:ru:00A5
+02.ZZ.ZZ.01.4q	presentation	linguistics:ru:00D7
+02.ZZ.ZZ.01.4r	presentation	linguistics:ru:0E3F
+02.ZZ.ZZ.01.4s	presentation	linguistics:ru:2019
+02.ZZ.ZZ.01.4t	presentation	linguistics:ru:2030
+02.ZZ.ZZ.01.4u	presentation	linguistics:ru:20B4
+02.ZZ.ZZ.01.4v	function	00.00.00.04.e0	currency:UAH
+02.ZZ.ZZ.01.4w	presentation	linguistics:ru:20BD
+02.ZZ.ZZ.01.4x	presentation	linguistics:ru:221E
+02.ZZ.ZZ.01.4y	presentation	linguistics:ru:2248
+02.ZZ.ZZ.01.4z	presentation	linguistics:sr:0025
+02.ZZ.ZZ.01.50	presentation	linguistics:sr:002B
+02.ZZ.ZZ.01.51	presentation	linguistics:sr:007E
+02.ZZ.ZZ.01.52	presentation	linguistics:sr:00A5
+02.ZZ.ZZ.01.53	presentation	linguistics:sr:00D7
+02.ZZ.ZZ.01.54	presentation	linguistics:sr:2030
+02.ZZ.ZZ.01.55	presentation	linguistics:sr:2212
+02.ZZ.ZZ.01.56	presentation	linguistics:sr:221E
+02.ZZ.ZZ.01.57	presentation	linguistics:tr:0024
+02.ZZ.ZZ.01.58	presentation	linguistics:tr:0025
+02.ZZ.ZZ.01.59	presentation	linguistics:tr:002B
+02.ZZ.ZZ.01.5A	presentation	linguistics:tr:007E
+02.ZZ.ZZ.01.5B	presentation	linguistics:tr:00A5
+02.ZZ.ZZ.01.5C	presentation	linguistics:tr:00D7
+02.ZZ.ZZ.01.5D	presentation	linguistics:tr:0E3F
+02.ZZ.ZZ.01.5E	presentation	linguistics:tr:2030
+02.ZZ.ZZ.01.5F	presentation	linguistics:tr:20BA
+02.ZZ.ZZ.01.5G	function	00.00.00.04.e6	currency:TRY
+02.ZZ.ZZ.01.5H	presentation	linguistics:tr:2212
+02.ZZ.ZZ.01.5I	presentation	linguistics:tr:221E
+02.ZZ.ZZ.01.5J	presentation	linguistics:uk:0025
+02.ZZ.ZZ.01.5K	presentation	linguistics:uk:002B
+02.ZZ.ZZ.01.5L	presentation	linguistics:uk:007E
+02.ZZ.ZZ.01.5M	presentation	linguistics:uk:00A5
+02.ZZ.ZZ.01.5N	presentation	linguistics:uk:00D7
+02.ZZ.ZZ.01.5O	presentation	linguistics:uk:2010
+02.ZZ.ZZ.01.5P	presentation	linguistics:uk:2030
+02.ZZ.ZZ.01.5Q	presentation	linguistics:uk:20B4
+02.ZZ.ZZ.01.5R	presentation	linguistics:uk:221E
+02.ZZ.ZZ.01.5S	presentation	linguistics:ur:0024
+02.ZZ.ZZ.01.5T	presentation	linguistics:ur:0025
+02.ZZ.ZZ.01.5U	presentation	linguistics:ur:002B
+02.ZZ.ZZ.01.5V	presentation	linguistics:ur:002C
+02.ZZ.ZZ.01.5W	presentation	linguistics:ur:003B
+02.ZZ.ZZ.01.5X	presentation	linguistics:ur:005E
+02.ZZ.ZZ.01.5Y	presentation	linguistics:ur:007E
+02.ZZ.ZZ.01.5Z	presentation	linguistics:ur:00D7
+02.ZZ.ZZ.01.5a	function	00.00.00.01.OR	timeSeparator
+02.ZZ.ZZ.01.5b	presentation	linguistics:ur:06F0
+02.ZZ.ZZ.01.5c	presentation	linguistics:ur:06F1
+02.ZZ.ZZ.01.5d	presentation	linguistics:ur:06F2
+02.ZZ.ZZ.01.5e	presentation	linguistics:ur:06F3
+02.ZZ.ZZ.01.5f	presentation	linguistics:ur:06F4
+02.ZZ.ZZ.01.5g	presentation	linguistics:ur:06F5
+02.ZZ.ZZ.01.5h	presentation	linguistics:ur:06F6
+02.ZZ.ZZ.01.5i	presentation	linguistics:ur:06F7
+02.ZZ.ZZ.01.5j	presentation	linguistics:ur:06F8
+02.ZZ.ZZ.01.5k	presentation	linguistics:ur:06F9
+02.ZZ.ZZ.01.5l	presentation	linguistics:ur:0E3F
+02.ZZ.ZZ.01.5m	presentation	linguistics:ur:2030
+02.ZZ.ZZ.01.5n	presentation	linguistics:ur:221E
+02.ZZ.ZZ.01.5o	use	linguistics:ar:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.5p	use	linguistics:ar:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.5q	use	linguistics:ar:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.5r	use	linguistics:ar:002E	02.ZZ.ZZ.01.06
+02.ZZ.ZZ.01.5s	use	linguistics:ar:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.5t	use	linguistics:ar:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.5u	use	linguistics:ar:061B	02.ZZ.ZZ.00.0E
+02.ZZ.ZZ.01.5v	use	linguistics:ar:061B	02.ZZ.ZZ.01.0H
+02.ZZ.ZZ.01.5w	use	linguistics:ar:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.5x	use	linguistics:ar:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.5y	use	linguistics:bg:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.5z	use	linguistics:bg:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.60	use	linguistics:bg:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.61	use	linguistics:bg:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.62	use	linguistics:bg:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.63	use	linguistics:bg:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.64	use	linguistics:bg:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.65	use	linguistics:bg:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.66	use	linguistics:bg:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.67	use	linguistics:bg:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.68	use	linguistics:bg:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.69	use	linguistics:bg:201C	02.ZZ.ZZ.01.14
+02.ZZ.ZZ.01.6A	use	linguistics:bg:201C	02.ZZ.ZZ.01.0s
+02.ZZ.ZZ.01.6B	use	linguistics:bg:201E	02.ZZ.ZZ.00.35
+02.ZZ.ZZ.01.6C	use	linguistics:bg:201E	02.ZZ.ZZ.01.15
+02.ZZ.ZZ.01.6D	use	linguistics:bg:201E	02.ZZ.ZZ.01.16
+02.ZZ.ZZ.01.6E	use	linguistics:cs:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.6F	use	linguistics:cs:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.6G	use	linguistics:cs:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.6H	use	linguistics:cs:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.6I	use	linguistics:cs:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.6J	use	linguistics:cs:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.6K	use	linguistics:cs:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.6L	use	linguistics:cs:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.6M	use	linguistics:cs:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.6N	use	linguistics:cs:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.6O	use	linguistics:cs:2018	02.ZZ.ZZ.00.32
+02.ZZ.ZZ.01.6P	use	linguistics:cs:2018	02.ZZ.ZZ.01.0o
+02.ZZ.ZZ.01.6Q	use	linguistics:cs:201A	02.ZZ.ZZ.00.33
+02.ZZ.ZZ.01.6R	use	linguistics:cs:201A	02.ZZ.ZZ.01.1D
+02.ZZ.ZZ.01.6S	use	linguistics:cs:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.6T	use	linguistics:cs:201C	02.ZZ.ZZ.01.0s
+02.ZZ.ZZ.01.6U	use	linguistics:cs:201E	02.ZZ.ZZ.00.35
+02.ZZ.ZZ.01.6V	use	linguistics:cs:201E	02.ZZ.ZZ.01.16
+02.ZZ.ZZ.01.6W	use	linguistics:de:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.6X	use	linguistics:de:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.6Y	use	linguistics:de:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.6Z	use	linguistics:de:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.6a	use	linguistics:de:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.6b	use	linguistics:de:002E	02.ZZ.ZZ.01.1K
+02.ZZ.ZZ.01.6c	use	linguistics:de:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.6d	use	linguistics:de:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.6e	use	linguistics:de:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.6f	use	linguistics:de:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.6g	use	linguistics:de:007C	02.ZZ.ZZ.00.7C
+02.ZZ.ZZ.01.6h	use	linguistics:de:007C	02.ZZ.ZZ.01.1L
+02.ZZ.ZZ.01.6i	use	linguistics:de:007E	02.ZZ.ZZ.00.7E
+02.ZZ.ZZ.01.6j	use	linguistics:de:007E	02.ZZ.ZZ.01.1M
+02.ZZ.ZZ.01.6k	use	linguistics:de:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.6l	use	linguistics:de:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.6m	use	linguistics:de:2018	02.ZZ.ZZ.00.32
+02.ZZ.ZZ.01.6n	use	linguistics:de:2018	02.ZZ.ZZ.01.0o
+02.ZZ.ZZ.01.6o	use	linguistics:de:201A	02.ZZ.ZZ.00.33
+02.ZZ.ZZ.01.6p	use	linguistics:de:201A	02.ZZ.ZZ.01.1D
+02.ZZ.ZZ.01.6q	use	linguistics:de:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.6r	use	linguistics:de:201C	02.ZZ.ZZ.01.0s
+02.ZZ.ZZ.01.6s	use	linguistics:de:201E	02.ZZ.ZZ.00.35
+02.ZZ.ZZ.01.6t	use	linguistics:de:201E	02.ZZ.ZZ.01.16
+02.ZZ.ZZ.01.6u	use	linguistics:el:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.6v	use	linguistics:el:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.6w	use	linguistics:el:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.6x	use	linguistics:el:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.6y	use	linguistics:el:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.6z	use	linguistics:el:002E	02.ZZ.ZZ.01.1K
+02.ZZ.ZZ.01.70	use	linguistics:el:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.71	use	linguistics:el:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.72	use	linguistics:el:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.73	use	linguistics:el:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.74	use	linguistics:el:00AB	02.ZZ.ZZ.00.0B
+02.ZZ.ZZ.01.75	use	linguistics:el:00AB	02.ZZ.ZZ.01.1e
+02.ZZ.ZZ.01.76	use	linguistics:el:00BB	02.ZZ.ZZ.00.0C
+02.ZZ.ZZ.01.77	use	linguistics:el:00BB	02.ZZ.ZZ.01.1f
+02.ZZ.ZZ.01.78	use	linguistics:el:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.79	use	linguistics:el:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.7A	use	linguistics:en:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.7B	use	linguistics:en:002C	02.ZZ.ZZ.01.05
+02.ZZ.ZZ.01.7C	use	linguistics:en:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.7D	use	linguistics:en:002E	02.ZZ.ZZ.01.06
+02.ZZ.ZZ.01.7E	use	linguistics:en:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.7F	use	linguistics:en:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.7G	use	linguistics:en:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.7H	use	linguistics:en:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.7I	use	linguistics:en:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.7J	use	linguistics:en:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.7K	use	linguistics:en:2018	02.ZZ.ZZ.00.32
+02.ZZ.ZZ.01.7L	use	linguistics:en:2018	02.ZZ.ZZ.01.1x
+02.ZZ.ZZ.01.7M	use	linguistics:en:2019	02.ZZ.ZZ.00.Eg
+02.ZZ.ZZ.01.7N	use	linguistics:en:2019	02.ZZ.ZZ.01.1y
+02.ZZ.ZZ.01.7O	use	linguistics:en:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.7P	use	linguistics:en:201C	02.ZZ.ZZ.01.1z
+02.ZZ.ZZ.01.7Q	use	linguistics:en:201D	02.ZZ.ZZ.00.Ei
+02.ZZ.ZZ.01.7R	use	linguistics:en:201D	02.ZZ.ZZ.01.20
+02.ZZ.ZZ.01.7S	use	linguistics:es:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.7T	use	linguistics:es:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.7U	use	linguistics:es:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.7V	use	linguistics:es:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.7W	use	linguistics:es:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.7X	use	linguistics:es:002E	02.ZZ.ZZ.01.1K
+02.ZZ.ZZ.01.7Y	use	linguistics:es:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.7Z	use	linguistics:es:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.7a	use	linguistics:es:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.7b	use	linguistics:es:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.7c	use	linguistics:es:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.7d	use	linguistics:es:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.7e	use	linguistics:es:2018	02.ZZ.ZZ.00.32
+02.ZZ.ZZ.01.7f	use	linguistics:es:2018	02.ZZ.ZZ.01.1x
+02.ZZ.ZZ.01.7g	use	linguistics:es:2019	02.ZZ.ZZ.00.Eg
+02.ZZ.ZZ.01.7h	use	linguistics:es:2019	02.ZZ.ZZ.01.1y
+02.ZZ.ZZ.01.7i	use	linguistics:es:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.7j	use	linguistics:es:201C	02.ZZ.ZZ.01.1z
+02.ZZ.ZZ.01.7k	use	linguistics:es:201D	02.ZZ.ZZ.00.Ei
+02.ZZ.ZZ.01.7l	use	linguistics:es:201D	02.ZZ.ZZ.01.20
+02.ZZ.ZZ.01.7m	use	linguistics:fa:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.7n	use	linguistics:fa:002E	02.ZZ.ZZ.01.2W
+02.ZZ.ZZ.01.7o	use	linguistics:fa:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.7p	use	linguistics:fa:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.7q	use	linguistics:fa:00AB	02.ZZ.ZZ.00.0B
+02.ZZ.ZZ.01.7r	use	linguistics:fa:00AB	02.ZZ.ZZ.01.1e
+02.ZZ.ZZ.01.7s	use	linguistics:fa:00BB	02.ZZ.ZZ.00.0C
+02.ZZ.ZZ.01.7t	use	linguistics:fa:00BB	02.ZZ.ZZ.01.1f
+02.ZZ.ZZ.01.7u	use	linguistics:fa:00D7	02.ZZ.ZZ.01.2m
+02.ZZ.ZZ.01.7v	use	linguistics:fa:00D7	02.ZZ.ZZ.01.0E
+02.ZZ.ZZ.01.7w	use	linguistics:fa:061B	02.ZZ.ZZ.00.0E
+02.ZZ.ZZ.01.7x	use	linguistics:fa:061B	02.ZZ.ZZ.01.0H
+02.ZZ.ZZ.01.7y	use	linguistics:fa:066B	02.ZZ.ZZ.00.Ib
+02.ZZ.ZZ.01.7z	use	linguistics:fa:066B	02.ZZ.ZZ.01.0h
+02.ZZ.ZZ.01.80	use	linguistics:fa:066C	02.ZZ.ZZ.00.Ic
+02.ZZ.ZZ.01.81	use	linguistics:fa:066C	02.ZZ.ZZ.01.0j
+02.ZZ.ZZ.01.82	use	linguistics:fa:2039	02.ZZ.ZZ.00.Is
+02.ZZ.ZZ.01.83	use	linguistics:fa:2039	02.ZZ.ZZ.01.2x
+02.ZZ.ZZ.01.84	use	linguistics:fa:203A	02.ZZ.ZZ.00.It
+02.ZZ.ZZ.01.85	use	linguistics:fa:203A	02.ZZ.ZZ.01.2y
+02.ZZ.ZZ.01.86	use	linguistics:fr:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.87	use	linguistics:fr:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.88	use	linguistics:fr:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.89	use	linguistics:fr:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.8A	use	linguistics:fr:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.8B	use	linguistics:fr:002E	02.ZZ.ZZ.01.2W
+02.ZZ.ZZ.01.8C	use	linguistics:fr:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.8D	use	linguistics:fr:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.8E	use	linguistics:fr:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.8F	use	linguistics:fr:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.8G	use	linguistics:fr:00AB	02.ZZ.ZZ.00.0B
+02.ZZ.ZZ.01.8H	use	linguistics:fr:00AB	02.ZZ.ZZ.01.36
+02.ZZ.ZZ.01.8I	use	linguistics:fr:00AB	02.ZZ.ZZ.01.1e
+02.ZZ.ZZ.01.8J	use	linguistics:fr:00BB	02.ZZ.ZZ.00.0C
+02.ZZ.ZZ.01.8K	use	linguistics:fr:00BB	02.ZZ.ZZ.01.3B
+02.ZZ.ZZ.01.8L	use	linguistics:fr:00BB	02.ZZ.ZZ.01.1f
+02.ZZ.ZZ.01.8M	use	linguistics:fr:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.8N	use	linguistics:fr:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.8O	use	linguistics:he:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.8P	use	linguistics:he:002C	02.ZZ.ZZ.01.05
+02.ZZ.ZZ.01.8Q	use	linguistics:he:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.8R	use	linguistics:he:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.8S	use	linguistics:he:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.8T	use	linguistics:he:002E	02.ZZ.ZZ.01.06
+02.ZZ.ZZ.01.8U	use	linguistics:he:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.8V	use	linguistics:he:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.8W	use	linguistics:he:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.8X	use	linguistics:he:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.8Y	use	linguistics:he:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.8Z	use	linguistics:he:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.8a	use	linguistics:he:2019	02.ZZ.ZZ.01.1y
+02.ZZ.ZZ.01.8b	use	linguistics:he:2019	02.ZZ.ZZ.01.0q
+02.ZZ.ZZ.01.8c	use	linguistics:he:201D	02.ZZ.ZZ.01.20
+02.ZZ.ZZ.01.8d	use	linguistics:he:201D	02.ZZ.ZZ.01.0u
+02.ZZ.ZZ.01.8e	use	linguistics:hy:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.8f	use	linguistics:hy:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.8g	use	linguistics:hy:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.8h	use	linguistics:hy:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.8i	use	linguistics:hy:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.8j	use	linguistics:hy:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.8k	use	linguistics:hy:00AB	02.ZZ.ZZ.00.0B
+02.ZZ.ZZ.01.8l	use	linguistics:hy:00AB	02.ZZ.ZZ.01.36
+02.ZZ.ZZ.01.8m	use	linguistics:hy:00AB	02.ZZ.ZZ.01.1e
+02.ZZ.ZZ.01.8n	use	linguistics:hy:00BB	02.ZZ.ZZ.00.0C
+02.ZZ.ZZ.01.8o	use	linguistics:hy:00BB	02.ZZ.ZZ.01.3B
+02.ZZ.ZZ.01.8p	use	linguistics:hy:00BB	02.ZZ.ZZ.01.1f
+02.ZZ.ZZ.01.8q	use	linguistics:hy:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.8r	use	linguistics:hy:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.8s	use	linguistics:it:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.8t	use	linguistics:it:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.8u	use	linguistics:it:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.8v	use	linguistics:it:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.8w	use	linguistics:it:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.8x	use	linguistics:it:002E	02.ZZ.ZZ.01.1K
+02.ZZ.ZZ.01.8y	use	linguistics:it:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.8z	use	linguistics:it:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.90	use	linguistics:it:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.91	use	linguistics:it:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.92	use	linguistics:it:00AB	02.ZZ.ZZ.00.0B
+02.ZZ.ZZ.01.93	use	linguistics:it:00AB	02.ZZ.ZZ.01.1e
+02.ZZ.ZZ.01.94	use	linguistics:it:00BB	02.ZZ.ZZ.00.0C
+02.ZZ.ZZ.01.95	use	linguistics:it:00BB	02.ZZ.ZZ.01.1f
+02.ZZ.ZZ.01.96	use	linguistics:it:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.97	use	linguistics:it:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.98	use	linguistics:it:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.99	use	linguistics:it:201C	02.ZZ.ZZ.01.1j
+02.ZZ.ZZ.01.9A	use	linguistics:it:201D	02.ZZ.ZZ.00.Ei
+02.ZZ.ZZ.01.9B	use	linguistics:it:201D	02.ZZ.ZZ.01.1l
+02.ZZ.ZZ.01.9C	use	linguistics:ka:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.9D	use	linguistics:ka:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.9E	use	linguistics:ka:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.9F	use	linguistics:ka:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.9G	use	linguistics:ka:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.9H	use	linguistics:ka:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.9I	use	linguistics:ka:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.9J	use	linguistics:ka:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.9K	use	linguistics:ka:00AB	02.ZZ.ZZ.00.0B
+02.ZZ.ZZ.01.9L	use	linguistics:ka:00AB	02.ZZ.ZZ.01.36
+02.ZZ.ZZ.01.9M	use	linguistics:ka:00BB	02.ZZ.ZZ.00.0C
+02.ZZ.ZZ.01.9N	use	linguistics:ka:00BB	02.ZZ.ZZ.01.3B
+02.ZZ.ZZ.01.9O	use	linguistics:ka:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.9P	use	linguistics:ka:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.9Q	use	linguistics:ka:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.9R	use	linguistics:ka:201C	02.ZZ.ZZ.01.0s
+02.ZZ.ZZ.01.9S	use	linguistics:ka:201E	02.ZZ.ZZ.00.35
+02.ZZ.ZZ.01.9T	use	linguistics:ka:201E	02.ZZ.ZZ.01.16
+02.ZZ.ZZ.01.9U	use	linguistics:nl:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.9V	use	linguistics:nl:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.9W	use	linguistics:nl:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.9X	use	linguistics:nl:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.9Y	use	linguistics:nl:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.9Z	use	linguistics:nl:002E	02.ZZ.ZZ.01.1K
+02.ZZ.ZZ.01.9a	use	linguistics:nl:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.9b	use	linguistics:nl:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.9c	use	linguistics:nl:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.9d	use	linguistics:nl:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.9e	use	linguistics:nl:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.9f	use	linguistics:nl:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.9g	use	linguistics:nl:2018	02.ZZ.ZZ.00.32
+02.ZZ.ZZ.01.9h	use	linguistics:nl:2018	02.ZZ.ZZ.01.1x
+02.ZZ.ZZ.01.9i	use	linguistics:nl:2018	02.ZZ.ZZ.01.4D
+02.ZZ.ZZ.01.9j	use	linguistics:nl:2019	02.ZZ.ZZ.00.Eg
+02.ZZ.ZZ.01.9k	use	linguistics:nl:2019	02.ZZ.ZZ.01.1y
+02.ZZ.ZZ.01.9l	use	linguistics:nl:2019	02.ZZ.ZZ.01.4E
+02.ZZ.ZZ.01.9m	use	linguistics:pt:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.9n	use	linguistics:pt:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.9o	use	linguistics:pt:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.9p	use	linguistics:pt:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.9q	use	linguistics:pt:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.9r	use	linguistics:pt:002E	02.ZZ.ZZ.01.1K
+02.ZZ.ZZ.01.9s	use	linguistics:pt:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.9t	use	linguistics:pt:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.9u	use	linguistics:pt:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.9v	use	linguistics:pt:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.9w	use	linguistics:pt:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.9x	use	linguistics:pt:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.9y	use	linguistics:pt:2018	02.ZZ.ZZ.00.32
+02.ZZ.ZZ.01.9z	use	linguistics:pt:2018	02.ZZ.ZZ.01.1x
+02.ZZ.ZZ.01.A0	use	linguistics:pt:2019	02.ZZ.ZZ.00.Eg
+02.ZZ.ZZ.01.A1	use	linguistics:pt:2019	02.ZZ.ZZ.01.1y
+02.ZZ.ZZ.01.A2	use	linguistics:pt:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.A3	use	linguistics:pt:201C	02.ZZ.ZZ.01.1z
+02.ZZ.ZZ.01.A4	use	linguistics:pt:201D	02.ZZ.ZZ.00.Ei
+02.ZZ.ZZ.01.A5	use	linguistics:pt:201D	02.ZZ.ZZ.01.20
+02.ZZ.ZZ.01.A6	use	linguistics:ru:002B	02.ZZ.ZZ.00.YZ
+02.ZZ.ZZ.01.A7	use	linguistics:ru:002B	02.ZZ.ZZ.01.03
+02.ZZ.ZZ.01.A8	use	linguistics:ru:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.A9	use	linguistics:ru:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.AA	use	linguistics:ru:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.AB	use	linguistics:ru:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.AC	use	linguistics:ru:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.AD	use	linguistics:ru:002E	02.ZZ.ZZ.01.2W
+02.ZZ.ZZ.01.AE	use	linguistics:ru:002F	02.ZZ.ZZ.00.1Y
+02.ZZ.ZZ.01.AF	use	linguistics:ru:002F	02.ZZ.ZZ.01.4S
+02.ZZ.ZZ.01.AG	use	linguistics:ru:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.AH	use	linguistics:ru:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.AI	use	linguistics:ru:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.AJ	use	linguistics:ru:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.AK	use	linguistics:ru:00AB	02.ZZ.ZZ.00.0B
+02.ZZ.ZZ.01.AL	use	linguistics:ru:00AB	02.ZZ.ZZ.01.1e
+02.ZZ.ZZ.01.AM	use	linguistics:ru:00BB	02.ZZ.ZZ.00.0C
+02.ZZ.ZZ.01.AN	use	linguistics:ru:00BB	02.ZZ.ZZ.01.1f
+02.ZZ.ZZ.01.AO	use	linguistics:ru:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.AP	use	linguistics:ru:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.AQ	use	linguistics:ru:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.AR	use	linguistics:ru:201C	02.ZZ.ZZ.01.14
+02.ZZ.ZZ.01.AS	use	linguistics:ru:201E	02.ZZ.ZZ.00.35
+02.ZZ.ZZ.01.AT	use	linguistics:ru:201E	02.ZZ.ZZ.01.15
+02.ZZ.ZZ.01.AU	use	linguistics:sr:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.AV	use	linguistics:sr:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.AW	use	linguistics:sr:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.AX	use	linguistics:sr:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.AY	use	linguistics:sr:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.AZ	use	linguistics:sr:002E	02.ZZ.ZZ.01.1K
+02.ZZ.ZZ.01.Aa	use	linguistics:sr:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.Ab	use	linguistics:sr:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.Ac	use	linguistics:sr:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.Ad	use	linguistics:sr:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.Ae	use	linguistics:sr:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.Af	use	linguistics:sr:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.Ag	use	linguistics:sr:2019	02.ZZ.ZZ.00.Eg
+02.ZZ.ZZ.01.Ah	use	linguistics:sr:2019	02.ZZ.ZZ.01.1y
+02.ZZ.ZZ.01.Ai	use	linguistics:sr:2019	02.ZZ.ZZ.01.0q
+02.ZZ.ZZ.01.Aj	use	linguistics:sr:201D	02.ZZ.ZZ.00.Ei
+02.ZZ.ZZ.01.Ak	use	linguistics:sr:201D	02.ZZ.ZZ.01.20
+02.ZZ.ZZ.01.Al	use	linguistics:sr:201E	02.ZZ.ZZ.00.35
+02.ZZ.ZZ.01.Am	use	linguistics:sr:201E	02.ZZ.ZZ.01.16
+02.ZZ.ZZ.01.An	use	linguistics:tr:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.Ao	use	linguistics:tr:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.Ap	use	linguistics:tr:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.Aq	use	linguistics:tr:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.Ar	use	linguistics:tr:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.As	use	linguistics:tr:002E	02.ZZ.ZZ.01.1K
+02.ZZ.ZZ.01.At	use	linguistics:tr:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.Au	use	linguistics:tr:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.Av	use	linguistics:tr:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.Aw	use	linguistics:tr:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.Ax	use	linguistics:tr:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.Ay	use	linguistics:tr:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.Az	use	linguistics:tr:2018	02.ZZ.ZZ.00.32
+02.ZZ.ZZ.01.B0	use	linguistics:tr:2018	02.ZZ.ZZ.01.1x
+02.ZZ.ZZ.01.B1	use	linguistics:tr:2019	02.ZZ.ZZ.00.Eg
+02.ZZ.ZZ.01.B2	use	linguistics:tr:2019	02.ZZ.ZZ.01.1y
+02.ZZ.ZZ.01.B3	use	linguistics:tr:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.B4	use	linguistics:tr:201C	02.ZZ.ZZ.01.1z
+02.ZZ.ZZ.01.B5	use	linguistics:tr:201D	02.ZZ.ZZ.00.Ei
+02.ZZ.ZZ.01.B6	use	linguistics:tr:201D	02.ZZ.ZZ.01.20
+02.ZZ.ZZ.01.B7	use	linguistics:uk:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.B8	use	linguistics:uk:002C	02.ZZ.ZZ.01.11
+02.ZZ.ZZ.01.B9	use	linguistics:uk:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.BA	use	linguistics:uk:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.BB	use	linguistics:uk:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.BC	use	linguistics:uk:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.BD	use	linguistics:uk:003B	02.ZZ.ZZ.00.1a
+02.ZZ.ZZ.01.BE	use	linguistics:uk:003B	02.ZZ.ZZ.01.0A
+02.ZZ.ZZ.01.BF	use	linguistics:uk:00AB	02.ZZ.ZZ.00.0B
+02.ZZ.ZZ.01.BG	use	linguistics:uk:00AB	02.ZZ.ZZ.01.1e
+02.ZZ.ZZ.01.BH	use	linguistics:uk:00BB	02.ZZ.ZZ.00.0C
+02.ZZ.ZZ.01.BI	use	linguistics:uk:00BB	02.ZZ.ZZ.01.1f
+02.ZZ.ZZ.01.BJ	use	linguistics:uk:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.BK	use	linguistics:uk:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.BL	use	linguistics:uk:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.BM	use	linguistics:uk:201C	02.ZZ.ZZ.01.14
+02.ZZ.ZZ.01.BN	use	linguistics:uk:201E	02.ZZ.ZZ.00.35
+02.ZZ.ZZ.01.BO	use	linguistics:uk:201E	02.ZZ.ZZ.01.15
+02.ZZ.ZZ.01.BP	use	linguistics:ur:002C	02.ZZ.ZZ.01.05
+02.ZZ.ZZ.01.BQ	use	linguistics:ur:002C	02.ZZ.ZZ.00.1V
+02.ZZ.ZZ.01.BR	use	linguistics:ur:002D	02.ZZ.ZZ.00.06
+02.ZZ.ZZ.01.BS	use	linguistics:ur:002D	02.ZZ.ZZ.00.CH
+02.ZZ.ZZ.01.BT	use	linguistics:ur:002E	02.ZZ.ZZ.00.07
+02.ZZ.ZZ.01.BU	use	linguistics:ur:002E	02.ZZ.ZZ.01.06
+02.ZZ.ZZ.01.BV	use	linguistics:ur:003A	02.ZZ.ZZ.00.08
+02.ZZ.ZZ.01.BW	use	linguistics:ur:003A	02.ZZ.ZZ.01.08
+02.ZZ.ZZ.01.BX	use	linguistics:ur:00D7	02.ZZ.ZZ.01.2m
+02.ZZ.ZZ.01.BY	use	linguistics:ur:00D7	02.ZZ.ZZ.01.0E
+02.ZZ.ZZ.01.BZ	use	linguistics:ur:066B	02.ZZ.ZZ.00.Ib
+02.ZZ.ZZ.01.Ba	use	linguistics:ur:066B	02.ZZ.ZZ.01.0h
+02.ZZ.ZZ.01.Bb	use	linguistics:ur:066B	02.ZZ.ZZ.01.5a
+02.ZZ.ZZ.01.Bc	use	linguistics:ur:066C	02.ZZ.ZZ.00.Ic
+02.ZZ.ZZ.01.Bd	use	linguistics:ur:066C	02.ZZ.ZZ.01.0j
+02.ZZ.ZZ.01.Be	use	linguistics:ur:2011	02.ZZ.ZZ.00.1L
+02.ZZ.ZZ.01.Bf	use	linguistics:ur:2011	02.ZZ.ZZ.01.0m
+02.ZZ.ZZ.01.Bg	use	linguistics:ur:2018	02.ZZ.ZZ.00.32
+02.ZZ.ZZ.01.Bh	use	linguistics:ur:2018	02.ZZ.ZZ.01.0o
+02.ZZ.ZZ.01.Bi	use	linguistics:ur:2019	02.ZZ.ZZ.00.Eg
+02.ZZ.ZZ.01.Bj	use	linguistics:ur:2019	02.ZZ.ZZ.01.0q
+02.ZZ.ZZ.01.Bk	use	linguistics:ur:201C	02.ZZ.ZZ.00.34
+02.ZZ.ZZ.01.Bl	use	linguistics:ur:201C	02.ZZ.ZZ.01.0s
+02.ZZ.ZZ.01.Bm	use	linguistics:ur:201D	02.ZZ.ZZ.00.Ei
+02.ZZ.ZZ.01.Bn	use	linguistics:ur:201D	02.ZZ.ZZ.01.0u

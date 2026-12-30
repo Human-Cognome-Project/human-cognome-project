@@ -30,7 +30,7 @@ void hierarchy(Assembly &reader, const Json &study, const std::string &label) {
            <<" shares="<<n<<"\n";
 }
 
-void verify_paths(const Assembly &reader, const Json &study) {
+void verify_paths(const Assembly &reader, const Json &study, const Json &ledger) {
   const auto functions=function_directory(study);
   for (auto &example:study.at("examples")) {
     auto roles=example.at("roles").get<Addresses>();
@@ -48,8 +48,21 @@ void verify_paths(const Assembly &reader, const Json &study) {
     require(refused,"conflicting role accepted");
     for (size_t i=0;i<roles.size();++i) {
       auto &t=reader.tools.at(uses.at(i));
-      require(parents(t)==Addresses{roles[i]} && t.member_of.size()==1 &&
-              address(t.member_of.front())==roles[i], "inconsistent role selection");
+      std::set<Address> expected{roles[i]}, actual;
+      if (!ledger.is_null()) {
+        // The shared seed moves the original local inventory onto each
+        // selected use. Check both reviewed examples against October.
+        auto &entries=ledger.at("entries");
+        bool english=example.at("glyph")==entries.at("linguistics:en:002D");
+        require(english || example.at("glyph")==entries.at("linguistics:he:05F4"),
+                "unknown alternative fixture");
+        expected.insert(entries.at(english ? "language:en" : "language:he"));
+        expected.insert(entries.at(english ? "punctuation:en" :
+                                   (i==0 ? "alphabet:he" : "punctuation:he")));
+      }
+      for (auto &ref:t.member_of) actual.insert(address(ref));
+      require(parents(t)==Addresses{roles[i]} && actual==expected &&
+              t.member_of.size()==expected.size(), "inconsistent role selection");
     }
     require(parents(reader.tools.at(example.at("all")))==uses, "composite order");
     uses.at(0)=uses.at(1);
@@ -118,7 +131,7 @@ void check_roles(const Shape &shape, const Addresses &roots, const Json &study,
 
 // Input-specific assertions live outside the native walk. Trace actual
 // pins and ordered Core dependencies, including repeated byte positions.
-void controls(const Assembly &a, const Json &study, const Input &input) {
+void controls(const Assembly &a, const Json &study, const Input &input, bool shared) {
   std::map<Address, Json> glyphs;
   for (auto &row:study.at("roots")) glyphs.emplace(row.at("glyph"),row);
   auto at=[&](const char *key)->const Json & {
@@ -126,7 +139,7 @@ void controls(const Assembly &a, const Json &study, const Input &input) {
   };
   auto &en=at("linguistics:en:0041"), &fr=at("linguistics:fr:0041");
   require(en.at("glyph")!=fr.at("glyph") && en.at("inputs")==fr.at("inputs") &&
-          en.at("roles")!=fr.at("roles") && en.at("language")!=fr.at("language") &&
+          (en.at("roles")==fr.at("roles"))==shared && en.at("language")!=fr.at("language") &&
           en.at("class")==fr.at("class") && en.at("class")==study.at("classes").at("L"),
           "common letter control");
   auto &sign=at("linguistics:he:05F4");
@@ -175,13 +188,19 @@ void controls(const Assembly &a, const Json &study, const Input &input) {
 }
 
 int main(int argc, char **argv) try {
-  require(argc==4,"expected study.json trial warm");
+  require(argc==4 || argc==5,"expected study.json trial warm [shared seed ledger]");
   auto study=Json::parse(std::ifstream(argv[1]));
   std::string db="dbname="+std::string(argv[2]), warm="dbname="+std::string(argv[3]);
-  Assembly retained("dbname=candidate_core","dbname=candidate_ling",warm);
-  Assembly ancestry("dbname=candidate_core",db+"_ancestry",warm);
-  hierarchy(retained,study,"before");
-  hierarchy(ancestry,study,"ancestry");
+  Json ledger;
+  if (argc==5) {
+    ledger=Json::parse(std::ifstream(argv[4]));
+    require(ledger.contains("entries"),"missing shared seed ledger");
+  } else {
+    Assembly retained("dbname=candidate_core","dbname=candidate_ling",warm);
+    Assembly ancestry("dbname=candidate_core",db+"_ancestry",warm);
+    hierarchy(retained,study,"before");
+    hierarchy(ancestry,study,"ancestry");
+  }
 
   Assembly candidate(db+"_core",db+"_ling",warm);
   Addresses roots;
@@ -192,9 +211,9 @@ int main(int argc, char **argv) try {
   }
   roots.push_back(study.at("four_byte"));
   auto input=candidate.assemble(roots);
-  verify_paths(candidate,study);
+  verify_paths(candidate,study,ledger);
   std::cout<<"verified common inputs="<<study.at("roots").size()<<"\n";
-  controls(candidate,study,input);
+  controls(candidate,study,input,argc==5);
   std::cout<<"candidate pins="<<input.bundle.tools.size()<<" occurrences="
            <<input.bundle.structural_occurrences.size()<<"\n";
   Shape folded(input);
