@@ -89,6 +89,83 @@ For example, starting at U+0041 in the shared-ID preview, the A-as-letter ID is 
 
 The [Cold reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/warm/cold_reader.cpp#L35-L54) currently fetches parents and upward memberships. The longer-term stream assembler will need the stored child lists. For the current seed work, test these continuations directly on fresh isolated reads, including starts at intermediate tokens and the first unlisted ID. Keep full stream assembly for later.
 
+#### Sixteen starting values
+
+Every raw data point enters through one of the sixteen nibble values `0` through `F`. The next value narrows the possibilities left by the previous ones. Organize the curated continuations in natural order so that the next input can address the relevant part directly. The same process continues from the recognized token at the next level. The sixteen values describe the input alphabet. They impose no limit on the number of higher definitions or fields.
+
+**Offline example from the study.** Using the [ordered Core definitions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/validate_core.py#L44-L68) for the 910 different endpoint IDs in this study, I followed the nibbles of U+05F4. The counts below are specific to this inventory.
+
+| Input so far | Compatible endpoints | What the next input distinguishes |
+| --- | ---: | --- |
+| `D` | 322 | The low nibble of the first byte |
+| `D7` | 32 | The high nibble of the next byte |
+| `D7 B` | 2 | U+05F3 or U+05F4 |
+| `D7 B4` | 1 | Hebrew `״` at `00.00.00.01.MW` |
+
+The input selects a path without scanning the remaining candidates. The counts describe the narrowing, with no recount at ingestion. An endpoint can have multiple AS roles. Identifying the endpoint alone leaves the choice of role to the containing definition.
+
+**Implementation boundary.** The current [Cold child table](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/schema/schema.sql#L187-L214) records unordered pairs. The [ordered inputs](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/schema/schema.sql#L139-L178) preserve positions, including both occurrences in byte `44`. A reverse link alone cannot distinguish `41` from `14` when starting with nibble `4`. The experiment prepared directly addressable continuations from ordered inputs in advance. It verified all 256 byte values and both sets of 910 study endpoints, including shuffled input rows. It demonstrates the refinement rule on known encodings. It does not establish that the native reader implements the planned stream walk. The physical layout for larger structures remains open.
+
+<details>
+<summary>Reproduce the offline nibble check</summary>
+
+From the same repository root and decimal output directory as the [preview](#offline-bulk-preview), run the check on `shared` or `as-preview`. The short Python example uses a table per observed prefix solely to test the data. A prefix is temporary state in this example, with no new Cold token allocation.
+
+```bash
+PYTHONPATH=tools/linguistics python3 - "$d/shared/study.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+from random import Random
+from validate_core import expected_definitions
+from unicode_values import byte_address, nibble_address, character_address
+
+roots = json.loads(Path(sys.argv[1]).read_text())["roots"]
+inv = json.loads(Path("data/linguistics/previews/bootstrap-20/inventories.json").read_text())
+core = expected_definitions(dict(values=inv["values"] + [r["digit"] for r in roots if "digit" in r]))
+keys = sorted({p for r in roots for p in r["inputs"]})
+n = {nibble_address(i): i for i in range(16)}
+
+def stream(k):
+    if k in n:
+        return (n[k],)
+    return tuple(i for part in core[k]["parents"] for i in stream(part))
+
+def prepare(keys):
+    step, count, complete = {}, {}, {}
+    for key in sorted(keys, key=stream):
+        path = ()
+        for i in stream(key):
+            nxt = path + (i,)
+            step.setdefault(path, [None] * 16)[i] = nxt
+            count[nxt] = count.get(nxt, 0) + 1
+            path = nxt
+        assert path not in complete
+        complete[path] = key
+    return step, count, complete
+
+def check(keys):
+    step, count, complete = prepare(keys)
+    shuffled = keys.copy()
+    Random(86).shuffle(shuffled)
+    assert prepare(shuffled) == (step, count, complete)
+    for key in keys:
+        path = ()
+        for i in stream(key):
+            path = step[path][i]
+            assert path is not None
+        assert complete[path] == key
+    return count
+
+check([byte_address(b) for b in range(256)])
+counts = check(keys)
+p = stream(character_address(0x05F4))
+print(len(keys), p, [counts[p[:i]] for i in range(1, len(p) + 1)])
+PY
+```
+
+</details>
+
 **Next check.** In a fresh isolated read, start at a Core endpoint, follow the stored AS and linguistic child lists, then recover the reciprocal defining inputs. Verify the five presentation links separately from selected uses and memberships, including a glyph acquiring a second use. Then start at one mounted symbol and trace its engine children and AS fields. Show the common input once per occurrence, every applicable field and the full selected share. Keep real repetitions. If the writer or reader still conflates the two directions, show the first conflicting records and the smallest correction at that boundary. No solver change follows from this distinction.
 
 <details>

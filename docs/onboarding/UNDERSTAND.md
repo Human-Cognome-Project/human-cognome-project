@@ -76,10 +76,12 @@ The planned [stream assembly](../glyph-function-seed-review.md#stream-assembly-f
 can start at any token. A listed next ID continues from that token.
 An unlisted next ID ends the current level.
 
-During ingestion the cache manager will start with nibbles and assemble
-each piece as far as those lists allow. The largest recognized structure
-for that piece becomes its compute unit. Neighbouring pieces can therefore
-reach different levels in the same stream.
+Every raw input starts with one of [sixteen nibble values](../glyph-function-seed-review.md#sixteen-starting-values).
+The cache manager will use the natural order of the curated continuations
+to narrow the possible definitions with each input. Each recognized piece
+can then serve as the input to the next level. Neighbouring pieces can
+reach different levels. Each becomes the largest compute unit recognized
+for that part of the stream.
 
 In the engine the containing occurrence is the parent and its exposed
 parts are the children. Assembly preserves repeated positions. A possible
