@@ -180,7 +180,7 @@ different forms without making their languages interchangeable.
 
 ### Reconnect both directions
 
-**[30 December reciprocal audit](glyph-function-seed-review.md#reciprocal-cold-links).** Every affected endpoint must list the applicable AS children, and each AS must list the linguistic presentations that build on it. In the isolated trial, all direct Core-to-glyph links were replaced. The original presentations for English `-` and Hebrew `״` are still missing from five structural child lists. They are present in membership. Keep the distinction explicit until the alternative uses have a verified reciprocal representation.
+**[Cold and engine direction](glyph-function-seed-review.md#reciprocal-cold-links).** In Cold the parent is a constituent definition. Its child list identifies everything made directly from it. Each endpoint lists the applicable AS tokens. Each AS lists the linguistic children made from that role. For [stream assembly](glyph-function-seed-review.md#stream-assembly-from-any-token), start at any token. Its child list determines whether the next ID continues this level. An unlisted ID ends it. In the engine, the containing occurrence is the parent and the exposed constituents are its children. The two-scope construction carries the AS field on the symbol. Verify Cold navigation independently of the assembled mass. English `-` and Hebrew `״` still have five presentation links in membership only in the trial.
 
 In storage, `token_parent` points from the whole **down** to its ordered
 constituent. `token_child` on that constituent points **up** to the whole.

@@ -42,7 +42,17 @@ The crosswalk accounts for the entire difference of 1,433 provisional IDs. After
 
 ## Reciprocal Cold links
 
-**Required path.** For every affected linguistic definition, a Core endpoint lists the applicable AS tokens as children. Each AS token lists its linguistic children, including every presentation that uses a shared role. Following the corresponding parent records returns the exact ordered inputs. Preserve unrelated Core children, including byte uses in other structures. One reverse listing per pair suffices when ordinals repeat.
+**Cold and the engine use opposite directions for “child”.** In Cold the question is “what is made from this definition?” In the engine it is “which parts belong to this occurrence?” The cache manager assembles the second from the first.
+
+| View | Parent | Children |
+| --- | --- | --- |
+| Cold, a structural endpoint | U+002D | All AS definitions made from this endpoint, including its hyphen, minus and spacing uses |
+| Cold, one of those AS definitions | U+002D AS minus | Every linguistic construction made from that role, including the applicable glyph |
+| Engine, two-scope study | One mounted linguistic symbol | The endpoint occurrence inside that symbol when exposed. The subsumed AS token ID supplies a field. |
+
+The [Cold child list](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/schema/schema.sql#L187-L214) supports reverse navigation. Following it never mounts the returned definitions. In the opposite direction, the [engine](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/engine/src/assembly/composed_snode.cpp#L104-L134) constructs child paths from the containing object’s ordered **constituents**. In the two-scope study the [cache assembly](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/endpoint_study.cpp#L154-L200) checks [the AS inputs](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function_assembly.h#L114-L144) and carries their common ordered structure once. A different working scope may expose more of the intervening structure.
+
+For every affected Cold definition, keep the path through the applicable AS tokens to all the linguistic children and the reciprocal path to their inputs. Preserve unrelated children, including byte uses in other structures. Store one reverse listing per pair. Preserve each genuine repeated position in the ordered construction.
 
 **Observed on 30 December.** I checked the [original inventory](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/data/linguistics/previews/bootstrap-20/inventories.json), reconstructed [#655 shared trial](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/DECIMAL-FUNCTIONS.md) and the [offline preview](#offline-bulk-preview). Both candidates remove every one of the 2,741 direct Core-to-glyph pairs on both sides. The retained October data still describes that original path. These comparisons do not establish a migration of a retained database.
 
@@ -56,19 +66,31 @@ The crosswalk accounts for the entire difference of 1,433 provisional IDs. After
 | AS-to-presentation pairs in structural child lists | 2,905 | 2,905 |
 | AS-to-selected-use pairs in structural child lists | 5 | 5 |
 
-The preview gives Core U+0041 one A-as-letter child, which lists all nine linguistic A presentations. The gap is confined to **five links across two presentations** in this input. The [child rows](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function-trace.txt#L103-L124) for English U+002D and Hebrew U+05F4 lead to selected uses. Only the [membership rows](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function-trace.txt#L165-L176) point back to the original presentations for all five functions. The [Cold reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/warm/cold_reader.cpp#L35-L54) follows ordered parents and upward memberships. A successful fold or restart alone cannot certify the stored reverse path.
+The preview gives Core U+0041 one A-as-letter child, which lists all nine linguistic A presentations. The gap is confined to **five links across two presentations** in this input. The [child rows](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function-trace.txt#L103-L124) for English U+002D and Hebrew U+05F4 lead to selected uses. Only the [membership rows](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function-trace.txt#L165-L176) point back to the original presentations for all five functions. A successful fold or restart alone cannot certify the stored reverse path.
 
 | Presentation | AS suffixes | Existing structural children, respectively | Required presentation ID |
 | --- | --- | --- | --- |
 | English `-` | `CG`, `CH`, `CI` | `CJ`, `CK`, `CL` | `02.00.00.00.2G` |
 | Hebrew `״` | `MQ`, `MR` | `MS`, `MT` | `02.10.10.00.0l` |
 
-Suffixes belong to the provisional `02.ZZ.ZZ.00` block. I tested both obvious edits in memory. Adding only the five reverse edges failed the [reciprocity check](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function_seed.py#L70-L85). Adding matching ordinary parents as well made the three alternatives sum to 6 for a glyph of mass 2 and the other two sum to 8 for a glyph of mass 4. The [schema](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/schema/schema.sql#L187-L214) defines `token_child` as the reverse of literal parents. The [Warm validator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/warm/values.cpp#L226-L243) adds all those parents.
+Suffixes belong to the provisional `02.ZZ.ZZ.00` block. **Correction to the earlier interpretation.** The reported 6 and 8 came from encoding three or two alternative roles as simultaneous literal constituents and summing them in the [bulk validator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function_seed.py#L70-L85). They were never observed engine masses. A reverse list carries no mass. An unmatched reverse row fails reciprocity, and the [Warm mass check](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/warm/values.cpp#L226-L243) applies to the actual assembly. Keep both checks. The issue is how the source records distinguish possible uses from ordered occurrences at assembly.
 
-**Next check.** Demonstrate the stored path in both directions from fresh isolated reads, including an existing glyph gaining another use. Show how multiple roles can point to the same presentation as alternatives with one structural input. Each selected occurrence must still carry its full mass once. Report the three lists separately for actual linguistic children, selected uses and memberships. If the current row types cannot carry this distinction, return the smallest failing records and the minimal change needed to express alternatives for review. Keep the working data corrections independent of that decision.
+**Independent host check.** I used the shared-ID preview with the [12-root control](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/endpoint-study.json), opening entries 2 and 3 in order at ordinal 0, then refolding each. In all five states U+002D supplied one endpoint contribution of 2, U+05F4 one of 4. The unqualified signs exposed all three and both role fields respectively. Each of the five selected uses supplied its full weight only to its own role among the alternatives. The bare endpoints supplied no AS weight. Refolding restored the original rows. This C++ check used reconstructed records and the existing projection. It tests assembly separately from the missing Cold child entries.
+
+### Stream assembly from any token
+
+**The Cold child list is the curated continuation list for its `token_id`.** A walk may start at any token. Compare the next stream ID with the current token’s stored child list. If listed, advance to that ID and use its list for the next step. If absent, the current level ends there. No lookup through membership, search for a later match or inferred shortcut can extend it. Distinguish a valid list that excludes the next token from a list that could not be loaded.
+
+For example, starting at U+0041 in the shared-ID preview, the A-as-letter ID is a valid next step. From that AS token the French A presentation is valid. Trying the French presentation directly from U+0041 ends the level at the endpoint. Starting at the AS ID works independently of any prior walk. This is why the old direct links must disappear as well as the new links appearing.
+
+**Offline check of the seed.** I used only the stored child pairs for each decision. Of 2,944 distinct endpoint, role and presentation paths derived from the inventory, 2,939 completed in both candidates. The same five attempts ended at the AS token whether starting at Core or directly at AS. The old direct glyph shortcuts all stopped, even with a valid next step later in the test stream. In a separate what-if check, supplying the five missing continuations in memory brought the count to 2,944 without changing any mass. That models reachability only. The five rows still need a reciprocal representation and verification on the isolated stores.
+
+The [Cold reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/warm/cold_reader.cpp#L35-L54) currently fetches parents and upward memberships. The longer-term stream assembler will need the stored child lists. For the current seed work, test these continuations directly on fresh isolated reads, including starts at intermediate tokens and the first unlisted ID. Keep full stream assembly for later.
+
+**Next check.** In a fresh isolated read, start at a Core endpoint, follow the stored AS and linguistic child lists, then recover the reciprocal defining inputs. Verify the five presentation links separately from selected uses and memberships, including a glyph acquiring a second use. Then start at one mounted symbol and trace its engine children and AS fields. Show the common input once per occurrence, every applicable field and the full selected share. Keep real repetitions. If the writer or reader still conflates the two directions, show the first conflicting records and the smallest correction at that boundary. No solver change follows from this distinction.
 
 <details>
-<summary>Reproduce the child and membership comparison</summary>
+<summary>Reproduce the child, membership and continuation checks</summary>
 
 After running the [preview](#offline-bulk-preview) below, use the same repository root and `d`. This audit compares cumulative differences against the October input, whose linguistic child lists initially contained only direct Core-to-glyph pairs. It prints the two directories' observed counts and each missing structural link.
 
@@ -109,6 +131,33 @@ for name in sys.argv[1:]:
     assert direct <= expected
     missing = sorted((keys[g], a) for a, g in expected - direct)
     print(src.name, len(cross), len(roles), len(direct), len(members), missing)
+
+    # Use only the stored child pairs in this slice to decide each step.
+    follows = {}
+    for parent, child in cross | children:
+        follows.setdefault(parent, set()).add(child)
+
+    def walk(start, *stream):
+        here = start
+        for n, token in enumerate(stream):
+            if token not in follows.get(here, ()):
+                return here, n
+            here = token
+        return here, len(stream)
+
+    paths = {(p, a, r["glyph"]) for r in roots for p in r["inputs"] for a in r["roles"]}
+    stops = set()
+    for p, a, g in paths:
+        assert walk(p, a) == (a, 1)
+        assert walk(p, g, a) == (p, 0)  # A later match cannot repair a miss.
+        if walk(p, a, g) != (g, 2):
+            assert walk(p, a, g) == (a, 1) and walk(a, g) == (a, 0)
+            stops.add((a, g))
+        else:
+            assert walk(a, g) == (g, 1)
+    assert stops == expected - direct
+    print("complete", len(paths) - sum((a, g) in stops for p, a, g in paths),
+          "of", len(paths), "stopped role/glyph pairs", len(stops))
 PY
 ```
 

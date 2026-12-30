@@ -70,11 +70,19 @@ study, with its own execution identity and state. Two copies of the same letter
 or assembled object remain two occurrences even when they share a definition.
 Storage deduplication must not collapse them.
 
-Ordered parent links describe construction, including repeated components.
-Membership links describe participation in organizational fields. Multiple paths
-to the same membership field contribute once per live occurrence; different
-occurrences still contribute independently. Reverse child listings are traversal
-indexes, not instructions to materialize every descendant as a live particle.
+In Cold, a parent is a constituent. Its children are the definitions made
+directly from it. Each token’s child list is its curated continuation list.
+The planned [stream assembly](../glyph-function-seed-review.md#stream-assembly-from-any-token)
+can start at any token. A listed next ID continues from that token.
+An unlisted next ID ends the current level.
+
+In the engine the containing occurrence is the parent and its exposed
+parts are the children. Assembly preserves repeated positions. A possible
+continuation in Cold adds no occurrence or mass by itself.
+
+Membership links describe participation in fields. Multiple paths to the
+same membership field contribute once per live occurrence. Different
+occurrences contribute independently.
 
 A structural endpoint has an ordered byte construction independent of
 language. In the [function-layer trial](../language-component-unicode-plan.md#glyph-classification-by-use),
