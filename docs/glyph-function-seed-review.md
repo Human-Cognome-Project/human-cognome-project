@@ -40,6 +40,80 @@ The crosswalk accounts for the entire difference of 1,433 provisional IDs. After
 * In a separate five-root control, English and French A supplied exactly 2 each. English B, Cyrillic А (U+0410) and a bare U+0041 supplied zero to this field in all five states.
 * For this fixed preview only I used the lowest existing provisional ID in each equivalence set. For A that was `02.ZZ.ZZ.00.3N`. No permanent address was assigned. Persist the reviewed mapping once, reserve superseded addresses and prove stability under reorder and extension. Never reselect a minimum on each import.
 
+## Reciprocal Cold links
+
+**Required path.** For every affected linguistic definition, a Core endpoint lists the applicable AS tokens as children. Each AS token lists its linguistic children, including every presentation that uses a shared role. Following the corresponding parent records returns the exact ordered inputs. Preserve unrelated Core children, including byte uses in other structures. One reverse listing per pair suffices when ordinals repeat.
+
+**Observed on 30 December.** I checked the [original inventory](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/data/linguistics/previews/bootstrap-20/inventories.json), reconstructed [#655 shared trial](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/DECIMAL-FUNCTIONS.md) and the [offline preview](#offline-bulk-preview). Both candidates remove every one of the 2,741 direct Core-to-glyph pairs on both sides. The retained October data still describes that original path. These comparisons do not establish a migration of a retained database.
+
+| Cold relationship in the isolated candidates | Shared trial | Shared-ID preview |
+| --- | ---: | ---: |
+| Distinct Core inputs with linguistic links | 910 | 910 |
+| Endpoint child links to AS tokens | 2,944 | 1,511 |
+| Endpoint child links directly to these glyphs | 0 | 0 |
+| Distinct AS tokens | 2,910 | 1,477 |
+| AS-to-presentation pairs in reciprocal membership | 2,910 | 2,910 |
+| AS-to-presentation pairs in structural child lists | 2,905 | 2,905 |
+| AS-to-selected-use pairs in structural child lists | 5 | 5 |
+
+The preview gives Core U+0041 one A-as-letter child, which lists all nine linguistic A presentations. The gap is confined to **five links across two presentations** in this input. The [child rows](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function-trace.txt#L103-L124) for English U+002D and Hebrew U+05F4 lead to selected uses. Only the [membership rows](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function-trace.txt#L165-L176) point back to the original presentations for all five functions. The [Cold reader](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/warm/cold_reader.cpp#L35-L54) follows ordered parents and upward memberships. A successful fold or restart alone cannot certify the stored reverse path.
+
+| Presentation | AS suffixes | Existing structural children, respectively | Required presentation ID |
+| --- | --- | --- | --- |
+| English `-` | `CG`, `CH`, `CI` | `CJ`, `CK`, `CL` | `02.00.00.00.2G` |
+| Hebrew `״` | `MQ`, `MR` | `MS`, `MT` | `02.10.10.00.0l` |
+
+Suffixes belong to the provisional `02.ZZ.ZZ.00` block. I tested both obvious edits in memory. Adding only the five reverse edges failed the [reciprocity check](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/function_seed.py#L70-L85). Adding matching ordinary parents as well made the three alternatives sum to 6 for a glyph of mass 2 and the other two sum to 8 for a glyph of mass 4. The [schema](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/schema/schema.sql#L187-L214) defines `token_child` as the reverse of literal parents. The [Warm validator](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/kernels/database/warm/values.cpp#L226-L243) adds all those parents.
+
+**Next check.** Demonstrate the stored path in both directions from fresh isolated reads, including an existing glyph gaining another use. Show how multiple roles can point to the same presentation as alternatives with one structural input. Each selected occurrence must still carry its full mass once. Report the three lists separately for actual linguistic children, selected uses and memberships. If the current row types cannot carry this distinction, return the smallest failing records and the minimal change needed to express alternatives for review. Keep the working data corrections independent of that decision.
+
+<details>
+<summary>Reproduce the child and membership comparison</summary>
+
+After running the [preview](#offline-bulk-preview) below, use the same repository root and `d`. This audit compares cumulative differences against the October input, whose linguistic child lists initially contained only direct Core-to-glyph pairs. It prints the two directories' observed counts and each missing structural link.
+
+```bash
+python3 - "$d/shared" "$d/as-preview" <<'PY'
+from pathlib import Path
+import json
+import sys
+
+def read(p):
+    return json.loads(p.read_text(encoding="utf-8"))
+
+seed = Path("data/linguistics")
+ids = read(seed / "letter-seed-ledger.json")["entries"]
+inv = read(seed / "previews/bootstrap-20/inventories.json")
+old = {(x["address"], ids[c["key"]]) for x in inv["core_child_updates"]
+       for c in x["children"]}
+assert old == {(p["address"], ids[v["key"]]) for v in inv["values"] for p in v["parents"]}
+for name in sys.argv[1:]:
+    src = Path(name)
+    roots = read(src / "study.json")["roots"]
+    added = read(src / "added.json")
+    removed = read(src / "removed.json")
+    assert old == set(map(tuple, removed["cross"]))
+    assert old == {(e, g) for g, _, e, _ in removed["token_parent"]}
+    keys = {r["glyph"]: r["key"] for r in roots}
+    expected = {(a, r["glyph"]) for r in roots for a in r["roles"]}
+    roles = {a for a, g in expected}
+    cross = set(map(tuple, added["cross"]))
+    children = set(map(tuple, added["token_child"]))
+    assert not (roles & keys.keys() or old & cross)
+    assert cross == {(p, a) for r in roots for p in r["inputs"] for a in r["roles"]}
+    assert cross | children == {(p, g) for g, _, p, _ in added["token_parent"]}
+    members = {(a, g) for a, g in added["members"] if a in roles and g in keys}
+    assert members == expected == {(a, g) for g, a in added["member_of"]
+                                  if a in roles and g in keys}
+    direct = {(a, g) for a, g in children if a in roles and g in keys}
+    assert direct <= expected
+    missing = sorted((keys[g], a) for a, g in expected - direct)
+    print(src.name, len(cross), len(roles), len(direct), len(members), missing)
+PY
+```
+
+</details>
+
 ## Coverage by language
 
 The baseline is the [20 locales](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/bootstrap-locales.json), [October inventory](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/data/linguistics/previews/bootstrap-20/inventories.json) and the 200 default digit presentations in [#655](https://github.com/Human-Cognome-Project/human-cognome-project/blob/5cb60c93f58e1405221268ae94613ff1110cfd41/tools/linguistics/DECIMAL-FUNCTIONS.md). Of 2,707 original presentations, 2,133 are in alphabets and 575 in punctuation. Hebrew U+05F4 is in both. All 575 locale/form pairs in ordinary and auxiliary punctuation matched the [pinned CLDR 48.2 files](https://github.com/unicode-org/cldr/tree/11299982335beb974c1c63c45265184e759c0f41/common/main) (540 + 45 with 10 overlaps). Main and auxiliary alphabet forms matched too.

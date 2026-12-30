@@ -180,6 +180,8 @@ different forms without making their languages interchangeable.
 
 ### Reconnect both directions
 
+**[30 December reciprocal audit](glyph-function-seed-review.md#reciprocal-cold-links).** Every affected endpoint must list the applicable AS children, and each AS must list the linguistic presentations that build on it. In the isolated trial, all direct Core-to-glyph links were replaced. The original presentations for English `-` and Hebrew `״` are still missing from five structural child lists. They are present in membership. Keep the distinction explicit until the alternative uses have a verified reciprocal representation.
+
 In storage, `token_parent` points from the whole **down** to its ordered
 constituent. `token_child` on that constituent points **up** to the whole.
 
