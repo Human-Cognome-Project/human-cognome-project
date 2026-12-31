@@ -397,6 +397,20 @@ positioned objects.
 | Endpoint | Nibbles through bytes and the endpoint, including sub-linguistic glyph determination. |
 | Linguistic symbol | The endpoint reference, applicable function and direct language. |
 
+**Primary scale and focus.** In the PoC the endpoint and linguistic symbol
+are two simple working levels in the same frame. When both are exposed,
+the step from endpoint to symbol doubles the linear scale once, from 1 to 2.
+The AS role contributes through its field. Following its Cold definition
+adds no object level. The [earlier trial](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/endpoint-study.json#L5-L7)
+used 1 and 64. That profile remains available for reproducing its results.
+
+When the cache manager assembles a complex object, its parent treats it as
+one [Markov marble](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#composition-scale-and-the-construct-origin).
+It takes the same single 2× step as a simple object. Opening it directly
+shifts focus into its self-contained local frame. Each exposed object level
+there follows the same rule. The parent counts the marble once regardless
+of how many levels it contains.
+
 Both scopes belong in the primary composition. Warm can also hold finer
 alternatives and coarser objects that subsume letter functions. The cache
 manager can assemble the same reference ahead of demand or on a miss.
