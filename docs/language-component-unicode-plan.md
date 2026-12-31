@@ -385,6 +385,13 @@ classification and each presentation’s own language. Use [#545](https://github
 
 ### What to trace through the cache manager
 
+An object is the cache manager’s summary of the raw data for a particular
+working scope. The summary can serve as one data point while preserving
+the exact composition. Follow its references to recover each constituent,
+including repeated occurrences, order, roles and shares. One point can
+respond to several fields. A different scope can use a different grouping
+of those same inputs.
+
 Cold keeps the available distinctions at fine granularity. An object
 boundary belongs to a study composition. On **every** branch include the
 entire definition down to the next defined object, including every
