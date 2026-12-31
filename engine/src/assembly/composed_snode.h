@@ -4,6 +4,7 @@
 #include "engine/runtime.h"
 #include <array>
 #include <map>
+#include <optional>
 
 namespace assembly {
 using ComposedPose = std::map<warm::OccurrenceId,std::array<float,3>>;
@@ -26,6 +27,10 @@ struct ComposedFrame {
     int field, body, ordinal, weight;
     Role role;
   };
+  struct Visit { int slot, cell, motion; bool occupied; };
+  std::vector<Visit> visits;
+  int focus=-1;
+  double units{}, pitch{};
   std::vector<Body> bodies;
   std::vector<Field> fields;
   std::vector<Link> links;
@@ -45,7 +50,8 @@ class ComposedSNode {
   static bool supports(const warm::Bundle &);
   // The caller retains the guarded reference for the entire owner lifetime.
   ComposedSNode(const engine::InstanceSettings &, const warm::Uuid &owner,
-                const ActiveAssembly &, const ComposedPose *restore);
+                const ActiveAssembly &, const ComposedPose *restore,
+                std::optional<warm::OccurrenceId> focus = {});
   ~ComposedSNode();
   bool on_cuda() const;
   void select(const ActiveAssembly &, const ComposedPose *restore = nullptr);

@@ -3,6 +3,7 @@
 #include "engine/device.h"
 #include "live_restart.h"
 #include <sstream>
+#include <cstdlib>
 
 namespace viewport {
 namespace {
@@ -144,7 +145,14 @@ int run_composed_snode(const LiveStudyInput &input,const Active &source,
   }
   if (input.settings.cuda && !engine::cuda_available())
     throw UsageError("CUDA requested but this build and driver expose no usable device");
-  assembly::ComposedSNode owner(input.settings,source.owner(),*active,saved?&poses:nullptr);
+  std::optional<warm::OccurrenceId> focus;
+  if (const char *value=std::getenv("HCP_COMPOSED_PRIMARY")) {
+    std::string id(value);
+    auto slash=id.find('/');
+    focus=warm::OccurrenceId{parse_count("primary entry",id.substr(0,slash),0,UINT64_MAX),
+        composed_path(slash==std::string::npos?".":id.substr(slash+1))};
+  }
+  assembly::ComposedSNode owner(input.settings,source.owner(),*active,saved?&poses:nullptr,focus);
   assembly::ExecutionHandle handle{warm::new_uuid(),source.study(),source.generation()};
   auto dt=input.dt.value_or(field::Parameters64{}.dt);
   auto period=input.period;
@@ -173,6 +181,13 @@ int run_composed_snode(const LiveStudyInput &input,const Active &source,
     event["completed_tick"]=frame.tick;
     event["native_work"]={{"traversals",frame.traversals},{"children_visited",frame.children_visited},{"paths",frame.paths},
         {"centroids",frame.fields.size()},{"target_rows",frame.links.size()}};
+    if (frame.focus>=0) {
+      auto &primary=event["native_work"]["primary"];
+      primary={{"focus",frame.focus},{"units",frame.units},{"pitch",frame.pitch},{"visits",Json::array()}};
+      for (auto v:frame.visits)
+        primary["visits"].push_back({{"slot",v.slot},{"cell",v.cell},{"motion",v.motion},
+                                     {"motion_cell_active",v.occupied}});
+    }
     event["observation"]=snapshot(state,context);
     if (input.responses) event["response_trace_status"]="unsupported";
     if (input.watch_snapshot) write_atomic(*input.watch_snapshot,event.at("observation"),{},JsonLayout::Compact);

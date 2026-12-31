@@ -1,13 +1,17 @@
 #pragma once
 #include "engine/runtime.h"
+#include <array>
 
 namespace field::composed {
 // One shared definition and ordered edge range per pin. An occurrence
 // supplies a range of physical child slots, never a second recipe.
 enum Definition { Mass, First, Width, Groups, End, DefWords };
-enum Path { Pin, Children, Parent, Radius, Level, Incoming, Mode, Active, Up, Claim, Head,
-            X, Origin=X+3, Delta=Origin+3, Answer=Delta+3, Direction=Answer+3,
-            Fixed=Direction+3, Held, CoverMass, PathWords };
+enum Path { Pin, Children, Parent, Radius, Level, Incoming, Mode, Up, Head,
+            Origin, Answer=Origin+3, Direction=Answer+3, Fixed=Direction+3, Held, CoverMass,
+            // Only the unfocused layout allocates this tail.
+            Active, Claim, X, Delta=X+3, PathWords=Delta+3 };
+enum Address { Cell, Destination, NextClaim, Attempt, Visited, AddressWords };
+enum Sample { AddressSeen, MotionSeen, StillOccupied, Incarnation, Position, SampleWords=Position+3 };
 // One reusable DFS stack. An implicit constituent has the sentinel slot.
 enum Step { DefinitionPin, Slot, Cursor, StepWords };
 enum Packet { Open, LastLeaf, Total, Anchor, Centre, Change=Centre+3, FieldWords=Change+3 };
@@ -20,7 +24,18 @@ struct Bank {
   taichi::lang::SNode *words{};
   void allocate(taichi::lang::SNode &,int columns,int count);
 };
+struct Primary {
+  // The isolated simple-particle study uses six signed bits per axis.
+  static constexpr int side=64;
+  int focus=-1;
+  double units{}, pitch{};
+  Bank index;
+  taichi::lang::SNode *mask{}, *slot{}, *claim{};
+  std::array<taichi::lang::SNode *,3> x{}, delta{};
+  void allocate(taichi::lang::SNode &,int count);
+};
 struct Banks {
+  Primary primary;
   Bank defs, edges, groups, paths, addresses, stack, fields, links, counters;
   int local{}, roots{};
 };

@@ -6,6 +6,7 @@
 #include <climits>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <set>
 
@@ -35,7 +36,7 @@ struct Tree:Banks {
   std::vector<Id> ids;
   std::map<Id,int> slots;
   // Temporary upload only. No host sources, readers or projection rows.
-  std::vector<int> construct(SNode &root,const warm::Bundle &b) {
+  std::vector<int> construct(SNode &root,const warm::Bundle &b,const std::optional<Id> &focus) {
     std::map<Key,int> pins;
     for (auto &t:b.tools) pins.emplace(t.ref.object,index_of(pins.size()));
     std::vector<int> definitions,targets,members;
@@ -64,6 +65,13 @@ struct Tree:Banks {
       levels.push_back(node.role==warm::ScaleRole::Root || node.role==warm::ScaleRole::PrimaryStep
                        ? index_of(levels.size()) : levels.at(node.parent));
 
+    int width=PathWords;
+    if (focus) {
+      require(declared.count(*focus),"unknown primary focus");
+      primary.units=b.nodes.at(declared.at(*focus)->node).units.value();
+      primary.pitch=std::numeric_limits<double>::infinity();
+      width=Active;
+    }
     // Warm validates the construction DAG. Count worst-case parcel visits
     // once per definition, including the undeclared suffixes. No leaf
     // binding, field list or expanded occurrence tree is uploaded.
@@ -118,8 +126,9 @@ struct Tree:Banks {
       index_of(capacity);
       auto radius=radii.at(row.definition)*b.nodes.at(row.node).units.value();
       require(radius>0 && std::isfinite(radius) && float(radius)==radius,"unsupported sphere radius");
-      data.resize((j+1)*PathWords);
-      int *p=data.data()+j*PathWords;
+      if (focus) primary.pitch=std::min(primary.pitch,radius/primary.units);
+      data.resize((j+1)*width);
+      int *p=data.data()+j*width;
       p[Pin]=pin;
       p[Level]=levels.at(row.node);
       p[Incoming]=id.path.empty()?0:index_of(id.path.back());
@@ -141,11 +150,15 @@ struct Tree:Banks {
     groups.allocate(root,1,index_of(members.size()));
     Banks::addresses.allocate(root,1,index_of(addresses.size()));
     stack.allocate(root,StepWords,depth);
-    paths.allocate(root,PathWords,n+1); // sentinel for root carry
+    if (focus) {
+      primary.focus=slots.at(*focus);
+      primary.allocate(root,n+1);
+    }
+    paths.allocate(root,width,n+1); // sentinel for root carry
     fields.allocate(root,FieldWords,index_of(std::size_t(local)+n));
     links.allocate(root,LinkWords,index_of(capacity));
     counters.allocate(root,1,Counters);
-    data.resize(std::size_t(n+1)*PathWords);
+    data.resize(std::size_t(n+1)*width);
     data.insert(data.end(),definitions.begin(),definitions.end());
     data.insert(data.end(),targets.begin(),targets.end());
     data.insert(data.end(),members.begin(),members.end());
@@ -200,14 +213,15 @@ struct ComposedSNode::Impl {
     code.launch(ctx);
     tree.synchronize();
   }
-  Impl(const engine::InstanceSettings &settings,const warm::Uuid &caller,const ActiveAssembly &source)
+  Impl(const engine::InstanceSettings &settings,const warm::Uuid &caller,const ActiveAssembly &source,
+       const std::optional<Id> &focus)
       :owner(caller),study(source.study()),pin(source.shared_recipe()),runtime(settings) {
     require(runtime.on_cuda()==settings.cuda,"requested and actual SNode backends differ");
     require(source.owner()==owner && !pin.owner.nil() && supports(pin),"unsupported SNode publication");
     tree.program=&runtime.program();
     auto root=std::make_unique<SNode>(0,SNodeType::root);
-    auto data=a.construct(*root,pin);
-    std::size_t size=0;
+    auto data=a.construct(*root,pin,focus);
+    std::size_t size=focus?a.ids.size()*SampleWords:0;
     for (auto b:{a.counters,a.paths,a.fields,a.links}) size+=std::size_t(b.rows)*b.width;
     words=index_of(size);
     tree.node=tree.program->add_snode_tree(std::move(root),false);
@@ -218,6 +232,9 @@ struct ComposedSNode::Impl {
   void commit(bool edit) {
     std::vector<int> result(1);
     launch(kernels.fit,&result,{edit});
+    require(result.front()!=-1,"primary focus must be exposed");
+    require(result.front()!=-2,"primary cell outside study extent");
+    require(result.front()!=-3,"primary cell collision");
     require(!result.front(),"SNode full-span fit refused");
     launch(kernels.traverse);
     launch(kernels.publish,nullptr,{edit,generation+int(edit)});
@@ -234,18 +251,34 @@ struct ComposedSNode::Impl {
     frame.traversals=data[Traversals];
     frame.children_visited=data[Visits];
     auto paths=data.data()+Counters;
-    auto fields=paths+a.paths.rows*PathWords;
+    auto fields=paths+a.paths.rows*a.paths.width;
     auto links=fields+a.fields.rows*FieldWords;
+    auto samples=links+a.links.rows*LinkWords;
+    frame.focus=a.primary.focus;
+    frame.units=a.primary.units;
+    frame.pitch=a.primary.pitch;
     for (int j=0;j<frame.paths;++j) {
-      auto t=paths+j*PathWords;
-      if (t[Active]) frame.bodies.push_back({j,t[Pin],t[Claim],real32(t[Radius]),
-          {real32(t[X]),real32(t[X+1]),real32(t[X+2])}});
+      auto t=paths+j*a.paths.width;
+      int *xyz,claim;
+      if (a.primary.mask) {
+        auto s=samples+j*SampleWords;
+        if (!s[AddressSeen]) continue; // encoded as address + 1
+        frame.visits.push_back({j,s[AddressSeen]-1,s[MotionSeen]-1,bool(s[StillOccupied])});
+        xyz=s+Position;
+        claim=s[Incarnation];
+      } else {
+        if (!t[Active]) continue;
+        xyz=t+X;
+        claim=t[Claim];
+      }
+      frame.bodies.push_back({j,t[Pin],claim,real32(t[Radius]),
+          {real32(xyz[0]),real32(xyz[1]),real32(xyz[2])}});
     }
     for (int k=0;k<a.fields.rows;++k) {
       auto p=fields+k*FieldWords;
       if (!p[Open]) continue;
       int owner=k-a.local;
-      frame.fields.push_back({k,owner<0?k/3:paths[owner*PathWords+Pin],owner<0?-1:owner,
+      frame.fields.push_back({k,owner<0?k/3:paths[owner*a.paths.width+Pin],owner<0?-1:owner,
           p[Total],owner<0?warm::FieldKind(k%3):warm::FieldKind::ParentValue,
           {real32(p[Centre]),real32(p[Centre+1]),real32(p[Centre+2])}});
     }
@@ -258,8 +291,9 @@ struct ComposedSNode::Impl {
 };
 
 ComposedSNode::ComposedSNode(const engine::InstanceSettings &settings,const warm::Uuid &owner,
-                             const ActiveAssembly &source,const ComposedPose *restore)
-    :impl_(std::make_unique<Impl>(settings,owner,source)) {
+                             const ActiveAssembly &source,const ComposedPose *restore,
+                             std::optional<Id> focus)
+    :impl_(std::make_unique<Impl>(settings,owner,source,focus)) {
   select(source,restore);
 }
 ComposedSNode::~ComposedSNode()=default;
