@@ -85,10 +85,12 @@ CompiledKernel::CompiledKernel(Runtime &runtime,
                                std::unique_ptr<Block> body,
                                const std::vector<Param> &params,
                                MathMode math,
-                               Optimization optimization)
+                               Optimization optimization,
+                               std::vector<SNode *> no_activate)
     : runtime_(&runtime) {
   Program &program = runtime.program();
   kernel_ = std::make_unique<Kernel>(program, std::move(body), name);
+  kernel_->no_activate = std::move(no_activate);
   for (const Param &param : params) {
     if (param.is_array) {
       kernel_->insert_ndarray_param(param.dt, param.total_dim);

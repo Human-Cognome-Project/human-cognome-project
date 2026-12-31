@@ -24,6 +24,9 @@ void Primary::allocate(SNode &root,int count) {
     leaf.dt=type;
     return &leaf;
   };
+  pending=&root.bitmasked(Axis(0),side*side*side);
+  candidate=&pending->insert_children(SNodeType::place);
+  candidate->dt=PrimitiveType::i32;
   slot=place(PrimitiveType::i32);
   claim=place(PrimitiveType::i32);
   for (int d=0;d<3;++d) {
@@ -59,10 +62,11 @@ struct Builder:IRBuilder {
   V path(V j,int k) { return get(a.paths,j,k); }
   V read(SNode *leaf,V cell) { return create_global_load(create_global_ptr(leaf,{cell})); }
   void write(SNode *leaf,V cell,V x) { create_global_store(create_global_ptr(leaf,{cell}),x); }
-  V mask_op(V cell,SNodeOpType op) {
-    auto p=create_global_ptr(space.mask,{cell});
+  V mask_op(V cell,SNodeOpType op,SNode *mask=nullptr) {
+    if (!mask) mask=space.mask;
+    auto p=create_global_ptr(mask,{cell});
     p->is_cell_access=true;
-    return insert(Stmt::make_typed<SNodeOpStmt>(op,space.mask,p));
+    return insert(Stmt::make_typed<SNodeOpStmt>(op,mask,p));
   }
   // Zero in the path index means no address, including the root carry
   // sentinel. Cell zero itself is a valid primary address.
@@ -96,7 +100,10 @@ struct Builder:IRBuilder {
     body();
   }
   Code build(const std::string &name,std::vector<engine::Param> params={}) {
-    return Code(runtime,"composed_"+name,extract_ir(),params,engine::MathMode::Strict);
+    std::vector<SNode *> explicit_masks;
+    if (space.mask) explicit_masks={space.mask,space.pending};
+    return Code(runtime,"composed_"+name,extract_ir(),params,engine::MathMode::Strict,
+                engine::Optimization::Program,std::move(explicit_masks));
   }
   engine::Param array() {return engine::Param::array(PrimitiveType::i32);}
   engine::Param integer() {return engine::Param::scalar(PrimitiveType::i32);}
@@ -195,7 +202,114 @@ struct Builder:IRBuilder {
     auto next=plus(create_max(current,b),mul(create_max(real(1),create_abs(b)),real(0x1p-50)));
     return create_select(nz,next,real(1e100));
   }
-  void reserve(V t,Vec q,Var failure) {
+  // A pass uses one immutable frame even if the focus is itself blocked.
+  // Temporary points beyond a face share its edge bucket. Keep all their
+  // slots until the final focus and hence the actual window are known.
+  Vec focus_position() {
+    Vec origin{};
+    if (space.mask) for (int d=0;d<3;++d) origin[d]=d64(xyz(i(space.focus),Answer+d));
+    return origin;
+  }
+  V axis(V x,V origin) {
+    auto local=create_div(minus(x,origin),real(space.units));
+    return plus(create_floor(create_div(local,real(space.pitch))),real(Primary::side/2));
+  }
+  V clamp_axis(V x) {
+    return create_cast(create_min(real(Primary::side-1),create_max(real(0),x)),PrimitiveType::i32);
+  }
+  V linear(Vec p) {
+    return plus(at(plus(at(p[0],Primary::side),p[1]),Primary::side),p[2]);
+  }
+  V occupied(V cell) {return mask_op(cell,SNodeOpType::is_active);}
+  V pending(V cell) {return mask_op(cell,SNodeOpType::is_active,space.pending);}
+
+  // Slot + 1 or zero. A published particle that intends to move does
+  // not block its old cell. Only stationary and already accepted claims
+  // have a replacement here. Never modify a published value during fit.
+  V head(V cell) {
+    auto first=var(i(0));
+    auto live=occupied(cell);
+    when(live,[&]{create_local_store(first,get(space.index,read(space.slot,cell),Replacement));});
+    when(create_logical_not(live),[&]{
+      when(pending(cell),[&]{create_local_store(first,read(space.candidate,cell));});
+    });
+    return load(first);
+  }
+  void claim(V t,Vec origin) {
+    Vec pos{};
+    V outside=i(0);
+    for (int d=0;d<3;++d) {
+      auto x=axis(d64(xyz(t,Answer+d)),origin[d]);
+      pos[d]=clamp_axis(x);
+      outside=either(outside,different(x,d64(pos[d])));
+    }
+    auto cell=linear(pos),code=plus(t,i(1)),prior=head(cell);
+    set(space.index,t,Destination,plus(cell,i(1)));
+    set(space.index,t,Previous,prior);
+    set(space.index,t,Outside,create_select(outside,i(1),i(0)));
+    auto live=occupied(cell);
+    when(live,[&]{set(space.index,read(space.slot,cell),Replacement,code);});
+    when(create_logical_not(live),[&]{
+      when(equal(prior,i(0)),[&]{mask_op(cell,SNodeOpType::activate,space.pending);});
+      write(space.candidate,cell,code);
+    });
+  }
+  void discard() {
+    loop(i(0),i(N),[&](V t){
+      auto code=get(space.index,t,Destination);
+      when(different(code,i(0)),[&]{
+        auto cell=address(code);
+        when(pending(cell),[&]{mask_op(cell,SNodeOpType::deactivate,space.pending);});
+        set(space.index,t,Destination,i(0));
+      });
+      set(space.index,t,Replacement,i(0));
+    });
+  }
+  void destinations(Vec origin,Var failure) {
+    auto final=focus_position();
+    V shifted=i(0);
+    for (int d=0;d<3;++d) shifted=either(shifted,different(final[d],origin[d]));
+    when(shifted,[&]{
+      discard();
+      loop(i(0),i(N),[&](V t){when(flag(t,Mode),[&]{claim(t,final);});});
+    });
+    when(equal(path(i(space.focus),Mode),i(0)),[&]{create_local_store(failure,i(-1));});
+    loop(i(0),i(N),[&](V t){
+      when(both(flag(t,Mode),equal(load(failure),i(0))),[&]{
+        when(different(get(space.index,t,Previous),i(0)),[&]{create_local_store(failure,i(-3));});
+        when(different(get(space.index,t,Outside),i(0)),[&]{create_local_store(failure,i(-2));});
+      });
+    });
+  }
+
+  template<class F> void neighbours(V t,Vec origin,Vec exact,Vec rounded,F visit) {
+    if (!space.mask) {
+      loop(i(0),i(N),[&](V j){when(flag(j,Held),[&]{visit(j);});});
+      return;
+    }
+    // Conservative union of both ray and rounded clearance boxes. The
+    // exact sphere tests below still decide contact and the furthest exit.
+    auto reach=plus(d64(xyz(t,Radius)),real(space.max_radius));
+    Vec lo{},hi{};
+    for (int d=0;d<3;++d) {
+      auto x=exact[d],y=d64(rounded[d]);
+      lo[d]=clamp_axis(axis(minus(create_min(x,y),reach),origin[d]));
+      hi[d]=plus(clamp_axis(axis(plus(create_max(x,y),reach),origin[d])),i(1));
+    }
+    loop(lo[0],hi[0],[&](V x){
+      loop(lo[1],hi[1],[&](V y){
+        loop(lo[2],hi[2],[&](V z){
+          auto cursor=var(head(linear({x,y,z})));
+          auto chain=get_loop_guard(create_while_true());
+          when(equal(load(cursor),i(0)),[&]{create_break();});
+          auto j=minus(load(cursor),i(1));
+          visit(j);
+          create_local_store(cursor,get(space.index,j,Previous));
+        });
+      });
+    });
+  }
+  void reserve(V t,Vec q,Vec origin,Var failure) {
     Vec start{},ray{};
     for (int d=0;d<3;++d) {
       start[d]=d64(q[d]);
@@ -218,26 +332,24 @@ struct Builder:IRBuilder {
       create_break();
     });
     auto blocked=var(i(0)),exit=var(load(time),PrimitiveType::f64);
-    loop(i(0),i(N),[&](V j){
-      when(flag(j,Held),[&]{
-        Vec delta{},rounded{};
-        for (int d=0;d<3;++d) {
-          auto c=d64(xyz(j,Answer+d));
-          delta[d]=minus(exact[d],c);
-          rounded[d]=minus(d64(y[d]),c);
-        }
-        auto distance=plus(d64(xyz(t,Radius)),d64(xyz(j,Radius)));
-        auto distance2=mul(distance,distance);
-        auto inside=less(dot(delta,delta),distance2);
-        auto overlaps=less(dot(rounded,rounded),distance2);
-        when(either(inside,overlaps),[&]{
-          create_local_store(blocked,i(1));
-          when(inside,[&]{
-            auto b=dot(delta,ray),c=minus(dot(delta,delta),distance2);
-            auto root=create_sqrt(create_max(real(0),minus(mul(b,b),mul(norm,c))));
-            auto dt=create_div(minus(root,b),create_select(equal(norm,real(0)),real(1),norm));
-            create_local_store(exit,create_max(load(exit),plus(load(time),dt)));
-          });
+    neighbours(t,origin,exact,y,[&](V j){
+      Vec delta{},rounded{};
+      for (int d=0;d<3;++d) {
+        auto c=d64(xyz(j,Answer+d));
+        delta[d]=minus(exact[d],c);
+        rounded[d]=minus(d64(y[d]),c);
+      }
+      auto distance=plus(d64(xyz(t,Radius)),d64(xyz(j,Radius)));
+      auto distance2=mul(distance,distance);
+      auto inside=less(dot(delta,delta),distance2);
+      auto overlaps=less(dot(rounded,rounded),distance2);
+      when(either(inside,overlaps),[&]{
+        create_local_store(blocked,i(1));
+        when(inside,[&]{
+          auto b=dot(delta,ray),c=minus(dot(delta,delta),distance2);
+          auto root=create_sqrt(create_max(real(0),minus(mul(b,b),mul(norm,c))));
+          auto dt=create_div(minus(root,b),create_select(equal(norm,real(0)),real(1),norm));
+          create_local_store(exit,create_max(load(exit),plus(load(time),dt)));
         });
       });
     });
@@ -279,34 +391,6 @@ struct Builder:IRBuilder {
     return create_select(edit,create_select(equal(path(t,Mode),i(1)),i(1),i(0)),
                          create_select(same,i(1),i(0)));
   }
-  // Quantize only the index. Use the selected occurrence's completed
-  // position and unit, including when the focus itself moved this tick.
-  void destinations(Var failure) {
-    auto focus=i(space.focus);
-    constexpr int side=Primary::side;
-    when(equal(path(focus,Mode),i(0)),[&]{create_local_store(failure,i(-1));});
-    loop(i(0),i(N),[&](V t){
-      when(both(flag(t,Mode),equal(load(failure),i(0))),[&]{
-        V cell=i(0);
-        for (int d=0;d<3;++d) {
-          auto offset=minus(d64(xyz(t,Answer+d)),d64(xyz(focus,Answer+d)));
-          auto local=create_div(offset,real(space.units));
-          auto axis=plus(create_floor(create_div(local,real(space.pitch))),real(side/2));
-          auto valid=both(create_cmp_ge(axis,real(0)),less(axis,real(side)));
-          when(create_logical_not(valid),[&]{create_local_store(failure,i(-2));});
-          cell=plus(mul(cell,i(side)),create_cast(create_select(valid,axis,real(0)),PrimitiveType::i32));
-        }
-        // A cube's diagonal is shorter than two minimum radii.
-        // Refuse any alias before retiring the previous publication.
-        loop(i(0),t,[&](V j){
-          when(both(flag(j,Mode),equal(get(space.index,j,Destination),cell)),[&]{
-            when(equal(load(failure),i(0)),[&]{create_local_store(failure,i(-3));});
-          });
-        });
-        set(space.index,t,Destination,cell);
-      });
-    });
-  }
   Code fit() {
     auto dst=create_ndarray_arg_load({0},PrimitiveType::i32,1,0);
     auto edit=arg(1);
@@ -323,6 +407,7 @@ struct Builder:IRBuilder {
           set(a.paths,t,Fixed,stationary(t,edit,q));
         });
       });
+      auto origin=focus_position();
       {
         auto round=get_loop_guard(create_while_true());
         when(equal(load(again),i(0)),[&]{create_break();});
@@ -335,9 +420,10 @@ struct Builder:IRBuilder {
         create_local_store(failure,i(0));
         loop(i(0),i(N),[&](V t){
           auto hold=both(flag(t,Mode),flag(t,Fixed));
-          set(a.paths,t,Held,create_select(hold,i(1),i(0)));
+          if (!space.mask) set(a.paths,t,Held,create_select(hold,i(1),i(0)));
           when(hold,[&]{
             for (int d=0;d<3;++d) put(a.paths,t,Answer+d,xyz(t,X+d));
+            if (space.mask) claim(t,origin);
           });
         });
         loop(i(0),i(N),[&](V t){
@@ -349,13 +435,18 @@ struct Builder:IRBuilder {
               create_local_store(again,i(1));
             });
             when(both(equal(hold,i(0)),equal(load(again),i(0))),[&]{
-              reserve(t,q,failure);
-              set(a.paths,t,Held,i(1));
+              reserve(t,q,origin,failure);
+              if (space.mask) when(equal(load(failure),i(0)),[&]{claim(t,origin);});
+              else set(a.paths,t,Held,i(1));
             });
           });
         });
+        if (space.mask) when(different(load(again),i(0)),[&]{discard();});
       }
-      if (space.mask) when(equal(load(failure),i(0)),[&]{destinations(failure);});
+      if (space.mask) {
+        when(equal(load(failure),i(0)),[&]{destinations(origin,failure);});
+        when(different(load(failure),i(0)),[&]{discard();});
+      }
       create_global_store(create_external_ptr(dst,{i(0)}),load(failure));
     });
     return build("fit",{array(),integer()});
@@ -526,7 +617,10 @@ struct Builder:IRBuilder {
       when(different(code,i(0)),[&]{
         auto cell=address(code);
         set(space.index,t,NextClaim,read(space.claim,cell));
-        mask_op(cell,SNodeOpType::deactivate);
+        when(equal(get(space.index,t,Replacement),i(0)),[&]{
+          mask_op(cell,SNodeOpType::deactivate);
+        });
+        set(space.index,t,Replacement,i(0));
         set(space.index,t,Cell,i(0));
       });
       set(space.index,t,Visited,create_select(arg(0),i(0),get(space.index,t,Attempt)));
@@ -534,8 +628,12 @@ struct Builder:IRBuilder {
     });
     loop(i(0),i(N),[&](V t){
       when(flag(t,Mode),[&]{
-        auto cell=get(space.index,t,Destination);
-        mask_op(cell,SNodeOpType::activate);
+        auto cell=address(get(space.index,t,Destination));
+        when(pending(cell),[&]{
+          mask_op(cell,SNodeOpType::deactivate,space.pending);
+          mask_op(cell,SNodeOpType::activate);
+        });
+        set(space.index,t,Destination,i(0));
         write(space.slot,cell,t);
         write(space.claim,cell,create_select(equal(path(t,Mode),i(2)),arg(1),get(space.index,t,NextClaim)));
         for (int d=0;d<3;++d) {

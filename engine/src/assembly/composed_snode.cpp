@@ -126,7 +126,10 @@ struct Tree:Banks {
       index_of(capacity);
       auto radius=radii.at(row.definition)*b.nodes.at(row.node).units.value();
       require(radius>0 && std::isfinite(radius) && float(radius)==radius,"unsupported sphere radius");
-      if (focus) primary.pitch=std::min(primary.pitch,radius/primary.units);
+      if (focus) {
+        primary.pitch=std::min(primary.pitch,radius/primary.units);
+        primary.max_radius=std::max(primary.max_radius,radius);
+      }
       data.resize((j+1)*width);
       int *p=data.data()+j*width;
       p[Pin]=pin;

@@ -14,13 +14,14 @@ const same = (a,b) => distance(a,b)===0;
 
 // An exposed child starts its ray at the carried pose. Stationarity
 // still compares the request with the actual preceding position.
-export function contacts(run,i,origin=run.phases.start[i]) {
+export function contacts(run,i,origin=run.phases.start[i],onAttempt) {
   const {start,request,tick1}=run.phases, q=request[i];
   const v=axes.map(d=>f(origin[d]-q[d]));
   const norm=sum(v.map(x=>x*x)), trace=[];
   let time=0;
   for (;;) {
     const exact=axes.map(d=>q[d]+time*v[d]), rounded=exact.map(publish);
+    onAttempt?.(exact,rounded);
     let exit=time, blocker=-1;
     for (let j=0;j<tick1.length;j++) {
       if (j===i || (j>i && !same(start[j],request[j]))) continue;

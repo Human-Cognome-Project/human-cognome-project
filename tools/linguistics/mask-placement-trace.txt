@@ -1,0 +1,45 @@
+Base #662 ec851dcc839208c9cf7772b9a1ba6b336fad83f6 plus this change
+Numerical baseline #661 c5123462489f7bbafac983962180cd2700225775
+Taichi source tree a94a9eb350c94dfa2eb586bee49c53e0ee886648
+SHA-256
+73e2cb57d610a571b180aa51b3c458ee26e21062f2dca8a5c414908c33fc3593  viewport/viewport_live_study
+2598f6a9c6a3972d34ef5e2ef79ac34c90ba78d809fd99eec40f97fb4c2f08a0  composed_primary_test
+4a57d249a308b5a4523e788025515e7adbccce7565ecafe2871cc34094ca7ada  taichi-runtime/runtime_x64.bc
+54f39f4517ba49c9500ad28f8aeaa64c3abd5d8a5eb6dff0ab8145470a62b7cc  check-primary.mjs
+a384e178b7d1e0416f8d676683e841cf8ee3ed79c20b9d311de8ad27bfbbb564  check-primary-cells.mjs
+867ef698bad474e2ffad51ae3ffe9ca3f24cf7ae1b94dd80dbdece9ac2bce7ac  placement-ray.mjs
+8fa6d74e8f3db0491c3e3a789d6577568f230a210c608e35622a909a0cdb7554  check-mask-placement.mjs
+52d9bb3c45de170136a49f76f664427a680c8ba76fe60a409d440c5e423005bd  trace-primary-runtime.sh
+a4d8d3588fd6095f5f5f9fcc9839a9ae7dfc292a86dc7f9fc63ec6a184508070  live.jsonl
+29ded82dcf1fd4bed19a6fb1a71f7527688d149163e0a28ad040c60dd375ce05  writes/runtime_x64.bc
+3e12476259d463092f51cc56cdf110ee5c7cecd1c0a5cd35d201912e186eb93e  control.log
+cefd0bab3fac5d5f42a997fbe2574e378a86512b88c7049865f989862ffee1fb  audit/runtime_x64.bc
+fa362a0f9f1bfbc40b94a31b26c5b20c9fe581c675d22a4bf7fcf2476dc3d016  runtime.log
+
+Ordinary native operator, private runtime probe copy
+mask tick 2 live + / - 6 6 temporary + / - 6 6
+mask 19 frames, live + / - 71 47 temporary + / - 71 71
+native_cpu composed_snode Warm 97c54831-e340-487d-872a-dc755086cf2f 182e7a55-14a0-490a-875c-ac6b0f2e0c86
+0/0 slot 4 start 3.2331753 0.8871548 -0.1689305 field delta -1.8187534 0.7069149 1.0225147 carry -0.1368778 0.5175421 0.9202633 request 1.2775440 2.1116118 1.7738476 fit 3.0962973 1.4046969 0.7513328 actual delta -0.1368780 0.5175421 0.9202633 contact slots 0,0
+ray 0 centre 133218 box 26,27,28 to 38,39,40 cells 2197 against 133152 distance² - span² -2.421884377278502 blocked
+ray 1 centre 149536 box 29,26,26 to 42,38,38 cells 2366 against 133152 distance² - span² -4.440892098500626e-16 blocked
+ray 2 centre 149536 box 30,26,26 to 42,38,38 cells 2197 against 133152 distance² - span² 0 accepted
+1/0 slot 5 start 0.0775063 3.5009661 1.4794152 field delta 0.6652637 -1.4579176 -0.0831323 carry -0.6007519 -0.5638428 0.0901229 request 0.1420181 1.4792056 1.4864058 fit -0.6032696 3.1124949 1.5795379 actual delta -0.6807759 -0.3884711 0.1001227 contact slots 1,3,3,3,3
+AS pin 02.ZZ.ZZ.00.iB 475f949e-2011-448b-8174-6e149c32e77f 21 separation 4.416706864057302 4.158039506416088
+definition 63 centre 1.6553408 2.1940603 0.6552423 sources 0/0=2 1/0=2
+ordinal 64 centre 0.6553407 1.0072461 0.6552423 sources 0=2 1=2
+membership 65 centre 1.6553408 2.1940603 0.6552423 sources 0/0=2 1/0=2
+frames 19 minimum gap 0 definitions 16 paths 24
+verified 19 frames and 68 motion visits
+exact baseline match for positions, claims, fields and relationship rows
+
+Child focus control
+mask initial live + / - 3 0 temporary + / - 3 3
+mask same live + / - 0 0 temporary + / - 0 0
+mask overlap live + / - 0 0 temporary + / - 0 0
+mask provisional live + / - 0 0 temporary + / - 1 1
+mask outside live + / - 0 0 temporary + / - 1 1
+mask exchange live + / - 0 0 temporary + / - 0 0
+mask tick live + / - 2 2 temporary + / - 2 2
+mask tick live + / - 1 1 temporary + / - 1 1
+mask 8 frames, live + / - 6 3 temporary + / - 8 8

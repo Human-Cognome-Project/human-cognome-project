@@ -1,5 +1,6 @@
 #include "assembly/composed_snode.h"
 #include "composed_projection_fixture.h"
+#include <cstdio>
 
 int main() {
   using composed_fixture::check;
@@ -20,7 +21,51 @@ int main() {
   check(initial.visits[1].cell==32*4096+32*64+32,"focus is not at local zero");
   check(initial.visits[0].cell==initial.visits[1].cell-8*4096,"negative local coordinate");
 
+  // The optional runtime trace groups actual mask writes by these frames.
+  auto report=[](const char *name,const ComposedFrame &frame){
+    std::printf("frame %s",name);
+    for (auto &v:frame.visits) std::printf(" %d",v.cell);
+    std::puts("");
+  };
+  report("initial",initial);
+  poses.at(other)[0]=2.0625f;
+  owner.select(source,&poses);
+  auto same=owner.observe();
+  check(same.visits.size()==3 && same.visits[2].cell==initial.visits[2].cell &&
+        same.bodies[2].position==poses.at(other),"same-cell movement lost");
+  report("same",same);
+
+  // The centre cell is empty. The first accepted root still blocks this
+  // zero-ray request two cells away (combined radii 0.375).
+  poses.at(other)[0]=0.25f;
+  try {
+    owner.select(source,&poses);
+    check(false,"empty centre hid a span overlap");
+  } catch (const ComposedRefusal &e) {
+    check(std::string(e.what())=="SNode full-span fit refused","wrong span refusal");
+  }
+  auto refused=owner.observe();
+  check(refused.generation==same.generation && refused.visits.size()==3 &&
+        refused.bodies[2].position==same.bodies[2].position,"span refusal changed publication");
+  report("overlap",refused);
+
+  // Neither target had a published occupant. The earlier provisional
+  // claim must also block a later request in a different centre cell.
+  poses.at(root)[0]=-0.5f;
+  poses.at(other)[0]=-0.25f;
+  try {
+    owner.select(source,&poses);
+    check(false,"provisional claim lost");
+  } catch (const ComposedRefusal &e) {
+    check(std::string(e.what())=="SNode full-span fit refused","wrong provisional refusal");
+  }
+  auto provisional=owner.observe();
+  check(provisional.generation==same.generation && provisional.visits.size()==3 &&
+        provisional.bodies[0].position==same.bodies[0].position,"provisional claim leaked");
+  report("provisional",provisional);
+
   // Try an out-of-window pose. The old mask, claims and tick must survive.
+  poses.at(root)[0]=0;
   poses.at(other)[0]=5;
   try {
     owner.select(source,&poses);
@@ -29,12 +74,13 @@ int main() {
     check(std::string(e.what())=="primary cell outside study extent","unexpected refusal");
   }
   auto held=owner.observe();
-  check(held.tick==initial.tick && held.generation==initial.generation &&
-        held.visits.size()==initial.visits.size(),"failed fit changed publication");
+  report("outside",held);
+  check(held.tick==same.tick && held.generation==same.generation &&
+        held.visits.size()==same.visits.size(),"failed fit changed publication");
   for (std::size_t j=0;j<held.visits.size();++j)
-    check(held.visits[j].cell==initial.visits[j].cell &&
-          held.bodies[j].position==initial.bodies[j].position &&
-          held.bodies[j].claim==initial.bodies[j].claim,"failed fit changed particle");
+    check(held.visits[j].cell==same.visits[j].cell &&
+          held.bodies[j].position==same.bodies[j].position &&
+          held.bodies[j].claim==same.bodies[j].claim,"failed fit changed particle");
 
   // Exchange two occupied cells, then exercise consecutive native loops.
   poses.at(other)[0]=0;
@@ -43,6 +89,7 @@ int main() {
   auto before=owner.observe();
   check(before.visits.size()==3 && before.visits[0].cell==initial.visits[2].cell &&
         before.visits[2].cell==initial.visits[0].cell,"lost occupant during exchange");
+  report("exchange",before);
   for (int tick=0;tick<2;++tick) {
     owner.tick();
     auto after=owner.observe();
@@ -50,6 +97,7 @@ int main() {
     for (std::size_t j=0;j<after.visits.size();++j)
       check(after.visits[j].motion==before.visits[j].cell &&
             after.bodies[j].claim==before.bodies[j].claim,"motion missed a cell or changed claim");
+    report("tick",after);
     before=std::move(after);
   }
 }
