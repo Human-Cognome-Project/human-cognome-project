@@ -49,6 +49,8 @@ The native frame checks compare ordinary and guarded CPU execution to
 those declarations. Both studies restored expanded V5 saves in fresh
 processes, advanced on the same Warm references and refolded. This
 qualifies CPU relationships only. See the [matched placement comparison](NUMBER-PLACEMENT.md).
+The [primary space trace](PRIMARY-SPACE.md) follows four literal constructions
+through their AS roles without projecting those roles out.
 
 ### Repeat the correction
 
