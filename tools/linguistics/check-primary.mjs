@@ -8,6 +8,7 @@ import {contacts,publish} from './placement-ray.mjs';
 const read=file=>readFileSync(file,'utf8').trim();
 const study=JSON.parse(read(process.argv[2]));
 const pin=JSON.parse(read('primary.context')).composed_recipe;
+const audit=process.argv[3] && await import('./check-mask-placement.mjs');
 const keys=['en:0037','fr:0037','fa:06F7','en:0033'];
 const expected=new Map(), definitions=new Map(), claims=new Map();
 const alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
@@ -178,7 +179,9 @@ function motion(before,after) {
   let clear=0;
   for (const [i,b] of bodies.entries()) {
     const stationary=distance(start[i],request[i])===0;
-    const hits=stationary?[]:contacts(run,i,origin[i]);
+    const attempts=[];
+    const hits=stationary?[]:contacts(run,i,origin[i],audit?
+      (exact,rounded)=>attempts.push({exact,rounded}):undefined);
     if (stationary) assert.deepEqual(tick1[i],start[i]);
     else if (!hits.length) ++clear;
     if (after.completed_tick===2 && ['0/0','1/0'].includes(path(b.id))) {
@@ -187,6 +190,7 @@ function motion(before,after) {
         'actual delta',vector(diff(tick1[i],start[i])),
         'contact slots',hits.map(([j])=>bodies[j].record).join(','));
       assert(distance(start[i],tick1[i])>0);
+      if (audit && path(b.id)==='0/0') audit.ray(run,i,attempts,hits,bodies,before);
     }
   }
   const roles=bodies.filter(b=>['0/0','1/0'].includes(path(b.id)));
@@ -205,6 +209,7 @@ function motion(before,after) {
 }
 
 const log=frames('live.jsonl');
+if (audit) await audit.verify(process.argv[3],log);
 console.log(log[0].actual_backend,log[0].observation.source.owner,'Warm',pin.selection,pin.revision);
 for (const [i,e] of log.entries()) {
   inspect(e,log[i-1]);

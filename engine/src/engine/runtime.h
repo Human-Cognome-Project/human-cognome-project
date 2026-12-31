@@ -122,7 +122,9 @@ class CompiledKernel {
                  std::unique_ptr<taichi::lang::Block> body,
                  const std::vector<Param> &params,
                  MathMode math = MathMode::Default,
-                 Optimization optimization = Optimization::Program);
+                 Optimization optimization = Optimization::Program,
+                 // These nodes use explicit activation, including on stores.
+                 std::vector<taichi::lang::SNode *> no_activate = {});
 
   taichi::lang::LaunchContextBuilder make_context();
   Invocation invocation(bool prepared);

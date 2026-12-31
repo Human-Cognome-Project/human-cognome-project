@@ -10,7 +10,7 @@ enum Path { Pin, Children, Parent, Radius, Level, Incoming, Mode, Up, Head,
             Origin, Answer=Origin+3, Direction=Answer+3, Fixed=Direction+3, Held, CoverMass,
             // Only the unfocused layout allocates this tail.
             Active, Claim, X, Delta=X+3, PathWords=Delta+3 };
-enum Address { Cell, Destination, NextClaim, Attempt, Visited, AddressWords };
+enum Address { Cell, Destination, Replacement, Previous, Outside, NextClaim, Attempt, Visited, AddressWords };
 enum Sample { AddressSeen, MotionSeen, StillOccupied, Incarnation, Position, SampleWords=Position+3 };
 // One reusable DFS stack. An implicit constituent has the sentinel slot.
 enum Step { DefinitionPin, Slot, Cursor, StepWords };
@@ -28,7 +28,10 @@ struct Primary {
   // The isolated simple-particle study uses six signed bits per axis.
   static constexpr int side=64;
   int focus=-1;
-  double units{}, pitch{};
+  double units{}, pitch{}, max_radius{};
+  // Only proposed addresses outside the published mask need a
+  // temporary bit. A live slot indexes its own replacement directly.
+  taichi::lang::SNode *pending{}, *candidate{};
   Bank index;
   taichi::lang::SNode *mask{}, *slot{}, *claim{};
   std::array<taichi::lang::SNode *,3> x{}, delta{};
