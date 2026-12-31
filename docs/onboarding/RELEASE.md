@@ -17,14 +17,8 @@ the first requested positions from the positions the full spans could occupy.
 For the PoC, show the shared Number and decimal relationships of English `7`
 and Persian `۷` alongside French `²` and `A`. Show a request and its actual
 placement together. The [order check](../language-component-unicode-plan.md#how-much-does-claim-order-matter) explains
-why the final distance alone can be misleading. The interface and visual
+why one early distance can be misleading. The interface and visual
 treatment remain open.
-
-Judge coherence by the relationships, shares and full spans the data constrains.
-Equivalent arrangements can differ in position, timing and motion. A prescribed
-cluster, a particular orientation or exact stillness is unnecessary. Report
-motion separately from invariant failures. Earlier tick limits establish no
-runtime timeout or large-scale performance result.
 
 Local development uses the native build and NAS PostgreSQL; secrets stay outside
 Git. The release snapshot means a **ready-to-load-and-run Docker setup**:
@@ -35,6 +29,28 @@ Choose CPU/GPU image separation during packaging. Use
 large-artifact handling. A command-line operator or coding agent can drive it;
 a new GUI is not required. The bounded letter-physics mini-release must state
 supported operations and backends and does not imply completion of #156/#145.
+
+### Judging relative positions over time
+
+A short trace can verify a field contribution, a requested position or a
+full-span claim. To judge spatial organization, follow the same relationships
+over hundreds or thousands of ticks. Compare several intervals within and
+across runs. Look for comparable relative positions within the freedom left
+by the exposed fields. Equivalent groups can exchange places, rotate or keep
+moving while their relationships remain coherent.
+
+The intended operating pace is thousands of ticks per minute. A heavily
+constrained system with strong field weights may appear to reach telos
+quickly. Other systems can retain many valid arrangements. There is no
+required time to settle, unique set of coordinates or requirement to stop.
+
+Check declared participants, contributions, ordering where specified and
+full spans from the first tick. A reproducible violation warrants attention
+immediately. Describe variation within the allowed freedom as equivalent.
+If the observation is too short or the data leaves a pattern ambiguous,
+record that uncertainty. A persistent visual difference alone gives no
+reason to change the solver or tune the data. An observation window
+establishes neither a runtime timeout nor a performance result.
 
 ## Downloadable PoC and setup
 

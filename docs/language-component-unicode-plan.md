@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [#659 reviewed](#placement-review-for-659).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies the corrected data. The [next comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) checks how claim order affects what is visible. The retained seed is unchanged.
+**30 December 2026 · [#659 reviewed](#placement-review-for-659).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies the corrected data. The [next comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) asks how relative positions develop over hundreds or thousands of ticks across different claim orders. The retained seed is unchanged.
 
 ### Endpoint participation in the isolated seed
 
@@ -178,7 +178,7 @@ I tested that possibility offline. In the corrected study, the first requested m
 
 **Reproduction.** Begin with the same [initial poses](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/assembly/composed_snode.cpp#L274-L301) by occurrence after admission. Keep the [field traversal, centres and weighted requests](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/field/composed_kernels.cpp#L450-L513) in their original order. Reserve stationary spans first. Vary only the visit order of movers in the [full-span fit](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/field/composed_kernels.cpp#L135-L220). For each shuffled run, shuffle ascending entry indices once with libstdc++ 14 `std::shuffle` and `std::mt19937` using the listed seed. Hold that order fixed. Feed each achieved frame into the next tick. Recompute the mass-weighted centre of the same 235 contributors each time. All eight folded runs maintained full clearance.
 
-The effect of order on this distance was much larger than the first-tick effect of adding the Number memberships. This is a limitation of using distance alone as evidence of organization. The [occupancy rule](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7913664941) is working as specified in the reconstruction. The [next native comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) checks which relationships are visible across orders. No change to the rule is proposed here.
+**What the first ten ticks establish.** Changing who claimed space first changed the early distance to the group centre. Both arrangements respected the [occupancy rule](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7913664941). These observations do not establish a lasting effect on relationships. The [next native comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) follows the same occurrences through several intervals over hundreds or thousands of ticks. Compare relative separations and their variation within and across runs. Different distances to a centre can coexist with [equivalent relationships](onboarding/RELEASE.md#judging-relative-positions-over-time). Keep the placement rule unchanged.
 
 ### From field membership to relative placement
 
