@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**31 December 2026 · [#660 reviewed](#folded-study-review-for-660).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies both the [simple control and the two complex PoC levels](core-local-study-continuation-plan.md#matched-native-tests). The retained seed is unchanged.
+**31 December 2026 · [#660 reviewed](#folded-study-review-for-660).** Use a small selection from the [isolated #658 seed](glyph-function-seed-review.md#review-of-658) for the [primary space check](core-local-study-continuation-plan.md#primary-space-check). The retained seed is unchanged.
 
 ### Endpoint participation in the isolated seed
 
@@ -399,19 +399,21 @@ intervening function and field contribution. The branches may differ in
 depth. Token IDs can identify those positions without adding independently
 positioned objects.
 
+**Current check in the primary space.** Use simple objects. Each expands its branch by one level. Follow the [ordered construction](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/as_links.py#L55-L74) through the AS role to the linguistic presentation. A shared role can occur under two presentations. Each occurrence contributes its own share. Count a 2× linear step only between distinct object levels. A membership or alias adds no step. For example, the [Core definitions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/validate_core.py#L44-L68) reuse the byte for ASCII.
+
+**Earlier trial.** The [1 and 64 profile](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/endpoint-study.json#L5-L7) supplies one primary step. The [projection](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/endpoint_study.cpp#L147-L199) retains AS membership while placing the common input directly under the presentation. The [same-frame disclosure](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/viewport/native/composed_study.cpp#L206-L222) verifies a change of participation. The primary scale still needs a native trace. The [older language study](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7636214028) reached 64 from a nibble at 1 in six measured steps ending at the family. Record both endpoints of every ratio.
+
+**Later PoC composition.** The primary tree hosts [reusable SNode trees](snode-realignment-plan.md#decision). The same attachment takes a branch that expands one level or an object with several nested levels. The two proposed complex objects are shown below.
+
 | Complex PoC object | Included in that scope |
 | --- | --- |
 | Endpoint | Nibbles through bytes and the endpoint, including sub-linguistic glyph determination. |
 | Linguistic symbol | The endpoint reference, applicable function and direct language. |
 
-**Simple control.** Give each analytical level its own object in the working frame. Trace the exact inputs, including the AS role and linguistic presentation. Distinguish the [ordered construction and alternatives](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/as_links.py#L55-L74) from memberships. A role can be a separate object in the control and supply a field inside the complex symbol. Language, branch and family count as additional scale steps only where the study makes them separate object levels. Count transitions along each path. The [Core definitions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/validate_core.py#L44-L68) reuse the byte for ASCII and construct a multibyte endpoint from ordered bytes. Do not add a second physical level for an alias.
+Each complex object participates as one point in the enclosing space. Crossing from the endpoint level to the linguistic symbol level doubles the linear scale once. Internal depth stays local. Opening an object shifts focus to its own space. Test that separately after the primary space check.
 
-**PoC with two complex levels.** Apply the table above. The cache manager composes each interior and the primary frame treats each object as one [Markov marble](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#composition-scale-and-the-construct-origin). Crossing from the endpoint level to the linguistic symbol level doubles the linear scale once. Opening either object directly moves focus to its local space. Track the local origin, units, memberships and exact mass there and on return. The internal levels stay inside their owning frame.
-
-**Earlier trial.** The [1 and 64 profile](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/endpoint-study.json#L5-L7) supplies one primary step. The [projection](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/endpoint_study.cpp#L147-L199) retains AS membership while placing the common input directly under the presentation. The [same-frame disclosure](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/viewport/native/composed_study.cpp#L206-L222) verifies a change of participation. It leaves both the complete simple path and focused complex operation to be tested. The [older language study](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7636214028) reached 64 from a nibble at 1 in six measured steps ending at the family. Record both endpoints of every ratio.
-
-Both scopes belong in the primary composition. Warm can also hold finer
-alternatives and coarser objects that subsume letter functions. The cache
+Warm can also hold finer alternatives and coarser objects that subsume
+letter functions. The cache
 manager can assemble the same reference ahead of demand or on a miss.
 Keep unmounted alternatives available without changing live contributions.
 The Analyst selects what to mount in Hot. Exposure determines which fields
@@ -435,7 +437,7 @@ are separate work.
 | Multiple ordered endpoints | 26 |
 | Total | 1,037 |
 
-There were 1,064 endpoint occurrences over 953 distinct endpoint IDs, 2,341 byte occurrences and 4,682 nibble occurrences. The check visits each AS definition once. It covers the structural data available for reuse. The [native comparison](core-local-study-continuation-plan.md#matched-native-tests) still needs to verify the two study representations, language-specific contributions, scale and focus.
+There were 1,064 endpoint occurrences over 953 distinct endpoint IDs, 2,341 byte occurrences and 4,682 nibble occurrences. The check visits each AS definition once. It covers the structural data available for reuse. The [primary space check](core-local-study-continuation-plan.md#primary-space-check) still needs to establish which units and shares the native calculation uses.
 
 The [published examples](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/SHARED-AS.md#L215-L230) include English and French `7` with the same role, Persian `۷` with a different role and comma with several uses. The [trace](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/SHARED-AS.md#L37-L51) gives the three sevens shares of 2, 2 and 4. These are controls for the tested data. Derive the expected path and shares from the inputs for each study.
 
