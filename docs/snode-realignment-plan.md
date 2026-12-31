@@ -2,7 +2,7 @@
 
 **Human Cognome Project · NAPIER · 21 December 2026**
 
-**30 December 2026 · [#660](https://github.com/Human-Cognome-Project/human-cognome-project/pull/660) passes the [1,000-tick folded CPU comparison](language-component-unicode-plan.md#folded-study-review-for-660).** The [next task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) opens and refolds declared symbols on the ordinary operator after the study has run for an extended interval. The agent can [choose CPU or CUDA IR for efficiency](onboarding/VALIDATION.md#choosing-a-backend-for-poc-tests). Main still uses prepared execution.
+**31 December 2026 · [#660](https://github.com/Human-Cognome-Project/human-cognome-project/pull/660) passes the [1,000-tick folded CPU comparison](language-component-unicode-plan.md#folded-study-review-for-660).** The [next task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) compares the simple object hierarchy with the two complex PoC levels on matched data. Verify the units used in motion and the frame used for local focus. The agent can [choose CPU or CUDA IR for efficiency](onboarding/VALIDATION.md#choosing-a-backend-for-poc-tests). Main still uses prepared execution.
 
 ## SNode integration status
 
@@ -650,7 +650,7 @@ The [two-group study](#two-live-groups-with-independent-exposure) already exerci
 
 **[Endpoint correction on #653](language-component-unicode-plan.md#membership-on-an-exposed-endpoint).** The [control](https://github.com/Human-Cognome-Project/human-cognome-project/blob/a6494f9d4610cbeb57d3b1d53217b19bc08d46ec/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) now works through the ordinary CPU owner. The language plan records the [#650 baseline](language-component-unicode-plan.md#endpoint-participation-in-the-isolated-seed) and [current evidence](language-component-unicode-plan.md#membership-on-an-exposed-endpoint). [#138](https://github.com/Human-Cognome-Project/human-cognome-project/issues/138) retains the data decisions.
 
-**Assembly.** The same granular Cold data can support [different object boundaries](language-component-unicode-plan.md#what-to-trace-through-the-cache-manager). Start with endpoint and linguistic symbol as the two primary scopes. Include every intervening level down to the next defined object on each branch. Prediction prepares references that can also be built on demand. An unmounted alternative cannot contribute live mass.
+**Assembly.** The same granular Cold data can support [different object boundaries](language-component-unicode-plan.md#what-to-trace-through-the-cache-manager). The PoC uses the endpoint and linguistic symbol as its two complex object levels. The separate simple control exposes the individual levels of definition. Include every intervening level down to the next defined object on each branch. Prediction prepares references that can also be built on demand. An unmounted alternative cannot contribute live mass.
 
 **Warm is reference only. Hot owns all live study data.** The objects supply potential fields and every exposed field resolves, including local and folded contributions. Keep display filters and analyst suppression separate. Judge ordered shares, coherent relationships, surviving claims and full spans. Equivalent poses and a tick of variation are fine.
 

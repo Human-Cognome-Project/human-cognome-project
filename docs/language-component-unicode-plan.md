@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [#660 reviewed](#folded-study-review-for-660).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies the corrected data. The [next demonstration](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) opens and refolds symbols in a running study. The retained seed is unchanged.
+**31 December 2026 · [#660 reviewed](#folded-study-review-for-660).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies both the [simple control and the two complex PoC levels](core-local-study-continuation-plan.md#matched-native-tests). The retained seed is unchanged.
 
 ### Endpoint participation in the isolated seed
 
@@ -399,24 +399,16 @@ intervening function and field contribution. The branches may differ in
 depth. Token IDs can identify those positions without adding independently
 positioned objects.
 
-| Primary PoC object | Included in that scope |
+| Complex PoC object | Included in that scope |
 | --- | --- |
 | Endpoint | Nibbles through bytes and the endpoint, including sub-linguistic glyph determination. |
 | Linguistic symbol | The endpoint reference, applicable function and direct language. |
 
-**Primary scale and focus.** In the PoC the endpoint and linguistic symbol
-are two simple working levels in the same frame. When both are exposed,
-the step from endpoint to symbol doubles the linear scale once, from 1 to 2.
-The AS role contributes through its field. Following its Cold definition
-adds no object level. The [earlier trial](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/endpoint-study.json#L5-L7)
-used 1 and 64. That profile remains available for reproducing its results.
+**Simple control.** Give each analytical level its own object in the working frame. Trace the exact inputs, including the AS role and linguistic presentation. Distinguish the [ordered construction and alternatives](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/as_links.py#L55-L74) from memberships. A role can be a separate object in the control and supply a field inside the complex symbol. Language, branch and family count as additional scale steps only where the study makes them separate object levels. Count transitions along each path. The [Core definitions](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/validate_core.py#L44-L68) reuse the byte for ASCII and construct a multibyte endpoint from ordered bytes. Do not add a second physical level for an alias.
 
-When the cache manager assembles a complex object, its parent treats it as
-one [Markov marble](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#composition-scale-and-the-construct-origin).
-It takes the same single 2× step as a simple object. Opening it directly
-shifts focus into its self-contained local frame. Each exposed object level
-there follows the same rule. The parent counts the marble once regardless
-of how many levels it contains.
+**PoC with two complex levels.** Apply the table above. The cache manager composes each interior and the primary frame treats each object as one [Markov marble](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#composition-scale-and-the-construct-origin). Crossing from the endpoint level to the linguistic symbol level doubles the linear scale once. Opening either object directly moves focus to its local space. Track the local origin, units, memberships and exact mass there and on return. The internal levels stay inside their owning frame.
+
+**Earlier trial.** The [1 and 64 profile](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/endpoint-study.json#L5-L7) supplies one primary step. The [projection](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/endpoint_study.cpp#L147-L199) retains AS membership while placing the common input directly under the presentation. The [same-frame disclosure](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/viewport/native/composed_study.cpp#L206-L222) verifies a change of participation. It leaves both the complete simple path and focused complex operation to be tested. The [older language study](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7636214028) reached 64 from a nibble at 1 in six measured steps ending at the family. Record both endpoints of every ratio.
 
 Both scopes belong in the primary composition. Warm can also hold finer
 alternatives and coarser objects that subsume letter functions. The cache
@@ -431,6 +423,21 @@ participants and receivers. Share immutable definitions and reusable
 traversals where possible. Keep live positions, claims and edits in Hot.
 A prediction algorithm, performance tuning and [geometry storage](../engine/docs/REUSABLE-STARTING-GEOMETRY.md#derive-the-start)
 are separate work.
+
+### Checking the ordered inputs
+
+**31 December 2026 · Offline check of the AS definitions.** I combined the active ID from each [registry row](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/as-registry.tsv) with the function rows in the [extension](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/as-extension.tsv). For each role I decoded its ordered Core IDs using the [address rules](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/unicode_values.py#L19-L41) and verified the IDs on re-encoding. A direct traversal of the UTF-8 bytes and a traversal through reusable endpoint definitions gave the same ordered occurrences. The comparison key was role ID, endpoint ordinal and ID, byte ordinal and ID, nibble ordinal and ID, and unit share.
+
+| Input to the AS definition | Definitions |
+| --- | ---: |
+| One ASCII endpoint sharing a byte ID | 121 |
+| One multibyte endpoint | 890 |
+| Multiple ordered endpoints | 26 |
+| Total | 1,037 |
+
+There were 1,064 endpoint occurrences over 953 distinct endpoint IDs, 2,341 byte occurrences and 4,682 nibble occurrences. The check visits each AS definition once. It covers the structural data available for reuse. The [native comparison](core-local-study-continuation-plan.md#matched-native-tests) still needs to verify the two study representations, language-specific contributions, scale and focus.
+
+The [published examples](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/SHARED-AS.md#L215-L230) include English and French `7` with the same role, Persian `۷` with a different role and comma with several uses. The [trace](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/SHARED-AS.md#L37-L51) gives the three sevens shares of 2, 2 and 4. These are controls for the tested data. Derive the expected path and shares from the inputs for each study.
 
 ### First modification and return for review
 
