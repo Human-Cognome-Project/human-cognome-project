@@ -16,9 +16,11 @@ The [matched CPU comparison](../language-component-unicode-plan.md#placement-rev
 the first requested positions from the positions the full spans could occupy.
 For the PoC, show the shared Number and decimal relationships of English `7`
 and Persian `۷` alongside French `²` and `A`. Show a request and its actual
-placement together. The [order check](../language-component-unicode-plan.md#how-much-does-claim-order-matter) explains
-why one early distance can be misleading. The interface and visual
-treatment remain open.
+placement together. In the [four 1,000-tick comparisons](../language-component-unicode-plan.md#folded-study-review-for-660)
+shared roles averaged closer in all four sets of requests and in two sets
+of placements. Include the effect of opening and refolding a symbol once
+the [live comparison](../core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent)
+has been reviewed. The interface and visual treatment remain open.
 
 Local development uses the native build and NAS PostgreSQL; secrets stay outside
 Git. The release snapshot means a **ready-to-load-and-run Docker setup**:

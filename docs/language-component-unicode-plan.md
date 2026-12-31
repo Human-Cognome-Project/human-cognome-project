@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [#659 reviewed](#placement-review-for-659).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies the corrected data. The [next comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) asks whether different valid starts approach a similar balance of relationships over hundreds or thousands of ticks. A separate control varies claim order. The retained seed is unchanged.
+**30 December 2026 · [#660 reviewed](#folded-study-review-for-660).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies the corrected data. The [next demonstration](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) opens and refolds symbols in a running study. The retained seed is unchanged.
 
 ### Endpoint participation in the isolated seed
 
@@ -141,6 +141,50 @@ The source check used the [CLDR pin](https://github.com/Human-Cognome-Project/hu
 
 The [#656 round trip](snode-realignment-plan.md#shared-study-and-portability-check) preserved these relationships on the tested CPU and CUDA path. Category membership conveys no arithmetic equivalence.
 
+### Folded study review for #660
+
+**30 December 2026 · [#660 at `911faea9`](https://github.com/Human-Cognome-Project/human-cognome-project/pull/660) passes the folded CPU comparison.** The engine used every declared contribution and preserved full spans. The two valid starts produced similar average distances for the 220 new Number readers. Individual pairs took different paths and retained different separations. The order in which objects claimed space had a larger effect on the average distance than the change of start in these runs.
+
+[Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/blob/559342371bba58018c5d7d45dee48ec5d8918e88/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) · [Contributor’s return](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8241816222) · [Report and command](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/FOLDED-WINDOWS.md#repeat) · [Measured trace](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/window-trace.txt#L15-L117) · [Hosted inventory](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52886355983)
+
+The [fixture](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/folded-windows.cpp#L43-L128) called the native SNode owner directly for 1,000 uninterrupted ticks per run. The alternate start exchanged positions among equal-radius objects. Reverse and shuffle kept the original positions by occurrence. Each run retained 3,165 bodies, 4,285 fields and 22,334 source links with matching reads. The table gives means over ticks 981–1,000 in endpoint units. The first two columns use the [same 235 weighted contributors as #659](#placement-review-for-659), with the centre recalculated for requests and fits separately.
+
+| Run | New readers, requested | New readers, placed | Same AS, placed | Different AS, placed |
+| --- | ---: | ---: | ---: | ---: |
+| Catalogue | 3.640 | 25.506 | 33.831 | 33.621 |
+| Alternate start | 3.871 | 25.178 | 32.450 | 33.204 |
+| Reverse claims | 1.996 | 13.484 | 18.655 | 18.805 |
+| Shuffled claims | 3.152 | 21.709 | 29.541 | 29.507 |
+
+For Latin digits the last two columns compare 1,900 same-role pairs with 17,100 different-role pairs within the same 190 language pairs. Shared roles averaged closer in the **requests** in all four runs and in the **placements** in two. The two starts gave a correlation of −0.047 between corresponding late shared-role distances. A prescribed neighbour or a common separation is unwarranted. The data determines a contribution to the combined response.
+
+Of 12,660,000 requests, [12,654,757 met an occupied span](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/FOLDED-WINDOWS.md#L105-L108). From tick 100 to tick 1,000 the largest net displacement of any object in any of these runs was under 0.013 endpoint units. At tick 1,000 the mean distance from request to fit was still 21.92–22.37 units. Little visible movement can coexist with substantial field responses. This gives no general time to telos.
+
+#### Independent reconstruction
+
+I rebuilt the [#657](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/as-trace.txt#L103) and [#658](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/as-class-trace.txt#L55) folded rows from the seed, [#545 hierarchy](https://github.com/Human-Cognome-Project/human-cognome-project/commit/df06212ae381088764f08a618c57fe0e8f4c6892), role directory and locked CLDR files. The local ICU4C 76.1 expansion matched the recorded evidence digest. Both folded row hashes matched. The only additional rows were 220 Number sources and their 220 reads.
+
+I used a separate offline C++ calculation with GCC 14.2 and floating-point contraction disabled. Start with the [ordinary initial draw](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/engine/src/assembly/composed_snode.cpp#L268-L301), the [study spans](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/endpoint_study.cpp#L20-L43) and the [four input variants](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/FOLDED-WINDOWS.md#L112-L138). For each folded occurrence, use its definition and the sorted closure of its memberships. Follow the [weighted requests](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/engine/src/field/composed_kernels.cpp#L447-L513) and [full-span reservations](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/engine/src/field/composed_kernels.cpp#L135-L284), feeding the achieved poses forward. The offline calculation used a spatial index to narrow the contact candidates. It changed no engine code.
+
+All four slot and frame hashes matched the published trace, covering 4,004 frames. The [PR checker](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/check-folded-fit.cpp) reproduced the independently calculated requests. The [statistical summary](https://github.com/Human-Cognome-Project/human-cognome-project/blob/911faea90cfb82bddb8a67ccfca1bbc94fc6d58c/tools/linguistics/compare-windows.mjs) reproduced every reported measurement. The matches verify the reconstruction. Future runs can take other valid paths. The native processes, private Warm acquisitions and lease checks remain the contributor’s evidence. The [hosted job](https://github.com/Human-Cognome-Project/human-cognome-project/actions/runs/52886355983) passed 75 tests and the inventory checks. It did not run the private study.
+
+Changing root order also changed FP32 accumulation on the native path. In a separate offline control I kept field accumulation in catalogue order and varied only the moving claims. All initial requests then matched exactly. The late means for the 220 readers were 13.48368 in reverse and 21.70905 shuffled, within 0.00011 of the respective native results. Claim order alone reproduced the large difference in this measurement.
+
+#### When the Number relationship is introduced
+
+I also compared the earlier #657 declarations with the corrected #658 declarations offline. In each row the first comparison starts both calculations from the same fresh arrangement. For the second, run #657 for 1,000 ticks and use its achieved poses as the common input to two independent calculations. Continue one with #657 and one with #658. Preserve the order, masses, radii and other memberships. Advance each pair for 1,000 ticks from its common input. This tests the timing of a declaration change in the reconstruction. No live revision swap or V5 transfer was performed.
+
+| Run | Number correction from the start | Number correction after 1,000 ticks |
+| --- | ---: | ---: |
+| Catalogue | 60 | 1 |
+| Alternate start | 48 | 7 |
+| Reverse claims | 44 | 1 |
+| Shuffled claims | 59 | 1 |
+
+Each count is out of 220. It compares corresponding final positions in the corrected and earlier calculations and counts differences of at least the occurrence’s own diameter. This is a descriptive scale only. In every comparison all 220 first requests shifted toward the new Number centre. With the late change, the median final difference was below 0.001 diameter in each run. The placement history matters when judging what an observer can see.
+
+**PoC decision.** Keep the [existing placement rule](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7913664941). The [next demonstration](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) uses a supported live exposure change in the corrected study. Show which contributions move to the exposed endpoints and how much of the response reaches the display. A weak spatial response is a useful result. The comparison supplies no reason to tune the data, weights or priority for a preferred picture.
+
 ### Placement review for #659
 
 **30 December 2026 · [#659 at `385e03e1`](https://github.com/Human-Cognome-Project/human-cognome-project/pull/659) passes the matched comparison.** The added Number relationship changed every new participant’s requested position. All 235 Number participants encountered occupied space. Show the request and the achieved position together. Use English `7` and Persian `۷` to illustrate two different scripts sharing Number and decimal digit. French `²` shares only Number of those two fields. French `A` reads neither. These are examples selected from the data. The display design remains open.
@@ -178,7 +222,7 @@ I tested that possibility offline. In the corrected study, the first requested m
 
 **Reproduction.** Begin with the same [initial poses](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/assembly/composed_snode.cpp#L274-L301) by occurrence after admission. Keep the [field traversal, centres and weighted requests](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/field/composed_kernels.cpp#L450-L513) in their original order. Reserve stationary spans first. Vary only the visit order of movers in the [full-span fit](https://github.com/Human-Cognome-Project/human-cognome-project/blob/385e03e1ab6eeb65a4f81cb54f726ff05f2f03fa/engine/src/field/composed_kernels.cpp#L135-L220). For each shuffled run, shuffle ascending entry indices once with libstdc++ 14 `std::shuffle` and `std::mt19937` using the listed seed. Hold that order fixed. Feed each achieved frame into the next tick. Recompute the mass-weighted centre of the same 235 contributors each time. All eight folded runs maintained full clearance.
 
-**What the first ten ticks establish.** Changing who claimed space first changed the early distance to the group centre. Both arrangements respected the [occupancy rule](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7913664941). These observations do not establish a lasting effect on relationships. The [next native comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) follows the same occurrences through several intervals over hundreds or thousands of ticks. Compare relative separations and their variation within and across runs. Different distances to a centre can coexist with [equivalent relationships](onboarding/RELEASE.md#judging-relative-positions-over-time). Keep the placement rule unchanged.
+**What the first ten ticks establish.** Changing who claimed space first changed the early distance to the group centre. Both arrangements respected the [occupancy rule](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-7913664941). These observations do not establish a lasting effect on relationships. The [1,000-tick follow-up](#folded-study-review-for-660) reports how the same occurrences developed over time. Different distances to a centre can coexist with [equivalent relationships](onboarding/RELEASE.md#judging-relative-positions-over-time). Keep the placement rule unchanged.
 
 ### From field membership to relative placement
 
