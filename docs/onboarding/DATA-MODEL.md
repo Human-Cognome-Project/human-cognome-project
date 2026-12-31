@@ -19,6 +19,8 @@ internal subdivision, delegation, lifetime and expansion blocks remain deferred.
 
 ## Model contract
 
+The [30 December function-layer assignment](../language-component-unicode-plan.md#glyph-classification-by-use) revises the direct Core-to-language route in an isolated candidate. Retain the existing identities. Verify each new function and both directions of every changed link before proposing a migration. The direct links below describe the retained seed.
+
 Follow the [conversion and continuation plan](../../docs/model-realignment-plan.md)
 for sequencing, dependencies and verification. Its dated decisions supersede
 conflicting historical model requirements; code still determines what is built.

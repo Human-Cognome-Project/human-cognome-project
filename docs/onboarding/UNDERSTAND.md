@@ -6,13 +6,62 @@ This path explains the model and component relationships. It does not require a 
 
 Think of composition in Minecraft: relatively few primitive building elements support a great variety of structures. HCP's intended model extends that reuse through successive levels: stable compositions are recorded as reusable definitions, which can themselves become elements of larger compositions. Complexity emerges from how elements combine, so every complex object need not be introduced as a new primitive. The comparison concerns composition and reuse; HCP's field mechanics determine how its live objects interact.
 
-HCP models explicit objects and their relationships using field mechanics.
-The engine calculates their relative motion; storage supplies reusable
-definitions, and a harness controls execution. Analyst functions are conceptually
+HCP uses a physics engine as an [n-dimensional scatter plotting engine](#an-n-dimensional-scatter-plot).
+Storage supplies reusable definitions, the engine calculates relative motion
+and a harness controls execution. Analyst functions are conceptually
 designed within the overall architecture; their implementation structure must be
 engineered and calibrated using engine results on real data structures. See the
 [analyst design/engineering distinction](../../engine/ARCHITECTURE.md#analyst-design-and-engineering-status). Read [current state](../../AGENTS.md#current-state) for what is built,
 accepted, held or still proposed.
+
+## An n-dimensional scatter plot
+
+Put language down the rows of a pivot table and written form across the
+columns. A French use of `7` contributes to the cell where French and `7`
+intersect. Lay those same dimensions out as two axes of a plot and the
+pair locates the observation.
+
+HCP extends that idea to **n dimensions**. The data supplies the axes of
+comparison. A single occurrence can participate in fields for its construction,
+function, language, numbering system and language family at the same time.
+An axis can matter to just a few occurrences. Adding a relationship can
+introduce another dimension without changing the solver.
+
+The [isolated CPU digit study](../language-component-unicode-plan.md#decimal-study-review)
+illustrates how these comparisons overlap.
+
+| Occurrence | Written form | Numbering system | Function |
+| --- | --- | --- | --- |
+| English `7` | U+0037 | `latn` | Decimal digit |
+| French `7` | U+0037 | `latn` | Decimal digit |
+| Persian `۷` | U+06F7 | `arabext` | Decimal digit |
+
+English and French `7` use the same structural endpoint. Under the
+[Cold identity rule](../glyph-function-seed-review.md#shared-as-field)
+they also reference the same U+0037-as-digit token. Its ID identifies
+the field even when the role has no separate body. Persian `۷` has
+a different endpoint and its own specific role token. All three share
+the broader decimal-digit field.
+Each keeps its own language relationship. French `A` and French `7`
+share a language field. Only the latter participates in the digit field.
+
+The two numbering systems draw on different contributors. The decimal field
+brings both sets together. Adding its centre to each digit’s calculation can
+change relative placement even though the roster stays the same. The
+[comparison](../language-component-unicode-plan.md#from-field-membership-to-relative-placement)
+separates the influence of that relationship from the space available to move.
+
+The physics engine acts as a general field solver. Object composition
+determines which fields are possible. The engine resolves every exposed field
+using its participants and their shares. There is no preset list of axes.
+Here, *n* counts dimensions of comparison. The displayed X, Y and Z give
+the current position that results from their combined influence.
+
+The [PoC](RELEASE.md#intended-local-study-and-release) asks what organization
+emerges when those relationships act together. The data supplies the
+relationships. The solver determines the relative placement. Language is
+one example. The same calculation should work for arbitrary data described
+through objects and fields.
 
 ## Objects, occurrences and fields
 
@@ -21,16 +70,31 @@ study, with its own execution identity and state. Two copies of the same letter
 or assembled object remain two occurrences even when they share a definition.
 Storage deduplication must not collapse them.
 
-Ordered parent links describe construction, including repeated components.
-Membership links describe participation in organizational fields. Multiple paths
-to the same membership field contribute once per live occurrence; different
-occurrences still contribute independently. Reverse child listings are traversal
-indexes, not instructions to materialize every descendant as a live particle.
+In Cold, a parent is a constituent. Its children are the definitions made
+directly from it. Each token’s child list is its curated continuation list.
+The planned [stream assembly](../glyph-function-seed-review.md#stream-assembly-from-any-token)
+can start at any token. A listed next ID continues from that token.
+An unlisted next ID ends the current level.
 
-A letter is a linguistic endpoint with ordered core character parents and an
-underlying byte construction. Language/alphabet membership supplies separate
-organizational fields. Letters are the first bounded study objects; their
-fixtures demonstrate mechanics, not completed linguistic analysis.
+Every raw input starts with one of [sixteen nibble values](../glyph-function-seed-review.md#sixteen-starting-values).
+The cache manager will use the natural order of the curated continuations
+to narrow the possible definitions with each input. Each recognized piece
+can then serve as the input to the next level. Neighbouring pieces can
+reach different levels. Each becomes the largest compute unit recognized
+for that part of the stream.
+
+In the engine the containing occurrence is the parent and its exposed
+parts are the children. Assembly preserves repeated positions. A possible
+continuation in Cold adds no occurrence or mass by itself.
+
+Membership links describe participation in fields. Multiple paths to the
+same membership field contribute once per live occurrence. Different
+occurrences contribute independently.
+
+A structural endpoint has an ordered byte construction independent of
+language. In the [function-layer trial](../language-component-unicode-plan.md#glyph-classification-by-use),
+a linguistic symbol incorporates a use of that endpoint and its language.
+Two occurrences of the same written form can serve different functions.
 
 ## Representation and calculation
 

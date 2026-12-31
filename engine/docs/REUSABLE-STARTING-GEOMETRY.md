@@ -1,10 +1,32 @@
 # Reusable one-level starting geometry
 
-Proposed implementation sequence for the structural seed in #511. A seed
-records the starting offsets of a definition's direct members relative to its
-centroid. The cache manager can compose those records into an assembly. The
-active owner keeps any geometry established by a particular occurrence.
+**Cold covers exactly one level.** A definition supplies the structure of its
+direct members. Derive their starting arrangement from the data wherever
+possible. Only a defining spatial relationship that cannot be derived calls
+for extra local geometry on that definition and revision.
+
+Warm assembles the larger reference through the connectors. Hot owns each
+live occurrence, its position, claims, exposure and motion.
 [Composition direction](https://github.com/Human-Cognome-Project/human-cognome-project/issues/511#reusable-one-level-starting-geometry)
+
+## Derive the start
+
+Place an ordered string along any permitted local axis. Keep the ordinals
+and use the occupied spans to separate adjacent centres. When the centres
+must be expressed about the local origin, subtract their mass-weighted
+mean. For identical masses and spans this gives `i − (n − 1)/2` in full
+spans at ordinal `i`. An equal mass never cancels an ordinal.
+
+With no ordering or other directional constraint, equal masses can be
+distributed freely within the chosen scope. Respect full spans and all
+other declared relationships. Each exposed field still resolves. A change
+of axis, a different valid distribution or a bend in a later tick does
+not call for a Cold record.
+
+In the historical control below, the byte places its two nibbles and
+the encoded character places its bytes. The two offsets are derivable
+from order and span. The measured storage cost illustrates an optional
+representation for cases that require it.
 
 ## Bulgarian control
 
@@ -56,42 +78,30 @@ on the two backends.
 
 ## Implementation sequence
 
-1. Add an engine-independent seed value for a public definition and its exact
-   revision. Index offsets by the direct-member ordinal, including repeated
-   members, and retain the binary unit and width needed to decode them.
-   Validate the decoded spacing against the captured local geometry before
-   selecting a width. Use the declared child-to-parent scales while composing
-   the seed through packed levels. The narrow codec above supplies an exact
-   witness for one shape. Other seeds can choose their own width.
+1. At each definition, identify the direct members and the facts that
+   constrain their relative placement. Use the ordinary placement rules
+   where sufficient. If geometry is essential and cannot be recovered,
+   identify only the missing information for that definition and revision.
+   Preserve distinct direct slots for repeated members. Any explicit
+   offsets use the owning frame, local units and sufficient precision.
    [Current Warm values](../../kernels/database/warm/values.h)
-2. Pass the composed geometry to the active owner as optional scoped
-   placements in prepared admission. For selective opening, extend the
-   composed geometry staging pass to check newly disclosed paths even when
-   there are no retiring rows. Resolve each path from its retained offset
-   when present, then a matching seed ordinal, then the existing initializer.
-   Keep the retained offsets in the owning occurrence and give every use of
-   the seed its own live positions and participation. Stage the placements
-   before native claims under the existing publication boundary.
+2. Assemble the larger Warm reference through the declared scales. For
+   example, a character can place `D0` and `97` without storing their
+   nibble layouts. Keep a known interior available through a connector
+   even if the enclosing placement is derived. At first opening, use a
+   coherent start for the current exposure. Retained offsets on reopening
+   belong to the Hot occurrence. Resolve occupied spans before committing.
    [Current composed geometry staging](https://github.com/Human-Cognome-Project/human-cognome-project/blob/4ed0e803eed7f1e8b3bb7d3b5648328e02fe5f7c/engine/src/assembly/prepared_composed_exchange.cpp#L129-L237)
-3. Qualify distinct and repeated member ordinals, a changed definition
-   revision, a partial retained layout, and a path for which neither source
-   supplies an offset. Compare composed and stepwise positions in the same
-   frame. Advance the two glyphs through an ordinary tick and preserve
-   occurrence-specific geometry through refold and reopen. Measure the seed
-   payload separately from occurrence state and native working storage.
+3. In a fresh assembly, verify the ordered roles, local units, mass,
+   relationships and clearance. Equivalent placements can differ.
+   If a stored exception is needed, check its revision and the direct
+   member slots it constrains. Keep that check separate from restoring
+   a live study.
    [Restore guidance](../../docs/onboarding/OPERATOR.md#save-and-reload-a-retained-cpu-study)
 
-The first implementation covers preparation in Warm and placement on the
-active owner. The cache manager can use a seed first calculated inside any
-larger construct that contains the same public definition and revision.
-The active owner keeps each occurrence's mutable offsets and the engine
-calculates its live field response.
-
-For durable reuse, Cold stores the one-level structural seed with its
-`token_id` and exact definition revision. The cache manager reads it into
-Warm and composes it through the declared connector scales. Verify persistence
-by building a fresh Warm assembly that uses the stored seed without repeating
-the calculation. A newly calculated parent's direct-member arrangement can
-supply another seed in the same way. Field-conditioned starting poses remain
-a later extension.
+The [current review](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#issuecomment-8193563125) starts with the
+[existing Cold data](https://github.com/Human-Cognome-Project/human-cognome-project/issues/568).
+A missing coordinate row is expected when the data already determines
+a usable start. Record the specific gap if a required relationship or
+span cannot be recovered. This review makes no storage format change.
 [Ownership boundaries](../../docs/onboarding/SYSTEM-BOUNDARIES.md)

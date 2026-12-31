@@ -6,6 +6,7 @@ This route is for understanding the journey: decisions, alternatives, failed att
 
 | Question | Start with |
 |---|---|
+| Where did the December PRs go? | [29 December review](../history/pr-review-2026-12-29.md) records all 77 original comparisons, the eight SNode sections, archived findings and outstanding decisions. |
 | How did the repository and native engine arrive here? | [Reorganization and recovery](../../REORGANIZATION.md). |
 | Which earlier instructions have been superseded? | [Archived handoff ledger](STATUS-ARCHIVE-2026-11-24.md). Follow the dated source pins. |
 | What had been accepted at earlier milestones? | [Acceptance through #201](../history/acceptance-through-201.md) and [2026-11-05 snapshot](../history/agent-acceptance-2026-11-05.md). |
