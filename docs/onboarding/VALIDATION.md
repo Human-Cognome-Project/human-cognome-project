@@ -4,6 +4,18 @@ The [standalone route](FIRST-RUN.md#optional-check-logical-assembly-without-the-
 
 Read when building, testing or reviewing a contribution. [Choose another path](README.md).
 
+## Choosing a backend for PoC tests
+
+The coding agent may use either Taichi CPU IR or CUDA IR for routine PoC
+tests, whichever is more efficient for the workload and available hardware.
+One backend is sufficient. Record the backend that actually ran. Use the
+same study definitions and judge the same relationships, contributions
+and full spans on either backend. Report speed separately.
+
+A test of a particular device or a transfer between backends still needs
+evidence from the devices involved. The [#656 restart study](https://github.com/Human-Cognome-Project/human-cognome-project/pull/656)
+illustrates that separate question.
+
 ## Build, recovery and evidence discipline
 
 The native CPU baseline uses Ubuntu 24.04, LLVM/Clang 15, CMake and Ninja;
