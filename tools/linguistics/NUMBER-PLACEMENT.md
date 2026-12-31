@@ -1,5 +1,7 @@
 # What the Number correction changed in placement
 
+[Follow the same relationships over 1,000 folded ticks](FOLDED-WINDOWS.md) with two starts and three claim orders.
+
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/blob/126ff21941bedcc05fa4894f113f98e1755bf22d/docs/core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) · [Offline comparison](compare-placement.mjs) · [Measurements and Warm references](placement-trace.txt)
 
 **For the PoC, show the shared Number read alongside the decimal read
