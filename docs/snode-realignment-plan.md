@@ -2,7 +2,7 @@
 
 **Human Cognome Project · NAPIER · 21 December 2026**
 
-**30 December 2026 · [#659](https://github.com/Human-Cognome-Project/human-cognome-project/pull/659) reports [requested and achieved positions](language-component-unicode-plan.md#placement-review-for-659) for the corrected multilingual study.** The [next task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) compares [relative positions over hundreds or thousands of ticks](onboarding/RELEASE.md#judging-relative-positions-over-time) on the native CPU path, with claim order as a control. Main still uses prepared execution.
+**30 December 2026 · [#659](https://github.com/Human-Cognome-Project/human-cognome-project/pull/659) reports [requested and achieved positions](language-component-unicode-plan.md#placement-review-for-659) for the corrected multilingual study.** The [next task](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) compares [relative positions over hundreds or thousands of ticks](onboarding/RELEASE.md#judging-relative-positions-over-time) on the native CPU path. Vary starting geometry and claim order separately. Main still uses prepared execution.
 
 ## SNode integration status
 

@@ -19,7 +19,7 @@ particular user's stores is separate; engine-owned admission remains under #156.
 
 ## Glyph classification by use
 
-**30 December 2026 · [#659 reviewed](#placement-review-for-659).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies the corrected data. The [next comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) asks how relative positions develop over hundreds or thousands of ticks across different claim orders. The retained seed is unchanged.
+**30 December 2026 · [#659 reviewed](#placement-review-for-659).** The [isolated #658 seed](glyph-function-seed-review.md#review-of-658) supplies the corrected data. The [next comparison](core-local-study-continuation-plan.md#current-assignment-for-the-coding-agent) asks whether different valid starts approach a similar balance of relationships over hundreds or thousands of ticks. A separate control varies claim order. The retained seed is unchanged.
 
 ### Endpoint participation in the isolated seed
 

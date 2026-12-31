@@ -32,12 +32,28 @@ supported operations and backends and does not imply completion of #156/#145.
 
 ### Judging relative positions over time
 
+Each tick starts from the arrangement achieved on the preceding tick.
+The starting geometry affects the first field centres and available space.
+Each resulting adjustment changes the inputs to the next calculation.
+
+[Derive or supply a useful start](../../engine/docs/REUSABLE-STARTING-GEOMETRY.md#derive-the-start)
+to save work. For example, an ordered string can begin along any permitted
+axis. The ordinal relationship matters. The chosen coordinates give it
+one possible realization. The engine has no fixed grid assigning meaning
+to those coordinates.
+
+With the same elements and comparable field constraints, different paths
+are expected to approach a similar balance of relationships. Test how far
+the observations support that expectation. Several arrangements can
+express the same balance, even while individual elements keep moving.
+
 A short trace can verify a field contribution, a requested position or a
 full-span claim. To judge spatial organization, follow the same relationships
 over hundreds or thousands of ticks. Compare several intervals within and
 across runs. Look for comparable relative positions within the freedom left
-by the exposed fields. Equivalent groups can exchange places, rotate or keep
-moving while their relationships remain coherent.
+by the exposed fields. Matching the start isolates other influences in a
+controlled comparison. A second valid start tests the effect of the initial
+arrangement itself.
 
 The intended operating pace is thousands of ticks per minute. A heavily
 constrained system with strong field weights may appear to reach telos
