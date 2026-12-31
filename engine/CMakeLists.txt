@@ -458,6 +458,13 @@ add_executable(engine_smoke_test tests/engine_smoke_test.cpp)
 target_include_directories(engine_smoke_test PRIVATE tests)
 target_link_libraries(engine_smoke_test PRIVATE engine_support)
 add_test(NAME engine_smoke_test COMMAND engine_smoke_test)
+add_executable(composed_primary_test tests/composed_primary_test.cpp)
+target_link_libraries(composed_primary_test PRIVATE composed_snode)
+target_compile_options(composed_primary_test PRIVATE -Wall -Wextra -Werror)
+add_test(NAME composed_primary_test COMMAND composed_primary_test)
+set_tests_properties(composed_primary_test PROPERTIES
+    ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 180)
+
 add_executable(native_instance_inspection_test tests/native_instance_inspection_test.cpp)
 target_link_libraries(native_instance_inspection_test PRIVATE engine_support)
 target_compile_options(native_instance_inspection_test PRIVATE -Wall -Wextra)

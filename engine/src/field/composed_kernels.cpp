@@ -16,6 +16,22 @@ void Bank::allocate(SNode &root,int columns,int count) {
   words->dt=PrimitiveType::i32;
 }
 
+void Primary::allocate(SNode &root,int count) {
+  index.allocate(root,AddressWords,count);
+  mask=&root.bitmasked(Axis(0),side*side*side);
+  auto place=[&](DataType type) {
+    auto &leaf=mask->insert_children(SNodeType::place);
+    leaf.dt=type;
+    return &leaf;
+  };
+  slot=place(PrimitiveType::i32);
+  claim=place(PrimitiveType::i32);
+  for (int d=0;d<3;++d) {
+    x[d]=place(PrimitiveType::f32);
+    delta[d]=place(PrimitiveType::f32);
+  }
+}
+
 namespace {
 using V=Stmt *;
 using Vec=std::array<V,3>;
@@ -24,8 +40,9 @@ using Code=engine::CompiledKernel;
 struct Builder:IRBuilder {
   engine::Runtime &runtime;
   Banks &a;
+  Primary &space;
   int N;
-  Builder(engine::Runtime &r,Banks &tree):runtime(r),a(tree),N(tree.paths.rows-1) {}
+  Builder(engine::Runtime &r,Banks &tree):runtime(r),a(tree),space(tree.primary),N(tree.paths.rows-1) {}
   V i(int x) { return get_int32(x); }
   V f(V x) { return create_cast(x,PrimitiveType::f32); }
   V plus(V x,V y) { return create_add(x,y); }
@@ -40,7 +57,33 @@ struct Builder:IRBuilder {
   V value(Bank b,V j,int k) { return create_bit_cast(get(b,j,k),PrimitiveType::f32); }
   void put(Bank b,V j,int k,V x) { set(b,j,k,create_bit_cast(x,PrimitiveType::i32)); }
   V path(V j,int k) { return get(a.paths,j,k); }
-  V xyz(V j,int k) { return value(a.paths,j,k); }
+  V read(SNode *leaf,V cell) { return create_global_load(create_global_ptr(leaf,{cell})); }
+  void write(SNode *leaf,V cell,V x) { create_global_store(create_global_ptr(leaf,{cell}),x); }
+  V mask_op(V cell,SNodeOpType op) {
+    auto p=create_global_ptr(space.mask,{cell});
+    p->is_cell_access=true;
+    return insert(Stmt::make_typed<SNodeOpStmt>(op,space.mask,p));
+  }
+  // Zero in the path index means no address, including the root carry
+  // sentinel. Cell zero itself is a valid primary address.
+  V address(V encoded) { return create_max(i(0),minus(encoded,i(1))); }
+  V active(V t) {
+    if (!space.mask) return flag(t,Active);
+    auto code=get(space.index,t,Cell);
+    return both(different(code,i(0)),mask_op(address(code),SNodeOpType::is_active));
+  }
+  V xyz(V j,int k) {
+    if (!space.mask || k<X) return value(a.paths,j,k);
+    auto code=get(space.index,j,Cell);
+    auto leaf=k<Delta?space.x[k-X]:space.delta[k-Delta];
+    return create_select(equal(code,i(0)),get_float32(0),read(leaf,address(code)));
+  }
+  template<class F> void particles(F body) {
+    auto range=create_struct_for(space.mask,false,runtime.cpu_threads());
+    auto scope=get_loop_guard(range);
+    auto cell=get_loop_index(range);
+    body(cell,read(space.slot,cell));
+  }
   V flag(V t,int k) { return create_cmp_ne(path(t,k),i(0)); }
   V arg(int j) { return create_arg_load({j},PrimitiveType::i32,false,0); }
   template<class F> void loop(V lo,V hi,F body) {
@@ -102,12 +145,12 @@ struct Builder:IRBuilder {
       loop(i(0),i(N),[&](V j){
         auto t=minus(i(N-1),j),p=path(t,Parent);
         auto total=path(t,CoverMass);
-        auto weight=create_select(flag(t,Active),mass(t),total);
+        auto weight=create_select(active(t),mass(t),total);
         set(a.paths,t,CoverMass,weight);
         when(different(weight,i(0)),[&]{
           for (int d=0;d<3;++d) {
             auto mean=create_div(xyz(t,Origin+d),f(weight));
-            put(a.paths,t,Origin+d,create_select(flag(t,Active),xyz(t,X+d),mean));
+            put(a.paths,t,Origin+d,create_select(active(t),xyz(t,X+d),mean));
           }
           when(both(different(p,i(N)),equal(path(t,Level),path(p,Level))),[&]{
             set(a.paths,p,CoverMass,plus(path(p,CoverMass),weight));
@@ -236,13 +279,41 @@ struct Builder:IRBuilder {
     return create_select(edit,create_select(equal(path(t,Mode),i(1)),i(1),i(0)),
                          create_select(same,i(1),i(0)));
   }
+  // Quantize only the index. Use the selected occurrence's completed
+  // position and unit, including when the focus itself moved this tick.
+  void destinations(Var failure) {
+    auto focus=i(space.focus);
+    constexpr int side=Primary::side;
+    when(equal(path(focus,Mode),i(0)),[&]{create_local_store(failure,i(-1));});
+    loop(i(0),i(N),[&](V t){
+      when(both(flag(t,Mode),equal(load(failure),i(0))),[&]{
+        V cell=i(0);
+        for (int d=0;d<3;++d) {
+          auto offset=minus(d64(xyz(t,Answer+d)),d64(xyz(focus,Answer+d)));
+          auto local=create_div(offset,real(space.units));
+          auto axis=plus(create_floor(create_div(local,real(space.pitch))),real(side/2));
+          auto valid=both(create_cmp_ge(axis,real(0)),less(axis,real(side)));
+          when(create_logical_not(valid),[&]{create_local_store(failure,i(-2));});
+          cell=plus(mul(cell,i(side)),create_cast(create_select(valid,axis,real(0)),PrimitiveType::i32));
+        }
+        // A cube's diagonal is shorter than two minimum radii.
+        // Refuse any alias before retiring the previous publication.
+        loop(i(0),t,[&](V j){
+          when(both(flag(j,Mode),equal(get(space.index,j,Destination),cell)),[&]{
+            when(equal(load(failure),i(0)),[&]{create_local_store(failure,i(-3));});
+          });
+        });
+        set(space.index,t,Destination,cell);
+      });
+    });
+  }
   Code fit() {
     auto dst=create_ndarray_arg_load({0},PrimitiveType::i32,1,0);
     auto edit=arg(1);
     loop(i(0),i(1),[&](V){
       auto failure=var(i(0)),again=var(i(1)),passes=var(i(0));
       loop(i(0),i(N),[&](V t){
-        when(equal(edit,i(0)),[&]{set(a.paths,t,Mode,path(t,Active));});
+        when(equal(edit,i(0)),[&]{set(a.paths,t,Mode,create_select(active(t),i(1),i(0)));});
         auto p=path(t,Parent);
         set(a.paths,t,Up,create_select(equal(p,i(N)),i(N),
             create_select(flag(p,Mode),p,path(p,Up))));
@@ -266,7 +337,7 @@ struct Builder:IRBuilder {
           auto hold=both(flag(t,Mode),flag(t,Fixed));
           set(a.paths,t,Held,create_select(hold,i(1),i(0)));
           when(hold,[&]{
-            for (int d=0;d<3;++d) set(a.paths,t,Answer+d,path(t,X+d));
+            for (int d=0;d<3;++d) put(a.paths,t,Answer+d,xyz(t,X+d));
           });
         });
         loop(i(0),i(N),[&](V t){
@@ -284,6 +355,7 @@ struct Builder:IRBuilder {
           });
         });
       }
+      if (space.mask) when(equal(load(failure),i(0)),[&]{destinations(failure);});
       create_global_store(create_external_ptr(dst,{i(0)}),load(failure));
     });
     return build("fit",{array(),integer()});
@@ -446,6 +518,34 @@ struct Builder:IRBuilder {
     });
     return build("traverse");
   }
+  void relocate() {
+    // Finish every prior-pose read before reusing a cell. Survivors may
+    // trade addresses without trading claims or declaration slots.
+    loop(i(0),i(N),[&](V t){
+      auto code=get(space.index,t,Cell);
+      when(different(code,i(0)),[&]{
+        auto cell=address(code);
+        set(space.index,t,NextClaim,read(space.claim,cell));
+        mask_op(cell,SNodeOpType::deactivate);
+        set(space.index,t,Cell,i(0));
+      });
+      set(space.index,t,Visited,create_select(arg(0),i(0),get(space.index,t,Attempt)));
+      set(space.index,t,Attempt,i(0));
+    });
+    loop(i(0),i(N),[&](V t){
+      when(flag(t,Mode),[&]{
+        auto cell=get(space.index,t,Destination);
+        mask_op(cell,SNodeOpType::activate);
+        write(space.slot,cell,t);
+        write(space.claim,cell,create_select(equal(path(t,Mode),i(2)),arg(1),get(space.index,t,NextClaim)));
+        for (int d=0;d<3;++d) {
+          write(space.x[d],cell,xyz(t,Answer+d));
+          write(space.delta[d],cell,get_float32(0));
+        }
+        set(space.index,t,Cell,plus(cell,i(1)));
+      });
+    });
+  }
   // Accumulate offsets from the first contributor. The preferred response
   // is the change in local centre relative to its moving organizer.
   Code publish() {
@@ -481,7 +581,8 @@ struct Builder:IRBuilder {
           }
         });
       });
-      loop(i(0),i(N),[&](V t){
+      if (space.mask) relocate();
+      else loop(i(0),i(N),[&](V t){
         when(equal(path(t,Mode),i(2)),[&]{set(a.paths,t,Claim,arg(1));});
         set(a.paths,t,Active,create_select(flag(t,Mode),i(1),i(0)));
         when(flag(t,Mode),[&]{
@@ -492,24 +593,30 @@ struct Builder:IRBuilder {
     return build("publish",{integer(),integer()});
   }
   Code motion() {
-    loop(i(0),i(N),[&](V t){
-      when(flag(t,Active),[&]{
-        std::array<Var,3> sum{};
-        for (auto &s:sum) s=var(get_float32(0),PrimitiveType::f32);
-        auto divisor=var(get_float32(0),PrimitiveType::f32);
-        each(t,[&](V j){
-          auto w=f(get(a.links,j,Weight)),k=get(a.links,j,Field);
-          auto preferred=equal(get(a.links,j,Role),i(ReadRole::Preferred));
-          create_local_store(divisor,plus(load(divisor),w));
-          for (int d=0;d<3;++d) {
-            auto offset=minus(value(a.fields,k,Centre+d),xyz(t,X+d));
-            auto delta=create_select(preferred,value(a.fields,k,Change+d),offset);
-            create_local_store(sum[d],plus(load(sum[d]),mul(w,delta)));
-          }
-        });
-        for (int d=0;d<3;++d) put(a.paths,t,Delta+d,create_div(load(sum[d]),load(divisor)));
+    auto move=[&](V cell,V t){
+      std::array<Var,3> sum{};
+      for (auto &s:sum) s=var(get_float32(0),PrimitiveType::f32);
+      auto divisor=var(get_float32(0),PrimitiveType::f32);
+      each(t,[&](V j){
+        auto w=f(get(a.links,j,Weight)),k=get(a.links,j,Field);
+        auto preferred=equal(get(a.links,j,Role),i(ReadRole::Preferred));
+        create_local_store(divisor,plus(load(divisor),w));
+        for (int d=0;d<3;++d) {
+          auto x=space.mask?read(space.x[d],cell):xyz(t,X+d);
+          auto offset=minus(value(a.fields,k,Centre+d),x);
+          auto delta=create_select(preferred,value(a.fields,k,Change+d),offset);
+          create_local_store(sum[d],plus(load(sum[d]),mul(w,delta)));
+        }
       });
-    });
+      for (int d=0;d<3;++d) {
+        auto delta=create_div(load(sum[d]),load(divisor));
+        if (space.mask) write(space.delta[d],cell,delta);
+        else put(a.paths,t,Delta+d,delta);
+      }
+      if (space.mask) set(space.index,t,Attempt,plus(cell,i(1)));
+    };
+    if (space.mask) particles(move);
+    else loop(i(0),i(N),[&](V t){when(active(t),[&]{move(nullptr,t);});});
     return build("motion");
   }
   Code observe() {
@@ -524,6 +631,23 @@ struct Builder:IRBuilder {
       });
       offset+=size;
     }
+    // The zeroed host buffer receives one row per active cell, in
+    // stable path order regardless of the backend's traversal order.
+    if (space.mask) particles([&](V cell,V t){
+      auto sample=[&](int column,V value){
+        create_global_store(create_external_ptr(dst,{at(t,SampleWords,offset+column)}),value);
+      };
+      sample(AddressSeen,plus(cell,i(1)));
+      auto visited=get(space.index,t,Visited);
+      sample(MotionSeen,visited);
+      when(different(visited,i(0)),[&]{
+        auto occupied=mask_op(address(visited),SNodeOpType::is_active);
+        sample(StillOccupied,create_select(occupied,i(1),i(0)));
+      });
+      sample(Incarnation,read(space.claim,cell));
+      for (int d=0;d<3;++d)
+        sample(Position+d,create_bit_cast(read(space.x[d],cell),PrimitiveType::i32));
+    });
     return build("observe",{array()});
   }
 };
