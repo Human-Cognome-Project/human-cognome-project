@@ -31,7 +31,7 @@ struct Primary {
   double units{}, pitch{}, max_radius{};
   // Only proposed addresses outside the published mask need a
   // temporary bit. A live slot indexes its own replacement directly.
-  taichi::lang::SNode *pending{}, *candidate{};
+  taichi::lang::SNode *pending_branch{}, *pending{}, *candidate{};
   Bank index;
   taichi::lang::SNode *branch{}, *mask{}, *slot{}, *claim{};
   std::array<taichi::lang::SNode *,3> x{}, delta{};

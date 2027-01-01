@@ -27,7 +27,8 @@ void Primary::allocate(SNode &root,int count) {
     leaf.dt=type;
     return &leaf;
   };
-  pending=&root.bitmasked(Axis(0),side*side*side);
+  pending_branch=&root.bitmasked(Axis(0),branches);
+  pending=&pending_branch->bitmasked(Axis(0),32);
   candidate=&pending->insert_children(SNodeType::place);
   candidate->dt=PrimitiveType::i32;
   slot=place(PrimitiveType::i32);
@@ -120,7 +121,7 @@ struct Builder:IRBuilder {
   }
   Code build(const std::string &name,std::vector<engine::Param> params={}) {
     std::vector<SNode *> explicit_masks;
-    if (space.mask) explicit_masks={space.branch,space.mask,space.pending};
+    if (space.mask) explicit_masks={space.branch,space.mask,space.pending_branch,space.pending};
     return Code(runtime,"composed_"+name,extract_ir(),params,engine::MathMode::Strict,
                 engine::Optimization::Program,std::move(explicit_masks));
   }
@@ -242,6 +243,21 @@ struct Builder:IRBuilder {
   V occupied(V cell) {return mask_op(cell,SNodeOpType::is_active);}
   V pending(V cell) {return mask_op(cell,SNodeOpType::is_active,space.pending);}
 
+  // Both hierarchies are updated serially. Only the first arrival and
+  // last departure in a leaf word change the corresponding parent bit.
+  void arrive(SNode *mask,V cell) {
+    when(equal(active_word(mask,cell),get_uint32(0)),[&]{
+      mask_op(create_div(cell,i(32)),SNodeOpType::activate,mask->parent);
+    });
+    mask_op(cell,SNodeOpType::activate,mask);
+  }
+  void depart(SNode *mask,V cell) {
+    mask_op(cell,SNodeOpType::deactivate,mask);
+    when(equal(active_word(mask,cell),get_uint32(0)),[&]{
+      mask_op(create_div(cell,i(32)),SNodeOpType::deactivate,mask->parent);
+    });
+  }
+
   // Slot + 1 or zero. A published particle that intends to move does
   // not block its old cell. Only stationary and already accepted claims
   // have a replacement here. Never modify a published value during fit.
@@ -269,7 +285,7 @@ struct Builder:IRBuilder {
     auto live=occupied(cell);
     when(live,[&]{set(space.index,read(space.slot,cell),Replacement,code);});
     when(create_logical_not(live),[&]{
-      when(equal(prior,i(0)),[&]{mask_op(cell,SNodeOpType::activate,space.pending);});
+      when(equal(prior,i(0)),[&]{arrive(space.pending,cell);});
       write(space.candidate,cell,code);
     });
   }
@@ -278,7 +294,7 @@ struct Builder:IRBuilder {
       auto code=get(space.index,t,Destination);
       when(different(code,i(0)),[&]{
         auto cell=address(code);
-        when(pending(cell),[&]{mask_op(cell,SNodeOpType::deactivate,space.pending);});
+        when(pending(cell),[&]{depart(space.pending,cell);});
         set(space.index,t,Destination,i(0));
       });
       set(space.index,t,Replacement,i(0));
@@ -320,10 +336,23 @@ struct Builder:IRBuilder {
     visit(cell,bit);
     create_local_store(bits,rest);
   }
+  // The caller selects intersecting words, so both shifts are in [0,31].
+  V clip(V base,V lo,V hi) {
+    auto low=create_max(i(0),minus(lo,base));
+    auto high=create_max(i(0),minus(plus(base,i(32)),hi));
+    return create_and(create_shl(get_uint32(UINT32_MAX),low),
+                      create_shr(get_uint32(UINT32_MAX),high));
+  }
+  V leaf_word(SNode *mask,V base,V parents,V bit) {
+    auto bits=var(get_uint32(0),PrimitiveType::u32);
+    when(different(create_and(parents,bit),get_uint32(0)),[&]{
+      create_local_store(bits,active_word(mask,base));
+    });
+    return load(bits);
+  }
   // The published and provisional bits are disjoint. A published bit can
   // still be awaiting its replacement, in which case it holds no span.
-  template<class F> void visit_word(V base,V bounds,F visit) {
-    auto live=active_word(space.mask,base),proposed=active_word(space.pending,base);
+  template<class F> void visit_word(V base,V bounds,V live,V proposed,F visit) {
     set_bits(base,create_and(create_or(live,proposed),bounds),[&](V cell,V bit){
       if (tracing) trace({"fit cell ",cell});
       auto published=different(create_and(live,bit),get_uint32(0));
@@ -359,19 +388,26 @@ struct Builder:IRBuilder {
     }
     if (tracing) trace({"fit begin ",t," ",lo[0]," ",lo[1]," ",lo[2],
                         " ",hi[0]," ",hi[1]," ",hi[2]});
-    // Each z row begins on a word boundary. Clip both end words before
-    // enumerating set bits, including when both ends lie in one word.
-    static_assert(Primary::side%32==0);
-    auto first=create_div(lo[2],i(32)),last=create_div(minus(hi[2],i(1)),i(32));
+    // A parent word covers 16 y rows, with one bit per half of z.
+    // Clip its rows and select the low half, high half or both. Ascending
+    // parent bits and then leaf bits give linear address order.
+    static_assert(Primary::side==64);
+    auto begin=mul(lo[1],i(2)),end=mul(hi[1],i(2));
+    auto first=create_div(begin,i(32)),last=create_div(minus(end,i(1)),i(32));
+    auto halves=create_or(
+        create_select(less(lo[2],i(32)),get_uint32(0x55555555u),get_uint32(0)),
+        create_select(less(i(32),hi[2]),get_uint32(0xaaaaaaaau),get_uint32(0)));
     loop(lo[0],hi[0],[&](V x){
-      loop(lo[1],hi[1],[&](V y){
-        loop(first,plus(last,i(1)),[&](V w){
-          auto z=mul(w,i(32));
-          auto low=create_max(i(0),minus(lo[2],z));
-          auto high=create_max(i(0),minus(plus(z,i(32)),hi[2]));
-          auto left=create_shl(get_uint32(UINT32_MAX),low);
-          auto right=create_shr(get_uint32(UINT32_MAX),high);
-          visit_word(linear({x,y,z}),create_and(left,right),visit);
+      loop(first,plus(last,i(1)),[&](V w){
+        auto row=mul(w,i(32)),base=plus(mul(x,i(128)),row);
+        auto live=active_word(space.branch,base);
+        auto proposed=active_word(space.pending_branch,base);
+        auto bounds=create_and(clip(row,begin,end),halves);
+        set_bits(base,create_and(create_or(live,proposed),bounds),[&](V branch,V bit){
+          auto cell=mul(branch,i(32)),z=mul(create_and(branch,i(1)),i(32));
+          auto published=leaf_word(space.mask,cell,live,bit);
+          auto staged=leaf_word(space.pending,cell,proposed,bit);
+          visit_word(cell,clip(z,lo[2],hi[2]),published,staged,visit);
         });
       });
     });
@@ -703,11 +739,8 @@ struct Builder:IRBuilder {
       when(flag(t,Mode),[&]{
         auto cell=address(get(space.index,t,Destination));
         when(pending(cell),[&]{
-          mask_op(cell,SNodeOpType::deactivate,space.pending);
-          when(equal(active_word(space.mask,cell),get_uint32(0)),[&]{
-            mask_op(create_div(cell,i(32)),SNodeOpType::activate,space.branch);
-          });
-          mask_op(cell,SNodeOpType::activate);
+          depart(space.pending,cell);
+          arrive(space.mask,cell);
         });
       });
       set(space.index,t,Visited,create_select(arg(0),i(0),get(space.index,t,Attempt)));
@@ -718,10 +751,7 @@ struct Builder:IRBuilder {
       when(different(code,i(0)),[&]{
         auto cell=address(code);
         when(equal(get(space.index,t,Replacement),i(0)),[&]{
-          mask_op(cell,SNodeOpType::deactivate);
-          when(equal(active_word(space.mask,cell),get_uint32(0)),[&]{
-            mask_op(create_div(cell,i(32)),SNodeOpType::deactivate,space.branch);
-          });
+          depart(space.mask,cell);
         });
         set(space.index,t,Replacement,i(0));
         set(space.index,t,Cell,i(0));

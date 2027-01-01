@@ -2,6 +2,10 @@
 
 [Study #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476) · [Trace and source pins](sparse-walk-trace.txt) · [#665 baseline](https://github.com/Human-Cognome-Project/human-cognome-project/blob/b92c5a2a62dbeee0939734060ef801fc35d582a2/tools/linguistics/PARTICLE-WALK.md)
 
+These measurements describe [#666 at d28dc981](https://github.com/Human-Cognome-Project/human-cognome-project/tree/d28dc981b76216503e8f716218fee9cf717010e2).
+See [sparse placement](SPARSE-PLACEMENT.md) for the provisional hierarchy
+and current replay.
+
 Motion and observation read **292 occupied leaf words** across 24 passes.
 Each pass checked 8,192 branch flags in 256 parent words. The
 [native operator](../../engine/src/field/composed_kernels.cpp) visited every
