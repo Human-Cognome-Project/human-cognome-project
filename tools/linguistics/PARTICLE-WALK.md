@@ -2,6 +2,9 @@
 
 [Assignment #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476) · [Counts and source pins](particle-walk-trace.txt) · [Placement and retries](OCCUPIED-WORDS.md)
 
+These measurements describe [#665 at b92c5a2a](https://github.com/Human-Cognome-Project/human-cognome-project/tree/b92c5a2a62dbeee0939734060ef801fc35d582a2).
+See [sparse traversal](SPARSE-WALK.md) for the current hierarchy and replay.
+
 The [native operator](../../engine/src/field/composed_kernels.cpp) found
 all 68 motion visits and 232 observation visits without individual
 discovery probes. It read all 8,192 published words per pass. The loop skipped

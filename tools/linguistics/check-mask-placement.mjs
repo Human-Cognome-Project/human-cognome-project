@@ -69,11 +69,76 @@ function frameSearches(e,attempts,previous) {
   }
 }
 
+// The runtime sees a local cell (0..31) and the leaf container's byte
+// offset from the tree root. Recover the linear address using the parent
+// container offset and stride reported by the same runtime.
+const lines=file=>createInterface({input:createReadStream(file)});
+async function* decoded(file) {
+  let origin,stride;
+  for await (const line of lines(file)) {
+    if (!line.startsWith('mask ')) continue;
+    const fields=line.split(' ');
+    if (Number(fields[2])<=32) continue;
+    stride=Number(fields[2]);
+    origin=Number(fields.at(-1));
+    break;
+  }
+  assert.equal(stride,32*32+4,'32 particles and one leaf mask');
+  assert(Number.isSafeInteger(origin) && origin>=0);
+  for await (const line of lines(file)) {
+    if (!line.startsWith('mask ')) {
+      yield line;
+      continue;
+    }
+    const fields=line.split(' '),offset=Number(fields.pop());
+    const width=Number(fields[2]),local=Number(fields[3]);
+    if (width===stride) {
+      assert.equal(offset,origin);
+      fields[2]='branch';
+    } else if (width===32) {
+      const branch=(offset-origin)/stride;
+      assert(Number.isInteger(branch) && branch>=0 && branch<8192);
+      assert(Number.isInteger(local) && local>=0 && local<32);
+      fields[3]=branch*32+local;
+    } else assert.equal(width,4,'provisional mask');
+    yield fields.join(' ');
+  }
+}
+
+const branches=cells=>new Set([...cells].map(c=>c>>>5));
+
+// Replay the serial publication from actual changed cells. Entry reads
+// precede the new bit and departure reads follow the removed bit.
+function maintenance(previous,next,add,remove,events,traced) {
+  const live=new Set(previous),expected=[];
+  for (const cell of add) {
+    const bits=word(live,cell&~31);
+    if (traced) expected.push(['word',cell,bits]);
+    if (!bits) expected.push(['add',cell>>>5]);
+    expected.push(['set',cell]);
+    live.add(cell);
+  }
+  for (const cell of remove) {
+    expected.push(['clear',cell]);
+    live.delete(cell);
+    const bits=word(live,cell&~31);
+    if (traced) expected.push(['word',cell,bits]);
+    if (!bits) expected.push(['remove',cell>>>5]);
+  }
+  assert.deepEqual(events,expected,'branch maintenance reads and writes');
+  const entered=events.filter(e=>e[0]==='add').map(e=>e[1]);
+  const left=events.filter(e=>e[0]==='remove').map(e=>e[1]);
+  assert.deepEqual(sorted(entered),difference(branches(next),branches(previous)));
+  assert.deepEqual(sorted(left),difference(branches(previous),branches(next)));
+  return {entered,left,reads:events.filter(e=>e[0]==='word').length};
+}
+
 export async function verify(file,frames) {
   let previous=new Set(),add=[],remove=[],stage=0,drop=0,total=0,retired=0,transient=0,n=0;
   let input,attempt,attempts=[],searches=0,reads=0,probes=0,tests=0,visits=0,outside=0;
   const staged=new Set(),walks=particleWalks();
-  for await (const line of createInterface({input:createReadStream(file)})) {
+  let events=[],entered=0,left=0,maintenanceReads=0;
+  for await (const line of decoded(file)) {
     if (walks.consume(line)) continue;
     if (line.startsWith('mask probe ')) {
       if (attempt) ++attempt.probes;
@@ -106,15 +171,23 @@ export async function verify(file,frames) {
       continue;
     }
     if (line.startsWith('mask word ')) {
-      attempt.words.push(line.split(' ').slice(2).map(Number));
+      const [width,cell,bits]=line.split(' ').slice(2).map(Number);
+      if (attempt) attempt.words.push([width,cell,bits]);
+      else {
+        assert.equal(width,32);
+        events.push(['word',cell,bits]);
+      }
       continue;
     }
     if (line.startsWith('mask ')) {
       assert(!attempt);
       const [,op,width,address]=line.split(' '),cell=Number(address);
-      assert(['add','remove'].includes(op) && ['4','32'].includes(width));
-      if (width==='32') (op==='add'?add:remove).push(cell);
-      else if (op==='add') {
+      assert(['add','remove'].includes(op) && ['4','32','branch'].includes(width));
+      if (width==='branch') events.push([op,cell]);
+      else if (width==='32') {
+        (op==='add'?add:remove).push(cell);
+        events.push([op==='add'?'set':'clear',cell]);
+      } else if (op==='add') {
         assert(!staged.has(cell) && !previous.has(cell));
         staged.add(cell);
         ++stage;
@@ -144,6 +217,14 @@ export async function verify(file,frames) {
     assert.equal(next.size,cells.length);
     assert.deepEqual(sorted(add),difference(next,previous),label+' activations');
     assert.deepEqual(sorted(remove),difference(previous,next),label+' deactivations');
+    const changes=maintenance(previous,next,add,remove,events,searches>0);
+    entered+=changes.entered.length;
+    left+=changes.left.length;
+    maintenanceReads+=changes.reads;
+    if (['share','split','leave','tick 2'].includes(label))
+      console.log('branches',label,'entered',changes.entered.join(',')||'none',
+        'left',changes.left.join(',')||'none','maintenance reads',searches?changes.reads:'untraced');
+    events=[];
     assert.equal(staged.size,0);
     assert.equal(stage,drop);
     if (!frames || label==='tick 2')
@@ -156,7 +237,9 @@ export async function verify(file,frames) {
     attempts=[]; add=[]; remove=[]; stage=drop=0;
   }
   assert(!attempt && !attempts.length);
-  assert.equal(n,frames?.length??8);
+  assert.equal(n,frames?.length??11);
+  assert.equal(events.length,0);
+  console.log('branch maintenance leaf reads',searches?maintenanceReads:'untraced','parent + / -',entered,left);
   assert.equal(add.length+remove.length+stage+drop,0);
   console.log('mask',n,'frames, live + / -',total,retired,'temporary + / -',transient,transient);
   if (frames) assert(searches>0,'missing fit trace');

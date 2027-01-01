@@ -19,7 +19,9 @@ void Bank::allocate(SNode &root,int columns,int count) {
 
 void Primary::allocate(SNode &root,int count) {
   index.allocate(root,AddressWords,count);
-  mask=&root.bitmasked(Axis(0),side*side*side);
+  // Split the same linear address into a branch and a five-bit cell.
+  branch=&root.bitmasked(Axis(0),branches);
+  mask=&branch->bitmasked(Axis(0),32);
   auto place=[&](DataType type) {
     auto &leaf=mask->insert_children(SNodeType::place);
     leaf.dt=type;
@@ -89,16 +91,18 @@ struct Builder:IRBuilder {
   }
   template<class F> void particles(const char *pass,F body) {
     if (tracing) trace({"walk begin ",std::string(pass)});
-    // Give each published word to one range-for iteration. Its set bits
-    // own distinct particle slots, so workers can process them in parallel.
-    constexpr int side=Primary::side;
-    static_assert(side%32==0);
-    loop(i(0),i(side*side*side/32),[&](V w){
+    // Only a set parent bit permits a leaf read. Each worker owns a
+    // different group of 32 branches of the published SNode.
+    static_assert(Primary::branches%32==0);
+    loop(i(0),i(Primary::branches/32),[&](V w){
       auto base=mul(w,i(32));
-      set_bits(base,active_word(space.mask,base),[&](V cell,V){
-        auto slot=read(space.slot,cell);
-        if (tracing) trace({"walk visit ",cell," ",slot});
-        body(cell,slot);
+      set_bits(base,active_word(space.branch,base),[&](V branch,V){
+        auto first=mul(branch,i(32));
+        set_bits(first,active_word(space.mask,first),[&](V cell,V){
+          auto slot=read(space.slot,cell);
+          if (tracing) trace({"walk visit ",cell," ",slot});
+          body(cell,slot);
+        });
       });
     });
     if (tracing) trace({"walk end ",std::string(pass)});
@@ -116,7 +120,7 @@ struct Builder:IRBuilder {
   }
   Code build(const std::string &name,std::vector<engine::Param> params={}) {
     std::vector<SNode *> explicit_masks;
-    if (space.mask) explicit_masks={space.mask,space.pending};
+    if (space.mask) explicit_masks={space.branch,space.mask,space.pending};
     return Code(runtime,"composed_"+name,extract_ir(),params,engine::MathMode::Strict,
                 engine::Optimization::Program,std::move(explicit_masks));
   }
@@ -688,29 +692,42 @@ struct Builder:IRBuilder {
     return build("traverse");
   }
   void relocate() {
-    // Finish every prior-pose read before reusing a cell. Survivors may
-    // trade addresses without trading claims or declaration slots.
+    // Add new bits before clearing old ones. A branch that trades its
+    // last occupant for another stays active throughout. The serial
+    // publisher finishes all prior claim reads before writing any slots.
     loop(i(0),i(N),[&](V t){
       auto code=get(space.index,t,Cell);
       when(different(code,i(0)),[&]{
-        auto cell=address(code);
-        set(space.index,t,NextClaim,read(space.claim,cell));
-        when(equal(get(space.index,t,Replacement),i(0)),[&]{
-          mask_op(cell,SNodeOpType::deactivate);
+        set(space.index,t,NextClaim,read(space.claim,address(code)));
+      });
+      when(flag(t,Mode),[&]{
+        auto cell=address(get(space.index,t,Destination));
+        when(pending(cell),[&]{
+          mask_op(cell,SNodeOpType::deactivate,space.pending);
+          when(equal(active_word(space.mask,cell),get_uint32(0)),[&]{
+            mask_op(create_div(cell,i(32)),SNodeOpType::activate,space.branch);
+          });
+          mask_op(cell,SNodeOpType::activate);
         });
-        set(space.index,t,Replacement,i(0));
-        set(space.index,t,Cell,i(0));
       });
       set(space.index,t,Visited,create_select(arg(0),i(0),get(space.index,t,Attempt)));
       set(space.index,t,Attempt,i(0));
     });
     loop(i(0),i(N),[&](V t){
+      auto code=get(space.index,t,Cell);
+      when(different(code,i(0)),[&]{
+        auto cell=address(code);
+        when(equal(get(space.index,t,Replacement),i(0)),[&]{
+          mask_op(cell,SNodeOpType::deactivate);
+          when(equal(active_word(space.mask,cell),get_uint32(0)),[&]{
+            mask_op(create_div(cell,i(32)),SNodeOpType::deactivate,space.branch);
+          });
+        });
+        set(space.index,t,Replacement,i(0));
+        set(space.index,t,Cell,i(0));
+      });
       when(flag(t,Mode),[&]{
         auto cell=address(get(space.index,t,Destination));
-        when(pending(cell),[&]{
-          mask_op(cell,SNodeOpType::deactivate,space.pending);
-          mask_op(cell,SNodeOpType::activate);
-        });
         set(space.index,t,Destination,i(0));
         write(space.slot,cell,t);
         write(space.claim,cell,create_select(equal(path(t,Mode),i(2)),arg(1),get(space.index,t,NextClaim)));

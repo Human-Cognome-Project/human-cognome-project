@@ -26,14 +26,14 @@ struct Bank {
 };
 struct Primary {
   // The isolated simple-particle study uses six signed bits per axis.
-  static constexpr int side=64;
+  static constexpr int side=64, branches=side*side*side/32;
   int focus=-1;
   double units{}, pitch{}, max_radius{};
   // Only proposed addresses outside the published mask need a
   // temporary bit. A live slot indexes its own replacement directly.
   taichi::lang::SNode *pending{}, *candidate{};
   Bank index;
-  taichi::lang::SNode *mask{}, *slot{}, *claim{};
+  taichi::lang::SNode *branch{}, *mask{}, *slot{}, *claim{};
   std::array<taichi::lang::SNode *,3> x{}, delta{};
   void allocate(taichi::lang::SNode &,int count);
 };
