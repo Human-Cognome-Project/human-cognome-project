@@ -215,6 +215,7 @@ for (const [i,e] of log.entries()) {
   inspect(e,log[i-1]);
   if (e.command==='tick') motion(log[i-1],e);
 }
+if (audit) audit.reportBlockers();
 assert.equal(log.filter(e=>e.command==='tick').length,5);
 assert.equal(log.at(-1).completed_tick,5);
 assert.equal(claims.size,expected.size);

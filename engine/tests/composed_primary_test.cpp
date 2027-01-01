@@ -121,8 +121,27 @@ int main() {
           frame.visits[1].cell==initial.visits[1].cell && frame.visits[2].cell==row+z2,
           "branch transition lost a particle");
     report(name,frame);
+    return frame;
   };
-  branch_frame("share",31,26);
+  auto shared=branch_frame("share",31,26);
+  // Both masks now contribute to the same branch. The old claims at
+  // 31 and 26 are vacated. Only the new provisional 29 blocks 28.
+  poses.at(root)={2,0,-0.375f};
+  poses.at(other)={2,0,-0.5f};
+  try {
+    owner.select(source,&poses);
+    check(false,"provisional blocker in a published branch lost");
+  } catch (const ComposedRefusal &e) {
+    check(std::string(e.what())=="SNode full-span fit refused","wrong mixed refusal");
+  }
+  auto mixed=owner.observe();
+  check(mixed.generation==shared.generation && mixed.visits.size()==shared.visits.size(),
+        "discard changed the shared publication");
+  for (std::size_t j=0;j<shared.visits.size();++j)
+    check(mixed.visits[j].cell==shared.visits[j].cell &&
+          mixed.bodies[j].position==shared.bodies[j].position &&
+          mixed.bodies[j].claim==shared.bodies[j].claim,"discard changed a particle");
+  report("mixed",mixed);
   branch_frame("split",28,34);
   branch_frame("leave",39,34);
 }

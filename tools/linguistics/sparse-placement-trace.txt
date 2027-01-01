@@ -1,0 +1,88 @@
+Base #666 d28dc981b76216503e8f716218fee9cf717010e2 plus this change
+Numerical baseline #661 c5123462489f7bbafac983962180cd2700225775
+Taichi source tree 7e2f181d222e8ad5ddc13c27da8555013d14385b
+native_cpu composed_snode Warm 97c54831-e340-487d-872a-dc755086cf2f 182e7a55-14a0-490a-875c-ac6b0f2e0c86
+
+Before, #666 runtime
+published leaf reads 97516 empty 95509 other direct probes 1340
+provisional leaf reads 97516 empty 97066 other direct probes 303
+branch maintenance leaf reads 118 parent + / - 58 35
+mask 19 frames, live + / - 71 47 temporary + / - 71 71
+searches 276 words 195032 individual probes 0 occupied cells 2196 span tests 961 other probes outside searches and walks 1643
+
+After
+provisional maintenance leaf reads 142 parent + / - 70 70
+branch maintenance leaf reads 118 parent + / - 58 35
+mask 19 frames, live + / - 71 47 temporary + / - 71 71
+motion passes 5 branch words 1280 leaf words 65 skipped branches 40895 discovery probes 0 visits 68 prior probes 0 multi-bit words 3 high bits 1
+observation passes 19 branch words 4864 leaf words 227 skipped branches 155421 discovery probes 0 visits 232 prior probes 68 multi-bit words 5 high bits 4
+published parent words 6820 leaf words 2007 skipped 95509 direct probes outside searches and walks 1340
+provisional parent words 6820 leaf words 450 skipped 97066 direct probes outside searches and walks 303
+segments 97516 skipped in both 95133
+searches 276 words 16097 individual probes 0 occupied cells 2196 span tests 961 other probes outside searches and walks 1643
+ray 0 centre 133218 words 61 individual probes 0 occupied 116641,120867,120925,120992,121187,121312,133152,149536 span tests 3 slots 1,3,0 blockers 0 exact/rounded 0/0,0/0,1/1
+ray 1 centre 149536 words 63 individual probes 0 occupied 120867,120925,120992,121187,133152,149536 span tests 2 slots 3,0 blockers 0 exact/rounded 0/0,1/0
+ray 2 centre 149536 words 54 individual probes 0 occupied 133152,149536 span tests 1 slots 0 blockers none exact/rounded 0/0
+AS pin 02.ZZ.ZZ.00.iB 475f949e-2011-448b-8174-6e149c32e77f 21 separation 4.416706864057302 4.158039506416088
+definition 63 centre 1.6553408 2.1940603 0.6552423 sources 0/0=2 1/0=2
+membership 65 centre 1.6553408 2.1940603 0.6552423 sources 0/0=2 1/0=2
+blocked attempts 184 all blockers in provisional-only branches 41
+frames 19 minimum gap 0 definitions 16 paths 24
+verified 19 frames and 68 motion visits
+exact baseline match for positions, claims, fields and relationship rows
+
+Child focus
+frame initial provisional parents + / - 3 3
+mask initial live + / - 3 0 temporary + / - 3 3
+frame same provisional parents + / - 0 0
+mask same live + / - 0 0 temporary + / - 0 0
+frame overlap provisional parents + / - 0 0
+mask overlap live + / - 0 0 temporary + / - 0 0
+frame provisional provisional parents + / - 1 1
+mask provisional live + / - 0 0 temporary + / - 1 1
+frame outside provisional parents + / - 1 1
+mask outside live + / - 0 0 temporary + / - 1 1
+frame exchange provisional parents + / - 0 0
+mask exchange live + / - 0 0 temporary + / - 0 0
+frame tick provisional parents + / - 2 2
+mask tick live + / - 2 2 temporary + / - 2 2
+frame tick provisional parents + / - 1 1
+mask tick live + / - 1 1 temporary + / - 1 1
+frame share provisional parents + / - 1 1
+branches share entered 5184 left 5697,3649 maintenance reads 4
+mask share live + / - 2 2 temporary + / - 2 2
+frame mixed provisional parents + / - 1 1
+mask mixed live + / - 0 0 temporary + / - 1 1
+frame split provisional parents + / - 2 2
+branches split entered 5185 left none maintenance reads 4
+mask split live + / - 2 2 temporary + / - 2 2
+frame leave provisional parents + / - 1 1
+branches leave entered none left 5184 maintenance reads 2
+mask leave live + / - 1 1 temporary + / - 1 1
+provisional maintenance leaf reads 28 parent + / - 13 13
+branch maintenance leaf reads 19 parent + / - 8 6
+mask 12 frames, live + / - 11 8 temporary + / - 14 14
+motion passes 2 branch words 512 leaf words 6 skipped branches 16378 discovery probes 0 visits 6 prior probes 0 multi-bit words 0 high bits 0
+observation passes 12 branch words 3072 leaf words 33 skipped branches 98271 discovery probes 0 visits 36 prior probes 6 multi-bit words 3 high bits 2
+published parent words 612 leaf words 36 skipped 4985 direct probes outside searches and walks 207
+provisional parent words 612 leaf words 5 skipped 5016 direct probes outside searches and walks 47
+segments 5021 skipped in both 4983
+searches 37 words 1265 individual probes 0 occupied cells 39 span tests 7 other probes outside searches and walks 254
+
+SHA-256 ordered fit records, both runs
+35e7cff2c8d89173002a1b500404289e81d3e501e84aaab63f4e2505c74c9037
+SHA-256 after
+29127926b3609e97c988091093056bb369fa23a831fbba1f3a4b621ca739c35a  viewport/viewport_live_study
+d4af881a4b0903b93633849590f317f46b53a9bae9fd0c867111d7bf8206a1d0  composed_primary_test
+7bd2882231ed9e868539b292d7ed4d5459fc215e9b7778cde738ae0772141317  taichi-runtime/runtime_x64.bc
+b5c15a6d303c33d6215032af199ab97b95ca15043d75dcb3d8291ef98c06160b  runtime.log
+6e4000c20bb6c1a6398fa57b9940fa3ca38165a12cf7fe40eba6d721a738b0e4  audit/runtime_x64.bc
+e6c390c3fdb48de88128b6651ebfa61200da9fa32e5054e23c5ba97ab2bc1044  child.log
+1c0486467be40318eadbe30bb6bd6389cc125166d4077d1bf8a25865b80aade2  live.jsonl
+6fbd826317173778a4146962f4a635fd4d4777d80c8a7acc572eb15f04491a89  composed_kernels.cpp
+51e9cddcf1e8ced203ea5a00e2ff3743abd2eb392d8718feeab47a371b5487c5  composed_kernels.h
+dae4dd6d8eb484e9177b2c1856f59c751b2504428b30cd8884ef52e79c8a0a7b  check-primary.mjs
+62daa401967f9b32aae84f15ac5044192325550c7d0119eef0a76999b5817569  check-primary-cells.mjs
+3f356ee86103d682127b8d9337536da0e7e6bf36af8ce6da360c2e0a38d2aca8  check-mask-placement.mjs
+e34d62a74cde35a3add989a5d0deb7d27c4ae01778b9e682a427c6d5f35fb035  check-particle-walk.mjs
+45724bc260532c93738b05e8fb565ae52123b5d13daa70ebfb84b60bc889fd5a  trace-primary-runtime.sh
