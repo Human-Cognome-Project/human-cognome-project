@@ -1218,9 +1218,10 @@ void LLVMRuntime_initialize_thread_pool(LLVMRuntime *runtime,
 
 void runtime_NodeAllocator_initialize(LLVMRuntime *runtime,
                                       int snode_id,
-                                      std::size_t node_size) {
+                                      std::size_t node_size,
+                                      int chunk_elements) {
   runtime->node_allocators[snode_id] =
-      runtime->create<NodeManager>(runtime, node_size, 1024 * 16);
+      runtime->create<NodeManager>(runtime, node_size, chunk_elements);
 }
 
 void runtime_allocate_ambient(LLVMRuntime *runtime,

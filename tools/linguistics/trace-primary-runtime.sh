@@ -24,26 +24,59 @@ function trace(op, extra) {
 /^define .*@Bitmasked_active_word\(/ {mode="word"}
 /^define .*@Pointer_activate\(/ {mode="link"}
 /^define .*@Pointer_deactivate\(/ {mode="unlink"}
-# Capture actual ListManager chunk requests from the LLVM 15 runtime.
+# CPU GC appends to Free, deactivation outside GC appends to Recycled.
+# Count each actual allocation, including small chunks and directory pages.
+/^define .*@node_gc\(/ {mode="gc"}
+mode=="gc" && /^  ret void/ {print "  call void (ptr, ...) %print.gc(ptr @end.gc)"}
 /^define .*ListManager11touch_chunk/ {mode="chunk"}
-mode=="chunk" && /call .*LLVMRuntime16allocate_aligned/ && /i64 noundef %/ {
+mode=="chunk" && /getelementptr inbounds %struct.ListManager, .*i32 0, i32 6/ {
+  list=$7
+  sub(/,/,"",list)
+}
+mode=="chunk" && /call .*LLVMRuntime16allocate_aligned/ {
   split($0,a,", ")
   sub(/^.* /,"",a[1])
   sub(/^.* /,"",a[3])
-  print "  %print.chunk = call ptr @LLVMRuntime_get_host_printf(ptr " a[1] ")"
-  print "  call void (ptr, ...) %print.chunk(ptr @chunk.trace, i64 " a[3] ")"
-  chunks++
+  tag=(a[3]=="4096" ? "page" : "chunk")
+  print "  %size." tag " = getelementptr inbounds %struct.ListManager, ptr " list ", i32 0, i32 1"
+  print "  %width." tag " = load i64, ptr %size." tag
+  print "  %print." tag " = call ptr @LLVMRuntime_get_host_printf(ptr " a[1] ")"
+  print "  call void (ptr, ...) %print." tag "(ptr @" tag ".trace, i64 " a[3] ", i64 %width." tag ")"
+  requests[tag]++
+}
+# The successful shift uses the zero-based index reached by the linear search.
+/^define .*ListManager9ptr2index/ {mode="locate"}
+mode=="locate" && / = shl i32 / {
+  slot=$5
+  sub(/,/,"",slot)
+  print "  %owner.loc = getelementptr inbounds %struct.ListManager, ptr %0, i32 0, i32 6"
+  print "  %rt.loc = load ptr, ptr %owner.loc"
+  print "  %print.loc = call ptr @LLVMRuntime_get_host_printf(ptr %rt.loc)"
+  print "  call void (ptr, ...) %print.loc(ptr @loc.trace, i32 " slot ")"
+  locate++
 }
 mode=="word" && probes && /^  ret i32 %/ {trace(mode,", i32 " $3)}
 /^}/ {mode=""}
 {print}
+mode=="gc" && /^define/ {
+  print "  %print.gc = call ptr @LLVMRuntime_get_host_printf(ptr %0)"
+  print "  call void (ptr, ...) %print.gc(ptr @begin.gc)"
+  gc++
+}
 (mode=="link" || mode=="unlink") && /^define/ {trace(mode)}
 mode=="add" && /call i32 @atomic_or_u32/ {trace(mode)}
 mode=="remove" && /call i32 @atomic_and_u32/ {trace(mode)}
 mode=="probe" && probes && /^define/ {trace(mode)}
 END {
-  if (chunks!=1 || seen["link"]!=1 || seen["unlink"]!=1) exit 1
-  print "@chunk.trace = private constant [12 x i8] c\"chunk %lld\\0A\\00\""
+  if (requests["chunk"]!=1 || requests["page"]!=1 || locate!=1 || gc!=1) exit 1
+  if (seen["link"]!=1 || seen["unlink"]!=1) exit 1
+  for (tag in requests) {
+    fmt=tag " %lld %lld"
+    printf "@%s.trace = private constant [%d x i8] c\"%s\\0A\\00\"\n",tag,length(fmt)+2,fmt
+  }
+  print "@begin.gc = private constant [10 x i8] c\"gc begin\\0A\\00\""
+  print "@end.gc = private constant [8 x i8] c\"gc end\\0A\\00\""
+  print "@loc.trace = private constant [11 x i8] c\"locate %d\\0A\\00\""
   if (seen["add"]!=1 || seen["remove"]!=1 || seen["probe"]!=probes || seen["word"]!=probes) exit 1
   for (op in seen) {
     if (!seen[op]) continue

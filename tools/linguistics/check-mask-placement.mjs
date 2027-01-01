@@ -1,8 +1,7 @@
 // The runtime logs actual word loads and atomics. The fit kernel marks
 // attempts, enumerated bits and exact/rounded span tests separately.
 import assert from 'node:assert/strict';
-import {createReadStream} from 'node:fs';
-import {createInterface} from 'node:readline';
+import {listRequests} from './check-primary-lists.mjs';
 import {particleWalks,words} from './check-particle-walk.mjs';
 import {contacts} from './placement-ray.mjs';
 
@@ -56,18 +55,17 @@ function frameSearches(e,attempts,previous) {
 // call (including implicit writes) to the kernel's full prefix. Parallel
 // workers can interleave their records during published walks.
 async function* decoded(file) {
-  const nodes=new Map(),balance=new Map(),chunks=[];
+  const nodes=new Map(),balance=new Map();
   const count=(key,n)=>balance.set(key,(balance.get(key)??0)+n);
   let level=0;
-  for await (const line of createInterface({input:createReadStream(file)})) {
+  for await (const line of listRequests(file)) {
     const [kind,op,x,y,z,id]=line.split(' ');
     if (kind==='level') {
       const k=level%5,tree=level<5?'P':'T';
       nodes.set(op,tree+k);
       if (k) nodes.set(x,tree+(k-1)+'*');
       ++level;
-    } else if (kind==='chunk') chunks.push(Number(op));
-    else if (kind==='mask') {
+    } else if (kind==='mask') {
       const node=nodes.get(id??z);
       assert(node);
       const width=node[0]==='P'?32:4;
@@ -85,10 +83,6 @@ async function* decoded(file) {
   }
   assert.equal(level,10);
   for (const [key,n] of balance) assert.equal(n,0,'runtime mismatch '+key);
-  const storage=sorted(chunks.filter(n=>n>65536 && n!==4194304));
-  assert.deepEqual(storage,[132,520,520,520,520,520,520,1028].map(n=>n*16384));
-  console.log('pointer data chunks',storage.length,'bytes',storage.reduce((a,b)=>a+b));
-  console.log('other runtime list chunks in bytes',sorted(chunks.filter(n=>!storage.includes(n))).join(' '));
 }
 
 const branches=cells=>new Set([...cells].map(c=>c>>>5));

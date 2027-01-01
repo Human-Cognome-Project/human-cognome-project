@@ -1,5 +1,6 @@
 #include "field/composed_kernels.h"
 #include "field/numeric_ir.h"
+#include "taichi/program/reservation_request.h"
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
@@ -17,20 +18,39 @@ void Bank::allocate(SNode &root,int columns,int count) {
   words->dt=PrimitiveType::i32;
 }
 
+namespace {
+// Size for two complete generations of each prefix. A single fit task
+// can also discard and rebuild up to N times, then reindex at final focus.
+// Released pointers cannot be reused until task GC. Grow the provisional
+// chunks for that bound, up to the original allocator's signed-index limit.
+constexpr int pointer_chunk(int level,std::uint64_t n,bool provisional) {
+  const auto groups=std::uint64_t{1}<<(12+5*(level-1));
+  const auto arrivals=provisional?std::min(n,groups)*(n+1):0;
+  const auto required=std::max(groups*2,arrivals);
+  int size=64;
+  while (size<16384 && size*reservation_max_chunks<required) size*=2;
+  return size;
+}
+static_assert(pointer_chunk(3,1,false)*reservation_max_chunks>=2*(1ULL<<22));
+static_assert(pointer_chunk(4,1,false)*reservation_max_chunks>=2*(1ULL<<27));
+static_assert(pointer_chunk(4,16384,true)==4096);
+}  // namespace
+
 void Primary::allocate(SNode &root,int count) {
   index.allocate(root,AddressWords,count);
   // Prefix lengths 12,17,22 (xy),27,32 (xy,z). Each occupied bit
   // above a leaf owns a single pointer to the next 32-way container.
-  auto hierarchy=[&](Masks &levels) {
+  auto hierarchy=[&](Masks &levels,bool scratch) {
     levels[0]=&root.bitmasked(Axis(0),4096);
     for (int k=1;k<Primary::levels;++k) {
       auto &child=levels[k-1]->pointer(Axis(0),1);
+      child.chunk_size=pointer_chunk(k,count-1,scratch);
       levels[k]=&child.bitmasked(Axis(k<3?0:1),32);
     }
     return levels.back();
   };
-  mask=hierarchy(published);
-  pending=hierarchy(provisional);
+  mask=hierarchy(published,false);
+  pending=hierarchy(provisional,true);
   auto place=[&](DataType type) {
     auto &leaf=mask->insert_children(SNodeType::place);
     leaf.dt=type;

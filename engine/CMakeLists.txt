@@ -468,6 +468,15 @@ foreach(mode local program no-cfg)
       ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 60)
 endforeach()
 
+add_executable(primary_allocator_test tests/primary_allocator_test.cpp)
+target_link_libraries(primary_allocator_test PRIVATE field_core)
+target_compile_options(primary_allocator_test PRIVATE -Wall -Wextra -Werror)
+foreach(layout separate dense sparse)
+  add_test(NAME primary_allocator_${layout} COMMAND primary_allocator_test ${layout} 2)
+  set_tests_properties(primary_allocator_${layout} PROPERTIES
+      ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 90)
+endforeach()
+
 add_executable(composed_primary_test tests/composed_primary_test.cpp)
 target_link_libraries(composed_primary_test PRIVATE composed_snode)
 target_compile_options(composed_primary_test PRIVATE -Wall -Wextra -Werror)

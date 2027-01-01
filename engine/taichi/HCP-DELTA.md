@@ -12,6 +12,17 @@ HCP modernization records and tests.
 
 ## Modified upstream files
 
+[Experimental pointer pool comparison](../docs/PRIMARY-POOLS.md) under
+[#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476):
+
+- `taichi/runtime/llvm/llvm_runtime_executor.cpp` accepts a power-of-two
+  allocator hint in the existing pointer SNode chunk metadata. Zero keeps
+  16,384 elements. Dynamic nodes retain their payload interpretation.
+- `taichi/runtime/llvm/runtime_module/runtime.cpp` takes the selected count
+  in `runtime_NodeAllocator_initialize`. Rebuild the executor and matching
+  runtime bitcode together. List indexing, traversal sizes and GC are unchanged.
+  Only CPU has been exercised.
+
 [Pointer lookup across activation](../docs/POINTER-LOOKUP.md) under
 [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476):
 
