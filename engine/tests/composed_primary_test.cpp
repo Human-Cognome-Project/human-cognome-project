@@ -111,12 +111,15 @@ int main() {
   // Two new cells share one branch, including its high bit. Move the
   // second across the boundary while the first changes cells in place.
   // Only when the first follows may the old branch become inactive.
-  auto branch_frame=[&](const char *name,int z0,int z2){
-    poses.at(root)={2,0,(z0-32)*0.125f};
-    poses.at(other)={2,0,(z2-32)*0.125f};
+  auto branch_frame=[&](const char *name,int z0,int z2,int x=40,int y=32){
+    auto pose=[&](int z){
+      return std::array<float,3>{1+(x-32)*0.125f,(y-32)*0.125f,(z-32)*0.125f};
+    };
+    poses.at(root)=pose(z0);
+    poses.at(other)=pose(z2);
     owner.select(source,&poses);
     auto frame=owner.observe();
-    constexpr int row=(40*64+32)*64;
+    const int row=(x*64+y)*64;
     check(frame.visits.size()==3 && frame.visits[0].cell==row+z0 &&
           frame.visits[1].cell==initial.visits[1].cell && frame.visits[2].cell==row+z2,
           "branch transition lost a particle");
@@ -144,4 +147,9 @@ int main() {
   report("mixed",mixed);
   branch_frame("split",28,34);
   branch_frame("leave",39,34);
+
+  // Replace every occupied branch of group 162 without emptying it.
+  // Then cross an upper-word boundary to group 159 (bit 31).
+  branch_frame("within",39,34,40,47);
+  branch_frame("cross",39,34,39,63);
 }
