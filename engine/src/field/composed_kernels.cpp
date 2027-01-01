@@ -2,6 +2,7 @@
 #include "field/numeric_ir.h"
 #include <algorithm>
 #include <climits>
+#include <cstdlib>
 
 namespace field::composed {
 using namespace taichi::lang;
@@ -45,6 +46,7 @@ struct Builder:IRBuilder {
   Banks &a;
   Primary &space;
   int N;
+  bool tracing=false;
   Builder(engine::Runtime &r,Banks &tree):runtime(r),a(tree),space(tree.primary),N(tree.paths.rows-1) {}
   V i(int x) { return get_int32(x); }
   V f(V x) { return create_cast(x,PrimitiveType::f32); }
@@ -282,6 +284,43 @@ struct Builder:IRBuilder {
     });
   }
 
+  // The published and provisional bits are disjoint. A published bit can
+  // still be awaiting its replacement, in which case it holds no span.
+  template<class F> void visit_word(V base,V bounds,F visit) {
+    auto word=[&](SNode *mask){
+      return create_bit_cast(mask_op(base,SNodeOpType::active_word,mask),PrimitiveType::u32);
+    };
+    auto live=word(space.mask),proposed=word(space.pending);
+    auto bits=var(create_and(create_or(live,proposed),bounds),PrimitiveType::u32);
+    auto scan=get_loop_guard(create_while_true());
+    auto value=load(bits);
+    when(equal(value,get_uint32(0)),[&]{create_break();});
+
+    // Clear the lowest set bit. The bits below it give its offset, even
+    // for bit 31. All word arithmetic is unsigned.
+    auto below=minus(value,get_uint32(1));
+    auto rest=create_and(value,below);
+    auto bit=create_xor(value,rest);
+    auto index=create_cast(create_popcnt(create_and(create_not(value),below)),PrimitiveType::i32);
+    auto cell=plus(base,index);
+    if (tracing) trace({"fit cell ",cell});
+    auto published=different(create_and(live,bit),get_uint32(0));
+    auto cursor=var(i(0));
+    when(published,[&]{
+      create_local_store(cursor,get(space.index,read(space.slot,cell),Replacement));
+    });
+    when(create_logical_not(published),[&]{
+      create_local_store(cursor,read(space.candidate,cell));
+    });
+    {
+      auto chain=get_loop_guard(create_while_true());
+      when(equal(load(cursor),i(0)),[&]{create_break();});
+      auto j=minus(load(cursor),i(1));
+      visit(j);
+      create_local_store(cursor,get(space.index,j,Previous));
+    }
+    create_local_store(bits,rest);
+  }
   template<class F> void neighbours(V t,Vec origin,Vec exact,Vec rounded,F visit) {
     if (!space.mask) {
       loop(i(0),i(N),[&](V j){when(flag(j,Held),[&]{visit(j);});});
@@ -296,24 +335,44 @@ struct Builder:IRBuilder {
       lo[d]=clamp_axis(axis(minus(create_min(x,y),reach),origin[d]));
       hi[d]=plus(clamp_axis(axis(plus(create_max(x,y),reach),origin[d])),i(1));
     }
+    if (tracing) trace({"fit begin ",t," ",lo[0]," ",lo[1]," ",lo[2],
+                        " ",hi[0]," ",hi[1]," ",hi[2]});
+    // Each z row begins on a word boundary. Clip both end words before
+    // enumerating set bits, including when both ends lie in one word.
+    static_assert(Primary::side%32==0);
+    auto first=create_div(lo[2],i(32)),last=create_div(minus(hi[2],i(1)),i(32));
     loop(lo[0],hi[0],[&](V x){
       loop(lo[1],hi[1],[&](V y){
-        loop(lo[2],hi[2],[&](V z){
-          auto cursor=var(head(linear({x,y,z})));
-          auto chain=get_loop_guard(create_while_true());
-          when(equal(load(cursor),i(0)),[&]{create_break();});
-          auto j=minus(load(cursor),i(1));
-          visit(j);
-          create_local_store(cursor,get(space.index,j,Previous));
+        loop(first,plus(last,i(1)),[&](V w){
+          auto z=mul(w,i(32));
+          auto low=create_max(i(0),minus(lo[2],z));
+          auto high=create_max(i(0),minus(plus(z,i(32)),hi[2]));
+          auto left=create_shl(get_uint32(UINT32_MAX),low);
+          auto right=create_shr(get_uint32(UINT32_MAX),high);
+          visit_word(linear({x,y,z}),create_and(left,right),visit);
         });
       });
     });
   }
+  // Private CPU audit stream, captured alongside the instrumented fork.
+  // Ordinary builds of the kernel contain no print statements.
+  void trace(std::vector<PrintStmt::EntryType> row) {
+    row.emplace_back("\n");
+    create_print(row,std::vector<PrintStmt::FormatType>(row.size()));
+  }
   void reserve(V t,Vec q,Vec origin,Var failure) {
+    const auto *audit=std::getenv("HCP_COMPOSED_TRACE_MASK");
+    tracing=space.mask && !runtime.on_cuda() && audit && std::string(audit)=="1";
     Vec start{},ray{};
     for (int d=0;d<3;++d) {
       start[d]=d64(q[d]);
       ray[d]=d64(xyz(t,Direction+d));
+    }
+    // Preserve the random edit inputs losslessly for independent replay.
+    if (tracing) {
+      auto bits=[&](V x){return create_bit_cast(x,PrimitiveType::i32);};
+      trace({"fit input ",t," ",bits(q[0])," ",bits(q[1])," ",bits(q[2]),
+             " ",path(t,Direction)," ",path(t,Direction+1)," ",path(t,Direction+2)});
     }
     auto norm=dot(ray,ray);
     auto time=var(real(0),PrimitiveType::f64);
@@ -343,6 +402,8 @@ struct Builder:IRBuilder {
       auto distance2=mul(distance,distance);
       auto inside=less(dot(delta,delta),distance2);
       auto overlaps=less(dot(rounded,rounded),distance2);
+      if (tracing) trace({"fit span ",j," ",create_select(inside,i(1),i(0)),
+                          " ",create_select(overlaps,i(1),i(0))});
       when(either(inside,overlaps),[&]{
         create_local_store(blocked,i(1));
         when(inside,[&]{
@@ -353,6 +414,7 @@ struct Builder:IRBuilder {
         });
       });
     });
+    if (tracing) trace({"fit end ",t});
     when(equal(load(blocked),i(0)),[&]{create_break();});
     when(equal(norm,real(0)),[&]{
       create_local_store(failure,plus(t,i(1)));

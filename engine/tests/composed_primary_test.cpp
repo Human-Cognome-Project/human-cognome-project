@@ -50,8 +50,9 @@ int main() {
   report("overlap",refused);
 
   // Neither target had a published occupant. The earlier provisional
-  // claim must also block a later request in a different centre cell.
-  poses.at(root)[0]=-0.5f;
+  // claim is at z index 31. A later request at z index 32 must see that
+  // high bit across the word boundary. Distance sqrt(5)/8 is below 3/8.
+  poses.at(root)={-0.5f,0,-0.125f};
   poses.at(other)[0]=-0.25f;
   try {
     owner.select(source,&poses);
@@ -65,7 +66,7 @@ int main() {
   report("provisional",provisional);
 
   // Try an out-of-window pose. The old mask, claims and tick must survive.
-  poses.at(root)[0]=0;
+  poses.at(root)={0,0,0};
   poses.at(other)[0]=5;
   try {
     owner.select(source,&poses);

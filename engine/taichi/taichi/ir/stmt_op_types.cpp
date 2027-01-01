@@ -132,6 +132,7 @@ std::string snode_op_type_name(SNodeOpType type) {
     return #i;
 
     REGISTER_TYPE(is_active);
+    REGISTER_TYPE(active_word);
     REGISTER_TYPE(length);
     REGISTER_TYPE(get_addr);
     REGISTER_TYPE(activate);

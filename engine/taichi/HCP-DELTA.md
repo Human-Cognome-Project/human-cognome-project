@@ -12,6 +12,19 @@ HCP modernization records and tests.
 
 ## Modified upstream files
 
+Bounded occupancy reads for [the simple particle study](../../tools/linguistics/OCCUPIED-WORDS.md)
+under [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476):
+
+- `taichi/ir/stmt_op_types.{h,cpp}` and `taichi/ir/statements.cpp` add
+  `SNodeOpType::active_word` for native cell access. Existing enum values
+  retain their numbers.
+- `taichi/codegen/llvm/codegen_llvm.cpp` and
+  `taichi/runtime/llvm/runtime_module/node_bitmasked.h` read the 32-bit
+  occupancy word containing the requested cell of a bitmasked node.
+  The caller clips the result and serializes reads with mask writes.
+  Storage layout and activation are unchanged. Rebuild the matching
+  LLVM compiler and runtime bitcode before using this operation.
+
 CPU issued-ID association and presence under #343:
 
 - `taichi/program/cpu_jit_presence.h`, `registration_attempts.h`,

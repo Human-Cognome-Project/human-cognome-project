@@ -88,7 +88,8 @@ enum class SNodeOpType : int {
   append,
   allocate,
   clear,
-  undefined
+  undefined,
+  active_word
 };
 
 std::string snode_op_type_name(SNodeOpType type);

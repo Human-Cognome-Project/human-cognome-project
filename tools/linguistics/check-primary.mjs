@@ -182,6 +182,7 @@ function motion(before,after) {
     const attempts=[];
     const hits=stationary?[]:contacts(run,i,origin[i],audit?
       (exact,rounded)=>attempts.push({exact,rounded}):undefined);
+    if (audit) audit.ray(run,i,attempts,bodies,before,after);
     if (stationary) assert.deepEqual(tick1[i],start[i]);
     else if (!hits.length) ++clear;
     if (after.completed_tick===2 && ['0/0','1/0'].includes(path(b.id))) {
@@ -190,7 +191,6 @@ function motion(before,after) {
         'actual delta',vector(diff(tick1[i],start[i])),
         'contact slots',hits.map(([j])=>bodies[j].record).join(','));
       assert(distance(start[i],tick1[i])>0);
-      if (audit && path(b.id)==='0/0') audit.ray(run,i,attempts,hits,bodies,before);
     }
   }
   const roles=bodies.filter(b=>['0/0','1/0'].includes(path(b.id)));
