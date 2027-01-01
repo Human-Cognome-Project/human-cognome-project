@@ -46,8 +46,11 @@ struct Builder:IRBuilder {
   Banks &a;
   Primary &space;
   int N;
-  bool tracing=false;
-  Builder(engine::Runtime &r,Banks &tree):runtime(r),a(tree),space(tree.primary),N(tree.paths.rows-1) {}
+  bool tracing;
+  Builder(engine::Runtime &r,Banks &tree):runtime(r),a(tree),space(tree.primary),N(tree.paths.rows-1) {
+    const auto *audit=std::getenv("HCP_COMPOSED_TRACE_MASK");
+    tracing=space.mask && !runtime.on_cuda() && audit && std::string(audit)=="1";
+  }
   V i(int x) { return get_int32(x); }
   V f(V x) { return create_cast(x,PrimitiveType::f32); }
   V plus(V x,V y) { return create_add(x,y); }
@@ -84,11 +87,21 @@ struct Builder:IRBuilder {
     auto leaf=k<Delta?space.x[k-X]:space.delta[k-Delta];
     return create_select(equal(code,i(0)),get_float32(0),read(leaf,address(code)));
   }
-  template<class F> void particles(F body) {
-    auto range=create_struct_for(space.mask,false,runtime.cpu_threads());
-    auto scope=get_loop_guard(range);
-    auto cell=get_loop_index(range);
-    body(cell,read(space.slot,cell));
+  template<class F> void particles(const char *pass,F body) {
+    if (tracing) trace({"walk begin ",std::string(pass)});
+    // Give each published word to one range-for iteration. Its set bits
+    // own distinct particle slots, so workers can process them in parallel.
+    constexpr int side=Primary::side;
+    static_assert(side%32==0);
+    loop(i(0),i(side*side*side/32),[&](V w){
+      auto base=mul(w,i(32));
+      set_bits(base,active_word(space.mask,base),[&](V cell,V){
+        auto slot=read(space.slot,cell);
+        if (tracing) trace({"walk visit ",cell," ",slot});
+        body(cell,slot);
+      });
+    });
+    if (tracing) trace({"walk end ",std::string(pass)});
   }
   V flag(V t,int k) { return create_cmp_ne(path(t,k),i(0)); }
   V arg(int j) { return create_arg_load({j},PrimitiveType::i32,false,0); }
@@ -284,14 +297,11 @@ struct Builder:IRBuilder {
     });
   }
 
-  // The published and provisional bits are disjoint. A published bit can
-  // still be awaiting its replacement, in which case it holds no span.
-  template<class F> void visit_word(V base,V bounds,F visit) {
-    auto word=[&](SNode *mask){
-      return create_bit_cast(mask_op(base,SNodeOpType::active_word,mask),PrimitiveType::u32);
-    };
-    auto live=word(space.mask),proposed=word(space.pending);
-    auto bits=var(create_and(create_or(live,proposed),bounds),PrimitiveType::u32);
+  V active_word(SNode *mask,V base) {
+    return create_bit_cast(mask_op(base,SNodeOpType::active_word,mask),PrimitiveType::u32);
+  }
+  template<class F> void set_bits(V base,V word,F visit) {
+    auto bits=var(word,PrimitiveType::u32);
     auto scan=get_loop_guard(create_while_true());
     auto value=load(bits);
     when(equal(value,get_uint32(0)),[&]{create_break();});
@@ -303,23 +313,31 @@ struct Builder:IRBuilder {
     auto bit=create_xor(value,rest);
     auto index=create_cast(create_popcnt(create_and(create_not(value),below)),PrimitiveType::i32);
     auto cell=plus(base,index);
-    if (tracing) trace({"fit cell ",cell});
-    auto published=different(create_and(live,bit),get_uint32(0));
-    auto cursor=var(i(0));
-    when(published,[&]{
-      create_local_store(cursor,get(space.index,read(space.slot,cell),Replacement));
-    });
-    when(create_logical_not(published),[&]{
-      create_local_store(cursor,read(space.candidate,cell));
-    });
-    {
-      auto chain=get_loop_guard(create_while_true());
-      when(equal(load(cursor),i(0)),[&]{create_break();});
-      auto j=minus(load(cursor),i(1));
-      visit(j);
-      create_local_store(cursor,get(space.index,j,Previous));
-    }
+    visit(cell,bit);
     create_local_store(bits,rest);
+  }
+  // The published and provisional bits are disjoint. A published bit can
+  // still be awaiting its replacement, in which case it holds no span.
+  template<class F> void visit_word(V base,V bounds,F visit) {
+    auto live=active_word(space.mask,base),proposed=active_word(space.pending,base);
+    set_bits(base,create_and(create_or(live,proposed),bounds),[&](V cell,V bit){
+      if (tracing) trace({"fit cell ",cell});
+      auto published=different(create_and(live,bit),get_uint32(0));
+      auto cursor=var(i(0));
+      when(published,[&]{
+        create_local_store(cursor,get(space.index,read(space.slot,cell),Replacement));
+      });
+      when(create_logical_not(published),[&]{
+        create_local_store(cursor,read(space.candidate,cell));
+      });
+      {
+        auto chain=get_loop_guard(create_while_true());
+        when(equal(load(cursor),i(0)),[&]{create_break();});
+        auto j=minus(load(cursor),i(1));
+        visit(j);
+        create_local_store(cursor,get(space.index,j,Previous));
+      }
+    });
   }
   template<class F> void neighbours(V t,Vec origin,Vec exact,Vec rounded,F visit) {
     if (!space.mask) {
@@ -361,8 +379,6 @@ struct Builder:IRBuilder {
     create_print(row,std::vector<PrintStmt::FormatType>(row.size()));
   }
   void reserve(V t,Vec q,Vec origin,Var failure) {
-    const auto *audit=std::getenv("HCP_COMPOSED_TRACE_MASK");
-    tracing=space.mask && !runtime.on_cuda() && audit && std::string(audit)=="1";
     Vec start{},ray{};
     for (int d=0;d<3;++d) {
       start[d]=d64(q[d]);
@@ -775,7 +791,7 @@ struct Builder:IRBuilder {
       }
       if (space.mask) set(space.index,t,Attempt,plus(cell,i(1)));
     };
-    if (space.mask) particles(move);
+    if (space.mask) particles("motion",move);
     else loop(i(0),i(N),[&](V t){when(active(t),[&]{move(nullptr,t);});});
     return build("motion");
   }
@@ -793,7 +809,7 @@ struct Builder:IRBuilder {
     }
     // The zeroed host buffer receives one row per active cell, in
     // stable path order regardless of the backend's traversal order.
-    if (space.mask) particles([&](V cell,V t){
+    if (space.mask) particles("observation",[&](V cell,V t){
       auto sample=[&](int column,V value){
         create_global_store(create_external_ptr(dst,{at(t,SampleWords,offset+column)}),value);
       };
@@ -801,6 +817,7 @@ struct Builder:IRBuilder {
       auto visited=get(space.index,t,Visited);
       sample(MotionSeen,visited);
       when(different(visited,i(0)),[&]{
+        if (tracing) trace({"walk prior ",address(visited)});
         auto occupied=mask_op(address(visited),SNodeOpType::is_active);
         sample(StillOccupied,create_select(occupied,i(1),i(0)));
       });

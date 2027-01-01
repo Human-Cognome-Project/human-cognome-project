@@ -33,7 +33,8 @@ and checks that a rejected placement preserves the prior publication.
 The [kernels](../../engine/src/field/composed_kernels.cpp) allocate one
 `root.bitmasked(i, 64³)` with eight `place` fields per cell. Two i32 fields
 hold path slot and claim. Six FP32 fields hold position and displacement.
-Motion and observation each use a native `struct-for`. The path bank omits
+Motion and observation in #662 each used a native `struct-for`. See the
+[updated traversal](PARTICLE-WALK.md) for current reads. The path bank omits
 its dense active, claim, position and displacement columns in this mode.
 The path index locates a cell for ordered reads. Native activation supplies
 occupancy. Shared pins, edges, links, field sums and temporary fit proposals

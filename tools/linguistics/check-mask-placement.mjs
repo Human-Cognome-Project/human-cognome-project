@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {createReadStream} from 'node:fs';
 import {createInterface} from 'node:readline';
+import {particleWalks} from './check-particle-walk.mjs';
 import {contacts} from './placement-ray.mjs';
 
 const sorted=values=>[...values].sort((a,b)=>a-b);
@@ -71,8 +72,9 @@ function frameSearches(e,attempts,previous) {
 export async function verify(file,frames) {
   let previous=new Set(),add=[],remove=[],stage=0,drop=0,total=0,retired=0,transient=0,n=0;
   let input,attempt,attempts=[],searches=0,reads=0,probes=0,tests=0,visits=0,outside=0;
-  const staged=new Set();
+  const staged=new Set(),walks=particleWalks();
   for await (const line of createInterface({input:createReadStream(file)})) {
+    if (walks.consume(line)) continue;
     if (line.startsWith('mask probe ')) {
       if (attempt) ++attempt.probes;
       else ++outside;
@@ -129,12 +131,14 @@ export async function verify(file,frames) {
       label=e.command+' '+e.completed_tick;
       assert.deepEqual(e.native_work,frames[n].native_work);
       frameSearches(e,attempts,frames[n-1]);
+      walks.frame(e.command==='tick',e.native_work.primary.visits);
       cells=e.native_work.primary.visits.map(v=>v.cell);
     } else {
       assert(line.startsWith('frame '));
       const parts=line.split(' ');
       label=parts[1];
       cells=parts.slice(2).map(Number);
+      if (searches) walks.frame(label==='tick',cells.map((cell,slot)=>({cell,slot})));
     }
     const next=new Set(cells);
     assert.equal(next.size,cells.length);
@@ -157,9 +161,10 @@ export async function verify(file,frames) {
   console.log('mask',n,'frames, live + / -',total,retired,'temporary + / -',transient,transient);
   if (frames) assert(searches>0,'missing fit trace');
   if (searches) {
+    walks.report();
     assert(outside>0,'missing per-cell probe instrumentation');
     console.log('searches',searches,'words',reads,'individual probes',probes,
-      'occupied cells',visits,'span tests',tests,'probes outside search',outside);
+      'occupied cells',visits,'span tests',tests,'other probes outside searches and walks',outside);
   }
 }
 
