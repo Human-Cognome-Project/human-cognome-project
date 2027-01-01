@@ -2,6 +2,9 @@
 
 [Assignment](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476#current-coding-agent-investigation) · [Trace and pins](mask-placement-trace.txt) · [Initial layout](PRIMARY-CELLS.md) · [Numerical baseline](PRIMARY-SPACE.md)
 
+These measurements describe [#663 at 0dc169ed](https://github.com/Human-Cognome-Project/human-cognome-project/tree/0dc169edf4b1c8726068ef4df07da16f1d3d10e3).
+For the current kernel and checker see [occupied words](OCCUPIED-WORDS.md).
+
 The focused CPU run matched #661 for all 19 frames, including 68 fitted
 moves, field centres, ordered shares, local and folded reads, surviving
 claims and full spans. The English and French sevens shared AS slot 21.
@@ -23,7 +26,7 @@ in x, y, z order. Each address is `(x * 64 + y) * 64 + z`.
 
 The first exit still failed the exact ray test. The second retry gave
 (3.0962973, 1.4046969, 0.7513328) at full clearance. Both retries indexed
-cell 149536. [The checker](check-mask-placement.mjs) matches the entire
+cell 149536. [The #663 checker](https://github.com/Human-Cognome-Project/human-cognome-project/blob/0dc169edf4b1c8726068ef4df07da16f1d3d10e3/tools/linguistics/check-mask-placement.mjs) matches the entire
 sequence of published and temporary mask probes to boxes reconstructed
 from the [independent ray replay](placement-ray.mjs).
 
@@ -66,6 +69,9 @@ An extra activation inserted in a private log failed the comparison.
 
 ## Replay
 
+These commands include the current occupied-word diagnostics. To reproduce
+the cell probes above, use [the original instructions and source](https://github.com/Human-Cognome-Project/human-cognome-project/blob/0dc169edf4b1c8726068ef4df07da16f1d3d10e3/tools/linguistics/MASK-PLACEMENT.md#replay).
+
 Use the [#661 prerequisites](PRIMARY-SPACE.md#replay), including the
 private socket, covered seed, Node 24 and Release CPU build. Set
 `base` to the original private #661 run, `run` to a fresh directory,
@@ -95,12 +101,11 @@ snapshot start
 node "$t/check-primary.mjs" "$a/covered/study.json"
 node "$t/check-primary-cells.mjs" "$base/live.jsonl"
 bash "$t/trace-primary-runtime.sh" "$TI_LIB_DIR/runtime_x64.bc" audit 1
-TI_LIB_DIR="$PWD/audit" "$build/$binary" "${args[@]}" > runtime.log
+HCP_COMPOSED_TRACE_MASK=1 TI_LIB_DIR="$PWD/audit" "$build/$binary" "${args[@]}" > runtime.log
 snapshot finish
 cmp start.reference finish.reference
 node "$t/check-primary.mjs" "$a/covered/study.json" runtime.log
-bash "$t/trace-primary-runtime.sh" "$TI_LIB_DIR/runtime_x64.bc" writes
-TI_LIB_DIR="$PWD/writes" "$build/composed_primary_test" > control.log
+HCP_COMPOSED_TRACE_MASK=1 TI_LIB_DIR="$PWD/audit" "$build/composed_primary_test" > control.log
 node "$t/check-mask-placement.mjs" control.log
 ```
 

@@ -1379,6 +1379,10 @@ void TaskCodeGenLLVM::visit(SNodeOpStmt *stmt) {
   } else if (stmt->op_type == SNodeOpType::is_active) {
     llvm_val[stmt] =
         call(snode, llvm_val[stmt->ptr], "is_active", {llvm_val[stmt->val]});
+  } else if (stmt->op_type == SNodeOpType::active_word) {
+    TI_ASSERT(snode->type == SNodeType::bitmasked);
+    llvm_val[stmt] =
+        call(snode, llvm_val[stmt->ptr], "active_word", {llvm_val[stmt->val]});
   } else if (stmt->op_type == SNodeOpType::activate) {
     llvm_val[stmt] =
         call(snode, llvm_val[stmt->ptr], "activate", {llvm_val[stmt->val]});

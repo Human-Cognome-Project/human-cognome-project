@@ -11,6 +11,14 @@ i32 Bitmasked_get_num_elements(Ptr meta, Ptr node) {
   return ((StructMeta *)meta)->max_num_elements;
 }
 
+// Read the existing occupancy word containing local cell i. The caller
+// must serialize reads with activation and clip the word to its bounds.
+u32 Bitmasked_active_word(Ptr meta, Ptr node, int i) {
+  auto bytes = StructMeta_get_element_size((StructMeta *)meta) *
+               Bitmasked_get_num_elements(meta, node);
+  return ((const u32 *)(node + bytes))[i / 32];
+}
+
 void Bitmasked_activate(Ptr meta, Ptr node, int i) {
   auto smeta = (StructMeta *)meta;
   auto element_size = StructMeta_get_element_size(smeta);
