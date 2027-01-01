@@ -506,19 +506,27 @@ void LlvmRuntimeExecutor::initialize_llvm_runtime_snodes(
     if (is_gc_able(snode_metas[i].type)) {
       const auto snode_id = snode_metas[i].id;
       std::size_t node_size;
+      int chunk_elements = 16 * 1024;
       auto element_size = snode_metas[i].cell_size_bytes;
       if (snode_metas[i].type == SNodeType::pointer) {
-        // pointer. Allocators are for single elements
+        // Pointer nodes may opt into smaller native allocator chunks.
+        // Zero retains the default. Dynamic nodes use chunk_size for payload.
         node_size = element_size;
+        const int hint = snode_metas[i].chunk_size;
+        if (hint != 0) {
+          TI_ERROR_IF(hint < 1 || hint > chunk_elements || (hint & (hint - 1)),
+                      "Invalid pointer allocator chunk size {}", hint);
+          chunk_elements = hint;
+        }
       } else {
         // dynamic. Allocators are for the chunks
         node_size = sizeof(void *) + element_size * snode_metas[i].chunk_size;
       }
       TI_TRACE("Initializing allocator for snode {} (node size {})", snode_id,
                node_size);
-      runtime_jit->call<void *, int, std::size_t>(
+      runtime_jit->call<void *, int, std::size_t, int>(
           "runtime_NodeAllocator_initialize", llvm_runtime_, snode_id,
-          node_size);
+          node_size, chunk_elements);
       TI_TRACE("Allocating ambient element for snode {} (node size {})",
                snode_id, node_size);
       runtime_jit->call<void *, int>("runtime_allocate_ambient", llvm_runtime_,

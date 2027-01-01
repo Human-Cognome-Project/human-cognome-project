@@ -4,7 +4,8 @@
 
 The existing opt-in [native owner](../../engine/src/assembly/composed_snode.cpp)
 can address all 2³² cells in one focused occurrence on the CPU fork.
-The price for this small replay is **66.875 MiB of pointer data chunks**
+The [allocator and layout comparison](../../engine/docs/PRIMARY-POOLS.md)
+revisits the initial allocation. The original replay used **66.875 MiB of pointer data chunks**
 and **10,396 search word reads**. The 64³ trial used 9,504,832 bytes
 for its two fixed mask trees and 6,153 search reads.
 
@@ -54,7 +55,7 @@ the mask. The highest simultaneously linked child storage **per tree**
 was 63,068 and 18,620 bytes respectively. These are separate peaks.
 
 The [fork allocator](../../engine/taichi/taichi/runtime/llvm/runtime_module/runtime.cpp)
-obtains storage in chunks of 16,384 containers. The runtime recorded six
+originally obtained storage in chunks of 16,384 containers. The runtime recorded six
 8,519,680-byte directory chunks and one leaf chunk per tree, 16,842,752
 and 2,162,688 bytes. They remain available for reuse after unlinking.
 The trace also saw sixteen 64 KiB free/recycle chunks and one 4 MiB
