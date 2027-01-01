@@ -458,6 +458,12 @@ add_executable(engine_smoke_test tests/engine_smoke_test.cpp)
 target_include_directories(engine_smoke_test PRIVATE tests)
 target_link_libraries(engine_smoke_test PRIVATE engine_support)
 add_test(NAME engine_smoke_test COMMAND engine_smoke_test)
+
+# Manual compiler diagnostic. See docs/POINTER-LOOKUP.md.
+add_executable(pointer_lookup_probe EXCLUDE_FROM_ALL tests/pointer_lookup_probe.cpp)
+target_link_libraries(pointer_lookup_probe PRIVATE engine_support)
+target_compile_options(pointer_lookup_probe PRIVATE -Wall -Wextra -Werror)
+
 add_executable(composed_primary_test tests/composed_primary_test.cpp)
 target_link_libraries(composed_primary_test PRIVATE composed_snode)
 target_compile_options(composed_primary_test PRIVATE -Wall -Wextra -Werror)
