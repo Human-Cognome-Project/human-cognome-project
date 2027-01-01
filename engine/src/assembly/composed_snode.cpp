@@ -265,8 +265,10 @@ struct ComposedSNode::Impl {
       int *xyz,claim;
       if (a.primary.mask) {
         auto s=samples+j*SampleWords;
-        if (!s[AddressSeen]) continue; // encoded as address + 1
-        frame.visits.push_back({j,s[AddressSeen]-1,s[MotionSeen]-1,bool(s[StillOccupied])});
+        if (!s[Present]) continue;
+        auto address=[&](int k){return std::int64_t(std::uint32_t(s[k]));};
+        frame.visits.push_back({j,address(AddressSeen),s[Moved]?address(MotionSeen):-1,
+                                bool(s[StillOccupied])});
         xyz=s+Position;
         claim=s[Incarnation];
       } else {

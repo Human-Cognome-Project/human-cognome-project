@@ -27,7 +27,7 @@ struct ComposedFrame {
     int field, body, ordinal, weight;
     Role role;
   };
-  struct Visit { int slot, cell, motion; bool occupied; };
+  struct Visit { int slot; std::int64_t cell, motion; bool occupied; };
   std::vector<Visit> visits;
   int focus=-1;
   double units{}, pitch{};

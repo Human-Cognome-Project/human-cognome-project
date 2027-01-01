@@ -12,30 +12,42 @@ function trace(op, extra) {
   print "  %rt.trace = call ptr @RuntimeContext_get_runtime(ptr %ctx.trace)"
   print "  %fn.trace = call ptr @LLVMRuntime_get_host_printf(ptr %rt.trace)"
   print "  %bytes.trace = call i64 @StructMeta_get_element_size(ptr %0)"
-  # The composed operator owns one tree. Report only the byte offset of
-  # the mask container within that tree, never a process address.
-  print "  %root.trace = call ptr @LLVMRuntime_get_roots(ptr %rt.trace, i32 0)"
-  print "  %start.trace = ptrtoint ptr %root.trace to i64"
-  print "  %node.trace = ptrtoint ptr %1 to i64"
-  print "  %offset.trace = sub i64 %node.trace, %start.trace"
-  print "  call void (ptr, ...) %fn.trace(ptr @mask.trace." op ", i64 %bytes.trace, i32 %2" extra ", i64 %offset.trace)"
+  # Sparse containers are separately allocated. Report the SNode id
+  # and local index only, never a host address or allocation offset.
+  print "  %id.trace = call i32 @StructMeta_get_snode_id(ptr %0)"
+  print "  call void (ptr, ...) %fn.trace(ptr @mask.trace." op ", i64 %bytes.trace, i32 %2" extra ", i32 %id.trace)"
   seen[op]++
 }
 /^define .*@Bitmasked_activate\(/ {mode="add"}
 /^define .*@Bitmasked_deactivate\(/ {mode="remove"}
 /^define .*@Bitmasked_is_active\(/ {mode="probe"}
 /^define .*@Bitmasked_active_word\(/ {mode="word"}
+/^define .*@Pointer_activate\(/ {mode="link"}
+/^define .*@Pointer_deactivate\(/ {mode="unlink"}
+# Capture actual ListManager chunk requests from the LLVM 15 runtime.
+/^define .*ListManager11touch_chunk/ {mode="chunk"}
+mode=="chunk" && /call .*LLVMRuntime16allocate_aligned/ && /i64 noundef %/ {
+  split($0,a,", ")
+  sub(/^.* /,"",a[1])
+  sub(/^.* /,"",a[3])
+  print "  %print.chunk = call ptr @LLVMRuntime_get_host_printf(ptr " a[1] ")"
+  print "  call void (ptr, ...) %print.chunk(ptr @chunk.trace, i64 " a[3] ")"
+  chunks++
+}
 mode=="word" && probes && /^  ret i32 %/ {trace(mode,", i32 " $3)}
 /^}/ {mode=""}
 {print}
+(mode=="link" || mode=="unlink") && /^define/ {trace(mode)}
 mode=="add" && /call i32 @atomic_or_u32/ {trace(mode)}
 mode=="remove" && /call i32 @atomic_and_u32/ {trace(mode)}
 mode=="probe" && probes && /^define/ {trace(mode)}
 END {
+  if (chunks!=1 || seen["link"]!=1 || seen["unlink"]!=1) exit 1
+  print "@chunk.trace = private constant [12 x i8] c\"chunk %lld\\0A\\00\""
   if (seen["add"]!=1 || seen["remove"]!=1 || seen["probe"]!=probes || seen["word"]!=probes) exit 1
   for (op in seen) {
     if (!seen[op]) continue
-    fmt="mask " op " %lld %d" (op=="word" ? " %u" : "") " %lld"
+    fmt="mask " op " %lld %d" (op=="word" ? " %u" : "") " %d"
     printf "@mask.trace.%s = private constant [%d x i8] c\"%s\\0A\\00\"\n",op,length(fmt)+2,fmt
   }
 }' | llvm-as-15 -o "$out/runtime_x64.bc"

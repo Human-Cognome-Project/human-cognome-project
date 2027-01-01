@@ -29,9 +29,10 @@ for (const [i,e] of log.entries()) {
     const position=particles.get(ids.get(v.slot));
     let cell=0;
     for (const [axis,x] of position.entries()) {
-      const index=32+Math.floor(((x-origin[axis])/units)/pitch);
-      assert(index>=0 && index<64);
-      cell=64*cell+index;
+      const side=axis===2?1024:2048;
+      const index=side/2+Math.floor(((x-origin[axis])/units)/pitch);
+      assert(index>=0 && index<side);
+      cell=side*cell+index;
     }
     assert.equal(v.cell,cell);
     assert.equal(v.motion,e.command==='tick'?previous.get(v.slot):-1);
