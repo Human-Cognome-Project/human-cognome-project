@@ -19,13 +19,13 @@ int main() {
   auto initial=owner.observe();
   check(initial.visits.size()==3 && owner.identity(initial.focus)==focus,"wrong focus");
   check(initial.units==2 && initial.pitch==0.0625,"wrong focus scale");
-  check(initial.visits[1].cell==32*4096+32*64+32,"focus is not at local zero");
-  check(initial.visits[0].cell==initial.visits[1].cell-8*4096,"negative local coordinate");
+  check(initial.visits[1].cell==0x80100200LL,"focus is not at local zero");
+  check(initial.visits[0].cell==initial.visits[1].cell-8*2048*1024,"negative local coordinate");
 
   // The optional runtime trace groups actual mask writes by these frames.
   auto report=[](const char *name,const ComposedFrame &frame){
     std::printf("frame %s",name);
-    for (auto &v:frame.visits) std::printf(" %d",v.cell);
+    for (auto &v:frame.visits) std::printf(" %lld",static_cast<long long>(v.cell));
     std::puts("");
   };
   report("initial",initial);
@@ -51,7 +51,7 @@ int main() {
   report("overlap",refused);
 
   // Neither target had a published occupant. The earlier provisional
-  // claim is at z index 31. A later request at z index 32 must see that
+  // claim is at z index 511. A later request at z index 512 must see that
   // high bit across the word boundary. Distance sqrt(5)/8 is below 3/8.
   poses.at(root)={-0.5f,0,-0.125f};
   poses.at(other)[0]=-0.25f;
@@ -68,7 +68,7 @@ int main() {
 
   // Try an out-of-window pose. The old mask, claims and tick must survive.
   poses.at(root)={0,0,0};
-  poses.at(other)[0]=5;
+  poses.at(other)[0]=129;
   try {
     owner.select(source,&poses);
     check(false,"out-of-range cell accepted");
@@ -119,7 +119,7 @@ int main() {
     poses.at(other)=pose(z2);
     owner.select(source,&poses);
     auto frame=owner.observe();
-    const int row=(x*64+y)*64;
+    const auto row=((x+992)*2048LL+y+992)*1024+480;
     check(frame.visits.size()==3 && frame.visits[0].cell==row+z0 &&
           frame.visits[1].cell==initial.visits[1].cell && frame.visits[2].cell==row+z2,
           "branch transition lost a particle");
@@ -148,8 +148,29 @@ int main() {
   branch_frame("split",28,34);
   branch_frame("leave",39,34);
 
-  // Replace every occupied branch of group 162 without emptying it.
-  // Then cross an upper-word boundary to group 159 (bit 31).
+  // Cross y and x directories after replacing both occupants.
   branch_frame("within",39,34,40,47);
   branch_frame("cross",39,34,39,63);
+
+  // Opposite corners in each half of the child occurrence's frame.
+  for (int half:{0,1}) {
+    poses.at(root)={1+(half-1)*128.f,-128,-64};
+    poses.at(other)={1+(half*1024-1)*.125f,127.875f,63.875f};
+    owner.select(source,&poses);
+    auto corners=owner.observe();
+    auto base=half*0x80000000LL;
+    check(corners.visits.size()==3 && corners.visits[0].cell==base &&
+          corners.visits[2].cell==base+0x7fffffff && corners.visits[2].motion==-1,
+          "full address conflated with missing");
+    report("corners",corners);
+  }
+  // Leave room for the focus to move while retaining the last address.
+  poses.at(root)={0,0,0};
+  owner.select(source,&poses);
+  report("retain",owner.observe());
+  owner.tick();
+  auto moved=owner.observe();
+  check(moved.visits.size()==3 && moved.visits[2].motion==0xffffffffLL,
+        "lost high motion address");
+  report("tick",moved);
 }

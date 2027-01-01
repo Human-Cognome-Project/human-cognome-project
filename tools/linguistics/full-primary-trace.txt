@@ -1,0 +1,64 @@
+Base #668 07685a62924e1feae1acd132277c2b3203eb85be plus this change
+Taichi source tree 7e2f181d222e8ad5ddc13c27da8555013d14385b
+Release LLVM 15 CPU two threads, fixed occurrence 0
+tick 2 published population by level 6/6/8/8/8 leaf + / - 6 6
+provisional retry expand at tick 4 slot 21 from 2142249466 to 2142251514 blockers [ [ 20, 2142249466 ] ]
+pointer data chunks 8 bytes 70123520
+P search 550/1697/1697/1958/2007 maintenance reads 0/33/88/93/118 add 23/23/55/58/71 remove 10/10/33/35/47 other probes 1340 peak linked bytes 63068
+T search 550/523/523/441/450 maintenance reads 0/92/136/140/142 add 46/46/68/70/71 remove 46/46/68/70/71 other probes 303 peak linked bytes 18620
+motion passes 5 words 640/35/35/63/65 discovery probes 0 visits 68 prior probes 0
+observation passes 19 words 2432/138/138/222/227 discovery probes 0 visits 232 prior probes 68
+searches 276 occupied cells 2196 span tests 961
+native_cpu composed_snode Warm 97c54831-e340-487d-872a-dc755086cf2f 182e7a55-14a0-490a-875c-ac6b0f2e0c86
+ray 0 centre 2148533762 words 36 individual probes 0 occupied 2140142081,2142241283,2142242301,2142243328,2142246403,2142248448,2148532736,2156921344 span tests 3 slots 1,3,0 blockers 0 exact/rounded 0/0,0/0,1/1
+ray 1 centre 2156921344 words 30 individual probes 0 occupied 2142241283,2142242301,2142243328,2142246403,2148532736,2156921344 span tests 2 slots 3,0 blockers 0 exact/rounded 0/0,1/0
+ray 2 centre 2156921344 words 14 individual probes 0 occupied 2148532736,2156921344 span tests 1 slots 0 blockers none exact/rounded 0/0
+blocked attempts 184 all blockers in provisional-only branches 41
+provisional-only retries changing branches 19
+frames 19 minimum gap 0 definitions 16 paths 24
+verified 19 frames and 68 motion visits
+exact baseline match for positions, claims, fields and relationship rows
+Warm unchanged, one lease returned per replay
+Child focus
+frame corners 0 2148532736 2147483647
+frame corners 2147483648 2148532736 4294967295
+initial published population by level 3/3/3/3/3 leaf + / - 3 0
+same published population by level 3/3/3/3/3 leaf + / - 0 0
+overlap published population by level 3/3/3/3/3 leaf + / - 0 0
+provisional published population by level 3/3/3/3/3 leaf + / - 0 0
+outside published population by level 3/3/3/3/3 leaf + / - 0 0
+exchange published population by level 3/3/3/3/3 leaf + / - 0 0
+tick published population by level 3/3/3/3/3 leaf + / - 2 2
+tick published population by level 3/3/3/3/3 leaf + / - 1 1
+share published population by level 2/2/2/2/3 leaf + / - 2 2
+mixed published population by level 2/2/2/2/3 leaf + / - 0 0
+split published population by level 2/2/2/3/3 leaf + / - 2 2
+leave published population by level 2/2/2/2/3 leaf + / - 1 1
+within published population by level 2/2/2/2/3 leaf + / - 2 2
+cross published population by level 2/2/2/2/3 leaf + / - 2 2
+corners published population by level 3/3/3/3/3 leaf + / - 2 2
+corners published population by level 3/3/3/3/3 leaf + / - 2 2
+retain published population by level 3/3/3/3/3 leaf + / - 1 1
+tick published population by level 3/3/3/3/3 leaf + / - 2 2
+P search 78/50/47/43/43 maintenance reads 0/27/29/31/41 add 15/15/16/17/22 remove 12/12/13/14/19 other probes 318 peak linked bytes 12940
+T search 78/8/7/7/7 maintenance reads 0/42/42/44/50 add 21/21/21/22/25 remove 21/21/21/22/25 other probes 76 peak linked bytes 5076
+motion passes 3 words 384/9/9/9/9 discovery probes 0 visits 9 prior probes 0
+observation passes 18 words 2304/48/48/48/49 discovery probes 0 visits 54 prior probes 9
+searches 54 occupied cells 46 span tests 7
+SHA-256
+897e47bd1daf03a1fc3b2f2f3cd2a592e7e0ec37e5d5f41daacb823750d35f4d  viewport/viewport_live_study
+c48b8792b11754c21c46301c9f232c488db318bbe7df618ffb6bb7573a084ff1  composed_primary_test
+7bd2882231ed9e868539b292d7ed4d5459fc215e9b7778cde738ae0772141317  taichi-runtime/runtime_x64.bc
+1173c6aefce9fea75d07c443fc67e8533538554652bceed46b52a64f6a2da749  audit/runtime_x64.bc
+999d3e32ca3a42f6876eda04478f8a41d25accb983c3e89a4b7d93b27358932a  live.jsonl
+Ordered fit inputs, spans and ends, equal to #668
+96d963d4f28c22ac15c92af4d4e9da56b1d47101083463476ea700162ffe08dc  -
+fbae53de5aa82929c4a2062981028505f342af4ce941b311a1a6fdf3a7552aed  engine/src/assembly/composed_snode.cpp
+a68919c1f95a75280250550d8019a639d3e1be45edd325dcbf159b7de3a779cf  engine/src/assembly/composed_snode.h
+97e0f63894311601185b678667efa6447bca517e3d7a00e54fa28896062f0a47  engine/src/field/composed_kernels.cpp
+eab083ecdea4a2a48ce3ae80330655968ad6dc85cb2ce0bf1cbf549e4d45a63f  engine/src/field/composed_kernels.h
+91cb7b99c08855217f41cba900e58812918e895c6f5d5b5815e12daba58b6889  engine/tests/composed_primary_test.cpp
+23dd57ccaedc8abdf914609986f40b389303f08a354f3fb75a4cd0f9a24d18d5  tools/linguistics/check-mask-placement.mjs
+c0e5a578c6d3258bce06b7e52d92d10283b952e920a291e220e4dc44bf8b54e1  tools/linguistics/check-particle-walk.mjs
+f2941d50e35cae89747ae32778da2f6908f5d1bfb6be4714f9ceaf8339c0eb28  tools/linguistics/check-primary-cells.mjs
+95da1174c571c516402233d90b7e9ef88cecf5bc38ee056dd63613d192576ba6  tools/linguistics/trace-primary-runtime.sh

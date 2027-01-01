@@ -19,16 +19,23 @@ void Bank::allocate(SNode &root,int columns,int count) {
 
 void Primary::allocate(SNode &root,int count) {
   index.allocate(root,AddressWords,count);
-  // One group bit covers 32 branches, each with 32 adjacent cells.
-  branch=&root.bitmasked(Axis(0),groups).bitmasked(Axis(0),32);
-  mask=&branch->bitmasked(Axis(0),32);
+  // Prefix lengths 12,17,22 (xy),27,32 (xy,z). Each occupied bit
+  // above a leaf owns a single pointer to the next 32-way container.
+  auto hierarchy=[&](Masks &levels) {
+    levels[0]=&root.bitmasked(Axis(0),4096);
+    for (int k=1;k<Primary::levels;++k) {
+      auto &child=levels[k-1]->pointer(Axis(0),1);
+      levels[k]=&child.bitmasked(Axis(k<3?0:1),32);
+    }
+    return levels.back();
+  };
+  mask=hierarchy(published);
+  pending=hierarchy(provisional);
   auto place=[&](DataType type) {
     auto &leaf=mask->insert_children(SNodeType::place);
     leaf.dt=type;
     return &leaf;
   };
-  pending_branch=&root.bitmasked(Axis(0),groups).bitmasked(Axis(0),32);
-  pending=&pending_branch->bitmasked(Axis(0),32);
   candidate=&pending->insert_children(SNodeType::place);
   candidate->dt=PrimitiveType::i32;
   slot=place(PrimitiveType::i32);
@@ -68,45 +75,49 @@ struct Builder:IRBuilder {
   V value(Bank b,V j,int k) { return create_bit_cast(get(b,j,k),PrimitiveType::f32); }
   void put(Bank b,V j,int k,V x) { set(b,j,k,create_bit_cast(x,PrimitiveType::i32)); }
   V path(V j,int k) { return get(a.paths,j,k); }
-  V read(SNode *leaf,V cell) { return create_global_load(create_global_ptr(leaf,{cell})); }
-  void write(SNode *leaf,V cell,V x) { create_global_store(create_global_ptr(leaf,{cell}),x); }
+  // Packed words are carried as raw i32 bits. No signed shift or
+  // flattened signed index ever has to span 2^32 elements.
+  V prefix(V x,int shift) {
+    return create_cast(create_shr(create_bit_cast(x,PrimitiveType::u32),i(shift)),PrimitiveType::i32);
+  }
+  GlobalPtrStmt *particle_ptr(SNode *node,V code) {
+    if (node->num_active_indices==1) return create_global_ptr(node,{code});
+    int width=node->extractors[1].num_elements_from_root;
+    return create_global_ptr(node,{prefix(code,width==32?5:10),create_and(code,i(width-1))});
+  }
+  V read(SNode *leaf,V cell) { return create_global_load(particle_ptr(leaf,cell)); }
+  void write(SNode *leaf,V cell,V x) { create_global_store(particle_ptr(leaf,cell),x); }
   V mask_op(V cell,SNodeOpType op,SNode *mask=nullptr) {
     if (!mask) mask=space.mask;
-    auto p=create_global_ptr(mask,{cell});
+    auto p=particle_ptr(mask,cell);
     p->is_cell_access=true;
-    return insert(Stmt::make_typed<SNodeOpStmt>(op,mask,p));
+    auto result=insert(Stmt::make_typed<SNodeOpStmt>(op,mask,p));
+    if (tracing) {
+      std::string event=op==SNodeOpType::activate?"add":op==SNodeOpType::deactivate?"remove":
+                        op==SNodeOpType::active_word?"word":"probe";
+      trace({"prefix ",event," ",i(mask->id)," ",cell," ",
+             op==SNodeOpType::active_word?result:i(0)});
+    }
+    return result;
   }
-  // Zero in the path index means no address, including the root carry
-  // sentinel. Cell zero itself is a valid primary address.
-  V address(V encoded) { return create_max(i(0),minus(encoded,i(1))); }
+  // Every bit pattern is a cell. Presence belongs to the slot, including
+  // for the carry sentinel, failed attempts and observations before motion.
+  V present(V t,int k) { return different(get(space.index,t,k),i(0)); }
   V active(V t) {
     if (!space.mask) return flag(t,Active);
-    auto code=get(space.index,t,Cell);
-    return both(different(code,i(0)),mask_op(address(code),SNodeOpType::is_active));
+    return both(present(t,HasCell),occupied(get(space.index,t,Cell)));
   }
   V xyz(V j,int k) {
     if (!space.mask || k<X) return value(a.paths,j,k);
-    auto code=get(space.index,j,Cell);
     auto leaf=k<Delta?space.x[k-X]:space.delta[k-Delta];
-    return create_select(equal(code,i(0)),get_float32(0),read(leaf,address(code)));
+    return create_select(present(j,HasCell),read(leaf,get(space.index,j,Cell)),get_float32(0));
   }
   template<class F> void particles(const char *pass,F body) {
     if (tracing) trace({"walk begin ",std::string(pass)});
-    // Only the published hierarchy participates in either walk.
-    static_assert(Primary::groups%32==0);
-    loop(i(0),i(Primary::groups/32),[&](V w){
-      auto upper=mul(w,i(32));
-      set_bits(upper,active_word(space.branch->parent,upper),[&](V group,V){
-        auto base=mul(group,i(32));
-        set_bits(base,active_word(space.branch,base),[&](V branch,V){
-          auto first=mul(branch,i(32));
-          set_bits(first,active_word(space.mask,first),[&](V cell,V){
-            auto slot=read(space.slot,cell);
-            if (tracing) trace({"walk visit ",cell," ",slot});
-            body(cell,slot);
-          });
-        });
-      });
+    walk(nullptr,nullptr,[&](V cell,V,V){
+      auto slot=read(space.slot,cell);
+      if (tracing) trace({"walk visit ",cell," ",slot});
+      body(cell,slot);
     });
     if (tracing) trace({"walk end ",std::string(pass)});
   }
@@ -123,14 +134,24 @@ struct Builder:IRBuilder {
   }
   Code build(const std::string &name,std::vector<engine::Param> params={}) {
     std::vector<SNode *> explicit_masks;
-    if (space.mask) explicit_masks={space.branch->parent,space.branch,space.mask,
-                                    space.pending_branch->parent,space.pending_branch,space.pending};
+    if (space.mask) for (auto tree:{space.published,space.provisional})
+      for (auto *mask:tree) {
+        explicit_masks.push_back(mask);
+        if (mask->parent->type==SNodeType::pointer) explicit_masks.push_back(mask->parent);
+      }
+    // A pointer lookup before first arrival may return the ambient
+    // node. Do not reuse that lookup after activation in the same pass.
     return Code(runtime,"composed_"+name,extract_ir(),params,engine::MathMode::Strict,
-                engine::Optimization::Program,std::move(explicit_masks));
+                space.mask && (name=="fit" || name=="publish")
+                    ? engine::Optimization::Local : engine::Optimization::Program,
+                std::move(explicit_masks));
   }
   engine::Param array() {return engine::Param::array(PrimitiveType::i32);}
   engine::Param integer() {return engine::Param::scalar(PrimitiveType::i32);}
   Code install() {
+    if (tracing) for (auto tree:{space.published,space.provisional})
+      for (auto *mask:tree)
+        trace({"level ",i(mask->id)," ",i(mask->parent->id)});
     auto data=create_ndarray_arg_load({0},PrimitiveType::i32,1,0);
     int offset=0;
     for (auto bank:{a.paths,a.defs,a.edges,a.groups,a.addresses}) {
@@ -233,15 +254,19 @@ struct Builder:IRBuilder {
     if (space.mask) for (int d=0;d<3;++d) origin[d]=d64(xyz(i(space.focus),Answer+d));
     return origin;
   }
-  V axis(V x,V origin) {
+  V axis(int d,V x,V origin) {
     auto local=create_div(minus(x,origin),real(space.units));
-    return plus(create_floor(create_div(local,real(space.pitch))),real(Primary::side/2));
+    return plus(create_floor(create_div(local,real(space.pitch))),real(Primary::side(d)/2));
   }
-  V clamp_axis(V x) {
-    return create_cast(create_min(real(Primary::side-1),create_max(real(0),x)),PrimitiveType::i32);
+  V clamp_axis(int d,V x) {
+    return create_cast(create_min(real(Primary::side(d)-1),create_max(real(0),x)),PrimitiveType::i32);
+  }
+  V append(V parent,int width,V child) {
+    auto base=mul(create_cast(parent,PrimitiveType::u32),get_uint32(width));
+    return create_bit_cast(plus(base,create_cast(child,PrimitiveType::u32)),PrimitiveType::i32);
   }
   V linear(Vec p) {
-    return plus(at(plus(at(p[0],Primary::side),p[1]),Primary::side),p[2]);
+    return append(plus(at(p[0],2048),p[1]),1024,p[2]);
   }
   V occupied(V cell) {return mask_op(cell,SNodeOpType::is_active);}
   V pending(V cell) {return mask_op(cell,SNodeOpType::is_active,space.pending);}
@@ -249,17 +274,21 @@ struct Builder:IRBuilder {
   // Unroll the hierarchy while building the IR. Propagate only a first
   // arrival or last departure, stopping at the top bitmasked node.
   void arrive(SNode *mask,V cell) {
-    if (mask->parent->type==SNodeType::bitmasked)
+    if (mask->parent->type==SNodeType::pointer)
       when(equal(active_word(mask,cell),get_uint32(0)),[&]{
-        arrive(mask->parent,create_div(cell,i(32)));
+        auto parent=prefix(cell,5);
+        arrive(mask->parent->parent,parent);
+        mask_op(parent,SNodeOpType::activate,mask->parent);
       });
     mask_op(cell,SNodeOpType::activate,mask);
   }
   void depart(SNode *mask,V cell) {
     mask_op(cell,SNodeOpType::deactivate,mask);
-    if (mask->parent->type==SNodeType::bitmasked)
+    if (mask->parent->type==SNodeType::pointer)
       when(equal(active_word(mask,cell),get_uint32(0)),[&]{
-        depart(mask->parent,create_div(cell,i(32)));
+        auto parent=prefix(cell,5);
+        mask_op(parent,SNodeOpType::deactivate,mask->parent);
+        depart(mask->parent->parent,parent);
       });
   }
 
@@ -279,12 +308,13 @@ struct Builder:IRBuilder {
     Vec pos{};
     V outside=i(0);
     for (int d=0;d<3;++d) {
-      auto x=axis(d64(xyz(t,Answer+d)),origin[d]);
-      pos[d]=clamp_axis(x);
+      auto x=axis(d,d64(xyz(t,Answer+d)),origin[d]);
+      pos[d]=clamp_axis(d,x);
       outside=either(outside,different(x,d64(pos[d])));
     }
     auto cell=linear(pos),code=plus(t,i(1)),prior=head(cell);
-    set(space.index,t,Destination,plus(cell,i(1)));
+    set(space.index,t,Destination,cell);
+    set(space.index,t,HasDestination,i(1));
     set(space.index,t,Previous,prior);
     set(space.index,t,Outside,create_select(outside,i(1),i(0)));
     auto live=occupied(cell);
@@ -296,11 +326,10 @@ struct Builder:IRBuilder {
   }
   void discard() {
     loop(i(0),i(N),[&](V t){
-      auto code=get(space.index,t,Destination);
-      when(different(code,i(0)),[&]{
-        auto cell=address(code);
+      when(present(t,HasDestination),[&]{
+        auto cell=get(space.index,t,Destination);
         when(pending(cell),[&]{depart(space.pending,cell);});
-        set(space.index,t,Destination,i(0));
+        set(space.index,t,HasDestination,i(0));
       });
       set(space.index,t,Replacement,i(0));
     });
@@ -348,34 +377,72 @@ struct Builder:IRBuilder {
     return create_and(create_shl(get_uint32(UINT32_MAX),low),
                       create_shr(get_uint32(UINT32_MAX),high));
   }
-  V child_word(SNode *mask,V base,V parents,V bit) {
-    auto bits=var(get_uint32(0),PrimitiveType::u32);
-    when(different(create_and(parents,bit),get_uint32(0)),[&]{
-      create_local_store(bits,active_word(mask,base));
+  // Enumerate only populated prefixes. A placement search clips both
+  // sources to the box. Motion and observation walk publication alone.
+  template<class F> void walk(const Vec *lo,const Vec *hi,F visit) {
+    auto descend=[&](auto &&self,int k,V base,V bounds,V live,V pending)->void {
+      auto selected=create_and(create_or(live,pending),bounds);
+      set_bits(base,selected,[&](V code,V bit){
+        if (k==Primary::levels-1) {
+          visit(code,bit,live);
+          return;
+        }
+        auto first=append(code,32,i(0));
+        auto child=[&](SNode *mask,V parents) {
+          auto bits=var(get_uint32(0),PrimitiveType::u32);
+          when(different(create_and(parents,bit),get_uint32(0)),[&]{
+            create_local_store(bits,active_word(mask,first));
+          });
+          return load(bits);
+        };
+        auto current=child(space.published[k+1],live);
+        auto proposed=lo?child(space.provisional[k+1],pending):get_uint32(0);
+        V range=get_uint32(UINT32_MAX);
+        if (lo) {
+          // y has one bit in the top word. Both y and z then use
+          // groups of 32 and individual cells. The parent intersects.
+          int d=k<2?1:2,step=k%2?1:32;
+          auto start=create_and(first,i(Primary::side(d)/step-1));
+          range=clip(start,create_div((*lo)[d],i(step)),
+                     plus(create_div(minus((*hi)[d],i(1)),i(step)),i(1)));
+        }
+        self(self,k+1,first,range,current,proposed);
+      });
+    };
+    auto begin=lo?mul((*lo)[0],i(2)):i(0),end=hi?mul((*hi)[0],i(2)):i(4096);
+    loop(create_div(begin,i(32)),plus(create_div(minus(end,i(1)),i(32)),i(1)),[&](V w){
+      auto base=mul(w,i(32));
+      V bounds=get_uint32(UINT32_MAX);
+      if (lo) {
+        auto halves=create_or(
+            create_select(less((*lo)[1],i(1024)),get_uint32(0x55555555u),get_uint32(0)),
+            create_select(less(i(1024),(*hi)[1]),get_uint32(0xaaaaaaaau),get_uint32(0)));
+        bounds=create_and(clip(base,begin,end),halves);
+      }
+      auto live=active_word(space.published[0],base);
+      auto pending=lo?active_word(space.provisional[0],base):get_uint32(0);
+      descend(descend,0,base,bounds,live,pending);
     });
-    return load(bits);
   }
   // The published and provisional bits are disjoint. A published bit can
   // still be awaiting its replacement, in which case it holds no span.
-  template<class F> void visit_word(V base,V bounds,V live,V proposed,F visit) {
-    set_bits(base,create_and(create_or(live,proposed),bounds),[&](V cell,V bit){
-      if (tracing) trace({"fit cell ",cell});
-      auto published=different(create_and(live,bit),get_uint32(0));
-      auto cursor=var(i(0));
-      when(published,[&]{
-        create_local_store(cursor,get(space.index,read(space.slot,cell),Replacement));
-      });
-      when(create_logical_not(published),[&]{
-        create_local_store(cursor,read(space.candidate,cell));
-      });
-      {
-        auto chain=get_loop_guard(create_while_true());
-        when(equal(load(cursor),i(0)),[&]{create_break();});
-        auto j=minus(load(cursor),i(1));
-        visit(j);
-        create_local_store(cursor,get(space.index,j,Previous));
-      }
+  template<class F> void visit_cell(V cell,V bit,V live,F visit) {
+    if (tracing) trace({"fit cell ",cell});
+    auto published=different(create_and(live,bit),get_uint32(0));
+    auto cursor=var(i(0));
+    when(published,[&]{
+      create_local_store(cursor,get(space.index,read(space.slot,cell),Replacement));
     });
+    when(create_logical_not(published),[&]{
+      create_local_store(cursor,read(space.candidate,cell));
+    });
+    {
+      auto chain=get_loop_guard(create_while_true());
+      when(equal(load(cursor),i(0)),[&]{create_break();});
+      auto j=minus(load(cursor),i(1));
+      visit(j);
+      create_local_store(cursor,get(space.index,j,Previous));
+    }
   }
   template<class F> void neighbours(V t,Vec origin,Vec exact,Vec rounded,F visit) {
     if (!space.mask) {
@@ -388,41 +455,12 @@ struct Builder:IRBuilder {
     Vec lo{},hi{};
     for (int d=0;d<3;++d) {
       auto x=exact[d],y=d64(rounded[d]);
-      lo[d]=clamp_axis(axis(minus(create_min(x,y),reach),origin[d]));
-      hi[d]=plus(clamp_axis(axis(plus(create_max(x,y),reach),origin[d])),i(1));
+      lo[d]=clamp_axis(d,axis(d,minus(create_min(x,y),reach),origin[d]));
+      hi[d]=plus(clamp_axis(d,axis(d,plus(create_max(x,y),reach),origin[d])),i(1));
     }
     if (tracing) trace({"fit begin ",t," ",lo[0]," ",lo[1]," ",lo[2],
                         " ",hi[0]," ",hi[1]," ",hi[2]});
-    // Four groups per x, each covering 16 y rows. Repeat the selected
-    // four-bit y range across the eight x slices of an upper word.
-    static_assert(Primary::side==64);
-    auto begin=mul(lo[1],i(2)),end=mul(hi[1],i(2));
-    auto first=create_div(begin,i(32)),last=create_div(minus(end,i(1)),i(32));
-    auto stripes=mul(clip(i(0),first,plus(last,i(1))),get_uint32(0x11111111u));
-    auto start=mul(lo[0],i(4)),stop=mul(hi[0],i(4));
-    // Each row has a low and high half of z. Clip the union at every
-    // level and read only children selected by their own source.
-    auto halves=create_or(
-        create_select(less(lo[2],i(32)),get_uint32(0x55555555u),get_uint32(0)),
-        create_select(less(i(32),hi[2]),get_uint32(0xaaaaaaaau),get_uint32(0)));
-    loop(create_div(start,i(32)),plus(create_div(minus(stop,i(1)),i(32)),i(1)),[&](V w){
-      auto upper=mul(w,i(32));
-      auto live=active_word(space.branch->parent,upper);
-      auto pending_groups=active_word(space.pending_branch->parent,upper);
-      auto groups=create_and(stripes,clip(upper,start,stop));
-      set_bits(upper,create_and(create_or(live,pending_groups),groups),[&](V group,V selected){
-        auto base=mul(group,i(32)),row=mul(create_and(group,i(3)),i(32));
-        auto current=child_word(space.branch,base,live,selected);
-        auto proposed=child_word(space.pending_branch,base,pending_groups,selected);
-        auto bounds=create_and(clip(row,begin,end),halves);
-        set_bits(base,create_and(create_or(current,proposed),bounds),[&](V branch,V bit){
-          auto cell=mul(branch,i(32)),z=mul(create_and(branch,i(1)),i(32));
-          auto published=child_word(space.mask,cell,current,bit);
-          auto staged=child_word(space.pending,cell,proposed,bit);
-          visit_word(cell,clip(z,lo[2],hi[2]),published,staged,visit);
-        });
-      });
-    });
+    walk(&lo,&hi,[&](V cell,V bit,V live){visit_cell(cell,bit,live,visit);});
   }
   // Private CPU audit stream, captured alongside the instrumented fork.
   // Ordinary builds of the kernel contain no print statements.
@@ -744,40 +782,40 @@ struct Builder:IRBuilder {
     // last occupant for another stays active throughout. The serial
     // publisher finishes all prior claim reads before writing any slots.
     loop(i(0),i(N),[&](V t){
-      auto code=get(space.index,t,Cell);
-      when(different(code,i(0)),[&]{
-        set(space.index,t,NextClaim,read(space.claim,address(code)));
+      when(present(t,HasCell),[&]{
+        set(space.index,t,NextClaim,read(space.claim,get(space.index,t,Cell)));
       });
       when(flag(t,Mode),[&]{
-        auto cell=address(get(space.index,t,Destination));
+        auto cell=get(space.index,t,Destination);
         when(pending(cell),[&]{
           depart(space.pending,cell);
           arrive(space.mask,cell);
         });
       });
-      set(space.index,t,Visited,create_select(arg(0),i(0),get(space.index,t,Attempt)));
-      set(space.index,t,Attempt,i(0));
+      set(space.index,t,Visited,get(space.index,t,Attempt));
+      set(space.index,t,HasVisited,create_select(arg(0),i(0),get(space.index,t,HasAttempt)));
+      set(space.index,t,HasAttempt,i(0));
     });
     loop(i(0),i(N),[&](V t){
-      auto code=get(space.index,t,Cell);
-      when(different(code,i(0)),[&]{
-        auto cell=address(code);
+      when(present(t,HasCell),[&]{
+        auto cell=get(space.index,t,Cell);
         when(equal(get(space.index,t,Replacement),i(0)),[&]{
           depart(space.mask,cell);
         });
         set(space.index,t,Replacement,i(0));
-        set(space.index,t,Cell,i(0));
+        set(space.index,t,HasCell,i(0));
       });
       when(flag(t,Mode),[&]{
-        auto cell=address(get(space.index,t,Destination));
-        set(space.index,t,Destination,i(0));
+        auto cell=get(space.index,t,Destination);
+        set(space.index,t,HasDestination,i(0));
         write(space.slot,cell,t);
         write(space.claim,cell,create_select(equal(path(t,Mode),i(2)),arg(1),get(space.index,t,NextClaim)));
         for (int d=0;d<3;++d) {
           write(space.x[d],cell,xyz(t,Answer+d));
           write(space.delta[d],cell,get_float32(0));
         }
-        set(space.index,t,Cell,plus(cell,i(1)));
+        set(space.index,t,Cell,cell);
+        set(space.index,t,HasCell,i(1));
       });
     });
   }
@@ -848,7 +886,10 @@ struct Builder:IRBuilder {
         if (space.mask) write(space.delta[d],cell,delta);
         else put(a.paths,t,Delta+d,delta);
       }
-      if (space.mask) set(space.index,t,Attempt,plus(cell,i(1)));
+      if (space.mask) {
+        set(space.index,t,Attempt,cell);
+        set(space.index,t,HasAttempt,i(1));
+      }
     };
     if (space.mask) particles("motion",move);
     else loop(i(0),i(N),[&](V t){when(active(t),[&]{move(nullptr,t);});});
@@ -872,12 +913,14 @@ struct Builder:IRBuilder {
       auto sample=[&](int column,V value){
         create_global_store(create_external_ptr(dst,{at(t,SampleWords,offset+column)}),value);
       };
-      sample(AddressSeen,plus(cell,i(1)));
+      sample(Present,i(1));
+      sample(AddressSeen,cell);
       auto visited=get(space.index,t,Visited);
       sample(MotionSeen,visited);
-      when(different(visited,i(0)),[&]{
-        if (tracing) trace({"walk prior ",address(visited)});
-        auto occupied=mask_op(address(visited),SNodeOpType::is_active);
+      when(present(t,HasVisited),[&]{
+        sample(Moved,i(1));
+        if (tracing) trace({"walk prior ",visited});
+        auto occupied=mask_op(visited,SNodeOpType::is_active);
         sample(StillOccupied,create_select(occupied,i(1),i(0)));
       });
       sample(Incarnation,read(space.claim,cell));

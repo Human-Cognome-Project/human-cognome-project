@@ -10,8 +10,9 @@ enum Path { Pin, Children, Parent, Radius, Level, Incoming, Mode, Up, Head,
             Origin, Answer=Origin+3, Direction=Answer+3, Fixed=Direction+3, Held, CoverMass,
             // Only the unfocused layout allocates this tail.
             Active, Claim, X, Delta=X+3, PathWords=Delta+3 };
-enum Address { Cell, Destination, Replacement, Previous, Outside, NextClaim, Attempt, Visited, AddressWords };
-enum Sample { AddressSeen, MotionSeen, StillOccupied, Incarnation, Position, SampleWords=Position+3 };
+enum Address { Cell, Destination, Replacement, Previous, Outside, NextClaim, Attempt, Visited,
+               HasCell, HasDestination, HasAttempt, HasVisited, AddressWords };
+enum Sample { AddressSeen, MotionSeen, Present, Moved, StillOccupied, Incarnation, Position, SampleWords=Position+3 };
 // One reusable DFS stack. An implicit constituent has the sentinel slot.
 enum Step { DefinitionPin, Slot, Cursor, StepWords };
 enum Packet { Open, LastLeaf, Total, Anchor, Centre, Change=Centre+3, FieldWords=Change+3 };
@@ -25,15 +26,18 @@ struct Bank {
   void allocate(taichi::lang::SNode &,int columns,int count);
 };
 struct Primary {
-  // The isolated simple-particle study uses six signed bits per axis.
-  static constexpr int side=64, groups=side*side*side/(32*32);
+  // One occurrence. The physical pitch is identical along all three axes.
+  static constexpr int side(int d) { return d==2?1024:2048; }
+  static constexpr int levels=5;
+  using Masks=std::array<taichi::lang::SNode *,levels>;
+  Masks published{}, provisional{};
   int focus=-1;
   double units{}, pitch{}, max_radius{};
   // Only proposed addresses outside the published mask need a
   // temporary bit. A live slot indexes its own replacement directly.
-  taichi::lang::SNode *pending_branch{}, *pending{}, *candidate{};
+  taichi::lang::SNode *pending{}, *candidate{};
   Bank index;
-  taichi::lang::SNode *branch{}, *mask{}, *slot{}, *claim{};
+  taichi::lang::SNode *mask{}, *slot{}, *claim{};
   std::array<taichi::lang::SNode *,3> x{}, delta{};
   void allocate(taichi::lang::SNode &,int count);
 };
