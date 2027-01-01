@@ -139,12 +139,8 @@ struct Builder:IRBuilder {
         explicit_masks.push_back(mask);
         if (mask->parent->type==SNodeType::pointer) explicit_masks.push_back(mask->parent);
       }
-    // A pointer lookup before first arrival may return the ambient
-    // node. Do not reuse that lookup after activation in the same pass.
     return Code(runtime,"composed_"+name,extract_ir(),params,engine::MathMode::Strict,
-                space.mask && (name=="fit" || name=="publish")
-                    ? engine::Optimization::Local : engine::Optimization::Program,
-                std::move(explicit_masks));
+                engine::Optimization::Program,std::move(explicit_masks));
   }
   engine::Param array() {return engine::Param::array(PrimitiveType::i32);}
   engine::Param integer() {return engine::Param::scalar(PrimitiveType::i32);}

@@ -40,13 +40,10 @@ occupied prefix survives a change of occupants. A box search clips
 the two trees separately and visits their union in ascending address
 order. Motion and observation only descend through published bits.
 
-The two focused kernels that change pointers use the engine's existing
-local optimization mode. Changing just fit back to program optimization
-gave a false initial cell collision. Changing just publication back failed
-the first child-focus assertion. A lookup before activation can return
-an ambient node, so reusing such a lookup across activation is suspect.
-These controls isolate the kernel settings. They do not identify the
-compiler pass responsible. No fork change was needed.
+The measurements below used local optimization for fit and publication
+on #669. The [compiler investigation and correction](../../engine/docs/POINTER-LOOKUP.md)
+traced the Program failures to stale pointer lookups. Both kernels now
+use Program with the corrected fork.
 
 ## Allocation and work
 

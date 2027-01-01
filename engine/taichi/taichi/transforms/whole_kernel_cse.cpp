@@ -120,6 +120,11 @@ class WholeKernelCSE : public BasicStmtVisitor {
   }
 
   void visit(Stmt *stmt) override {
+    // Activation can replace the shared ambient node with allocated storage
+    // even when the lookup's parent and index are unchanged.
+    if (stmt->is<SNodeLookupStmt>() &&
+        stmt->as<SNodeLookupStmt>()->snode->type == SNodeType::pointer)
+      return;
     if (!stmt->common_statement_eliminable())
       return;
     // container_statement does not need to be CSE-ed

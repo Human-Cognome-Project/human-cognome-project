@@ -459,10 +459,14 @@ target_include_directories(engine_smoke_test PRIVATE tests)
 target_link_libraries(engine_smoke_test PRIVATE engine_support)
 add_test(NAME engine_smoke_test COMMAND engine_smoke_test)
 
-# Manual compiler diagnostic. See docs/POINTER-LOOKUP.md.
-add_executable(pointer_lookup_probe EXCLUDE_FROM_ALL tests/pointer_lookup_probe.cpp)
+add_executable(pointer_lookup_probe tests/pointer_lookup_probe.cpp)
 target_link_libraries(pointer_lookup_probe PRIVATE engine_support)
 target_compile_options(pointer_lookup_probe PRIVATE -Wall -Wextra -Werror)
+foreach(mode local program no-cfg)
+  add_test(NAME pointer_lookup_${mode} COMMAND pointer_lookup_probe ${mode})
+  set_tests_properties(pointer_lookup_${mode} PROPERTIES
+      ENVIRONMENT "TI_LIB_DIR=${ENGINE_TAICHI_RUNTIME_DIR}" TIMEOUT 60)
+endforeach()
 
 add_executable(composed_primary_test tests/composed_primary_test.cpp)
 target_link_libraries(composed_primary_test PRIVATE composed_snode)
