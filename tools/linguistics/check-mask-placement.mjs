@@ -25,13 +25,23 @@ const word=(cells,base)=>{
 function checkWords(a,previous,staged,counts) {
   const {lo,hi}=a;
   const expected=[],published=branches(previous),pending=branches(staged);
-  let parent=-1;
+  const liveGroups=branches(published),stagedGroups=branches(pending);
+  let parent=-1,upper=-1;
   for (let x=lo[0];x<hi[0];++x) for (let y=lo[1];y<hi[1];++y)
     for (let z=lo[2]&~31;z<hi[2];z+=32) {
       const base=address([x,y,z]),group=(base>>>5)&~31;
       if (parent!==group) {
         parent=group;
-        expected.push(['branch',group,word(published,group)],['pending',group,word(pending,group)]);
+        const top=(group>>>5)&~31;
+        if (upper!==top) {
+          upper=top;
+          expected.push(['upper',top,word(liveGroups,top)],['tempUpper',top,word(stagedGroups,top)]);
+        }
+        const current=word(published,group),temporary=word(pending,group);
+        if (current) expected.push(['branch',group,current]);
+        if (temporary) expected.push(['pending',group,temporary]);
+        ++counts.groups;
+        if (!current && !temporary) ++counts.emptyGroups;
       }
       const live=word(previous,base),proposed=word(staged,base);
       if (live) expected.push(['32',base,live]);
@@ -39,7 +49,7 @@ function checkWords(a,previous,staged,counts) {
       ++counts.segments;
       if (!live && !proposed) ++counts.empty;
     }
-  assert.deepEqual(a.words,expected,'bounded parent and active leaf words');
+  assert.deepEqual(a.words,expected,'bounded upper, parent and leaf reads');
   for (const [source] of a.words) ++counts[source];
   assert.equal(a.probes,0,'single-cell occupancy probe in search');
   assert.equal(new Set(a.spans.map(([slot])=>slot)).size,a.spans.length,'duplicate span test');
@@ -83,22 +93,34 @@ function frameSearches(e,attempts,previous) {
   }
 }
 
-// The runtime sees a local cell (0..31) and the leaf container's byte
-// offset from the tree root. Recover the linear address using the parent
-// container offset and stride reported by the same runtime.
+// LLVM reports the element width, local index and container offset
+// relative to this single tree. Each nested container ends in one u32.
 const lines=file=>createInterface({input:createReadStream(file)});
+const stride=bytes=>32*bytes+4;
 async function* decoded(file) {
-  const origins=new Map();
+  const levels=new Map();
+  for (const [leaf,parent,upper] of [[32,'branch','upper'],[4,'pending','tempUpper']]) {
+    const layout={parent,upper,branchBytes:stride(leaf),groupBytes:stride(stride(leaf))};
+    for (const width of [leaf,layout.branchBytes,layout.groupBytes]) levels.set(width,layout);
+  }
+  // The first group operation can follow direct leaf accesses.
   for await (const line of lines(file)) {
     if (!line.startsWith('mask ')) continue;
-    const fields=line.split(' '),stride=Number(fields[2]);
-    if (stride<=32) continue;
-    const origin=Number(fields.at(-1));
-    assert([1028,132].includes(stride) && Number.isSafeInteger(origin) && origin>=0);
-    origins.set(stride,origin);
-    if (origins.size===2) break;
+    const fields=line.split(' '),width=Number(fields[2]),layout=levels.get(width);
+    assert(layout,'unexpected mask element width');
+    if (width!==layout.groupBytes) continue;
+    layout.origin=Number(fields.at(-1));
+    assert(Number.isSafeInteger(layout.origin) && layout.origin>=0);
+    if (levels.get(4).origin!==undefined && levels.get(32).origin!==undefined) break;
   }
-  assert.equal(origins.size,2,'both published and provisional containers');
+  // Compare logical data and mask bytes to #667's 8192-branch layout.
+  // The existing parent bits now sit in the 256 group containers.
+  for (const [name,width] of [['published',32],['provisional',4]]) {
+    const {origin,branchBytes,groupBytes}=levels.get(width);
+    assert.notEqual(origin,undefined);
+    const before=8192*branchBytes+8192/8,after=256*groupBytes+256/8;
+    console.log(name,'SNode payload bytes before',before,'after',after,'added',after-before);
+  }
   for await (const line of lines(file)) {
     if (!line.startsWith('mask ')) {
       yield line;
@@ -106,16 +128,21 @@ async function* decoded(file) {
     }
     const fields=line.split(' '),offset=Number(fields.pop());
     const width=Number(fields[2]),local=Number(fields[3]);
-    if (origins.has(width)) {
-      assert.equal(offset,origins.get(width));
-      fields[2]=width===1028?'branch':'pending';
+    const {origin,groupBytes,branchBytes,upper,parent}=levels.get(width);
+    if (width===groupBytes) {
+      assert.equal(offset,origin);
+      assert(Number.isInteger(local) && local>=0 && local<256);
+      fields[2]=upper;
     } else {
-      assert(width===32 || width===4);
-      const stride=width*32+4; // particle or slot data plus one leaf word
-      const branch=(offset-origins.get(stride))/stride;
-      assert(Number.isInteger(branch) && branch>=0 && branch<8192);
+      const group=Math.floor((offset-origin)/groupBytes);
+      const branch=((offset-origin)%groupBytes)/branchBytes;
+      assert(group>=0 && group<256 && Number.isInteger(branch) && branch>=0 && branch<32);
       assert(Number.isInteger(local) && local>=0 && local<32);
-      fields[3]=branch*32+local;
+      if (width===branchBytes) {
+        assert.equal(branch,0);
+        fields[2]=parent;
+        fields[3]=group*32+local;
+      } else fields[3]=(group*32+branch)*32+local;
     }
     yield fields.join(' ');
   }
@@ -125,39 +152,57 @@ const branches=cells=>new Set([...cells].map(c=>c>>>5));
 
 // Replay first arrivals and last departures in each hierarchy. A fit
 // may discard and rebuild provisional claims before publication.
-function maintenance(previous,next,events,traced) {
+function maintenance(previous,next,events,traced,totals) {
   const live=new Set(previous),expected=[];
+  // Recompute the leaf and parent state immediately before an insertion
+  // or after a removal. No parent read is needed for a surviving branch.
+  function transition(cell,entering) {
+    const branch=cell>>>5,leaf=word(live,cell&~31);
+    if (traced) expected.push(['word',cell,leaf]);
+    if (leaf) return;
+    if (!entering) expected.push(['remove',branch]);
+    const parent=word(branches(live),branch&~31);
+    if (traced) expected.push(['parentWord',branch,parent]);
+    if (!parent) expected.push([entering?'open':'close',branch>>>5]);
+    if (entering) expected.push(['add',branch]);
+  }
   for (const [op,cell] of events) {
     if (op==='set') {
       assert(!live.has(cell));
-      const bits=word(live,cell&~31);
-      if (traced) expected.push(['word',cell,bits]);
-      if (!bits) expected.push(['add',cell>>>5]);
+      transition(cell,true);
       expected.push([op,cell]);
       live.add(cell);
     } else if (op==='clear') {
       expected.push([op,cell]);
       assert(live.delete(cell));
-      const bits=word(live,cell&~31);
-      if (traced) expected.push(['word',cell,bits]);
-      if (!bits) expected.push(['remove',cell>>>5]);
+      transition(cell,false);
     }
   }
   assert.deepEqual(live,next);
-  assert.deepEqual(events,expected,'branch maintenance reads and writes');
-  const entered=events.filter(e=>e[0]==='add').map(e=>e[1]);
-  const left=events.filter(e=>e[0]==='remove').map(e=>e[1]);
-  return {entered,left,reads:events.filter(e=>e[0]==='word').length};
+  assert.deepEqual(events,expected,'hierarchy maintenance reads and writes');
+  const changes={open:[],close:[],add:[],remove:[]};
+  for (const [op,address] of events) {
+    ++totals[op];
+    changes[op]?.push(address);
+  }
+  return changes;
+}
+
+const maintenanceCounts=()=>({word:0,parentWord:0,open:0,close:0,add:0,remove:0,set:0,clear:0});
+function reportMaintenance(name,t,traced) {
+  console.log(name,'maintenance leaf reads',traced?t.word:'untraced',
+    'parent reads',traced?t.parentWord:'untraced','leaf + / -',t.set,t.clear,
+    'parent + / -',t.add,t.remove,'upper + / -',t.open,t.close);
 }
 
 export async function verify(file,frames) {
   let previous=new Set(),add=[],remove=[],stage=0,drop=0,total=0,retired=0,transient=0,n=0;
   let input,attempt,attempts=[],searches=0,reads=0,probes=0,tests=0,visits=0,outside=0;
   const staged=new Set(),walks=particleWalks();
-  const counts={branch:0,pending:0,32:0,4:0,segments:0,empty:0};
+  const counts={upper:0,tempUpper:0,branch:0,pending:0,32:0,4:0,groups:0,emptyGroups:0,segments:0,empty:0};
   const outsideBySource={32:0,4:0};
-  let events=[],entered=0,left=0,maintenanceReads=0;
-  let temporary=[],opened=0,closed=0,temporaryReads=0;
+  const publishedTotals=maintenanceCounts(),temporaryTotals=maintenanceCounts();
+  let events=[],temporary=[];
   for await (const line of decoded(file)) {
     if (walks.consume(line)) continue;
     if (line.startsWith('mask probe ')) {
@@ -199,8 +244,9 @@ export async function verify(file,frames) {
       const [,,width,cell,bits]=line.split(' ');
       if (attempt) attempt.words.push([width,Number(cell),Number(bits)]);
       else {
-        assert(width==='32' || width==='4');
-        (width==='32'?events:temporary).push(['word',Number(cell),Number(bits)]);
+        assert(['32','4','branch','pending'].includes(width));
+        const trace=width==='32' || width==='branch'?events:temporary;
+        trace.push([width==='32' || width==='4'?'word':'parentWord',Number(cell),Number(bits)]);
       }
       continue;
     }
@@ -208,7 +254,9 @@ export async function verify(file,frames) {
       assert(!attempt);
       const [,op,width,address]=line.split(' '),cell=Number(address);
       assert(['add','remove'].includes(op));
-      if (width==='branch' || width==='pending') {
+      if (width==='upper' || width==='tempUpper') {
+        (width==='upper'?events:temporary).push([op==='add'?'open':'close',cell]);
+      } else if (width==='branch' || width==='pending') {
         (width==='branch'?events:temporary).push([op,cell]);
       } else {
         (width==='32'?events:temporary).push([op==='add'?'set':'clear',cell]);
@@ -256,21 +304,17 @@ export async function verify(file,frames) {
     assert.equal(next.size,cells.length);
     assert.deepEqual(sorted(add),difference(next,previous),label+' activations');
     assert.deepEqual(sorted(remove),difference(previous,next),label+' deactivations');
-    const changes=maintenance(previous,next,events,searches>0);
-    assert.deepEqual(sorted(changes.entered),difference(branches(next),branches(previous)));
-    assert.deepEqual(sorted(changes.left),difference(branches(previous),branches(next)));
-    const scratch=maintenance(new Set(),new Set(),temporary,searches>0);
-    opened+=scratch.entered.length;
-    closed+=scratch.left.length;
-    temporaryReads+=scratch.reads;
-    if (!frames) console.log('frame',label,'provisional parents + / -',scratch.entered.length,scratch.left.length);
+    const changes=maintenance(previous,next,events,searches>0,publishedTotals);
+    const was=branches(previous),now=branches(next);
+    assert.deepEqual(sorted(changes.add),difference(now,was));
+    assert.deepEqual(sorted(changes.remove),difference(was,now));
+    assert.deepEqual(sorted(changes.open),difference(branches(now),branches(was)));
+    assert.deepEqual(sorted(changes.close),difference(branches(was),branches(now)));
+    const scratch=maintenance(new Set(),new Set(),temporary,searches>0,temporaryTotals);
+    if (!frames || label==='tick 2')
+      console.log('groups',label,'entered',changes.open.join(',')||'none',
+        'left',changes.close.join(',')||'none','provisional + / -',scratch.open.length,scratch.close.length);
     temporary=[];
-    entered+=changes.entered.length;
-    left+=changes.left.length;
-    maintenanceReads+=changes.reads;
-    if (['share','split','leave','tick 2'].includes(label))
-      console.log('branches',label,'entered',changes.entered.join(',')||'none',
-        'left',changes.left.join(',')||'none','maintenance reads',searches?changes.reads:'untraced');
     events=[];
     assert.equal(staged.size,0);
     assert.equal(stage,drop);
@@ -284,19 +328,21 @@ export async function verify(file,frames) {
     attempts=[]; add=[]; remove=[]; stage=drop=0;
   }
   assert(!attempt && !attempts.length);
-  assert.equal(n,frames?.length??12);
+  assert.equal(n,frames?.length??14);
   assert.equal(events.length+temporary.length,0);
-  assert.equal(opened,closed);
-  console.log('provisional maintenance leaf reads',searches?temporaryReads:'untraced','parent + / -',opened,closed);
-  console.log('branch maintenance leaf reads',searches?maintenanceReads:'untraced','parent + / -',entered,left);
+  assert.equal(temporaryTotals.open,temporaryTotals.close);
+  reportMaintenance('published',publishedTotals,searches>0);
+  reportMaintenance('provisional',temporaryTotals,searches>0);
   assert.equal(add.length+remove.length+stage+drop,0);
   console.log('mask',n,'frames, live + / -',total,retired,'temporary + / -',transient,transient);
   if (frames) assert(searches>0,'missing fit trace');
   if (searches) {
     walks.report();
-    for (const [name,parent,leaf] of [['published','branch',32],['provisional','pending',4]])
-      console.log(name,'parent words',counts[parent],'leaf words',counts[leaf],
-        'skipped',counts.segments-counts[leaf],'direct probes outside searches and walks',outsideBySource[leaf]);
+    for (const [name,upper,parent,leaf] of [['published','upper','branch',32],['provisional','tempUpper','pending',4]])
+      console.log(name,'upper words',counts[upper],'parent words',counts[parent],'leaf words',counts[leaf],
+        'skipped groups',counts.groups-counts[parent],'skipped leaves',counts.segments-counts[leaf],
+        'direct probes outside searches and walks',outsideBySource[leaf]);
+    console.log('groups',counts.groups,'skipped in both',counts.emptyGroups);
     console.log('segments',counts.segments,'skipped in both',counts.empty);
     assert(outside>0,'missing per-cell probe instrumentation');
     console.log('searches',searches,'words',reads,'individual probes',probes,

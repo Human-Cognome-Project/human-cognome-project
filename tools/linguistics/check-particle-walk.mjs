@@ -3,30 +3,37 @@
 import assert from 'node:assert/strict';
 
 const extent=64**3;
-const counts=()=>({passes:0,parents:0,words:0,probes:0,visits:0,prior:0,multiple:0,high:0});
+const counts=()=>({passes:0,upper:0,parents:0,words:0,probes:0,visits:0,prior:0,multiple:0,high:0});
 
 function check(w,expected,prior,total) {
   assert.deepEqual(w.visits.sort((a,b)=>a.slot-b.slot),expected,'occupied slot visits');
   const targets=prior.toSorted((a,b)=>a-b);
   assert.deepEqual(w.prior.sort((a,b)=>a-b),targets,'prior targets');
   assert.deepEqual(w.probes.sort((a,b)=>a-b),targets,'unexpected or missing cell probe');
-  // Rebuild both levels from the publication alone. Every returned
-  // branch word and exactly the leaf words it selects must be present.
-  const parents=new Uint32Array(extent/1024),leaves=new Map();
+  // Derive each level independently from the publication. Only the
+  // upper level is dense in the trace.
+  const upper=new Uint32Array(extent/32768),parents=new Map(),leaves=new Map();
+  const put=(words,index)=>{
+    const base=index&~31;
+    words.set(base,((words.get(base)??0)|(1<<(index&31)))>>>0);
+  };
   for (const {cell} of expected) {
-    const branch=cell>>>5,base=branch*32;
-    parents[branch>>>5]|=1<<(branch&31);
-    leaves.set(base,((leaves.get(base)??0)|(1<<(cell&31)))>>>0);
+    const group=cell>>>10;
+    upper[group>>>5]|=1<<(group&31);
+    put(parents,cell>>>5);
+    put(leaves,cell);
   }
-  assert.equal(w.parents.size,parents.length,'branch word count');
-  for (const [base,bits] of w.parents)
-    assert.equal(bits,parents[base>>>5],'branch membership');
+  assert.equal(w.upper.size,upper.length,'upper word count');
+  for (const [base,bits] of w.upper)
+    assert.equal(bits,upper[base>>>5],'group membership');
+  assert.deepEqual(w.parents,parents,'missing, extra or incorrect parent word');
   assert.deepEqual(w.words,leaves,'missing, extra or incorrect leaf word');
   for (const bits of w.words.values()) {
     if (bits & (bits-1)) ++total.multiple;
     if (bits>>>31) ++total.high;
   }
   ++total.passes;
+  total.upper+=w.upper.size;
   total.parents+=w.parents.size;
   total.words+=w.words.size;
   total.probes+=w.probes.length-prior.length;
@@ -42,15 +49,16 @@ export function particleWalks() {
       if (!active && !line.startsWith('walk ')) return false;
       const [kind,op,x,y,z]=line.split(' ');
       if (kind==='mask') {
-        const parent=x==='branch',cell=Number(y);
-        assert(parent || x==='32','only the published hierarchy may be read');
-        assert(Number.isInteger(cell) && cell>=0 && cell<(parent?extent/32:extent));
+        const upper=x==='upper',parent=x==='branch',cell=Number(y);
+        assert(upper || parent || x==='32','only the published hierarchy may be read');
+        const limit=upper?extent/1024:parent?extent/32:extent;
+        assert(Number.isInteger(cell) && cell>=0 && cell<limit);
         if (op==='probe') {
-          assert(!parent,'unexpected single branch check');
+          assert.equal(x,'32','unexpected single group or branch check');
           active.probes.push(cell);
         } else {
           assert.equal(op,'word');
-          const reads=parent?active.parents:active.words;
+          const reads=upper?active.upper:parent?active.parents:active.words;
           assert(cell%32===0 && !reads.has(cell),'duplicate or unaligned word');
           reads.set(cell,Number(z));
         }
@@ -58,7 +66,7 @@ export function particleWalks() {
         assert.equal(kind,'walk');
         if (op==='begin') {
           assert(!active);
-          active={name:x,parents:new Map(),words:new Map(),probes:[],visits:[],prior:[]};
+          active={name:x,upper:new Map(),parents:new Map(),words:new Map(),probes:[],visits:[],prior:[]};
         } else if (op==='visit') active.visits.push({cell:Number(x),slot:Number(y)});
         else if (op==='prior') active.prior.push(Number(x));
         else {
@@ -80,8 +88,8 @@ export function particleWalks() {
     report() {
       assert(!active && !passes.length);
       for (const [name,t] of Object.entries(totals))
-        console.log(name,'passes',t.passes,'branch words',t.parents,'leaf words',t.words,
-          'skipped branches',t.parents*32-t.words,'discovery probes',t.probes,
+        console.log(name,'passes',t.passes,'upper words',t.upper,'branch words',t.parents,'leaf words',t.words,
+          'skipped groups',t.upper*32-t.parents,'skipped branches',t.upper*1024-t.words,'discovery probes',t.probes,
           'visits',t.visits,'prior probes',t.prior,'multi-bit words',t.multiple,'high bits',t.high);
     },
   };

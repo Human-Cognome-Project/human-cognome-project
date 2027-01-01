@@ -2,6 +2,9 @@
 
 [Assignment #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476) · [Trace and pins](sparse-placement-trace.txt) · [#666 baseline](https://github.com/Human-Cognome-Project/human-cognome-project/blob/d28dc981b76216503e8f716218fee9cf717010e2/tools/linguistics/SPARSE-WALK.md)
 
+These measurements describe [#667 at 532251a1](https://github.com/Human-Cognome-Project/human-cognome-project/tree/532251a13b3a0e36f74ba8dc680d33af3e58b135).
+See [group placement](GROUP-PLACEMENT.md) for the upper level and current replay.
+
 The 276 searches read **16,097 mask words**, down from 195,032.
 All 961 span tests and 184 blocked attempts matched the previous run.
 On 41 attempts, every blocker was in a branch with no published cells.

@@ -26,7 +26,7 @@ struct Bank {
 };
 struct Primary {
   // The isolated simple-particle study uses six signed bits per axis.
-  static constexpr int side=64, branches=side*side*side/32;
+  static constexpr int side=64, groups=side*side*side/(32*32);
   int focus=-1;
   double units{}, pitch{}, max_radius{};
   // Only proposed addresses outside the published mask need a

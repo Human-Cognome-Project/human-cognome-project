@@ -19,15 +19,15 @@ void Bank::allocate(SNode &root,int columns,int count) {
 
 void Primary::allocate(SNode &root,int count) {
   index.allocate(root,AddressWords,count);
-  // Split the same linear address into a branch and a five-bit cell.
-  branch=&root.bitmasked(Axis(0),branches);
+  // One group bit covers 32 branches, each with 32 adjacent cells.
+  branch=&root.bitmasked(Axis(0),groups).bitmasked(Axis(0),32);
   mask=&branch->bitmasked(Axis(0),32);
   auto place=[&](DataType type) {
     auto &leaf=mask->insert_children(SNodeType::place);
     leaf.dt=type;
     return &leaf;
   };
-  pending_branch=&root.bitmasked(Axis(0),branches);
+  pending_branch=&root.bitmasked(Axis(0),groups).bitmasked(Axis(0),32);
   pending=&pending_branch->bitmasked(Axis(0),32);
   candidate=&pending->insert_children(SNodeType::place);
   candidate->dt=PrimitiveType::i32;
@@ -92,17 +92,19 @@ struct Builder:IRBuilder {
   }
   template<class F> void particles(const char *pass,F body) {
     if (tracing) trace({"walk begin ",std::string(pass)});
-    // Only a set parent bit permits a leaf read. Each worker owns a
-    // different group of 32 branches of the published SNode.
-    static_assert(Primary::branches%32==0);
-    loop(i(0),i(Primary::branches/32),[&](V w){
-      auto base=mul(w,i(32));
-      set_bits(base,active_word(space.branch,base),[&](V branch,V){
-        auto first=mul(branch,i(32));
-        set_bits(first,active_word(space.mask,first),[&](V cell,V){
-          auto slot=read(space.slot,cell);
-          if (tracing) trace({"walk visit ",cell," ",slot});
-          body(cell,slot);
+    // Only the published hierarchy participates in either walk.
+    static_assert(Primary::groups%32==0);
+    loop(i(0),i(Primary::groups/32),[&](V w){
+      auto upper=mul(w,i(32));
+      set_bits(upper,active_word(space.branch->parent,upper),[&](V group,V){
+        auto base=mul(group,i(32));
+        set_bits(base,active_word(space.branch,base),[&](V branch,V){
+          auto first=mul(branch,i(32));
+          set_bits(first,active_word(space.mask,first),[&](V cell,V){
+            auto slot=read(space.slot,cell);
+            if (tracing) trace({"walk visit ",cell," ",slot});
+            body(cell,slot);
+          });
         });
       });
     });
@@ -121,7 +123,8 @@ struct Builder:IRBuilder {
   }
   Code build(const std::string &name,std::vector<engine::Param> params={}) {
     std::vector<SNode *> explicit_masks;
-    if (space.mask) explicit_masks={space.branch,space.mask,space.pending_branch,space.pending};
+    if (space.mask) explicit_masks={space.branch->parent,space.branch,space.mask,
+                                    space.pending_branch->parent,space.pending_branch,space.pending};
     return Code(runtime,"composed_"+name,extract_ir(),params,engine::MathMode::Strict,
                 engine::Optimization::Program,std::move(explicit_masks));
   }
@@ -243,19 +246,21 @@ struct Builder:IRBuilder {
   V occupied(V cell) {return mask_op(cell,SNodeOpType::is_active);}
   V pending(V cell) {return mask_op(cell,SNodeOpType::is_active,space.pending);}
 
-  // Both hierarchies are updated serially. Only the first arrival and
-  // last departure in a leaf word change the corresponding parent bit.
+  // Unroll the hierarchy while building the IR. Propagate only a first
+  // arrival or last departure, stopping at the top bitmasked node.
   void arrive(SNode *mask,V cell) {
-    when(equal(active_word(mask,cell),get_uint32(0)),[&]{
-      mask_op(create_div(cell,i(32)),SNodeOpType::activate,mask->parent);
-    });
+    if (mask->parent->type==SNodeType::bitmasked)
+      when(equal(active_word(mask,cell),get_uint32(0)),[&]{
+        arrive(mask->parent,create_div(cell,i(32)));
+      });
     mask_op(cell,SNodeOpType::activate,mask);
   }
   void depart(SNode *mask,V cell) {
     mask_op(cell,SNodeOpType::deactivate,mask);
-    when(equal(active_word(mask,cell),get_uint32(0)),[&]{
-      mask_op(create_div(cell,i(32)),SNodeOpType::deactivate,mask->parent);
-    });
+    if (mask->parent->type==SNodeType::bitmasked)
+      when(equal(active_word(mask,cell),get_uint32(0)),[&]{
+        depart(mask->parent,create_div(cell,i(32)));
+      });
   }
 
   // Slot + 1 or zero. A published particle that intends to move does
@@ -343,7 +348,7 @@ struct Builder:IRBuilder {
     return create_and(create_shl(get_uint32(UINT32_MAX),low),
                       create_shr(get_uint32(UINT32_MAX),high));
   }
-  V leaf_word(SNode *mask,V base,V parents,V bit) {
+  V child_word(SNode *mask,V base,V parents,V bit) {
     auto bits=var(get_uint32(0),PrimitiveType::u32);
     when(different(create_and(parents,bit),get_uint32(0)),[&]{
       create_local_store(bits,active_word(mask,base));
@@ -388,25 +393,32 @@ struct Builder:IRBuilder {
     }
     if (tracing) trace({"fit begin ",t," ",lo[0]," ",lo[1]," ",lo[2],
                         " ",hi[0]," ",hi[1]," ",hi[2]});
-    // A parent word covers 16 y rows, with one bit per half of z.
-    // Clip its rows and select the low half, high half or both. Ascending
-    // parent bits and then leaf bits give linear address order.
+    // Four groups per x, each covering 16 y rows. Repeat the selected
+    // four-bit y range across the eight x slices of an upper word.
     static_assert(Primary::side==64);
     auto begin=mul(lo[1],i(2)),end=mul(hi[1],i(2));
     auto first=create_div(begin,i(32)),last=create_div(minus(end,i(1)),i(32));
+    auto stripes=mul(clip(i(0),first,plus(last,i(1))),get_uint32(0x11111111u));
+    auto start=mul(lo[0],i(4)),stop=mul(hi[0],i(4));
+    // Each row has a low and high half of z. Clip the union at every
+    // level and read only children selected by their own source.
     auto halves=create_or(
         create_select(less(lo[2],i(32)),get_uint32(0x55555555u),get_uint32(0)),
         create_select(less(i(32),hi[2]),get_uint32(0xaaaaaaaau),get_uint32(0)));
-    loop(lo[0],hi[0],[&](V x){
-      loop(first,plus(last,i(1)),[&](V w){
-        auto row=mul(w,i(32)),base=plus(mul(x,i(128)),row);
-        auto live=active_word(space.branch,base);
-        auto proposed=active_word(space.pending_branch,base);
+    loop(create_div(start,i(32)),plus(create_div(minus(stop,i(1)),i(32)),i(1)),[&](V w){
+      auto upper=mul(w,i(32));
+      auto live=active_word(space.branch->parent,upper);
+      auto pending_groups=active_word(space.pending_branch->parent,upper);
+      auto groups=create_and(stripes,clip(upper,start,stop));
+      set_bits(upper,create_and(create_or(live,pending_groups),groups),[&](V group,V selected){
+        auto base=mul(group,i(32)),row=mul(create_and(group,i(3)),i(32));
+        auto current=child_word(space.branch,base,live,selected);
+        auto proposed=child_word(space.pending_branch,base,pending_groups,selected);
         auto bounds=create_and(clip(row,begin,end),halves);
-        set_bits(base,create_and(create_or(live,proposed),bounds),[&](V branch,V bit){
+        set_bits(base,create_and(create_or(current,proposed),bounds),[&](V branch,V bit){
           auto cell=mul(branch,i(32)),z=mul(create_and(branch,i(1)),i(32));
-          auto published=leaf_word(space.mask,cell,live,bit);
-          auto staged=leaf_word(space.pending,cell,proposed,bit);
+          auto published=child_word(space.mask,cell,current,bit);
+          auto staged=child_word(space.pending,cell,proposed,bit);
           visit_word(cell,clip(z,lo[2],hi[2]),published,staged,visit);
         });
       });
