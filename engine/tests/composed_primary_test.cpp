@@ -1,5 +1,6 @@
 #include "assembly/composed_snode.h"
 #include "composed_projection_fixture.h"
+#include <algorithm>
 #include <cstdio>
 
 int main() {
@@ -95,9 +96,14 @@ int main() {
     owner.tick();
     auto after=owner.observe();
     check(after.visits.size()==3,"unexpected particle count");
-    for (std::size_t j=0;j<after.visits.size();++j)
-      check(after.visits[j].motion==before.visits[j].cell &&
+    for (std::size_t j=0;j<after.visits.size();++j) {
+      const auto &prior=before.visits[j],&current=after.visits[j];
+      check(current.slot==prior.slot && current.motion==prior.cell &&
             after.bodies[j].claim==before.bodies[j].claim,"motion missed a cell or changed claim");
+      const bool occupied=std::any_of(after.visits.begin(),after.visits.end(),
+          [&](const auto &v){return v.cell==prior.cell;});
+      check(current.occupied==occupied,"wrong prior address occupancy");
+    }
     report("tick",after);
     before=std::move(after);
   }

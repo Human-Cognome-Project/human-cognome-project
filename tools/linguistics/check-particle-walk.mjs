@@ -3,29 +3,24 @@
 import assert from 'node:assert/strict';
 
 const extent=64**3;
-const structFor=true;
-const counts=()=>({passes:0,words:0,probes:0,visits:0,prior:0});
+const counts=()=>({passes:0,words:0,probes:0,visits:0,prior:0,multiple:0,high:0});
 
 function check(w,expected,prior,total) {
-  const cells=expected.map(v=>v.cell);
   assert.deepEqual(w.visits.sort((a,b)=>a.slot-b.slot),expected,'occupied slot visits');
-  assert.deepEqual(w.prior.sort((a,b)=>a-b),prior.slice().sort((a,b)=>a-b),'prior targets');
-  // Only the targeted checks may add probes to the traversal. Check their
-  // addresses too, since each prior cell may still have an occupant.
-  for (const cell of prior) assert(w.probes[cell]-- > 0,'missing prior probe');
-  if (structFor) {
-    assert.equal(w.words.size,0);
-    assert(w.probes.every(n=>n===1),'expected one discovery probe per address');
-  } else {
-    assert.equal(w.words.size,extent/32);
-    const wanted=new Uint32Array(extent/32);
-    for (const cell of cells) wanted[cell>>>5]|=1<<(cell&31);
-    for (const [base,bits] of w.words) assert.equal(bits,wanted[base>>>5],'published word');
-    assert(w.probes.every(n=>n===0),'unexpected discovery probe');
+  const targets=prior.toSorted((a,b)=>a-b);
+  assert.deepEqual(w.prior.sort((a,b)=>a-b),targets,'prior targets');
+  assert.deepEqual(w.probes.sort((a,b)=>a-b),targets,'unexpected or missing cell probe');
+  assert.equal(w.words.size,extent/32);
+  const wanted=new Uint32Array(extent/32);
+  for (const {cell} of expected) wanted[cell>>>5]|=1<<(cell&31);
+  for (const [base,bits] of w.words) {
+    assert.equal(bits,wanted[base>>>5],'published word');
+    if (bits & (bits-1)) ++total.multiple;
+    if (bits>>>31) ++total.high;
   }
   ++total.passes;
   total.words+=w.words.size;
-  total.probes+=w.probeCount-prior.length;
+  total.probes+=w.probes.length-prior.length;
   total.visits+=w.visits.length;
   total.prior+=prior.length;
 }
@@ -41,10 +36,8 @@ export function particleWalks() {
         assert.equal(x,'32','only the published mask may be read');
         const cell=Number(y);
         assert(Number.isInteger(cell) && cell>=0 && cell<extent);
-        if (op==='probe') {
-          ++active.probes[cell];
-          ++active.probeCount;
-        } else {
+        if (op==='probe') active.probes.push(cell);
+        else {
           assert.equal(op,'word');
           assert(cell%32===0 && !active.words.has(cell),'duplicate or unaligned word');
           active.words.set(cell,Number(z));
@@ -53,7 +46,7 @@ export function particleWalks() {
         assert.equal(kind,'walk');
         if (op==='begin') {
           assert(!active);
-          active={name:x,words:new Map(),probes:new Uint32Array(extent),probeCount:0,visits:[],prior:[]};
+          active={name:x,words:new Map(),probes:[],visits:[],prior:[]};
         } else if (op==='visit') active.visits.push({cell:Number(x),slot:Number(y)});
         else if (op==='prior') active.prior.push(Number(x));
         else {
@@ -76,7 +69,7 @@ export function particleWalks() {
       assert(!active && !passes.length);
       for (const [name,t] of Object.entries(totals))
         console.log(name,'passes',t.passes,'words',t.words,'discovery probes',t.probes,
-          'visits',t.visits,'prior probes',t.prior);
+          'visits',t.visits,'prior probes',t.prior,'multi-bit words',t.multiple,'high bits',t.high);
     },
   };
 }

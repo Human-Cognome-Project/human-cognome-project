@@ -1,0 +1,63 @@
+Base #664 a09ce82bd267257d13eb8f341583a84ca442b83a
+Instrumented struct-for 947d987064fee822812d1cf014461d960b01a276
+Numerical baseline #661 c5123462489f7bbafac983962180cd2700225775
+Taichi source tree 7e2f181d222e8ad5ddc13c27da8555013d14385b
+native_cpu composed_snode Warm 97c54831-e340-487d-872a-dc755086cf2f 182e7a55-14a0-490a-875c-ac6b0f2e0c86
+
+Before
+motion passes 5 words 0 discovery probes 1310720 visits 68 prior probes 0
+observation passes 19 words 0 discovery probes 4980736 visits 232 prior probes 68
+searches 276 words 195032 individual probes 0 occupied cells 2196 span tests 961 other probes outside searches and walks 1643
+
+After
+mask 19 frames, live + / - 71 47 temporary + / - 71 71
+motion passes 5 words 40960 discovery probes 0 visits 68 prior probes 0 multi-bit words 3 high bits 1
+observation passes 19 words 155648 discovery probes 0 visits 232 prior probes 68 multi-bit words 5 high bits 4
+searches 276 words 195032 individual probes 0 occupied cells 2196 span tests 961 other probes outside searches and walks 1643
+AS pin 02.ZZ.ZZ.00.iB 475f949e-2011-448b-8174-6e149c32e77f 21 separation 4.416706864057302 4.158039506416088
+definition 63 centre 1.6553408 2.1940603 0.6552423 sources 0/0=2 1/0=2
+membership 65 centre 1.6553408 2.1940603 0.6552423 sources 0/0=2 1/0=2
+frames 19 minimum gap 0 definitions 16 paths 24
+0/0 definition 21 cell 149536 -> 149536 prior cell active true movement -0.1368780 0.5175421 0.9202633
+1/0 definition 21 cell 121187 -> 116961 prior cell active false movement -0.6807759 -0.3884711 0.1001227
+skipped retired cell 121187 from 1/0
+verified 19 frames and 68 motion visits
+exact baseline match for positions, claims, fields and relationship rows
+
+Child-focus control before
+motion passes 2 words 0 discovery probes 524288 visits 6 prior probes 0
+observation passes 8 words 0 discovery probes 2097152 visits 24 prior probes 6
+Child-focus control after
+mask initial live + / - 3 0 temporary + / - 3 3
+mask same live + / - 0 0 temporary + / - 0 0
+mask overlap live + / - 0 0 temporary + / - 0 0
+mask provisional live + / - 0 0 temporary + / - 1 1
+mask outside live + / - 0 0 temporary + / - 1 1
+mask exchange live + / - 0 0 temporary + / - 0 0
+mask tick live + / - 2 2 temporary + / - 2 2
+mask tick live + / - 1 1 temporary + / - 1 1
+mask 8 frames, live + / - 6 3 temporary + / - 8 8
+motion passes 2 words 16384 discovery probes 0 visits 6 prior probes 0 multi-bit words 0 high bits 0
+observation passes 8 words 65536 discovery probes 0 visits 24 prior probes 6 multi-bit words 0 high bits 0
+searches 25 words 7024 individual probes 0 occupied cells 25 span tests 6 other probes outside searches and walks 159
+
+SHA-256 before
+f772737671a91f667bb043d222b4f8a751ab3fd22695f3806c39b51b5ed4e54d  viewport/viewport_live_study
+2e559685e1601e9bb1481c36a66907fa61b6af095bfc117a2a152796ff500400  composed_primary_test
+7bd2882231ed9e868539b292d7ed4d5459fc215e9b7778cde738ae0772141317  taichi-runtime/runtime_x64.bc
+731575cabe203f60030ebc84bf94fe2ec9326042c77f765730399f3103b17e06  runtime.log
+ba8ab6fbfdb5d0c9416ba98d6589546b5486fdcc8241cf127601caea3b239528  before.log
+SHA-256 after
+0fe3e5d6ea3738d1232c4bd0e3adbe2fdd8b3e062f79d74c904a6dfbd9eb536e  viewport/viewport_live_study
+da33053c6c4aee77bac01bb632edb48462546232fdd53f46dbc38af231de0dd4  composed_primary_test
+7bd2882231ed9e868539b292d7ed4d5459fc215e9b7778cde738ae0772141317  taichi-runtime/runtime_x64.bc
+b56414931c5103b2f427cdd04055087ceecf805961e030d30911d85d08465bd2  runtime.log
+575af5cf42169511ed59b3112e121cdcf1f078ccf5b3167cb5f7df64d4101bb4  audit/runtime_x64.bc
+dc86fef8c255f3b4f8dd529e40cd9b30d1a1ea7cda229cb9f82a2c97be5ac880  after.log
+a00fd748c1a8600ee142a6d4e28f0bd53ae3e7bfeee9e633ae6241161ffb92b7  live.jsonl
+10b742c2567468ba22d2b31f1a4245f273c78be702eb2c331a546742a4d08fae  composed_kernels.cpp
+c7110ec2fb7c50cad4a779abee75c99c4a84396b7d8b6631a0877b85c4b501e3  check-primary.mjs
+62daa401967f9b32aae84f15ac5044192325550c7d0119eef0a76999b5817569  check-primary-cells.mjs
+d18fe3968f1bf15b80ef15cb4b71835e52f2ce992f47e7971887c9f72c8a45b4  check-mask-placement.mjs
+a5e4ab2dcb6661efcd5916c47e3caa527019c745d5015c3b95dbf7254528bed5  check-particle-walk.mjs
+d217aefdb74c567c64ffa500c73c08ace4c0987162bf74d78a456813c8338908  trace-primary-runtime.sh

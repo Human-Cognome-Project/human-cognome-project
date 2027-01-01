@@ -89,14 +89,18 @@ struct Builder:IRBuilder {
   }
   template<class F> void particles(const char *pass,F body) {
     if (tracing) trace({"walk begin ",std::string(pass)});
-    {
-      auto range=create_struct_for(space.mask,false,runtime.cpu_threads());
-      auto scope=get_loop_guard(range);
-      auto cell=get_loop_index(range);
-      auto slot=read(space.slot,cell);
-      if (tracing) trace({"walk visit ",cell," ",slot});
-      body(cell,slot);
-    }
+    // Give each published word to one range-for iteration. Its set bits
+    // own distinct particle slots, so workers can process them in parallel.
+    constexpr int side=Primary::side;
+    static_assert(side%32==0);
+    loop(i(0),i(side*side*side/32),[&](V w){
+      auto base=mul(w,i(32));
+      set_bits(base,active_word(space.mask,base),[&](V cell,V){
+        auto slot=read(space.slot,cell);
+        if (tracing) trace({"walk visit ",cell," ",slot});
+        body(cell,slot);
+      });
+    });
     if (tracing) trace({"walk end ",std::string(pass)});
   }
   V flag(V t,int k) { return create_cmp_ne(path(t,k),i(0)); }
@@ -293,14 +297,11 @@ struct Builder:IRBuilder {
     });
   }
 
-  // The published and provisional bits are disjoint. A published bit can
-  // still be awaiting its replacement, in which case it holds no span.
-  template<class F> void visit_word(V base,V bounds,F visit) {
-    auto word=[&](SNode *mask){
-      return create_bit_cast(mask_op(base,SNodeOpType::active_word,mask),PrimitiveType::u32);
-    };
-    auto live=word(space.mask),proposed=word(space.pending);
-    auto bits=var(create_and(create_or(live,proposed),bounds),PrimitiveType::u32);
+  V active_word(SNode *mask,V base) {
+    return create_bit_cast(mask_op(base,SNodeOpType::active_word,mask),PrimitiveType::u32);
+  }
+  template<class F> void set_bits(V base,V word,F visit) {
+    auto bits=var(word,PrimitiveType::u32);
     auto scan=get_loop_guard(create_while_true());
     auto value=load(bits);
     when(equal(value,get_uint32(0)),[&]{create_break();});
@@ -312,23 +313,31 @@ struct Builder:IRBuilder {
     auto bit=create_xor(value,rest);
     auto index=create_cast(create_popcnt(create_and(create_not(value),below)),PrimitiveType::i32);
     auto cell=plus(base,index);
-    if (tracing) trace({"fit cell ",cell});
-    auto published=different(create_and(live,bit),get_uint32(0));
-    auto cursor=var(i(0));
-    when(published,[&]{
-      create_local_store(cursor,get(space.index,read(space.slot,cell),Replacement));
-    });
-    when(create_logical_not(published),[&]{
-      create_local_store(cursor,read(space.candidate,cell));
-    });
-    {
-      auto chain=get_loop_guard(create_while_true());
-      when(equal(load(cursor),i(0)),[&]{create_break();});
-      auto j=minus(load(cursor),i(1));
-      visit(j);
-      create_local_store(cursor,get(space.index,j,Previous));
-    }
+    visit(cell,bit);
     create_local_store(bits,rest);
+  }
+  // The published and provisional bits are disjoint. A published bit can
+  // still be awaiting its replacement, in which case it holds no span.
+  template<class F> void visit_word(V base,V bounds,F visit) {
+    auto live=active_word(space.mask,base),proposed=active_word(space.pending,base);
+    set_bits(base,create_and(create_or(live,proposed),bounds),[&](V cell,V bit){
+      if (tracing) trace({"fit cell ",cell});
+      auto published=different(create_and(live,bit),get_uint32(0));
+      auto cursor=var(i(0));
+      when(published,[&]{
+        create_local_store(cursor,get(space.index,read(space.slot,cell),Replacement));
+      });
+      when(create_logical_not(published),[&]{
+        create_local_store(cursor,read(space.candidate,cell));
+      });
+      {
+        auto chain=get_loop_guard(create_while_true());
+        when(equal(load(cursor),i(0)),[&]{create_break();});
+        auto j=minus(load(cursor),i(1));
+        visit(j);
+        create_local_store(cursor,get(space.index,j,Previous));
+      }
+    });
   }
   template<class F> void neighbours(V t,Vec origin,Vec exact,Vec rounded,F visit) {
     if (!space.mask) {

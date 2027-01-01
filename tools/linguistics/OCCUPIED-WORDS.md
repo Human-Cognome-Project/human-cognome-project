@@ -2,6 +2,10 @@
 
 [Study #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476) · [Trace and pins](occupied-words-trace.txt) · [Previous cell probes](MASK-PLACEMENT.md)
 
+These results describe [#664 at a09ce82b](https://github.com/Human-Cognome-Project/human-cognome-project/tree/a09ce82bd267257d13eb8f341583a84ca442b83a).
+The [motion and observation study](PARTICLE-WALK.md) accounts for the
+remaining probes and changes those two traversals.
+
 For the English `7` at tick 2, the native CPU operator read 2,080 mask
 words across three searches. It visited 16 set bits, ran six pairwise
 span tests and made zero individual occupancy queries inside those boxes.

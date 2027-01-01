@@ -1,5 +1,5 @@
-// Run after check-primary.mjs. Addresses come from two native struct-for
-// loops, reported by stable slot rather than device scheduling order.
+// Run after check-primary.mjs. Addresses come from two native mask
+// traversals, reported by stable slot rather than device scheduling order.
 import assert from 'node:assert/strict';
 import {frames,path,rows} from '../viewport/tests/function-rows.mjs';
 
