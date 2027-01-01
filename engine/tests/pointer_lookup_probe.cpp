@@ -31,26 +31,33 @@ int main(int argc, char **argv) {
   runtime.program().add_snode_tree(std::move(root), false);
 
   // Keep the readback in a second kernel so it cannot reuse the probe.
-  int out[3]{};
+  enum { Before, FirstMask, SecondMask, Live, OccupiedZero, Absent, Count };
+  int out[Count]{-1, -1, -1, -1, -1, -1};
   for (bool read : {false, true}) {
     IRBuilder b;
     auto dst = b.create_ndarray_arg_load({0}, PrimitiveType::i32, 1, 0);
     auto save = [&](int j, Stmt *v) {
       b.create_global_store(b.create_external_ptr(dst, {b.get_int32(j)}), v);
     };
+    auto op = [&](SNode &node, SNodeOpType type, int index) {
+      auto ptr = b.create_global_ptr(&node, {b.get_int32(index)});
+      ptr->is_cell_access = true;
+      return b.insert(Stmt::make_typed<SNodeOpStmt>(type, &node, ptr));
+    };
+    auto cell = [&](int index) { return b.create_global_ptr(&claim, {b.get_int32(index)}); };
     if (!read) {
-      auto op = [&](SNode &node, SNodeOpType type) {
-        auto ptr = b.create_global_ptr(&node, {b.get_int32(0)});
-        ptr->is_cell_access = true;
-        return b.insert(Stmt::make_typed<SNodeOpStmt>(type, &node, ptr));
-      };
-      save(0, op(mask, SNodeOpType::active_word));
-      op(branch, SNodeOpType::activate);
-      op(mask, SNodeOpType::activate);
-      b.create_global_store(b.create_global_ptr(&claim, {b.get_int32(0)}), b.get_int32(17));
+      save(Before, op(mask, SNodeOpType::active_word, 0));
+      op(branch, SNodeOpType::activate, 0);
+      op(mask, SNodeOpType::activate, 0);
+      b.create_global_store(cell(0), b.get_int32(17));
+      op(mask, SNodeOpType::activate, 1);
+      b.create_global_store(cell(1), b.get_int32(0));
     } else {
-      for (int j : {0, 1})
-        save(j + 1, b.create_global_load(b.create_global_ptr(&claim, {b.get_int32(32 * j)})));
+      save(FirstMask, op(mask, SNodeOpType::active_word, 0));
+      save(SecondMask, op(mask, SNodeOpType::active_word, 32));
+      save(Live, b.create_global_load(cell(0)));
+      save(OccupiedZero, b.create_global_load(cell(1)));
+      save(Absent, b.create_global_load(cell(32)));
     }
     auto optimization = read || mode == "local" ? engine::Optimization::Local
                                                 : engine::Optimization::Program;
@@ -58,10 +65,16 @@ int main(int argc, char **argv) {
         {engine::Param::array(PrimitiveType::i32)}, engine::MathMode::Strict,
         optimization, {&branch, &mask});
     auto ctx = kernel.make_context();
-    ctx.set_arg_external_array_with_shape({0}, reinterpret_cast<uintptr_t>(out), sizeof out, {3});
+    ctx.set_arg_external_array_with_shape({0}, reinterpret_cast<uintptr_t>(out), sizeof out, {Count});
     kernel.launch(ctx);
     runtime.synchronize();
   }
-  std::printf("before=%d live=%d absent=%d\n", out[0], out[1], out[2]);
-  return out[0] != 0 || out[1] != 17 || out[2] != 0;
+  std::printf("before=%d masks=%d,%d values[0,1,32]=%d,%d,%d\n",
+              out[Before], out[FirstMask], out[SecondMask], out[Live], out[OccupiedZero], out[Absent]);
+  // Cells 1 and 32 both read zero. Only cell 1 may have its bit set.
+  const bool occupancy = out[Before] == 0 && out[FirstMask] == 3 && out[SecondMask] == 0;
+  const bool values = out[Live] == 17 && out[OccupiedZero] == 0 && out[Absent] == 0;
+  if (!occupancy) std::fputs("wrong occupancy\n", stderr);
+  if (!values) std::fputs("wrong claim values\n", stderr);
+  return occupancy && values ? 0 : 1;
 }

@@ -12,6 +12,13 @@ HCP modernization records and tests.
 
 ## Modified upstream files
 
+[Pointer lookup across activation](../docs/POINTER-LOOKUP.md) under
+[#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476):
+
+- `taichi/transforms/whole_kernel_cse.cpp` skips `SNodeLookupStmt` for
+  pointer SNodes. A lookup made before activation can return the ambient
+  node. Rebuild the compiler and relink the engine for this correction.
+
 Bounded occupancy reads for [the simple particle study](../../tools/linguistics/OCCUPIED-WORDS.md)
 under [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476):
 

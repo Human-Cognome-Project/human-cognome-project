@@ -9,28 +9,61 @@ returns a shared zero-filled ambient node. Activation installs a new node.
 Reusing the first result directs subsequent writes into the ambient node,
 which other absent branches can also read.
 
-## Reproduce with two branches
+## CPU regression after the correction
 
-Use the matching Release CPU build, Clang and LLVM 15.0.7, two threads
-and strict math. The fork source tree was `7e2f181d222e8ad5ddc13c27da8555013d14385b`.
-No database or live capture is needed. Run the manual diagnostic in a
-fresh process for each mode. Exit 1 indicates a wrong value. Both
-Program variants below reproduce the defect on this revision.
+The [fork guard](../taichi/taichi/transforms/whole_kernel_cse.cpp)
+excludes only pointer SNode lookups from this pass. The focused
+[fit and publication kernels](../src/field/composed_kernels.cpp) now
+use Program with normal CFG optimization, strict math and explicit
+activation. Other statements retain their usual CSE eligibility.
+
+Tested from [#670 at ba5a0030](https://github.com/Human-Cognome-Project/human-cognome-project/tree/ba5a0030def628307229005cfbfdb12ab1317414)
+plus this change, fork tree `1cf6b121c05b3c2b7ca008eb2cb77d12ecea70a5`.
+Use matching Release CPU builds with Clang and LLVM 15.0.7. Both tests
+use two threads. Run from a configured fork and engine pair.
 
 ```bash
+set -eo pipefail
+ninja -C "$fork" taichi_core_static
 ninja -C "$build" pointer_lookup_probe composed_primary_test
 source "$build/engine-env.sh"
-ctest --test-dir "$build" -R '^composed_primary_test$' --output-on-failure
+unset HCP_COMPOSED_TRACE_MASK
+ctest --test-dir "$build" -R '^(pointer_lookup_.*|composed_primary_test)$' --output-on-failure
 for mode in local program no-cfg; do
-  status=0
-  "$build/pointer_lookup_probe" "$mode" || status=$?
-  echo "$mode exit $status"
+  "$build/pointer_lookup_probe" "$mode"
 done
+"$build/composed_primary_test" | sha256sum
 ```
 
-The writer reads the empty mask word, explicitly activates pointer 0
-and bit 0, then stores 17 in cell 0. A separate Local kernel reads cells
-0 and 32. Both use explicit activation as in the focused owner.
+All three modes read an empty word before activation. The writer
+activates cells 0 and 1 in the first branch. A separate Local kernel
+reads both native mask words and three payloads. Every mode returned
+words **3 and 0** and exited successfully.
+
+| Cell | Occupied | Claim |
+| ---: | ---: | ---: |
+| 0 | 1 | 17 |
+| 1 | 1 | 0 |
+| 32 | 0 | 0 |
+
+The two zero values exercise opposite occupancy states. In private
+negative controls, omitting only cell 1 activation produced words 1
+and 0 and failed only the mask check. Storing 18 at cell 0 failed only
+the value check. Relinking the new probe with #670's original CSE
+object in Program mode failed both checks, returning words 0 and 3
+and claims 0, 0, 17.
+
+The untraced child-focus test matched all 18 reference frames byte for
+byte (SHA-256 `c59cc24e4961f344577cb3f2c3928367e76c77768c4b343112424a8df0da5d37`).
+A separate diagnostic readback after the initial fit found previous
+claims 0, 0, 0 and candidates 1, 2, 3. Publication produced three
+visits with focus slot 1.
+
+## Original two-branch failure on #670
+
+The following diagnosis and IR describe the [original probe](https://github.com/Human-Cognome-Project/human-cognome-project/blob/ba5a0030def628307229005cfbfdb12ab1317414/engine/tests/pointer_lookup_probe.cpp)
+on fork tree `7e2f181d222e8ad5ddc13c27da8555013d14385b`.
+That version activated only cell 0, stored 17 and read cells 0 and 32.
 
 | Writer | opt_level | CFG | Before | Cell 0 | Absent cell 32 |
 | --- | ---: | --- | ---: | ---: | ---: |
@@ -85,7 +118,7 @@ A separate readback kernel checked the three previous claims after fit
 (0, 0, 2 on failure) and the masks after publication. With Program
 publication, fit had correctly staged candidates 1, 2 and 3.
 
-## Correction tested in isolation
+## Original private compiler control
 
 Skipping the entire CSE pass cleared both failures. The smallest change
 tested was to skip just pointer-node lookups at the start of
@@ -102,5 +135,4 @@ alone and both together passed untraced. Each matched the 18 Local frame
 lines byte for byte (SHA-256 `c59cc24e4961f344577cb3f2c3928367e76c77768c4b343112424a8df0da5d37`).
 The guard conservatively skips reuse even for stable pointers. A more
 selective rule would need to account for activation and deactivation
-through aliases and control flow. The checked-in fork and focused
-kernel settings remain unchanged. Evidence covers this CPU case only.
+through aliases and control flow. Evidence covers this CPU case only.
