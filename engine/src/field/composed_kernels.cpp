@@ -46,8 +46,11 @@ struct Builder:IRBuilder {
   Banks &a;
   Primary &space;
   int N;
-  bool tracing=false;
-  Builder(engine::Runtime &r,Banks &tree):runtime(r),a(tree),space(tree.primary),N(tree.paths.rows-1) {}
+  bool tracing;
+  Builder(engine::Runtime &r,Banks &tree):runtime(r),a(tree),space(tree.primary),N(tree.paths.rows-1) {
+    const auto *audit=std::getenv("HCP_COMPOSED_TRACE_MASK");
+    tracing=space.mask && !runtime.on_cuda() && audit && std::string(audit)=="1";
+  }
   V i(int x) { return get_int32(x); }
   V f(V x) { return create_cast(x,PrimitiveType::f32); }
   V plus(V x,V y) { return create_add(x,y); }
@@ -84,11 +87,17 @@ struct Builder:IRBuilder {
     auto leaf=k<Delta?space.x[k-X]:space.delta[k-Delta];
     return create_select(equal(code,i(0)),get_float32(0),read(leaf,address(code)));
   }
-  template<class F> void particles(F body) {
-    auto range=create_struct_for(space.mask,false,runtime.cpu_threads());
-    auto scope=get_loop_guard(range);
-    auto cell=get_loop_index(range);
-    body(cell,read(space.slot,cell));
+  template<class F> void particles(const char *pass,F body) {
+    if (tracing) trace({"walk begin ",std::string(pass)});
+    {
+      auto range=create_struct_for(space.mask,false,runtime.cpu_threads());
+      auto scope=get_loop_guard(range);
+      auto cell=get_loop_index(range);
+      auto slot=read(space.slot,cell);
+      if (tracing) trace({"walk visit ",cell," ",slot});
+      body(cell,slot);
+    }
+    if (tracing) trace({"walk end ",std::string(pass)});
   }
   V flag(V t,int k) { return create_cmp_ne(path(t,k),i(0)); }
   V arg(int j) { return create_arg_load({j},PrimitiveType::i32,false,0); }
@@ -361,8 +370,6 @@ struct Builder:IRBuilder {
     create_print(row,std::vector<PrintStmt::FormatType>(row.size()));
   }
   void reserve(V t,Vec q,Vec origin,Var failure) {
-    const auto *audit=std::getenv("HCP_COMPOSED_TRACE_MASK");
-    tracing=space.mask && !runtime.on_cuda() && audit && std::string(audit)=="1";
     Vec start{},ray{};
     for (int d=0;d<3;++d) {
       start[d]=d64(q[d]);
@@ -775,7 +782,7 @@ struct Builder:IRBuilder {
       }
       if (space.mask) set(space.index,t,Attempt,plus(cell,i(1)));
     };
-    if (space.mask) particles(move);
+    if (space.mask) particles("motion",move);
     else loop(i(0),i(N),[&](V t){when(active(t),[&]{move(nullptr,t);});});
     return build("motion");
   }
@@ -793,7 +800,7 @@ struct Builder:IRBuilder {
     }
     // The zeroed host buffer receives one row per active cell, in
     // stable path order regardless of the backend's traversal order.
-    if (space.mask) particles([&](V cell,V t){
+    if (space.mask) particles("observation",[&](V cell,V t){
       auto sample=[&](int column,V value){
         create_global_store(create_external_ptr(dst,{at(t,SampleWords,offset+column)}),value);
       };
@@ -801,6 +808,7 @@ struct Builder:IRBuilder {
       auto visited=get(space.index,t,Visited);
       sample(MotionSeen,visited);
       when(different(visited,i(0)),[&]{
+        if (tracing) trace({"walk prior ",address(visited)});
         auto occupied=mask_op(address(visited),SNodeOpType::is_active);
         sample(StillOccupied,create_select(occupied,i(1),i(0)));
       });
