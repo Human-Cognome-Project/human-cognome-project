@@ -107,4 +107,22 @@ int main() {
     report("tick",after);
     before=std::move(after);
   }
+
+  // Two new cells share one branch, including its high bit. Move the
+  // second across the boundary while the first changes cells in place.
+  // Only when the first follows may the old branch become inactive.
+  auto branch_frame=[&](const char *name,int z0,int z2){
+    poses.at(root)={2,0,(z0-32)*0.125f};
+    poses.at(other)={2,0,(z2-32)*0.125f};
+    owner.select(source,&poses);
+    auto frame=owner.observe();
+    constexpr int row=(40*64+32)*64;
+    check(frame.visits.size()==3 && frame.visits[0].cell==row+z0 &&
+          frame.visits[1].cell==initial.visits[1].cell && frame.visits[2].cell==row+z2,
+          "branch transition lost a particle");
+    report(name,frame);
+  };
+  branch_frame("share",31,26);
+  branch_frame("split",28,34);
+  branch_frame("leave",39,34);
 }

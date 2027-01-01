@@ -1,0 +1,63 @@
+Base #665 b92c5a2a62dbeee0939734060ef801fc35d582a2 plus this change
+Numerical baseline #661 c5123462489f7bbafac983962180cd2700225775
+Taichi source tree 7e2f181d222e8ad5ddc13c27da8555013d14385b
+native_cpu composed_snode Warm 97c54831-e340-487d-872a-dc755086cf2f 182e7a55-14a0-490a-875c-ac6b0f2e0c86
+
+Before
+motion passes 5 words 40960 discovery probes 0 visits 68 prior probes 0 multi-bit words 3 high bits 1
+observation passes 19 words 155648 discovery probes 0 visits 232 prior probes 68 multi-bit words 5 high bits 4
+searches 276 words 195032 individual probes 0 occupied cells 2196 span tests 961 other probes outside searches and walks 1643
+
+After
+branches tick 2 entered 3645,3891,3778,3655,3875,3786 left 3777,3771,3781,3787,3755,3791 maintenance reads 12
+branch maintenance leaf reads 118 parent + / - 58 35
+mask 19 frames, live + / - 71 47 temporary + / - 71 71
+motion passes 5 branch words 1280 leaf words 65 skipped branches 40895 discovery probes 0 visits 68 prior probes 0 multi-bit words 3 high bits 1
+observation passes 19 branch words 4864 leaf words 227 skipped branches 155421 discovery probes 0 visits 232 prior probes 68 multi-bit words 5 high bits 4
+searches 276 words 195032 individual probes 0 occupied cells 2196 span tests 961 other probes outside searches and walks 1643
+AS pin 02.ZZ.ZZ.00.iB 475f949e-2011-448b-8174-6e149c32e77f 21 separation 4.416706864057302 4.158039506416088
+definition 63 centre 1.6553408 2.1940603 0.6552423 sources 0/0=2 1/0=2
+membership 65 centre 1.6553408 2.1940603 0.6552423 sources 0/0=2 1/0=2
+frames 19 minimum gap 0 definitions 16 paths 24
+0/0 definition 21 cell 149536 -> 149536 prior cell active true movement -0.1368780 0.5175421 0.9202633
+1/0 definition 21 cell 121187 -> 116961 prior cell active false movement -0.6807759 -0.3884711 0.1001227
+skipped retired cell 121187 from 1/0
+verified 19 frames and 68 motion visits
+exact baseline match for positions, claims, fields and relationship rows
+
+Child focus
+mask initial live + / - 3 0 temporary + / - 3 3
+mask same live + / - 0 0 temporary + / - 0 0
+mask overlap live + / - 0 0 temporary + / - 0 0
+mask provisional live + / - 0 0 temporary + / - 1 1
+mask outside live + / - 0 0 temporary + / - 1 1
+mask exchange live + / - 0 0 temporary + / - 0 0
+mask tick live + / - 2 2 temporary + / - 2 2
+mask tick live + / - 1 1 temporary + / - 1 1
+branches share entered 5184 left 5697,3649 maintenance reads 4
+mask share live + / - 2 2 temporary + / - 2 2
+branches split entered 5185 left none maintenance reads 4
+mask split live + / - 2 2 temporary + / - 2 2
+branches leave entered none left 5184 maintenance reads 2
+mask leave live + / - 1 1 temporary + / - 1 1
+branch maintenance leaf reads 19 parent + / - 8 6
+mask 11 frames, live + / - 11 8 temporary + / - 13 13
+motion passes 2 branch words 512 leaf words 6 skipped branches 16378 discovery probes 0 visits 6 prior probes 0 multi-bit words 0 high bits 0
+observation passes 11 branch words 2816 leaf words 31 skipped branches 90081 discovery probes 0 visits 33 prior probes 6 multi-bit words 2 high bits 1
+searches 34 words 9198 individual probes 0 occupied cells 33 span tests 6 other probes outside searches and walks 233
+
+SHA-256
+918cc0bb5dc1d986ce26393ec44dab061fd9d607f884256f699b928460f0a822  viewport/viewport_live_study
+53bb2edc8dd10610c5a909d533ac3bf529e53d551009d7aef9a288734c2be8a9  composed_primary_test
+7bd2882231ed9e868539b292d7ed4d5459fc215e9b7778cde738ae0772141317  taichi-runtime/runtime_x64.bc
+d213cf896caf07eb71a752b70b52f7f52ceeb070413455dd287a0890749d4762  runtime.log
+6e4000c20bb6c1a6398fa57b9940fa3ca38165a12cf7fe40eba6d721a738b0e4  audit/runtime_x64.bc
+936338d7ec38359554db720d4d69170665c41c0a3d18390cb8b3dda6e50e607b  child.log
+b42d7e5845bc07beaf405d315353725d0b492f7960b7a7376cae715aa6cf1e87  live.jsonl
+5d151595621dd92907654b847eaa6532e3519c2c0b08541121ebb33e18969e55  composed_kernels.cpp
+1a55ba67d9f11f4a75c0e94151fc1c6474a6b32a9a7db67eb7f40878d75f5ed6  composed_kernels.h
+c7110ec2fb7c50cad4a779abee75c99c4a84396b7d8b6631a0877b85c4b501e3  check-primary.mjs
+62daa401967f9b32aae84f15ac5044192325550c7d0119eef0a76999b5817569  check-primary-cells.mjs
+27f67a16bfce6dd502834bf468e76b9358b91ababdc5739d707cf72f3ae0e908  check-mask-placement.mjs
+e34d62a74cde35a3add989a5d0deb7d27c4ae01778b9e682a427c6d5f35fb035  check-particle-walk.mjs
+45724bc260532c93738b05e8fb565ae52123b5d13daa70ebfb84b60bc889fd5a  trace-primary-runtime.sh

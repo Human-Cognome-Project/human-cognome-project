@@ -12,7 +12,13 @@ function trace(op, extra) {
   print "  %rt.trace = call ptr @RuntimeContext_get_runtime(ptr %ctx.trace)"
   print "  %fn.trace = call ptr @LLVMRuntime_get_host_printf(ptr %rt.trace)"
   print "  %bytes.trace = call i64 @StructMeta_get_element_size(ptr %0)"
-  print "  call void (ptr, ...) %fn.trace(ptr @mask.trace." op ", i64 %bytes.trace, i32 %2" extra ")"
+  # The composed operator owns one tree. Report only the byte offset of
+  # the mask container within that tree, never a process address.
+  print "  %root.trace = call ptr @LLVMRuntime_get_roots(ptr %rt.trace, i32 0)"
+  print "  %start.trace = ptrtoint ptr %root.trace to i64"
+  print "  %node.trace = ptrtoint ptr %1 to i64"
+  print "  %offset.trace = sub i64 %node.trace, %start.trace"
+  print "  call void (ptr, ...) %fn.trace(ptr @mask.trace." op ", i64 %bytes.trace, i32 %2" extra ", i64 %offset.trace)"
   seen[op]++
 }
 /^define .*@Bitmasked_activate\(/ {mode="add"}
@@ -29,7 +35,7 @@ END {
   if (seen["add"]!=1 || seen["remove"]!=1 || seen["probe"]!=probes || seen["word"]!=probes) exit 1
   for (op in seen) {
     if (!seen[op]) continue
-    fmt="mask " op " %lld %d" (op=="word" ? " %u" : "")
+    fmt="mask " op " %lld %d" (op=="word" ? " %u" : "") " %lld"
     printf "@mask.trace.%s = private constant [%d x i8] c\"%s\\0A\\00\"\n",op,length(fmt)+2,fmt
   }
 }' | llvm-as-15 -o "$out/runtime_x64.bc"
