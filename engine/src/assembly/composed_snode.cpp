@@ -2,7 +2,10 @@
 
 #include "engine/snode_tree_owner.h"
 #include "field/composed_kernels.h"
+#include "taichi/rhi/common/host_memory_pool.h"
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -207,6 +210,13 @@ struct ComposedSNode::Impl {
   int generation{},words{};
   std::uint64_t ticks{};
 
+  void trace_pool(const char *stage) const {
+    const auto *trace=std::getenv("HCP_COMPOSED_TRACE_MASK");
+    if (!a.primary.mask || runtime.on_cuda() || !trace || std::strcmp(trace,"1")) return;
+    auto stats=HostMemoryPool::get_instance().statistics();
+    std::fprintf(stderr,"pool %s rows=%d requested=%zu cursor=%zu reserved=%zu\n",stage,
+                 a.primary.index.rows-1,std::size_t(stats.requested_bytes),stats.cursor_bytes,stats.reserved_bytes);
+  }
   void launch(Code &code,std::vector<int> *data=nullptr,std::initializer_list<int> args={}) {
     auto ctx=code.make_context();
     int j=0;
@@ -231,6 +241,7 @@ struct ComposedSNode::Impl {
     tree.synchronize();
     kernels.compile(runtime,a);
     launch(kernels.install,&data);
+    trace_pool("installed");
   }
   void commit(bool edit) {
     std::vector<int> result(1);
@@ -247,6 +258,7 @@ struct ComposedSNode::Impl {
   Frame read() {
     std::vector<int> data(words);
     launch(kernels.observe,&data);
+    trace_pool("observed");
     Frame frame;
     frame.tick=ticks;
     frame.generation=generation;

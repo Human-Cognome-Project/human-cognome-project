@@ -44,20 +44,29 @@ mode=="chunk" && /call .*LLVMRuntime16allocate_aligned/ {
   print "  call void (ptr, ...) %print." tag "(ptr @" tag ".trace, i64 " a[3] ", i64 %width." tag ")"
   requests[tag]++
 }
-# The successful shift uses the zero-based index reached by the linear search.
+# Count executed get_chunk calls, independently of the recovered index.
 /^define .*ListManager9ptr2index/ {mode="locate"}
-mode=="locate" && / = shl i32 / {
-  slot=$5
-  sub(/,/,"",slot)
+mode=="locate" && /call .*ListManager9get_chunk/ {
+  print "  %prior.loc = load i32, ptr %count.loc"
+  print "  %next.loc = add i32 %prior.loc, 1"
+  print "  store i32 %next.loc, ptr %count.loc"
+  lookup++
+}
+mode=="locate" && /^  ret i32/ {
   print "  %owner.loc = getelementptr inbounds %struct.ListManager, ptr %0, i32 0, i32 6"
   print "  %rt.loc = load ptr, ptr %owner.loc"
   print "  %print.loc = call ptr @LLVMRuntime_get_host_printf(ptr %rt.loc)"
-  print "  call void (ptr, ...) %print.loc(ptr @loc.trace, i32 " slot ")"
+  print "  %total.loc = load i32, ptr %count.loc"
+  print "  call void (ptr, ...) %print.loc(ptr @loc.trace, i32 %total.loc)"
   locate++
 }
 mode=="word" && probes && /^  ret i32 %/ {trace(mode,", i32 " $3)}
 /^}/ {mode=""}
 {print}
+mode=="locate" && /^define/ {
+  print "  %count.loc = alloca i32"
+  print "  store i32 0, ptr %count.loc"
+}
 mode=="gc" && /^define/ {
   print "  %print.gc = call ptr @LLVMRuntime_get_host_printf(ptr %0)"
   print "  call void (ptr, ...) %print.gc(ptr @begin.gc)"
@@ -68,7 +77,7 @@ mode=="add" && /call i32 @atomic_or_u32/ {trace(mode)}
 mode=="remove" && /call i32 @atomic_and_u32/ {trace(mode)}
 mode=="probe" && probes && /^define/ {trace(mode)}
 END {
-  if (requests["chunk"]!=1 || requests["page"]!=1 || locate!=1 || gc!=1) exit 1
+  if (requests["chunk"]!=1 || requests["page"]!=1 || lookup!=1 || locate!=1 || gc!=1) exit 1
   if (seen["link"]!=1 || seen["unlink"]!=1) exit 1
   for (tag in requests) {
     fmt=tag " %lld %lld"

@@ -32,7 +32,7 @@ export async function* listRequests(file) {
       }
       totals.set(name,t);
     } else if (kind==='locate') {
-      const count=Number(value)+1;
+      const count=Number(value);
       assert(Number.isInteger(count) && count>=1 && count<=131072);
       searches++;
       probes+=count;
