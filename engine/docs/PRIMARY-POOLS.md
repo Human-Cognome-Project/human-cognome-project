@@ -1,5 +1,10 @@
 # Independent primary subtrees on CPU
 
+This is the historical [#672](https://github.com/Human-Cognome-Project/human-cognome-project/pull/672)
+comparison. Use that revision for its 64-entry and 512-entry controls.
+The [follow-up](PRIMARY-RECYCLING.md) starts directories at 512 and
+tests direct index recovery at fixed chunk sizes.
+
 [Investigation #476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476) · [Counts, sizes, trials and pins](../../tools/linguistics/primary-pools-trace.txt) · [Compiled control](../tests/primary_allocator_test.cpp)
 
 **For one fixed focus I recommend B, the per-pointer allocator hint.**

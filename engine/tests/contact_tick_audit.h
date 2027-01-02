@@ -19,6 +19,7 @@ inline void need(bool yes, const char *why) {
 }
 struct Report {
   std::set<int> writers;
+  std::vector<selection_audit::activation::Site> indices;
   std::size_t native_writes{}, stores{};
 };
 inline bool scalar(const llvm::Value *v,
@@ -98,6 +99,7 @@ inline Report writes(const Kernel &kernel,
     nodes.insert(set.cells->parent->id);
   }
   Report report;
+  selection_audit::activation::Writes native;
   const auto check = [&](const llvm::Value *pointer,
                          const llvm::Instruction &instruction,
                          const llvm::AtomicRMWInst *atomic = nullptr) {
@@ -125,16 +127,13 @@ inline Report writes(const Kernel &kernel,
            "candidate kernel writes foreign native ambient storage");
     }
     if (!origins.empty()) {
-      ++report.native_writes;
+      native.insert(&instruction);
       if (atomic && atomic->getType()->isIntegerTy(32) &&
           (atomic->getOperation() == llvm::AtomicRMWInst::And ||
            atomic->getOperation() == llvm::AtomicRMWInst::Or))
         need(atomic->getOrdering() ==
                  llvm::AtomicOrdering::SequentiallyConsistent,
              "candidate native mask operation lost SC ordering");
-      if (const auto *store = llvm::dyn_cast<llvm::StoreInst>(&instruction))
-        need(!store->getValueOperand()->getType()->isIntegerTy(32),
-             "candidate native mask uses a plain word store");
     }
   };
   for (const auto &fn : module)
@@ -156,6 +155,8 @@ inline Report writes(const Kernel &kernel,
                      llvm::dyn_cast<llvm::MemSetInst>(&instruction))
           check(clear->getRawDest(), instruction);
       }
+  report.native_writes = native.size();
+  report.indices = roots.activations(native);
   return report;
 }
 struct CopyRows {

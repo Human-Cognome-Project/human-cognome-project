@@ -1,0 +1,205 @@
+CPU primary pointer recycling, #476
+Base 717905830c29ddbc4c8e2468331ebb9bca065a14
+Scan source f159ef4988a79569a9684d0771c23cf53e984568 fork tree bb78ddf71d8dbd203403e7f011bfe04b4e57ce87
+Index source bc918dd28bebc7dc162732f31dd4af27f1159d4f fork tree 72d94f3076a6a81bb391a4f18d420a851571b16a
+Release LLVM and Clang 15.0.7, two workers, strict Program kernels.
+Counts from instrumented CPU bitcode. Timings from separate untraced processes.
+The layout has no fit roster. The live replay and child use the ordinary owner.
+Scope control host figures are deltas from empty. Owner figures are cumulative snapshots.
+See engine/docs/PRIMARY-RECYCLING.md for interpretation and reproduction.
+
+=== scan ===
+987b4d39f368487a8f3676f51a7cba3a45e2135b5fce9403836559d2f73dfa68  runtime_x64.bc
+ecf97fe1844b27536a510ce79f26c45d4796532a18cdc9fb93b15a8d774cdb90  primary_allocator_test
+bb923904110f9f1ac78892ff485d2110f9469a31aff648cebc236582d342fc50  composed_primary_test
+041760cca3c96fdd54faa816150b2b3ee36f748d767e57d1a5ac50b3752fe5b9  viewport_live_study
+c59cc24e4961f344577cb3f2c3928367e76c77768c4b343112424a8df0da5d37  frames
+original
+layout=dense scopes=2 directory=512 root=264288 scope=132144
+pool empty requested=0 cursor=0 reserved=0
+empty pools=8 data=0/0 free=0/0 recycled=0/0 pages=0
+pool one requested=4005888 cursor=4007676 reserved=0
+one pools=8 data=3973120/8 free=0/0 recycled=0/0 pages=32768
+pool two requested=4005888 cursor=4007676 reserved=0
+two pools=8 data=3973120/8 free=0/0 recycled=0/0 pages=32768
+pool grown requested=61349888 cursor=61351676 reserved=0
+grown pools=8 data=61317120/168 free=0/0 recycled=0/0 pages=32768
+pool retired requested=62267392 cursor=62856956 reserved=0
+retired pools=8 data=61317120/168 free=425984/160 recycled=425984/160 pages=98304
+pool refilled requested=62267392 cursor=62856956 reserved=0
+refilled pools=8 data=61317120/168 free=425984/160 recycled=425984/160 pages=98304
+pool done requested=62312448 cursor=62914300 reserved=0
+done pools=8 data=61317120/168 free=454656/168 recycled=442368/162 pages=98304
+verified masks, slots, claims and candidates
+host requested 62312448 cursor 62914300 padding 601852 reserved delta 0
+traversal chunks 1 bytes 4194304 page bytes 4096 count x bytes 1x4194304
+data chunks 168 bytes 61317120 page bytes 32768 count x bytes 150x266240 9x270336 9x2105344
+recycled chunks 162 bytes 442368 page bytes 32768 count x bytes 144x2048 18x8192
+free chunks 168 bytes 454656 page bytes 32768 count x bytes 150x2048 18x8192
+ptr2index searches 212994 probes 2531650 max 33 direct 0
+shuffled
+layout=dense scopes=2 directory=512 root=264288 scope=132144
+pool empty requested=0 cursor=0 reserved=0
+empty pools=8 data=0/0 free=0/0 recycled=0/0 pages=0
+pool one requested=4005888 cursor=4007676 reserved=0
+one pools=8 data=3973120/8 free=0/0 recycled=0/0 pages=32768
+pool two requested=4005888 cursor=4007676 reserved=0
+two pools=8 data=3973120/8 free=0/0 recycled=0/0 pages=32768
+pool grown requested=61349888 cursor=61351676 reserved=0
+grown pools=8 data=61317120/168 free=0/0 recycled=0/0 pages=32768
+pool retired requested=62267392 cursor=62856956 reserved=0
+retired pools=8 data=61317120/168 free=425984/160 recycled=425984/160 pages=98304
+pool refilled requested=62267392 cursor=62856956 reserved=0
+refilled pools=8 data=61317120/168 free=425984/160 recycled=425984/160 pages=98304
+pool done requested=62312448 cursor=62914300 reserved=0
+done pools=8 data=61317120/168 free=454656/168 recycled=442368/162 pages=98304
+verified masks, slots, claims and candidates
+host requested 62312448 cursor 62914300 padding 601852 reserved delta 0
+traversal chunks 1 bytes 4194304 page bytes 4096 count x bytes 1x4194304
+data chunks 168 bytes 61317120 page bytes 32768 count x bytes 150x266240 9x270336 9x2105344
+recycled chunks 162 bytes 442368 page bytes 32768 count x bytes 144x2048 18x8192
+free chunks 168 bytes 454656 page bytes 32768 count x bytes 150x2048 18x8192
+ptr2index searches 212994 probes 2531650 max 33 direct 0
+Live
+      1 pool installed rows=24 requested=5557720 cursor=5695748 reserved=1073893376
+      1 pool observed rows=24 requested=9625048 cursor=9777152 reserved=1073893376
+     18 pool observed rows=24 requested=9686488 cursor=9848832 reserved=1073893376
+traversal chunks 1 bytes 4194304 page bytes 4096 count x bytes 1x4194304
+data chunks 8 bytes 3973120 page bytes 32768 count x bytes 6x266240 1x270336 1x2105344
+recycled chunks 8 bytes 28672 page bytes 32768 count x bytes 6x2048 2x8192
+free chunks 8 bytes 28672 page bytes 32768 count x bytes 6x2048 2x8192
+ptr2index searches 318 probes 318 max 1 direct 0
+P search 550/1697/1697/1958/2007 maintenance reads 0/33/88/93/118 add 23/23/55/58/71 remove 10/10/33/35/47 other probes 1340 peak linked bytes 63068
+T search 550/523/523/441/450 maintenance reads 0/92/136/140/142 add 46/46/68/70/71 remove 46/46/68/70/71 other probes 303 peak linked bytes 18620
+motion passes 5 words 640/35/35/63/65 discovery probes 0 visits 68 prior probes 0
+observation passes 19 words 2432/138/138/222/227 discovery probes 0 visits 232 prior probes 68
+searches 276 occupied cells 2196 span tests 961
+blocked attempts 184 all blockers in provisional-only branches 41
+provisional-only retries changing branches 19
+Child
+      1 pool installed rows=5 requested=5541336 cursor=5679364 reserved=1073876992
+      6 pool observed rows=5 requested=9608664 cursor=9758720 reserved=1073876992
+     12 pool observed rows=5 requested=9670104 cursor=9832448 reserved=1073876992
+traversal chunks 1 bytes 4194304 page bytes 4096 count x bytes 1x4194304
+data chunks 8 bytes 3973120 page bytes 32768 count x bytes 6x266240 1x270336 1x2105344
+recycled chunks 8 bytes 28672 page bytes 32768 count x bytes 6x2048 2x8192
+free chunks 8 bytes 28672 page bytes 32768 count x bytes 6x2048 2x8192
+ptr2index searches 136 probes 136 max 1 direct 0
+P search 78/50/47/43/43 maintenance reads 0/27/29/31/41 add 15/15/16/17/22 remove 12/12/13/14/19 other probes 318 peak linked bytes 12940
+T search 78/8/7/7/7 maintenance reads 0/42/42/44/50 add 21/21/21/22/25 remove 21/21/21/22/25 other probes 76 peak linked bytes 5076
+motion passes 3 words 384/9/9/9/9 discovery probes 0 visits 9 prior probes 0
+observation passes 18 words 2304/48/48/48/49 discovery probes 0 visits 54 prior probes 9
+searches 54 occupied cells 46 span tests 7
+
+=== index ===
+1727fa90963f25d768329e38826cdbc36d88aca2008b21b69c355f1d5f542b6b  runtime_x64.bc
+ecf97fe1844b27536a510ce79f26c45d4796532a18cdc9fb93b15a8d774cdb90  primary_allocator_test
+bb923904110f9f1ac78892ff485d2110f9469a31aff648cebc236582d342fc50  composed_primary_test
+041760cca3c96fdd54faa816150b2b3ee36f748d767e57d1a5ac50b3752fe5b9  viewport_live_study
+c59cc24e4961f344577cb3f2c3928367e76c77768c4b343112424a8df0da5d37  frames
+original
+layout=dense scopes=2 directory=512 root=264288 scope=132144
+pool empty requested=0 cursor=0 reserved=0
+empty pools=8 data=0/0 free=0/0 recycled=0/0 pages=0
+pool one requested=4005888 cursor=4007676 reserved=0
+one pools=8 data=3973120/8 free=0/0 recycled=0/0 pages=32768
+pool two requested=4005888 cursor=4007676 reserved=0
+two pools=8 data=3973120/8 free=0/0 recycled=0/0 pages=32768
+pool grown requested=61349888 cursor=61351676 reserved=0
+grown pools=8 data=61317120/168 free=0/0 recycled=0/0 pages=32768
+pool retired requested=62267392 cursor=62856956 reserved=0
+retired pools=8 data=61317120/168 free=425984/160 recycled=425984/160 pages=98304
+pool refilled requested=62267392 cursor=62856956 reserved=0
+refilled pools=8 data=61317120/168 free=425984/160 recycled=425984/160 pages=98304
+pool done requested=62312448 cursor=62914300 reserved=0
+done pools=8 data=61317120/168 free=454656/168 recycled=442368/162 pages=98304
+verified masks, slots, claims and candidates
+host requested 62312448 cursor 62914300 padding 601852 reserved delta 0
+traversal chunks 1 bytes 4194304 page bytes 4096 count x bytes 1x4194304
+data chunks 168 bytes 61317120 page bytes 32768 count x bytes 150x266240 9x270336 9x2105344
+recycled chunks 162 bytes 442368 page bytes 32768 count x bytes 144x2048 18x8192
+free chunks 168 bytes 454656 page bytes 32768 count x bytes 150x2048 18x8192
+ptr2index searches 0 probes 0 max 0 direct 212994
+shuffled
+layout=dense scopes=2 directory=512 root=264288 scope=132144
+pool empty requested=0 cursor=0 reserved=0
+empty pools=8 data=0/0 free=0/0 recycled=0/0 pages=0
+pool one requested=4005888 cursor=4007676 reserved=0
+one pools=8 data=3973120/8 free=0/0 recycled=0/0 pages=32768
+pool two requested=4005888 cursor=4007676 reserved=0
+two pools=8 data=3973120/8 free=0/0 recycled=0/0 pages=32768
+pool grown requested=61349888 cursor=61351676 reserved=0
+grown pools=8 data=61317120/168 free=0/0 recycled=0/0 pages=32768
+pool retired requested=62267392 cursor=62856956 reserved=0
+retired pools=8 data=61317120/168 free=425984/160 recycled=425984/160 pages=98304
+pool refilled requested=62267392 cursor=62856956 reserved=0
+refilled pools=8 data=61317120/168 free=425984/160 recycled=425984/160 pages=98304
+pool done requested=62312448 cursor=62914300 reserved=0
+done pools=8 data=61317120/168 free=454656/168 recycled=442368/162 pages=98304
+verified masks, slots, claims and candidates
+host requested 62312448 cursor 62914300 padding 601852 reserved delta 0
+traversal chunks 1 bytes 4194304 page bytes 4096 count x bytes 1x4194304
+data chunks 168 bytes 61317120 page bytes 32768 count x bytes 150x266240 9x270336 9x2105344
+recycled chunks 162 bytes 442368 page bytes 32768 count x bytes 144x2048 18x8192
+free chunks 168 bytes 454656 page bytes 32768 count x bytes 150x2048 18x8192
+ptr2index searches 0 probes 0 max 0 direct 212994
+Live
+      1 pool installed rows=24 requested=5557720 cursor=5695748 reserved=1073893376
+      1 pool observed rows=24 requested=9625048 cursor=9777152 reserved=1073893376
+     18 pool observed rows=24 requested=9686488 cursor=9848832 reserved=1073893376
+traversal chunks 1 bytes 4194304 page bytes 4096 count x bytes 1x4194304
+data chunks 8 bytes 3973120 page bytes 32768 count x bytes 6x266240 1x270336 1x2105344
+recycled chunks 8 bytes 28672 page bytes 32768 count x bytes 6x2048 2x8192
+free chunks 8 bytes 28672 page bytes 32768 count x bytes 6x2048 2x8192
+ptr2index searches 0 probes 0 max 0 direct 318
+P search 550/1697/1697/1958/2007 maintenance reads 0/33/88/93/118 add 23/23/55/58/71 remove 10/10/33/35/47 other probes 1340 peak linked bytes 63068
+T search 550/523/523/441/450 maintenance reads 0/92/136/140/142 add 46/46/68/70/71 remove 46/46/68/70/71 other probes 303 peak linked bytes 18620
+motion passes 5 words 640/35/35/63/65 discovery probes 0 visits 68 prior probes 0
+observation passes 19 words 2432/138/138/222/227 discovery probes 0 visits 232 prior probes 68
+searches 276 occupied cells 2196 span tests 961
+blocked attempts 184 all blockers in provisional-only branches 41
+provisional-only retries changing branches 19
+Child
+      1 pool installed rows=5 requested=5541336 cursor=5679364 reserved=1073876992
+      6 pool observed rows=5 requested=9608664 cursor=9760768 reserved=1073876992
+     12 pool observed rows=5 requested=9670104 cursor=9832448 reserved=1073876992
+traversal chunks 1 bytes 4194304 page bytes 4096 count x bytes 1x4194304
+data chunks 8 bytes 3973120 page bytes 32768 count x bytes 6x266240 1x270336 1x2105344
+recycled chunks 8 bytes 28672 page bytes 32768 count x bytes 6x2048 2x8192
+free chunks 8 bytes 28672 page bytes 32768 count x bytes 6x2048 2x8192
+ptr2index searches 0 probes 0 max 0 direct 136
+P search 78/50/47/43/43 maintenance reads 0/27/29/31/41 add 15/15/16/17/22 remove 12/12/13/14/19 other probes 318 peak linked bytes 12940
+T search 78/8/7/7/7 maintenance reads 0/42/42/44/50 add 21/21/21/22/25 remove 21/21/21/22/25 other probes 76 peak linked bytes 5076
+motion passes 3 words 384/9/9/9/9 discovery probes 0 visits 9 prior probes 0
+observation passes 18 words 2304/48/48/48/49 discovery probes 0 visits 54 prior probes 9
+searches 54 occupied cells 46 span tests 7
+
+Ordinary live runs (elapsed, user, system seconds)
+scan 4.78 4.71 0.05
+index 4.71 4.64 0.06
+index 5.02 4.96 0.06
+scan 5.14 5.09 0.04
+scan 6.19 5.02 0.05
+index 5.15 5.09 0.05
+
+Untraced dense two-parent control trials (microseconds)
+scan original 1 first_us=299.060 grow_us=26709.416 retire_us=11560.609 refill_us=5889.686 release_us=11392.074 new_per_tree=0
+scan original 2 first_us=123.866 grow_us=22255.466 retire_us=11602.981 refill_us=5162.766 release_us=11500.044 new_per_tree=0
+scan original 3 first_us=169.735 grow_us=23786.204 retire_us=13332.419 refill_us=5294.252 release_us=9891.026 new_per_tree=0
+scan original 4 first_us=170.540 grow_us=20397.598 retire_us=12411.606 refill_us=5332.884 release_us=12933.798 new_per_tree=0
+scan original 5 first_us=252.828 grow_us=22263.257 retire_us=12807.879 refill_us=5442.177 release_us=10941.568 new_per_tree=0
+scan shuffled 1 first_us=118.842 grow_us=22675.681 retire_us=20782.012 refill_us=11485.638 release_us=19622.462 new_per_tree=0
+scan shuffled 2 first_us=295.156 grow_us=22730.415 retire_us=17973.694 refill_us=13044.810 release_us=20905.263 new_per_tree=0
+scan shuffled 3 first_us=120.039 grow_us=21076.882 retire_us=16471.675 refill_us=11578.702 release_us=18921.710 new_per_tree=0
+scan shuffled 4 first_us=113.786 grow_us=19804.720 retire_us=17889.356 refill_us=11379.514 release_us=18138.833 new_per_tree=0
+scan shuffled 5 first_us=106.076 grow_us=21452.507 retire_us=19895.868 refill_us=10989.426 release_us=19845.901 new_per_tree=0
+index original 1 first_us=173.048 grow_us=23291.947 retire_us=12950.606 refill_us=5161.041 release_us=10550.481 new_per_tree=0
+index original 2 first_us=237.087 grow_us=23207.171 retire_us=10576.434 refill_us=5536.912 release_us=11042.980 new_per_tree=0
+index original 3 first_us=111.955 grow_us=21183.915 retire_us=9950.282 refill_us=5102.641 release_us=10430.219 new_per_tree=0
+index original 4 first_us=181.680 grow_us=21686.772 retire_us=11941.148 refill_us=5930.770 release_us=13725.069 new_per_tree=0
+index original 5 first_us=139.657 grow_us=22278.514 retire_us=10519.037 refill_us=6305.044 release_us=11160.302 new_per_tree=0
+index shuffled 1 first_us=140.797 grow_us=21147.578 retire_us=15409.292 refill_us=11938.237 release_us=19552.826 new_per_tree=0
+index shuffled 2 first_us=205.524 grow_us=21115.392 retire_us=16256.591 refill_us=10739.134 release_us=15948.259 new_per_tree=0
+index shuffled 3 first_us=167.481 grow_us=22480.532 retire_us=16199.962 refill_us=10100.754 release_us=19419.971 new_per_tree=0
+index shuffled 4 first_us=119.424 grow_us=21849.885 retire_us=17139.350 refill_us=10298.923 release_us=16590.596 new_per_tree=0
+index shuffled 5 first_us=111.767 grow_us=19439.495 retire_us=16197.737 refill_us=13301.699 release_us=13625.590 new_per_tree=0

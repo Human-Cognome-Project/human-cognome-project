@@ -101,7 +101,7 @@ void StructCompilerLLVM::generate_types(SNode &snode) {
     DataType container_primitive_type(snode.physical_type);
     body_type = tlctx_->get_data_type(container_primitive_type);
   } else if (type == SNodeType::pointer) {
-    // mutex
+    // PointerAux packs the i32 mutex and allocator index in this word.
     aux_type = llvm::ArrayType::get(llvm::PointerType::getInt64Ty(*ctx),
                                     snode.max_num_elements());
     body_type = llvm::ArrayType::get(llvm::PointerType::getInt8PtrTy(*ctx),

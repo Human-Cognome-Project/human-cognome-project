@@ -1,7 +1,9 @@
 // Allocation-only CPU comparison for #476. The live owner keeps one focus.
 // Each invocation uses a fresh runtime. The parent is an independent axis.
 #include "field/composed_kernels.h"
+#include "taichi/rhi/common/host_memory_pool.h"
 #include <chrono>
+#include <unordered_set>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -40,6 +42,22 @@ std::vector<Row> inputs() {
     prior = cell;
   }
   return rows;
+}
+
+// Release walks backwards. Mark the last departure of every prefix
+// independently of input order. 8191 is coprime to both wave sizes.
+std::vector<Row> permuted(const std::vector<Row> &rows, int count) {
+  std::vector<Row> order(count);
+  std::array<std::unordered_set<std::uint32_t>, Primary::levels> seen;
+  for (int i = 0; i < count; ++i) {
+    auto &row = order[i];
+    row = rows[(8191 * i + 17) % count];
+    const auto cell = (std::uint32_t(row[XY]) << 10) | row[Z];
+    row[Changes] = 0;
+    for (int k = 0; k < Primary::levels; ++k)
+      if (seen[k].insert(cell >> (20 - 5 * k)).second) row[Changes] |= 1 << k;
+  }
+  return order;
 }
 
 Kernel build(engine::Runtime &runtime, Primary &space, SNode *parent, Action action) {
@@ -185,16 +203,9 @@ int main(int argc, char **argv) {
   std::vector<Pair> pairs(separate ? scopes : 1);
   // No fit roster. Include the native one-row sentinel bank in each scope.
   for (auto &p : pairs) p.space.allocate(parent ? *parent : *root, 1);
-  const bool reduced = pairs.front().space.mask->parent->chunk_size != 0;
-  // One sensitivity control for the linear search in ptr2index. Only
-  // directory granularity changes. No live study option is added.
-  if (argc > 3) {
-    require(reduced && argc == 4 && std::string(argv[3]) == "512", "expected 512 on reduced fork");
-    for (auto &p : pairs)
-      for (auto &levels : {p.space.published, p.space.provisional})
-        for (int k = 1; k < 4; ++k) levels[k]->parent->chunk_size = 512;
-  }
-  if (reduced && layout == "sparse") parent->chunk_size = 1;
+  const bool shuffle = argc == 4 && std::string(argv[3]) == "shuffled";
+  require(argc <= 3 || (shuffle && scopes != 100), "expected shuffled with one or two scopes");
+  if (layout == "sparse") parent->chunk_size = 1;
   auto *top = root.get();
   program.add_snode_tree(std::move(root), false);
   for (auto &p : pairs) p.compile(runtime, parent);
@@ -202,7 +213,7 @@ int main(int argc, char **argv) {
   require(scope_bytes == 132144, "unexpected top tables or sentinel size");
   const int directory = pairs.front().space.published[1]->parent->chunk_size;
   std::printf("layout=%s scopes=%d directory=%d root=%zu scope=%zu\n", layout.c_str(), scopes,
-              reduced ? directory : 16384, top->cell_size_bytes, scope_bytes);
+              directory, top->cell_size_bytes, scope_bytes);
   auto rows = inputs();
   auto pair = [&](int scope) -> Pair & { return pairs[separate ? scope : 0]; };
   auto run = [&](Action action, int scope, int first, int count, bool vacant = false) {
@@ -232,16 +243,24 @@ int main(int argc, char **argv) {
   };
   for (int s = 0; s < int(pairs.size()); ++s)
     for (auto action : {Fill, Release, Read}) run(action, s, 0, 0);
-  storage(program, pairs, parent, "empty");
+  const auto initial = HostMemoryPool::get_instance().statistics();
+  auto snapshot = [&](const char *stage) {
+    const auto stats = HostMemoryPool::get_instance().statistics();
+    std::printf("pool %s requested=%zu cursor=%zu reserved=%zu\n", stage,
+                std::size_t(stats.requested_bytes - initial.requested_bytes),
+                stats.cursor_bytes - initial.cursor_bytes, stats.reserved_bytes - initial.reserved_bytes);
+    storage(program, pairs, parent, stage);
+  };
+  snapshot("empty");
   const double first = run(Fill, 0, 0, 1);
   run(Read, 0, 0, 1);
-  storage(program, pairs, parent, "one");
+  snapshot("one");
   for (auto &levels : {pair(0).space.published, pair(0).space.provisional}) {
     for (int k = 1; k < Primary::levels; ++k) {
       auto node = levels[k]->parent;
       const auto r = program.get_program_impl()->reservation_request(
           ReservationKind::ListChunk, node->id, ReservationList::Data);
-      const auto size = reduced ? (k == 4 ? 2048 : (argc == 4 ? 512 : 64)) : 16384;
+      const auto size = k == 4 ? 2048 : 512;
       require(r.status == ReservationStatus::Present &&
                   r.requested_bytes == size * node->cell_size_bytes, "wrong first chunk");
     }
@@ -251,13 +270,13 @@ int main(int argc, char **argv) {
     run(Fill, 1, 0, 1);
     run(Read, 1, 0, 1);
     run(Read, 0, 0, 1);
-    storage(program, pairs, parent, "two");
+    snapshot("two");
   }
   std::printf("first_us=%.3f\n", first);
   if (scopes == 100) {
     for (int s = 2; s < scopes; ++s) run(Fill, s, 0, 1);
     for (int s = 0; s < scopes; ++s) run(Read, s, 0, 1);
-    storage(program, pairs, parent, "hundred");
+    snapshot("hundred");
     for (int s = 0; s < scopes; ++s) run(Release, s, 0, 1);
     for (int s = 0; s < scopes; ++s) run(Read, s, 0, 1, true);
   } else {
@@ -269,8 +288,17 @@ int main(int argc, char **argv) {
       run(Read, other, 0, 1);
       run(Read, other, 1, total - 1, true);
     }
-    storage(program, pairs, parent, "grown");
-    const double retire = run(Release, 0, 0, total);
+    snapshot("grown");
+    auto retire_all = [&](int scope, int count) {
+      if (!shuffle) return run(Release, scope, 0, count);
+      auto order = permuted(rows, count);
+      rows.swap(order);
+      const double elapsed = run(Release, scope, 0, count);
+      rows.swap(order);
+      return elapsed;
+    };
+    const double retire = retire_all(0, total);
+    snapshot("retired");
     run(Read, 0, 0, total, true);
     if (other) run(Read, other, 0, 1);
     auto highwater = [&](SNode *mask) {
@@ -284,12 +312,12 @@ int main(int argc, char **argv) {
     const auto added = separate && other ? std::size_t(wave) : 0;
     require(highwater(space.mask) == pub + added && highwater(space.pending) == temp + added,
             "unexpected leaf reuse");
-    storage(program, pairs, parent, "refilled");
-    const double release = run(Release, other, 0, wave + 1);
+    snapshot("refilled");
+    const double release = retire_all(other, wave + 1);
     run(Read, other, 0, wave + 1, true);
     std::printf("grow_us=%.3f retire_us=%.3f refill_us=%.3f release_us=%.3f new_per_tree=%zu\n",
                 grow, retire, refill, release, added);
   }
-  storage(program, pairs, parent, "done");
+  snapshot("done");
   std::puts("verified masks, slots, claims and candidates");
 }

@@ -27,11 +27,13 @@ constexpr int pointer_chunk(int level,std::uint64_t n,bool provisional) {
   const auto groups=std::uint64_t{1}<<(12+5*(level-1));
   const auto arrivals=provisional?std::min(n,groups)*(n+1):0;
   const auto required=std::max(groups*2,arrivals);
-  int size=64;
+  int size=512;
   while (size<16384 && size*reservation_max_chunks<required) size*=2;
   return size;
 }
-static_assert(pointer_chunk(3,1,false)*reservation_max_chunks>=2*(1ULL<<22));
+static_assert(pointer_chunk(3,1,false)==512);
+static_assert(pointer_chunk(4,1,false)==2048);
+static_assert(pointer_chunk(3,8192,true)==1024);
 static_assert(pointer_chunk(4,1,false)*reservation_max_chunks>=2*(1ULL<<27));
 static_assert(pointer_chunk(4,16384,true)==4096);
 }  // namespace

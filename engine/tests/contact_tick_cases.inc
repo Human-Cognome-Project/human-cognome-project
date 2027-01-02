@@ -850,6 +850,27 @@ void tick_ir_controls(Fixture &f) {
       std::cout << "tick_compiler_negative,index=" << index
                 << ",control=" << label << " rejected PASS\n";
     };
+    if (index == 3) {
+      const auto &selection = TickExecutionAccess::selection(f.h);
+      const auto forbidden = detail::testing::NativeSelectionAccess::committed(selection);
+      native_mask_negatives([&](const char *name, auto mutate) {
+        expect(name, [&](llvm::Module &clone) {
+          selection_audit::Analyzer roots({selection.particles(), selection.centroids()});
+          const auto facts = roots.run(clone, 0);
+          mutate(clone, roots, facts);
+        });
+      }, forbidden, true);
+    }
+    if (index == 7) {
+      const auto &s = TickExecutionAccess::selection(f.h);
+      activation_negatives([&](const char *name, auto mutate) {
+        expect(name, [&](llvm::Module &clone) {
+          const auto facts = tick_audit::writes(
+              kernel, clone, allowed, {s.particles(), s.centroids()});
+          mutate(facts.indices);
+        });
+      });
+    }
     int wrong = -1;
     for (std::size_t arg = 0; arg < kernel.parameter_list.size(); ++arg)
       if (kernel.parameter_list[arg].is_array && !allowed.count(arg)) {
