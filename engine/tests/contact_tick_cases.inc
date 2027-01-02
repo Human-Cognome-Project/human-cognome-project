@@ -861,6 +861,16 @@ void tick_ir_controls(Fixture &f) {
         });
       }, forbidden, true);
     }
+    if (index == 7) {
+      const auto &s = TickExecutionAccess::selection(f.h);
+      activation_negatives([&](const char *name, auto mutate) {
+        expect(name, [&](llvm::Module &clone) {
+          const auto facts = tick_audit::writes(
+              kernel, clone, allowed, {s.particles(), s.centroids()});
+          mutate(facts.indices);
+        });
+      });
+    }
     int wrong = -1;
     for (std::size_t arg = 0; arg < kernel.parameter_list.size(); ++arg)
       if (kernel.parameter_list[arg].is_array && !allowed.count(arg)) {

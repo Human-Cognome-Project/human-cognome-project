@@ -8,6 +8,7 @@
 #include "native_pointer_audit.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/IR/Module.h"
 
@@ -26,7 +27,7 @@ inline void require(bool value, const char *why) {
 }
 struct Report {
   std::vector<const llvm::AtomicRMWInst *> masks;
-  std::vector<std::pair<const llvm::StoreInst *, const llvm::Value *>> indices;
+  std::vector<activation::Site> indices;
   std::size_t clears{}, activations{};
 };
 class Analyzer {
@@ -95,22 +96,52 @@ class Analyzer {
     cache_[value] = out;
     return out;
   }
-  const llvm::Value *index_lock(const llvm::StoreInst &store, const Origins &source) const {
-    if (source.size() == 1 && source.begin()->first == Tree)
-      for (auto *node : pointers_)
-        if (node->get_snode_tree_id() == source.begin()->second)
-          if (auto *lock = activation::locked_index(store, *node))
-            return lock;
-    return nullptr;
+  // In these kernels a native i64 exchange publishes a pointer. Account
+  // for each instruction independently, even when a store is absent.
+  std::vector<activation::Site> activations(const activation::Writes &writes) {
+    std::set<const llvm::AtomicRMWInst *> pending;
+    for (auto *i : writes)
+      if (auto *op = llvm::dyn_cast<llvm::AtomicRMWInst>(i))
+        if (op->getOperation() == llvm::AtomicRMWInst::Xchg &&
+            op->getType()->isIntegerTy(64))
+          pending.insert(op);
+
+    std::vector<activation::Site> sites;
+    for (auto *i : writes) {
+      auto *store = llvm::dyn_cast<llvm::StoreInst>(i);
+      if (!store || !store->getValueOperand()->getType()->isIntegerTy(32))
+        continue;
+      const auto source = origins(store->getPointerOperand());
+      std::optional<activation::Site> site;
+      if (source.size() == 1 && source.begin()->first == Tree)
+        for (auto *node : pointers_)
+          if (node->get_snode_tree_id() == source.begin()->second &&
+              (site = activation::locked_index(*store, *node)))
+            break;
+      require(site.has_value(), "plain native word store outside locked activation");
+      require(activation::uninterrupted(*site, writes),
+              "intervening native write during locked activation");
+      require(pending.erase(site->publish), "unmatched pointer index store");
+      sites.push_back(*site);
+    }
+    require(pending.empty(), "native pointer published without a saved index");
+    return sites;
   }
   Report run(const llvm::Module &module, int mode) {
     Report out;
+    activation::Writes writes;
+    const auto check = [&](const llvm::Instruction &i, const llvm::Value *ptr) {
+      const auto source = origins(ptr);
+      check_target(source);
+      if (!source.empty())
+        writes.insert(&i);
+      return source;
+    };
     for (const auto &fn : module)
       for (const auto &bb : fn)
         for (const auto &i : bb) {
           if (auto *atomic = llvm::dyn_cast<llvm::AtomicRMWInst>(&i)) {
-            const auto source = origins(atomic->getPointerOperand());
-            check_target(source);
+            const auto source = check(i, atomic->getPointerOperand());
             if (atomic->getType()->isIntegerTy(32) &&
                 (atomic->getOperation() == llvm::AtomicRMWInst::And ||
                  atomic->getOperation() == llvm::AtomicRMWInst::Or)) {
@@ -126,16 +157,13 @@ class Analyzer {
                 ++out.activations;
             }
           } else if (auto *store = llvm::dyn_cast<llvm::StoreInst>(&i)) {
-            const auto source = origins(store->getPointerOperand());
-            check_target(source);
-            if (!source.empty() && store->getValueOperand()->getType()->isIntegerTy(32)) {
-              const auto *lock = index_lock(*store, source);
-              require(lock, "plain native root-word store bypasses atomic mask operations");
-              out.indices.emplace_back(store, lock);
-            }
+            check(i, store->getPointerOperand());
           } else if (auto *cas = llvm::dyn_cast<llvm::AtomicCmpXchgInst>(&i))
-            check_target(origins(cas->getPointerOperand()));
+            check(i, cas->getPointerOperand());
+          else if (auto *mem = llvm::dyn_cast<llvm::MemIntrinsic>(&i))
+            check(i, mem->getRawDest());
         }
+    out.indices = activations(writes);
     require(out.clears > 0, "native selection has no mask consume/clear");
     if (mode != 1)
       require(out.activations > 0, "native selection has no mask delivery");

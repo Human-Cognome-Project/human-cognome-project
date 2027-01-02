@@ -1,6 +1,10 @@
 #pragma once
 
+#include <optional>
+#include <set>
 #include "field/native_set.h"
+#include "llvm/ADT/DepthFirstIterator.h"
+#include "llvm/IR/CFG.h"
 #include "llvm/Analysis/PostDominators.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Dominators.h"
@@ -80,17 +84,41 @@ inline bool publishes_index(const AtomicRMWInst &publish, const Value *slot) {
                m_c_Mul(m_Value(), m_SExt(m_c_And(m_Specific(slot), m_Value()))));
 }
 
-inline const Value *locked_index(const StoreInst &store,
-                                 const taichi::lang::SNode &node) {
+struct Site {
+  const StoreInst *store;
+  const AtomicRMWInst *acquire, *publish, *unlock;
+};
+using Writes = std::set<const Instruction *>;
+
+// The pinned activation may write allocator bookkeeping while the cell
+// is locked. Its only native writes are the index and pointer. Walk both
+// arms of every branch up to the verified first instruction of the exit,
+// including the tail of the spin block after a successful exchange.
+inline bool uninterrupted(const Site &site, const Writes &writes) {
+  df_iterator_default_set<const BasicBlock *> seen;
+  seen.insert(site.unlock->getParent());
+  for (auto *bb : depth_first_ext(site.acquire->getParent(), seen))
+    for (const auto &i : *bb) {
+      if (&i == site.store || &i == site.publish ||
+          (bb == site.acquire->getParent() && !site.acquire->comesBefore(&i)))
+        continue;
+      if (writes.count(&i))
+        return false;
+    }
+  return true;
+}
+
+inline std::optional<Site> locked_index(const StoreInst &store,
+                                        const taichi::lang::SNode &node) {
   auto *index = dyn_cast<GetElementPtrInst>(store.getPointerOperand());
   if (!index || !index->isInBounds() || index->getNumIndices() != 2 ||
       !constant(index->getOperand(2), 1) || !store.isSimple())
-    return nullptr;
+    return std::nullopt;
   auto *type = dyn_cast<StructType>(index->getSourceElementType());
   if (!type || !type->hasName() || type->getName() != "struct.PointerAux" ||
       type->getNumElements() != 2 || !type->getElementType(0)->isIntegerTy(32) ||
       !type->getElementType(1)->isIntegerTy(32))
-    return nullptr;
+    return std::nullopt;
 
   // NativeSet pointers are immediate children of the allowed root.
   // Reject indirect bases (including mask payloads, phis and selects).
@@ -99,36 +127,36 @@ inline const Value *locked_index(const StoreInst &store,
   auto *root = dyn_cast<LoadInst>(GetPointerBaseWithConstantOffset(
       index->getPointerOperand(), offset, layout));
   if (!root || offset != int64_t(node.offset_bytes_in_parent_cell))
-    return nullptr;
+    return std::nullopt;
   auto *slot = dyn_cast<GetElementPtrInst>(root->getPointerOperand());
   if (!slot || slot->getNumIndices() != 1 ||
       !constant(slot->getOperand(1), node.get_snode_tree_id()))
-    return nullptr;
+    return std::nullopt;
   auto *table = dyn_cast<LoadInst>(slot->getPointerOperand());
   auto *field = table ? dyn_cast<GetElementPtrInst>(table->getPointerOperand()) : nullptr;
   if (!field || field->getNumIndices() != 2 ||
       !constant(field->getOperand(1), 0) || !constant(field->getOperand(2), 7))
-    return nullptr;
+    return std::nullopt;
 
   auto *enter = index->getParent();
   auto *check = equality(enter->getSinglePredecessor());
-  if (!check || check->getSuccessor(0) != enter) return nullptr;
+  if (!check || check->getSuccessor(0) != enter) return std::nullopt;
   auto *test = cast<ICmpInst>(check->getCondition());
   auto *load = dyn_cast<LoadInst>(test->getOperand(0));
   if (!load || !load->isVolatile() ||
       !isa<ConstantPointerNull>(test->getOperand(1)) ||
       !data_slot(load->getPointerOperand(), *index, node.num_cells_per_container))
-    return nullptr;
+    return std::nullopt;
   auto *spin = equality(check->getParent()->getSinglePredecessor());
   if (!spin || spin->getSuccessor(0) != spin->getParent() ||
       spin->getSuccessor(1) != check->getParent())
-    return nullptr;
+    return std::nullopt;
   auto *busy = cast<ICmpInst>(spin->getCondition());
   auto *acquire = dyn_cast<AtomicRMWInst>(busy->getOperand(0));
   if (!acquire || acquire->getParent() != spin->getParent() ||
       !exchange(*acquire, 32) || !constant(acquire->getValOperand(), 1) ||
       !constant(busy->getOperand(1), 1) || !mutex(acquire->getPointerOperand(), *index))
-    return nullptr;
+    return std::nullopt;
 
   // The non-null path goes straight to unlock. On the null path the
   // allocator returns an index, then an i64 exchange publishes the cell.
@@ -137,14 +165,14 @@ inline const Value *locked_index(const StoreInst &store,
   auto *unlock = dyn_cast_or_null<AtomicRMWInst>(exit->getFirstNonPHI());
   if (!unlock || !exchange(*unlock, 32) || unlock->getPointerOperand() != lock ||
       !constant(unlock->getValOperand(), 0))
-    return nullptr;
+    return std::nullopt;
   auto &function = *const_cast<Function *>(store.getFunction());
   DominatorTree dom(function);
   PostDominatorTree post(function);
   if (!dom.dominates(enter, store.getParent()) ||
       load->getParent() != check->getParent() ||
       !isa<PHINode>(store.getValueOperand()))
-    return nullptr;
+    return std::nullopt;
   for (auto *user : load->getPointerOperand()->users()) {
     auto *publish = dyn_cast<AtomicRMWInst>(user);
     if (publish && exchange(*publish, 64) &&
@@ -152,9 +180,9 @@ inline const Value *locked_index(const StoreInst &store,
         publishes_index(*publish, store.getValueOperand()) &&
         dom.dominates(&store, publish) &&
         post.dominates(publish->getParent(), store.getParent()))
-      return lock;
+      return Site{&store, acquire, publish, unlock};
   }
-  return nullptr;
+  return std::nullopt;
 }
 }  // namespace activation
 }  // namespace selection_audit

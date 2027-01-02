@@ -1034,24 +1034,16 @@ void native_mask_negatives(const Expect &expected,
     expected(name, [&](auto &, auto &, const auto &facts) {
       require(!facts.indices.empty(), "missing real pointer index store");
       const auto &site = facts.indices.front();
-      auto *store = const_cast<llvm::StoreInst *>(site.first);
-      auto *lock = const_cast<llvm::Value *>(site.second);
+      auto *store = const_cast<llvm::StoreInst *>(site.store);
+      auto *lock = const_cast<llvm::Value *>(site.acquire->getPointerOperand());
       llvm::IRBuilder<> b(store);
       store->setOperand(1, target(b, store->getPointerOperand(), lock));
     });
   };
   expected("index_without_lock", [](auto &, auto &, const auto &facts) {
     require(!facts.indices.empty(), "missing locked activation");
-    auto *lock = facts.indices.front().second;
-    for (auto *user : lock->users()) {
-      auto *op = llvm::dyn_cast<llvm::AtomicRMWInst>(user);
-      if (op && selection_audit::activation::exchange(*op, 32) &&
-          selection_audit::activation::constant(op->getValOperand(), 1)) {
-        const_cast<llvm::AtomicRMWInst *>(op)->setOrdering(llvm::AtomicOrdering::Monotonic);
-        return;
-      }
-    }
-    throw std::runtime_error("missing pointer cell lock");
+    const_cast<llvm::AtomicRMWInst *>(facts.indices.front().acquire)
+        ->setOrdering(llvm::AtomicOrdering::Monotonic);
   });
   redirect("index_to_mutex", [](auto &, auto *, auto *lock) { return lock; });
   redirect("ambiguous_index", [](auto &b, auto *ptr, auto *lock) {
@@ -1063,6 +1055,38 @@ void native_mask_negatives(const Expect &expected,
     auto *other = b.CreateXor(cell, llvm::ConstantInt::get(cell->getType(), 1));
     return b.CreateInBoundsGEP(gep->getSourceElementType(),
                                gep->getPointerOperand(), {other, b.getInt32(1)});
+  });
+}
+
+// Mutate one real site in a multi-site module. Every release is a copy
+// of that cell's final unlock, which remains in place in the clone.
+template <class Expect>
+void activation_negatives(const Expect &expected) {
+  using Site = selection_audit::activation::Site;
+  expected("missing_index", [](const auto &sites) {
+    require(sites.size() >= 2, "missing second intact activation");
+    const_cast<llvm::StoreInst *>(sites.front().store)->eraseFromParent();
+  });
+  const auto early = [&](const char *name, auto before) {
+    expected(name, [&](const auto &sites) {
+      require(!sites.empty(), "missing activation for early unlock");
+      const auto &site = sites.front();
+      const llvm::Instruction *at = before(site);
+      site.unlock->clone()->insertBefore(const_cast<llvm::Instruction *>(at));
+    });
+  };
+  early("unlock_before_recheck", [](const Site &s) {
+    return s.acquire->getNextNode();
+  });
+  early("unlock_before_index", [](const Site &s) { return s.store; });
+  early("unlock_before_publish", [](const Site &s) { return s.publish; });
+  early("unlock_on_one_path", [](const Site &s) {
+    // The directory lookup has a short path directly to publication.
+    const auto *branch = llvm::cast<llvm::BranchInst>(s.store->getParent()->getTerminator());
+    require(branch->isConditional() && branch->getSuccessor(0) == s.publish->getParent() &&
+                branch->getSuccessor(1)->getSingleSuccessor() == s.publish->getParent(),
+            "missing conditional pointer lookup");
+    return branch->getSuccessor(1)->getTerminator();
   });
 }
 
@@ -1104,6 +1128,12 @@ void selection_mask_controls(SelectionTrial &t) {
                 << ",control=" << name << " rejected PASS\n";
     };
     native_mask_negatives(expected, forbidden, mode != 1);
+    if (mode != 1)
+      activation_negatives([&](const char *name, auto mutate) {
+        expected(name, [&](auto &, auto &, const auto &facts) {
+          mutate(facts.indices);
+        });
+      });
     auto safe = llvm::CloneModule(module);
     const auto facts = selection_audit::Analyzer(allowed).run(*safe, mode);
     auto *first = const_cast<llvm::AtomicRMWInst *>(facts.masks.front());
