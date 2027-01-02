@@ -133,7 +133,8 @@ inline Report writes(const Kernel &kernel,
                  llvm::AtomicOrdering::SequentiallyConsistent,
              "candidate native mask operation lost SC ordering");
       if (const auto *store = llvm::dyn_cast<llvm::StoreInst>(&instruction))
-        need(!store->getValueOperand()->getType()->isIntegerTy(32),
+        need(!store->getValueOperand()->getType()->isIntegerTy(32) ||
+                 roots.index_lock(*store, origins),
              "candidate native mask uses a plain word store");
     }
   };

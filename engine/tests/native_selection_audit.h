@@ -5,7 +5,7 @@
 #include <set>
 #include <stdexcept>
 #include <vector>
-#include "field/native_set.h"
+#include "native_pointer_audit.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Operator.h"
@@ -26,12 +26,14 @@ inline void require(bool value, const char *why) {
 }
 struct Report {
   std::vector<const llvm::AtomicRMWInst *> masks;
+  std::vector<std::pair<const llvm::StoreInst *, const llvm::Value *>> indices;
   std::size_t clears{}, activations{};
 };
 class Analyzer {
  public:
   explicit Analyzer(const std::array<field::detail::NativeSet, 2> &allowed) {
     for (auto set : allowed) {
+      pointers_.push_back(set.cells->parent);
       trees_.insert(set.cells->get_snode_tree_id());
       nodes_.insert(set.cells->id);
       nodes_.insert(set.cells->parent->id);
@@ -93,6 +95,14 @@ class Analyzer {
     cache_[value] = out;
     return out;
   }
+  const llvm::Value *index_lock(const llvm::StoreInst &store, const Origins &source) const {
+    if (source.size() == 1 && source.begin()->first == Tree)
+      for (auto *node : pointers_)
+        if (node->get_snode_tree_id() == source.begin()->second)
+          if (auto *lock = activation::locked_index(store, *node))
+            return lock;
+    return nullptr;
+  }
   Report run(const llvm::Module &module, int mode) {
     Report out;
     for (const auto &fn : module)
@@ -118,10 +128,11 @@ class Analyzer {
           } else if (auto *store = llvm::dyn_cast<llvm::StoreInst>(&i)) {
             const auto source = origins(store->getPointerOperand());
             check_target(source);
-            require(
-                source.empty() ||
-                    !store->getValueOperand()->getType()->isIntegerTy(32),
-                "plain native root-word store bypasses atomic mask operations");
+            if (!source.empty() && store->getValueOperand()->getType()->isIntegerTy(32)) {
+              const auto *lock = index_lock(*store, source);
+              require(lock, "plain native root-word store bypasses atomic mask operations");
+              out.indices.emplace_back(store, lock);
+            }
           } else if (auto *cas = llvm::dyn_cast<llvm::AtomicCmpXchgInst>(&i))
             check_target(origins(cas->getPointerOperand()));
         }
@@ -136,6 +147,7 @@ class Analyzer {
   }
 
  private:
+  std::vector<const taichi::lang::SNode *> pointers_;
   std::set<int> trees_, nodes_;
   std::map<const llvm::Value *, Origins> cache_;
   std::set<const llvm::Value *> processing_;

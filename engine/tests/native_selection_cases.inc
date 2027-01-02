@@ -984,9 +984,89 @@ void selection_capacity(engine::Runtime &r) {
   }
 }
 
-void selection_compiler_controls(engine::Runtime &r, HostPath path) {
-  auto fixture = selection_fixture(r, path);
-  SelectionTrial t(*fixture);
+// Apply the same mutations to the actual selection and contact modules.
+// The callers verify each clone and run their own audit on the changed IR.
+template <class Expect>
+void native_mask_negatives(const Expect &expected,
+                           const std::array<detail::NativeSet, 2> &forbidden,
+                           bool activates) {
+  expected("wrong_tree", [&](auto &, auto &a, const auto &facts) {
+    auto *lookup = a.lookup(
+        const_cast<llvm::Value *>(facts.masks.front()->getPointerOperand()),
+        selection_audit::Roots);
+    require(lookup, "native root lookup control missing");
+    auto *old = llvm::cast<llvm::ConstantInt>(
+        lookup->getOperand(lookup->getNumOperands() - 1));
+    lookup->setOperand(
+        lookup->getNumOperands() - 1,
+        llvm::ConstantInt::get(old->getType(),
+                               forbidden[0].cells->get_snode_tree_id()));
+  });
+  expected("wrong_ambient_node", [&](auto &, auto &a, const auto &facts) {
+    auto *lookup = a.lookup(
+        const_cast<llvm::Value *>(facts.masks.front()->getPointerOperand()),
+        selection_audit::Ambient);
+    require(lookup, "native ambient lookup control missing");
+    auto *old = llvm::cast<llvm::ConstantInt>(
+        lookup->getOperand(lookup->getNumOperands() - 1));
+    lookup->setOperand(lookup->getNumOperands() - 1,
+                       llvm::ConstantInt::get(
+                           old->getType(), forbidden[0].cells->parent->id));
+  });
+  expected("weak_mask_order", [](auto &, auto &, const auto &facts) {
+    const_cast<llvm::AtomicRMWInst *>(facts.masks.front())
+        ->setOrdering(llvm::AtomicOrdering::Monotonic);
+  });
+  expected("plain_mask_write", [](auto &, auto &, const auto &facts) {
+    auto *atomic = const_cast<llvm::AtomicRMWInst *>(facts.masks.front());
+    llvm::IRBuilder<> b(atomic);
+    auto *old = b.CreateLoad(atomic->getType(), atomic->getPointerOperand());
+    old->setVolatile(true);
+    auto *value = atomic->getOperation() == llvm::AtomicRMWInst::And
+                      ? b.CreateAnd(old, atomic->getValOperand())
+                      : b.CreateOr(old, atomic->getValOperand());
+    b.CreateStore(value, atomic->getPointerOperand())->setVolatile(true);
+    atomic->replaceAllUsesWith(old);
+    atomic->eraseFromParent();
+  });
+  if (!activates) return;
+  const auto redirect = [&](const char *name, auto target) {
+    expected(name, [&](auto &, auto &, const auto &facts) {
+      require(!facts.indices.empty(), "missing real pointer index store");
+      const auto &site = facts.indices.front();
+      auto *store = const_cast<llvm::StoreInst *>(site.first);
+      auto *lock = const_cast<llvm::Value *>(site.second);
+      llvm::IRBuilder<> b(store);
+      store->setOperand(1, target(b, store->getPointerOperand(), lock));
+    });
+  };
+  expected("index_without_lock", [](auto &, auto &, const auto &facts) {
+    require(!facts.indices.empty(), "missing locked activation");
+    auto *lock = facts.indices.front().second;
+    for (auto *user : lock->users()) {
+      auto *op = llvm::dyn_cast<llvm::AtomicRMWInst>(user);
+      if (op && selection_audit::activation::exchange(*op, 32) &&
+          selection_audit::activation::constant(op->getValOperand(), 1)) {
+        const_cast<llvm::AtomicRMWInst *>(op)->setOrdering(llvm::AtomicOrdering::Monotonic);
+        return;
+      }
+    }
+    throw std::runtime_error("missing pointer cell lock");
+  });
+  redirect("index_to_mutex", [](auto &, auto *, auto *lock) { return lock; });
+  redirect("ambiguous_index", [](auto &b, auto *ptr, auto *lock) {
+    return b.CreateSelect(b.CreateIsNull(lock), ptr, lock);
+  });
+  redirect("index_wrong_cell", [](auto &b, auto *ptr, auto *) {
+    auto *gep = llvm::cast<llvm::GetElementPtrInst>(ptr);
+    auto *cell = gep->getOperand(1);
+    auto *other = b.CreateXor(cell, llvm::ConstantInt::get(cell->getType(), 1));
+    return b.CreateInBoundsGEP(gep->getSourceElementType(),
+                               gep->getPointerOperand(), {other, b.getInt32(1)});
+  });
+}
+
+void selection_mask_controls(SelectionTrial &t) {
   audit_negative(t.kernels[0], 0);
   audit_negative(t.kernels[1], 1);
   const auto originals =
@@ -1023,45 +1103,7 @@ void selection_compiler_controls(engine::Runtime &r, HostPath path) {
       std::cout << "selection_compiler_negative,mode=" << mode
                 << ",control=" << name << " rejected PASS\n";
     };
-    expected("wrong_tree", [&](auto &, auto &a, const auto &facts) {
-      auto *lookup = a.lookup(
-          const_cast<llvm::Value *>(facts.masks.front()->getPointerOperand()),
-          selection_audit::Roots);
-      require(lookup, "native root lookup control missing");
-      auto *old = llvm::cast<llvm::ConstantInt>(
-          lookup->getOperand(lookup->getNumOperands() - 1));
-      lookup->setOperand(
-          lookup->getNumOperands() - 1,
-          llvm::ConstantInt::get(old->getType(),
-                                 forbidden[0].cells->get_snode_tree_id()));
-    });
-    expected("wrong_ambient_node", [&](auto &, auto &a, const auto &facts) {
-      auto *lookup = a.lookup(
-          const_cast<llvm::Value *>(facts.masks.front()->getPointerOperand()),
-          selection_audit::Ambient);
-      require(lookup, "native ambient lookup control missing");
-      auto *old = llvm::cast<llvm::ConstantInt>(
-          lookup->getOperand(lookup->getNumOperands() - 1));
-      lookup->setOperand(lookup->getNumOperands() - 1,
-                         llvm::ConstantInt::get(
-                             old->getType(), forbidden[0].cells->parent->id));
-    });
-    expected("weak_mask_order", [](auto &, auto &, const auto &facts) {
-      const_cast<llvm::AtomicRMWInst *>(facts.masks.front())
-          ->setOrdering(llvm::AtomicOrdering::Monotonic);
-    });
-    expected("plain_mask_write", [](auto &, auto &, const auto &facts) {
-      auto *atomic = const_cast<llvm::AtomicRMWInst *>(facts.masks.front());
-      llvm::IRBuilder<> b(atomic);
-      auto *old = b.CreateLoad(atomic->getType(), atomic->getPointerOperand());
-      old->setVolatile(true);
-      auto *value = atomic->getOperation() == llvm::AtomicRMWInst::And
-                        ? b.CreateAnd(old, atomic->getValOperand())
-                        : b.CreateOr(old, atomic->getValOperand());
-      b.CreateStore(value, atomic->getPointerOperand())->setVolatile(true);
-      atomic->replaceAllUsesWith(old);
-      atomic->eraseFromParent();
-    });
+    native_mask_negatives(expected, forbidden, mode != 1);
     auto safe = llvm::CloneModule(module);
     const auto facts = selection_audit::Analyzer(allowed).run(*safe, mode);
     auto *first = const_cast<llvm::AtomicRMWInst *>(facts.masks.front());
@@ -1083,12 +1125,19 @@ void selection_compiler_controls(engine::Runtime &r, HostPath path) {
                "existing_semantic_controls=preserved,mask_negative_controls="
             << negatives << ",mask_safe_controls=" << positives << " PASS\n";
 }
+void selection_compiler_controls(engine::Runtime &r, HostPath path) {
+  auto fixture = selection_fixture(r, path);
+  SelectionTrial t(*fixture);
+  selection_mask_controls(t);
+}
+
 void collect_selection_ir(engine::Runtime &r, HostPath path, bool no_unroll) {
   const char *dir = std::getenv("HCP_B1_IR_DIR");
   require(dir && *dir, "selection collector requires HCP_B1_IR_DIR");
   auto fixture = selection_fixture(r, path);
   SelectionTrial t(*fixture);
   retain_selection_modules(t.retained_kernels(), "candidate");
+  selection_mask_controls(t);
   std::ofstream meta(std::string(dir) + "/configuration.txt");
   meta << "actual_backend=x64\nworkers=" << r.cpu_threads()
        << "\nsource_path=" << (path == HostPath::BulkCopy ? "bulk" : "direct")
