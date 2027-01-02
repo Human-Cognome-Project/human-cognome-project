@@ -44,6 +44,17 @@ mode=="chunk" && /call .*LLVMRuntime16allocate_aligned/ {
   print "  call void (ptr, ...) %print." tag "(ptr @" tag ".trace, i64 " a[3] ", i64 %width." tag ")"
   requests[tag]++
 }
+# Count direct releases at the pointer call site only. Other allocator
+# clients may use recycle_index after a fallback lookup.
+/^define internal void .*_ZZ18Pointer_deactivate/ {mode="release"}
+mode=="release" && /call void .*NodeManager13recycle_index/ {
+  split($0,a,", ")
+  sub(/^.* /,"",a[1])
+  print "  %rt.direct = load ptr, ptr " a[1]
+  print "  %print.direct = call ptr @LLVMRuntime_get_host_printf(ptr %rt.direct)"
+  print "  call void (ptr, ...) %print.direct(ptr @direct.trace)"
+  direct++
+}
 # Count executed get_chunk calls, independently of the recovered index.
 /^define .*ListManager9ptr2index/ {mode="locate"}
 mode=="locate" && /call .*ListManager9get_chunk/ {
@@ -78,6 +89,8 @@ mode=="remove" && /call i32 @atomic_and_u32/ {trace(mode)}
 mode=="probe" && probes && /^define/ {trace(mode)}
 END {
   if (requests["chunk"]!=1 || requests["page"]!=1 || lookup!=1 || locate!=1 || gc!=1) exit 1
+  if (direct>1) exit 1
+  print "@direct.trace = private constant [8 x i8] c\"direct\\0A\\00\""
   if (seen["link"]!=1 || seen["unlink"]!=1) exit 1
   for (tag in requests) {
     fmt=tag " %lld %lld"

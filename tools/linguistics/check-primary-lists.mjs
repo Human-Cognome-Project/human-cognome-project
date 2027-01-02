@@ -6,8 +6,8 @@ import {createInterface} from 'node:readline';
 
 export async function* listRequests(file) {
   const totals=new Map(),data=new Map();
-  let expected,verified=false;
-  let gc=false,unlinks=0,searches=0,probes=0,maximum=0;
+  let expected,pool,verified=false;
+  let gc=false,unlinks=0,direct=0,searches=0,probes=0,maximum=0;
   for await (const line of createInterface({input:createReadStream(file)})) {
     const [kind,value,element]=line.split(' ');
     if (kind==='gc') {
@@ -31,6 +31,8 @@ export async function* listRequests(file) {
         if (name==='data') data.set(width,(data.get(width)??0)+1);
       }
       totals.set(name,t);
+    } else if (kind==='direct') {
+      direct++;
     } else if (kind==='locate') {
       const count=Number(value);
       assert(Number.isInteger(count) && count>=1 && count<=131072);
@@ -38,6 +40,11 @@ export async function* listRequests(file) {
       probes+=count;
       maximum=Math.max(maximum,count);
     } else {
+      if (kind==='pool' && value==='done') {
+        const match=/^pool done requested=(\d+) cursor=(\d+) reserved=(\d+)$/.exec(line);
+        assert(match,'incomplete host pool totals');
+        pool=match.slice(1).map(Number);
+      }
       if (kind==='done' && value.startsWith('pools=')) expected=line;
       if (kind==='verified') verified=true;
       if (kind==='mask' && value==='unlink') unlinks++;
@@ -45,7 +52,7 @@ export async function* listRequests(file) {
     }
   }
   assert(!gc);
-  assert.equal(searches,unlinks,'one pointer search per release');
+  assert.equal(searches+direct,unlinks,'one recovered index per pointer release');
   for (const [width,min] of [[132,1],[520,6],[1028,1]]) assert(data.get(width)>=min);
   // The standalone control independently enumerates actual native requests.
   if (expected) {
@@ -57,13 +64,20 @@ export async function* listRequests(file) {
     });
     const pages=names.reduce((sum,name)=>sum+totals.get(name).pages,0);
     assert.equal(expected.split(' ').slice(2).join(' '),summary.join(' ')+' pages='+pages);
+    // The allocation control takes its origin after tree setup and warmup.
+    if (pool) {
+      const [requested,cursor,reserved]=pool;
+      assert.equal(requested,names.reduce((n,name)=>n+totals.get(name).bytes,pages));
+      assert(cursor>=requested);
+      console.log('host requested',requested,'cursor',cursor,'padding',cursor-requested,'reserved delta',reserved);
+    }
   }
   for (const [name,t] of totals) {
     assert(t.chunks && t.pages);
     console.log(name,'chunks',t.chunks,'bytes',t.bytes,'page bytes',t.pages,
       'count x bytes', [...t.sizes].sort(([a],[b])=>a-b).map(([n,k])=>k+'x'+n).join(' '));
   }
-  console.log('ptr2index searches',searches,'probes',probes,'max',maximum);
+  console.log('ptr2index searches',searches,'probes',probes,'max',maximum,'direct',direct);
 }
 
 if (import.meta.main) for await (const line of listRequests(process.argv[2])) {

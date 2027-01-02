@@ -714,7 +714,7 @@ struct NodeManager {
         runtime->create<ListManager>(runtime, element_size, chunk_num_elements);
   }
 
-  Ptr allocate() {
+  Ptr allocate(i32 *allocated_index = nullptr) {
     int old_cursor = atomic_add_i32(&free_list_used, 1);
     i32 l;
     if (old_cursor >= free_list->size()) {
@@ -724,6 +724,9 @@ struct NodeManager {
       // reuse
       l = free_list->get<list_data_type>(old_cursor);
     }
+    if (allocated_index) {
+      *allocated_index = l;
+    }
     return data_list->get_element_ptr(l);
   }
 
@@ -731,9 +734,12 @@ struct NodeManager {
     return data_list->ptr2index(ptr);
   }
 
-  void recycle(Ptr ptr) {
-    auto index = locate(ptr);
+  void recycle_index(i32 index) {
     recycled_list->append(&index);
+  }
+
+  void recycle(Ptr ptr) {
+    recycle_index(locate(ptr));
   }
 
   void gc_serial() {

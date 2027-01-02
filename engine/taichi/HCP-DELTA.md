@@ -12,6 +12,19 @@ HCP modernization records and tests.
 
 ## Modified upstream files
 
+[Direct recycling of native pointer slots](../docs/PRIMARY-RECYCLING.md)
+under [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476):
+
+- The LLVM pointer auxiliary word in `taichi/codegen/llvm/struct_llvm.cpp`
+  holds an i32 mutex and the i32 slot selected during activation.
+  `taichi/runtime/llvm/runtime_module/node_pointer.h` reads that index
+  under the same lock on release. Occupancy still uses the data pointer.
+- `taichi/runtime/llvm/runtime_module/runtime.cpp` exposes the chosen
+  NodeManager index on request and can append it directly for recycling.
+  Pointer-only callers without a stored index retain the search path.
+  Rebuild runtime bitcode. Use matching activation and release code
+  throughout the lifetime of each tree. Verified on CPU.
+
 [Experimental pointer pool comparison](../docs/PRIMARY-POOLS.md) under
 [#476](https://github.com/Human-Cognome-Project/human-cognome-project/issues/476):
 

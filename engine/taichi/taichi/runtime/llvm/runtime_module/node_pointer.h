@@ -38,10 +38,20 @@ bool is_representative(uint32 mask, uint64 value) {
 #endif
 }
 
+// LLVM reserves eight auxiliary bytes per pointer. locked_task uses
+// only the first i32. Keep the allocator slot in the other word while
+// linked. Both writes and reads of the index are under this cell's lock.
+struct PointerAux {
+  i32 mutex;
+  i32 index;
+};
+static_assert(sizeof(PointerAux) == 8);
+
 void Pointer_activate(Ptr meta_, Ptr node, int i) {
   auto meta = (StructMeta *)meta_;
   auto num_elements = Pointer_get_num_elements(meta_, node);
-  volatile Ptr lock = node + 8 * i;
+  auto aux = reinterpret_cast<PointerAux *>(node) + i;
+  Ptr lock = reinterpret_cast<Ptr>(&aux->mutex);
   volatile Ptr *data_ptr = (Ptr *)(node + 8 * (num_elements + i));
 
   if (*data_ptr == nullptr) {
@@ -53,7 +63,7 @@ void Pointer_activate(Ptr meta_, Ptr node, int i) {
           [&] {
             auto rt = meta->context->runtime;
             auto alloc = rt->node_allocators[meta->snode_id];
-            auto allocated = (u64)alloc->allocate();
+            auto allocated = (u64)alloc->allocate(&aux->index);
             // TODO: Not sure if we really need atomic_exchange here,
             // just to be safe.
             atomic_exchange_u64((u64 *)data_ptr, allocated);
@@ -66,7 +76,8 @@ void Pointer_activate(Ptr meta_, Ptr node, int i) {
 
 void Pointer_deactivate(Ptr meta, Ptr node, int i) {
   auto num_elements = Pointer_get_num_elements(meta, node);
-  Ptr lock = node + 8 * i;
+  auto aux = reinterpret_cast<PointerAux *>(node) + i;
+  Ptr lock = reinterpret_cast<Ptr>(&aux->mutex);
   Ptr &data_ptr = *(Ptr *)(node + 8 * (num_elements + i));
   if (data_ptr != nullptr) {
     locked_task(lock, [&] {
@@ -74,7 +85,8 @@ void Pointer_deactivate(Ptr meta, Ptr node, int i) {
         auto smeta = (StructMeta *)meta;
         auto rt = smeta->context->runtime;
         auto alloc = rt->node_allocators[smeta->snode_id];
-        alloc->recycle(data_ptr);
+        // Slot zero is valid. Only the data pointer indicates presence.
+        alloc->recycle_index(aux->index);
         data_ptr = nullptr;
       }
     });
